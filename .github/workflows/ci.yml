@@ -44,6 +44,7 @@ jobs:
           set -euo pipefail
           for manifest in \
             binary-inspector/fuzz/Cargo.toml \
+            script-signature-inspector/fuzz/Cargo.toml \
             bash-emulator/fuzz/Cargo.toml \
             cmd-emulator/fuzz/Cargo.toml \
             powershell-emulator/fuzz/Cargo.toml \

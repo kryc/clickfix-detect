@@ -34,6 +34,7 @@ Compile any affected fuzz package, for example:
 
 ```console
 cargo check --locked --manifest-path binary-inspector/fuzz/Cargo.toml --bins
+cargo check --locked --manifest-path script-signature-inspector/fuzz/Cargo.toml --bins
 ```
 
 ## Change guidelines

@@ -127,7 +127,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bash-emulator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "clap",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "binary-inspector"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "authenticode",
  "cryptographic-message-syntax",
@@ -330,7 +330,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clickfix-detect"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "clickfix-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clickfix-detect",
  "serde",
@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "cmd-emulator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "emulator-core",
@@ -556,10 +556,11 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
 
 [[package]]
 name = "emulator-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "binary-inspector",
  "hex",
+ "script-signature-inspector",
  "serde",
  "sha2",
  "thiserror 2.0.21",
@@ -894,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "powershell-emulator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "base64",
@@ -1006,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "runbox-emulator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "bash-emulator",
@@ -1090,6 +1091,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "script-signature-inspector"
+version = "0.3.0"
+dependencies = [
+ "authenticode",
+ "base64",
+ "bcder",
+ "cms",
+ "cryptographic-message-syntax",
+ "der",
+ "hex",
+ "serde",
+ "sha1",
+ "sha2",
+ "x509-certificate",
 ]
 
 [[package]]
@@ -1566,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "windows-script-emulator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "clap",

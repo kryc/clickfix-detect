@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "binary-inspector"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "authenticode",
  "cryptographic-message-syntax",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "cmd-emulator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "emulator-core",
@@ -364,10 +364,11 @@ dependencies = [
 
 [[package]]
 name = "emulator-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "binary-inspector",
  "hex",
+ "script-signature-inspector",
  "serde",
  "sha2",
  "thiserror 2.0.21",
@@ -795,6 +796,23 @@ dependencies = [
  "unicode-width",
  "utf8parse",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "script-signature-inspector"
+version = "0.3.0"
+dependencies = [
+ "authenticode",
+ "base64",
+ "bcder",
+ "cms",
+ "cryptographic-message-syntax",
+ "der",
+ "hex",
+ "serde",
+ "sha1",
+ "sha2",
+ "x509-certificate",
 ]
 
 [[package]]

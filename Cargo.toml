@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "binary-inspector",
+    "script-signature-inspector",
     "emulator-core",
     "cmd-emulator",
     "bash-emulator",
@@ -13,7 +14,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -21,10 +22,15 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 aes = "0.8.4"
 aho-corasick = "1.1.4"
+authenticode = { version = "0.6.0", default-features = false }
 base64 = "0.22.1"
+bcder = "0.7.7"
 cbc = { version = "0.1.2", features = ["alloc"] }
 clap = { version = "4.5.48", features = ["derive"] }
+cms = "0.2.3"
 criterion = "0.7.0"
+cryptographic-message-syntax = { version = "0.27.0", default-features = false }
+der = "0.7.10"
 flate2 = "1.1.2"
 goblin = "0.10.7"
 hex = "0.4.3"
@@ -42,6 +48,7 @@ ureq = { version = "=2.10.1", default-features = false, features = ["tls"] }
 wasm-bindgen = "=0.2.117"
 serde-wasm-bindgen = "0.6.5"
 zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+x509-certificate = "0.24.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

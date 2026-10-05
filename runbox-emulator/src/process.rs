@@ -1,7 +1,7 @@
 use emulator_core::{
     AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind,
     Host, HostError, Ioc, NetworkIntent, NetworkRequest, NetworkResponse, ProcessIntent,
-    ProcessResult, TraceEvent,
+    ProcessResult, ScriptSignatureInspection, TraceEvent,
 };
 
 use crate::command_line::quote_argument;
@@ -83,6 +83,17 @@ impl Host for Runbox {
 
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>> {
         self.host.read_file(path, engine, depth)
+    }
+
+    fn inspect_script_signature(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Option<ScriptSignatureInspection> {
+        self.host
+            .inspect_script_signature_for_bytes(name, bytes, engine, depth)
     }
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {

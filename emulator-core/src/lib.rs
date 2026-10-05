@@ -1,6 +1,7 @@
 use binary_inspector::{
     inspect as inspect_binary, probe_format, BinaryInspection, BinaryInspectionLimits,
 };
+use script_signature_inspector::extension_supported as script_extension_supported;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,6 +15,12 @@ pub use binary_inspector::{
     BinaryIndicatorKind, BinaryKind, BinarySection, InspectionStatus,
 };
 pub use network::NetworkPolicy;
+pub use script_signature_inspector::{
+    extension_supported as script_signature_extension_supported,
+    inspect as inspect_script_signature, ScriptEncoding, ScriptSignatureInspection,
+    ScriptSignatureLimits, ScriptSignatureStatus, ScriptSigner, ScriptTimestamp,
+    SignatureBlockStyle,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,6 +37,8 @@ pub struct AnalysisLimits {
     pub max_total_virtual_file_bytes: usize,
     pub max_binary_inspections: usize,
     pub max_binary_inspection_bytes: usize,
+    pub max_script_signature_inspections: usize,
+    pub max_script_signature_bytes: usize,
     pub max_causal_edges: usize,
     pub max_trace_events: usize,
     pub max_iocs: usize,
@@ -51,6 +60,8 @@ impl Default for AnalysisLimits {
             max_total_virtual_file_bytes: 16 * 1024 * 1024,
             max_binary_inspections: 64,
             max_binary_inspection_bytes: 8 * 1024 * 1024,
+            max_script_signature_inspections: 128,
+            max_script_signature_bytes: 8 * 1024 * 1024,
             max_causal_edges: 4_096,
             max_trace_events: 50_000,
             max_iocs: 4_096,
@@ -182,6 +193,8 @@ pub struct Artifact {
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary_inspection_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_signature_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +209,8 @@ pub struct VirtualFileSnapshot {
     pub executable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary_inspection_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_signature_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -341,6 +356,7 @@ struct VirtualFile {
     executable: bool,
     baseline: bool,
     binary_inspection_sha256: Option<String>,
+    script_signature_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +372,20 @@ pub struct BinaryInspectionRecord {
     pub sources: Vec<BinaryInspectionSource>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptSignatureSource {
+    pub name: String,
+    pub engine: Engine,
+    pub depth: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptSignatureRecord {
+    pub sha256: String,
+    pub inspection: ScriptSignatureInspection,
+    pub sources: Vec<ScriptSignatureSource>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum RetentionLimit {
     Trace,
@@ -363,6 +393,7 @@ enum RetentionLimit {
     Artifact,
     Warning,
     BinaryInspection,
+    ScriptSignature,
     CausalEdge,
 }
 
@@ -378,6 +409,8 @@ pub struct HostSnapshot {
     pub virtual_directories: Vec<VirtualDirectorySnapshot>,
     #[serde(default)]
     pub binary_inspections: Vec<BinaryInspectionRecord>,
+    #[serde(default)]
+    pub script_signatures: Vec<ScriptSignatureRecord>,
     #[serde(default)]
     pub causal_edges: Vec<CausalEdge>,
     #[serde(default)]
@@ -469,6 +502,13 @@ pub trait Host {
         Ok(())
     }
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>>;
+    fn inspect_script_signature(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Option<ScriptSignatureInspection>;
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool;
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
     /// Create a directory in the virtual filesystem.
@@ -559,6 +599,7 @@ pub struct VirtualHost {
     iocs: Vec<Ioc>,
     artifacts: Vec<Artifact>,
     binary_inspections: BTreeMap<String, BinaryInspectionRecord>,
+    script_signatures: BTreeMap<String, ScriptSignatureRecord>,
     causal_edges: Vec<CausalEdge>,
     files: BTreeMap<String, VirtualFile>,
     directories: BTreeMap<String, bool>,
@@ -625,6 +666,7 @@ impl VirtualHost {
                         executable: true,
                         baseline: true,
                         binary_inspection_sha256: None,
+                        script_signature_sha256: None,
                     },
                 )
             })
@@ -639,6 +681,7 @@ impl VirtualHost {
                         executable: false,
                         baseline: true,
                         binary_inspection_sha256: None,
+                        script_signature_sha256: None,
                     },
                 );
             }
@@ -651,6 +694,7 @@ impl VirtualHost {
             iocs: Vec::new(),
             artifacts: Vec::new(),
             binary_inspections: BTreeMap::new(),
+            script_signatures: BTreeMap::new(),
             causal_edges: Vec::new(),
             files,
             directories,
@@ -1386,6 +1430,111 @@ impl VirtualHost {
         Some(sha256)
     }
 
+    pub fn inspect_script_signature_bytes(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Option<String> {
+        let extension = name.rsplit_once('.').map(|(_, extension)| extension)?;
+        if !script_extension_supported(extension) {
+            return None;
+        }
+        let sha256 = sha256_hex(bytes);
+        let key = format!("{sha256}:{}", extension.to_ascii_lowercase());
+        let source = ScriptSignatureSource {
+            name: name.into(),
+            engine,
+            depth,
+        };
+        if let Some(record) = self.script_signatures.get_mut(&key) {
+            if !record.sources.contains(&source) && record.sources.len() < 32 {
+                record.sources.push(source);
+            }
+            self.emit(
+                TraceEvent::new(
+                    depth,
+                    engine,
+                    EventKind::Parse,
+                    format!("reused cached script signature inspection for {name}"),
+                )
+                .with_data("sha256", &sha256)
+                .with_data("cached", "true"),
+            );
+            return Some(sha256);
+        }
+        if self.script_signatures.len() >= self.limits.max_script_signature_inspections {
+            if self
+                .retention_limits_reached
+                .insert(RetentionLimit::ScriptSignature)
+            {
+                self.record_limit(
+                    engine,
+                    depth,
+                    "script signature inspection count limit reached",
+                );
+            }
+            return None;
+        }
+        let limits = ScriptSignatureLimits {
+            max_script_bytes: self.limits.max_script_signature_bytes,
+            ..ScriptSignatureLimits::default()
+        };
+        let inspection = inspect_script_signature(bytes, extension, &limits);
+        let status = format!("{:?}", inspection.status).to_ascii_lowercase();
+        self.script_signatures.insert(
+            key,
+            ScriptSignatureRecord {
+                sha256: sha256.clone(),
+                inspection,
+                sources: vec![source],
+            },
+        );
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::Parse,
+                format!("inspected script signature for {name}"),
+            )
+            .with_data("sha256", &sha256)
+            .with_data("status", status)
+            .with_data("bytes", bytes.len().to_string()),
+        );
+        Some(sha256)
+    }
+
+    pub fn inspect_virtual_script_signature(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Option<String> {
+        let normalized = self.normalize_path(path);
+        let bytes = self.files.get(&normalized)?.bytes.clone();
+        let sha256 = self.inspect_script_signature_bytes(&normalized, &bytes, engine, depth)?;
+        if let Some(file) = self.files.get_mut(&normalized) {
+            file.script_signature_sha256 = Some(sha256.clone());
+        }
+        Some(sha256)
+    }
+
+    pub fn inspect_script_signature_for_bytes(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Option<ScriptSignatureInspection> {
+        let extension = name.rsplit_once('.').map(|(_, extension)| extension)?;
+        let sha256 = self.inspect_script_signature_bytes(name, bytes, engine, depth)?;
+        let key = format!("{sha256}:{}", extension.to_ascii_lowercase());
+        self.script_signatures
+            .get(&key)
+            .map(|record| record.inspection.clone())
+    }
+
     pub fn set_environment_variable(&mut self, name: &str, value: &str) {
         self.set_environment(name, value);
     }
@@ -1428,6 +1577,7 @@ impl VirtualHost {
                 truncated: file.truncated,
                 executable: file.executable,
                 binary_inspection_sha256: file.binary_inspection_sha256.clone(),
+                script_signature_sha256: file.script_signature_sha256.clone(),
             })
             .collect();
         let virtual_directories = self
@@ -1445,6 +1595,7 @@ impl VirtualHost {
             virtual_files,
             virtual_directories,
             binary_inspections: self.binary_inspections.values().cloned().collect(),
+            script_signatures: self.script_signatures.values().cloned().collect(),
             causal_edges: self.causal_edges.clone(),
             network_activity: self.network_activity.clone(),
             warnings: self.warnings.clone(),
@@ -1776,6 +1927,8 @@ impl Host for VirtualHost {
         let id = self.artifacts.len() + 1;
         let binary_inspection_sha256 =
             self.inspect_binary_bytes(name, bytes, Engine::Runbox, depth);
+        let script_signature_sha256 =
+            self.inspect_script_signature_bytes(name, bytes, Engine::Runbox, depth);
         self.artifacts.push(Artifact {
             id,
             kind,
@@ -1786,6 +1939,7 @@ impl Host for VirtualHost {
             text: String::from_utf8(stored.to_vec()).ok(),
             truncated,
             binary_inspection_sha256,
+            script_signature_sha256,
         });
         self.emit(
             TraceEvent::new(
@@ -1852,12 +2006,14 @@ impl Host for VirtualHost {
             executable: false,
             baseline: false,
             binary_inspection_sha256: None,
+            script_signature_sha256: None,
         });
         file.baseline = false;
         if !append {
             file.bytes.clear();
             file.truncated = false;
             file.binary_inspection_sha256 = None;
+            file.script_signature_sha256 = None;
         }
         let remaining = self
             .limits
@@ -1885,9 +2041,13 @@ impl Host for VirtualHost {
         };
         let binary_inspection_sha256 =
             self.inspect_binary_bytes(&normalized, inspection_bytes, engine, depth);
+        let script_signature_sha256 =
+            self.inspect_script_signature_bytes(&normalized, inspection_bytes, engine, depth);
         if let Some(file) = self.files.get_mut(&normalized) {
             file.binary_inspection_sha256 =
                 binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
+            file.script_signature_sha256 =
+                script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
         }
         self.add_ioc(Ioc {
             kind: IocKind::FilePath,
@@ -1923,6 +2083,16 @@ impl Host for VirtualHost {
             .with_data("found", bytes.is_some().to_string()),
         );
         bytes
+    }
+
+    fn inspect_script_signature(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Option<ScriptSignatureInspection> {
+        self.inspect_script_signature_for_bytes(name, bytes, engine, depth)
     }
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
@@ -2070,6 +2240,7 @@ impl Host for VirtualHost {
             executable: true,
             baseline: false,
             binary_inspection_sha256: None,
+            script_signature_sha256: None,
         });
         file.executable = true;
         file.baseline = false;
@@ -2564,6 +2735,33 @@ mod tests {
             .virtual_files
             .iter()
             .all(|file| file.binary_inspection_sha256.is_none()));
+    }
+
+    #[test]
+    fn script_signature_inspection_uses_original_bytes_and_caches_by_hash() {
+        let limits = AnalysisLimits {
+            max_artifact_bytes: 64,
+            max_total_virtual_file_bytes: 256,
+            ..AnalysisLimits::default()
+        };
+        let bytes =
+            include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");
+        let mut host = VirtualHost::new(limits);
+
+        host.add_virtual_file(r"C:\Temp\signed.ps1", bytes).unwrap();
+        host.add_virtual_file(r"C:\Temp\copy.ps1", bytes).unwrap();
+
+        let snapshot = host.snapshot();
+        assert_eq!(snapshot.script_signatures.len(), 1);
+        assert_eq!(
+            snapshot.script_signatures[0].inspection.status,
+            ScriptSignatureStatus::CryptographicallyValid
+        );
+        assert_eq!(snapshot.script_signatures[0].sources.len(), 2);
+        assert!(snapshot
+            .virtual_files
+            .iter()
+            .all(|file| file.script_signature_sha256.is_none()));
     }
 
     #[test]

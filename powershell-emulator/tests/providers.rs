@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use emulator_core::{AnalysisLimits, EventKind, Host, VirtualHost};
 use powershell_emulator::{PowerShellEmulator, Value};
 
@@ -431,16 +432,6 @@ fn records_shell_association_and_synthetic_file_metadata_operations() {
         &mut host,
         r#"Set-Content "C:\Users\analysis\demo.ps1" "Write-Output safe""#,
     );
-    let signature = run(
-        &mut emulator,
-        &mut host,
-        r"Get-AuthenticodeSignature C:\Users\analysis\demo.ps1",
-    )
-    .unwrap();
-    assert_eq!(
-        property(&signature, "Status"),
-        &Value::String("NotSigned".into())
-    );
 
     run(
         &mut emulator,
@@ -464,4 +455,132 @@ fn records_shell_association_and_synthetic_file_metadata_operations() {
                 .get("metadata")
                 .is_some_and(|metadata| metadata == "Zone.Identifier")
     }));
+}
+
+#[test]
+fn models_authenticode_signed_tampered_and_timestamped_files() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+
+    host.add_virtual_file(
+        r"C:\Users\analysis\signed.ps1",
+        include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1"),
+    )
+    .unwrap();
+    let signature = run(
+        &mut emulator,
+        &mut host,
+        r"Get-AuthenticodeSignature C:\Users\analysis\signed.ps1",
+    )
+    .unwrap();
+    assert_eq!(
+        property(&signature, "Status"),
+        &Value::String("Valid".into())
+    );
+    assert_eq!(
+        property(&signature, "SignatureType"),
+        &Value::String("Authenticode".into())
+    );
+    assert_eq!(
+        property(&signature, "ContentDigestValid"),
+        &Value::Bool(true)
+    );
+    assert_eq!(
+        property(property(&signature, "SignerCertificate"), "Subject"),
+        &Value::String("clickfix-detect Script Signature Test".into())
+    );
+
+    host.add_virtual_file(
+        r"C:\Users\analysis\timestamped.ps1",
+        include_bytes!("../../script-signature-inspector/tests/fixtures/valid-timestamped.ps1"),
+    )
+    .unwrap();
+    let timestamped = run(
+        &mut emulator,
+        &mut host,
+        r"Get-AuthenticodeSignature C:\Users\analysis\timestamped.ps1",
+    )
+    .unwrap();
+    assert_eq!(
+        property(&timestamped, "TimestampCryptographicValid"),
+        &Value::Bool(true)
+    );
+    assert_ne!(
+        property(&timestamped, "TimeStamperCertificate"),
+        &Value::Null
+    );
+
+    host.add_virtual_file(
+        r"C:\Users\analysis\tampered.ps1",
+        include_bytes!("../../script-signature-inspector/tests/fixtures/tampered.ps1"),
+    )
+    .unwrap();
+    let tampered = run(
+        &mut emulator,
+        &mut host,
+        r"Get-AuthenticodeSignature C:\Users\analysis\tampered.ps1",
+    )
+    .unwrap();
+    assert_eq!(
+        property(&tampered, "Status"),
+        &Value::String("HashMismatch".into())
+    );
+}
+
+#[test]
+fn models_authenticode_unsigned_unsupported_missing_and_content_inputs() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+
+    host.add_virtual_file(r"C:\Users\analysis\unsigned.ps1", b"Write-Output safe")
+        .unwrap();
+    let unsigned = run(
+        &mut emulator,
+        &mut host,
+        r"Get-AuthenticodeSignature C:\Users\analysis\unsigned.ps1",
+    )
+    .unwrap();
+    assert_eq!(
+        property(&unsigned, "Status"),
+        &Value::String("NotSigned".into())
+    );
+
+    let missing = run(
+        &mut emulator,
+        &mut host,
+        r"Get-AuthenticodeSignature C:\Users\analysis\missing.ps1",
+    )
+    .unwrap();
+    assert_eq!(
+        property(&missing, "Status"),
+        &Value::String("UnknownError".into())
+    );
+    host.add_virtual_file(r"C:\Users\analysis\unsigned.txt", b"safe")
+        .unwrap();
+    let unsupported = run(
+        &mut emulator,
+        &mut host,
+        r"Get-AuthenticodeSignature C:\Users\analysis\unsigned.txt",
+    )
+    .unwrap();
+    assert_eq!(
+        property(&unsupported, "Status"),
+        &Value::String("NotSupportedFileFormat".into())
+    );
+
+    let encoded = base64::engine::general_purpose::STANDARD.encode(include_bytes!(
+        "../../script-signature-inspector/tests/fixtures/valid-ascii.ps1"
+    ));
+    let content_signature = run(
+        &mut emulator,
+        &mut host,
+        &format!(
+            "Get-AuthenticodeSignature -Content ([Convert]::FromBase64String('{encoded}')) -SourcePathOrExtension '.ps1'"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        property(&content_signature, "Status"),
+        &Value::String("Valid".into())
+    );
 }

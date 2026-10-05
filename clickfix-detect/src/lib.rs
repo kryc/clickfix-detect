@@ -1,8 +1,10 @@
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use emulator_core::{
-    sha256_hex, AnalysisLimits, Artifact, BinaryInspectionRecord, CausalEdge, CausalEntity,
-    CausalRelation, EventKind, HostPlatform, HostSnapshot, InspectionStatus, Ioc, NetworkActivity,
-    NetworkPolicy, TraceEvent, VirtualDirectorySnapshot, VirtualFileSnapshot,
+    inspect_script_signature, sha256_hex, AnalysisLimits, Artifact, BinaryInspectionRecord,
+    CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, HostPlatform, HostSnapshot,
+    InspectionStatus, Ioc, NetworkActivity, NetworkPolicy, ScriptSignatureLimits,
+    ScriptSignatureRecord, ScriptSignatureSource, ScriptSignatureStatus, TraceEvent,
+    VirtualDirectorySnapshot, VirtualFileSnapshot,
 };
 use runbox_emulator::{Runbox, RunboxError, RunboxInput};
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,7 @@ use std::sync::LazyLock;
 use thiserror::Error;
 use url::Url;
 
-pub const REPORT_SCHEMA_VERSION: &str = "6";
+pub const REPORT_SCHEMA_VERSION: &str = "7";
 pub const MAX_DETECTOR_INPUT_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_SAFE_SOURCE_URLS: &[&str] = &["https://gh.io/copilot-install"];
 
@@ -233,6 +235,8 @@ pub struct AnalysisReport {
     pub virtual_directories: Vec<VirtualDirectorySnapshot>,
     #[serde(default)]
     pub binary_inspections: Vec<BinaryInspectionRecord>,
+    #[serde(default)]
+    pub script_signatures: Vec<ScriptSignatureRecord>,
     #[serde(default)]
     pub causal_edges: Vec<CausalEdge>,
     pub network_urls: Vec<String>,
@@ -654,8 +658,10 @@ impl Detector {
             return Err(DetectorError::InputTooLarge);
         }
         let input_kind = input_kind_name(kind);
+        let direct_script_signature = direct_script_signature(kind, &content);
         if mode == AnalysisMode::HotPath
             && prefilter.decision == PrefilterDecision::DefinitelyBenign
+            && direct_script_signature.is_none()
         {
             return Ok(prefilter_benign_report(
                 input_kind,
@@ -679,7 +685,7 @@ impl Detector {
             InputKind::BashScript => RunboxInput::BashScript(content.clone()),
             InputKind::LinuxShellScript => RunboxInput::LinuxShellScript(content.clone()),
         });
-        let (analysis_status, snapshot) = match result {
+        let (analysis_status, mut snapshot) = match result {
             Ok(result) => (AnalysisStatus::Emulated, result.snapshot),
             Err(error) => {
                 let mut snapshot = runbox.host().snapshot();
@@ -692,7 +698,14 @@ impl Detector {
                 (AnalysisStatus::Partial, snapshot)
             }
         };
-        let findings = evaluate_rules(&content, &snapshot, &self.safe_sources);
+        if let Some(record) = direct_script_signature {
+            merge_script_signature_record(&mut snapshot.script_signatures, record);
+        }
+        let findings = evaluate_rules(
+            rule_input(kind, &content, &snapshot),
+            &snapshot,
+            &self.safe_sources,
+        );
         let risk = assess_risk(&findings);
         let verdict = verdict_for_score(risk.score);
         let confidence = assess_confidence(&snapshot);
@@ -730,6 +743,7 @@ impl Detector {
             virtual_files: snapshot.virtual_files,
             virtual_directories: snapshot.virtual_directories,
             binary_inspections: snapshot.binary_inspections,
+            script_signatures: snapshot.script_signatures,
             causal_edges: snapshot.causal_edges,
             network_urls,
             network_activity: snapshot.network_activity,
@@ -783,6 +797,117 @@ fn contains_long_base64_token(input: &[u8]) -> bool {
         }
     }
     false
+}
+
+fn direct_script_signature(kind: InputKind, content: &str) -> Option<ScriptSignatureRecord> {
+    if kind != InputKind::PowerShellScript
+        || (!content.contains("SIG # Begin signature block")
+            && !content.contains("SIG # End signature block"))
+    {
+        return None;
+    }
+    let bytes = content.as_bytes();
+    let inspection = inspect_script_signature(bytes, "ps1", &ScriptSignatureLimits::default());
+    if inspection.status == ScriptSignatureStatus::NotPresent {
+        return None;
+    }
+    Some(ScriptSignatureRecord {
+        sha256: sha256_hex(bytes),
+        inspection,
+        sources: vec![ScriptSignatureSource {
+            name: "input.ps1".into(),
+            engine: Engine::Runbox,
+            depth: 0,
+        }],
+    })
+}
+
+fn rule_input<'a>(kind: InputKind, content: &'a str, snapshot: &HostSnapshot) -> &'a str {
+    let has_direct_script_signature = snapshot.script_signatures.iter().any(|record| {
+        record
+            .sources
+            .iter()
+            .any(|source| source.name == "input.ps1")
+    });
+    if kind == InputKind::PowerShellScript && has_direct_script_signature {
+        strip_trailing_signature_block(content)
+    } else {
+        content
+    }
+}
+
+fn strip_trailing_signature_block(content: &str) -> &str {
+    const BEGIN: &str = "# SIG # Begin signature block";
+    const END: &str = "# SIG # End signature block";
+    let begin_positions = marker_line_positions(content, BEGIN);
+    let end_positions = marker_line_positions(content, END);
+    if begin_positions.len() != 1 || end_positions.len() != 1 {
+        return content;
+    }
+    let begin = begin_positions[0];
+    let end = end_positions[0];
+    if end <= begin || !content[end + END.len()..].trim().is_empty() {
+        return content;
+    }
+    let mut start = begin;
+    if content[..start].ends_with("\r\n") {
+        start -= 2;
+    } else if content[..start].ends_with('\n') {
+        start -= 1;
+    }
+    &content[..start]
+}
+
+fn marker_line_positions(text: &str, marker: &str) -> Vec<usize> {
+    let mut positions = Vec::new();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let line_without_newline = line.strip_suffix('\n').unwrap_or(line);
+        let line_without_newline = line_without_newline
+            .strip_suffix('\r')
+            .unwrap_or(line_without_newline);
+        let marker_offset = if line_without_newline == marker {
+            Some(0)
+        } else if offset == 0
+            && line_without_newline
+                .strip_prefix('\u{feff}')
+                .is_some_and(|line| line == marker)
+        {
+            Some('\u{feff}'.len_utf8())
+        } else {
+            None
+        };
+        if let Some(marker_offset) = marker_offset {
+            positions.push(offset + marker_offset);
+        }
+        offset += line.len();
+    }
+    positions
+}
+
+fn merge_script_signature_record(
+    records: &mut Vec<ScriptSignatureRecord>,
+    mut incoming: ScriptSignatureRecord,
+) {
+    if let Some(existing) = records.iter_mut().find(|record| {
+        record.sha256 == incoming.sha256
+            && record.inspection.extension == incoming.inspection.extension
+    }) {
+        for source in incoming.sources.drain(..) {
+            if existing.sources.len() >= 32 {
+                break;
+            }
+            if !existing.sources.contains(&source) {
+                existing.sources.push(source);
+            }
+        }
+        return;
+    }
+    records.push(incoming);
+    records.sort_by(|left, right| {
+        (&left.sha256, &left.inspection.extension)
+            .cmp(&(&right.sha256, &right.inspection.extension))
+    });
 }
 
 const fn input_kind_name(kind: InputKind) -> &'static str {
@@ -904,6 +1029,7 @@ fn prefilter_benign_report(
         virtual_files: Vec::new(),
         virtual_directories: Vec::new(),
         binary_inspections: Vec::new(),
+        script_signatures: Vec::new(),
         causal_edges: Vec::new(),
         network_urls: Vec::new(),
         network_activity: Vec::new(),
@@ -985,6 +1111,7 @@ pub fn render_human(report: &AnalysisReport) -> String {
             output.push('\n');
         }
     }
+    render_script_signatures_human(&mut output, &report.script_signatures);
     if !report.network_activity.is_empty() {
         output.push_str("\nNetwork activity\n");
         for activity in &report.network_activity {
@@ -1010,13 +1137,40 @@ pub fn render_human(report: &AnalysisReport) -> String {
             output.push_str(&format!("- {url}\n"));
         }
     }
-    if report.confidence.unsupported_operations > 0 || report.confidence.limits_reached > 0 {
+    render_analysis_gaps_human(&mut output, &report.confidence);
+    output
+}
+
+fn render_analysis_gaps_human(output: &mut String, confidence: &Confidence) {
+    if confidence.unsupported_operations > 0 || confidence.limits_reached > 0 {
         output.push_str(&format!(
             "\nAnalysis gaps: {} unsupported operation(s), {} limit event(s)\n",
-            report.confidence.unsupported_operations, report.confidence.limits_reached
+            confidence.unsupported_operations, confidence.limits_reached
         ));
     }
-    output
+}
+
+fn render_script_signatures_human(output: &mut String, records: &[ScriptSignatureRecord]) {
+    if records.is_empty() {
+        return;
+    }
+    output.push_str("\nPowerShell signatures\n");
+    for record in records {
+        let inspection = &record.inspection;
+        output.push_str(&format!(
+            "- {:?} .{} sha256 {}",
+            inspection.status, inspection.extension, record.sha256
+        ));
+        if let Some(signer) = inspection.signers.first() {
+            if !signer.subject.is_empty() {
+                output.push_str(&format!(" signer={}", signer.subject));
+            }
+        }
+        if inspection.timestamp.present {
+            output.push_str(" timestamped");
+        }
+        output.push('\n');
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1027,6 +1181,7 @@ fn evaluate_rules(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     let lowercase = input.to_ascii_lowercase();
+    add_script_signature_findings(&mut findings, snapshot);
     let safe_urls = snapshot
         .network_activity
         .iter()
@@ -1625,6 +1780,121 @@ fn evaluate_rules(
     findings
 }
 
+fn add_script_signature_findings(findings: &mut Vec<Finding>, snapshot: &HostSnapshot) {
+    let invalid = snapshot
+        .script_signatures
+        .iter()
+        .filter(|record| record.inspection.status == ScriptSignatureStatus::Invalid)
+        .collect::<Vec<_>>();
+    if !invalid.is_empty() {
+        let hash_mismatch = invalid
+            .iter()
+            .any(|record| record.inspection.content_digest_valid == Some(false));
+        findings.push(Finding {
+            rule_id: "powershell.signature-invalid".into(),
+            title: if hash_mismatch {
+                "PowerShell script changed after it was signed".into()
+            } else {
+                "PowerShell script has a malformed or invalid signature".into()
+            },
+            severity: if hash_mismatch {
+                Severity::High
+            } else {
+                Severity::Medium
+            },
+            score: if hash_mismatch { 20 } else { 10 },
+            evidence: invalid
+                .into_iter()
+                .take(10)
+                .map(script_signature_evidence)
+                .collect(),
+        });
+    }
+
+    let valid = snapshot
+        .script_signatures
+        .iter()
+        .filter(|record| record.inspection.status == ScriptSignatureStatus::CryptographicallyValid)
+        .take(10)
+        .map(script_signature_evidence)
+        .collect::<Vec<_>>();
+    if !valid.is_empty() {
+        findings.push(Finding {
+            rule_id: "powershell.signature-valid".into(),
+            title: "PowerShell script has valid content and signer cryptography".into(),
+            severity: Severity::Info,
+            score: 0,
+            evidence: valid,
+        });
+    }
+
+    let untrusted = snapshot
+        .script_signatures
+        .iter()
+        .filter(|record| record.inspection.certificate_chain_valid == Some(false))
+        .take(10)
+        .map(script_signature_evidence)
+        .collect::<Vec<_>>();
+    if !untrusted.is_empty() {
+        findings.push(Finding {
+            rule_id: "powershell.signature-untrusted".into(),
+            title: "PowerShell signature certificate chain is not trusted".into(),
+            severity: Severity::Low,
+            score: 2,
+            evidence: untrusted,
+        });
+    }
+
+    let incomplete = snapshot
+        .script_signatures
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.inspection.status,
+                ScriptSignatureStatus::Parsed
+                    | ScriptSignatureStatus::IntegrityValid
+                    | ScriptSignatureStatus::Unsupported
+            )
+        })
+        .take(10)
+        .map(script_signature_evidence)
+        .collect::<Vec<_>>();
+    if !incomplete.is_empty() {
+        findings.push(Finding {
+            rule_id: "powershell.signature-validation-incomplete".into(),
+            title: "PowerShell signature could not be fully validated".into(),
+            severity: Severity::Info,
+            score: 0,
+            evidence: incomplete,
+        });
+    }
+}
+
+fn script_signature_evidence(record: &ScriptSignatureRecord) -> String {
+    let sources = record
+        .sources
+        .iter()
+        .map(|source| source.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let signer = record
+        .inspection
+        .signers
+        .first()
+        .map(|signer| signer.subject.as_str())
+        .filter(|subject| !subject.is_empty())
+        .unwrap_or("unknown signer");
+    let issues = if record.inspection.issues.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", record.inspection.issues.join("; "))
+    };
+    format!(
+        "{sources} ({:?}, {signer}){issues}",
+        record.inspection.status
+    )
+}
+
 fn add_text_rule(
     findings: &mut Vec<Finding>,
     lowercase_input: &str,
@@ -1934,11 +2204,25 @@ fn assess_confidence(snapshot: &HostSnapshot) -> Confidence {
         .filter(|record| record.inspection.status == InspectionStatus::Partial)
         .count()
         .saturating_mul(10);
+    let partial_signature_penalty = snapshot
+        .script_signatures
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.inspection.status,
+                ScriptSignatureStatus::Parsed
+                    | ScriptSignatureStatus::IntegrityValid
+                    | ScriptSignatureStatus::Unsupported
+            )
+        })
+        .count()
+        .saturating_mul(10);
     let penalty = unsupported_penalty
         .saturating_add(limit_penalty)
         .saturating_add(empty_artifact_penalty)
         .saturating_add(empty_file_penalty)
         .saturating_add(partial_binary_penalty)
+        .saturating_add(partial_signature_penalty)
         .min(80);
     let score = u8::try_from(100_usize.saturating_sub(penalty)).unwrap_or(20);
     Confidence {
@@ -1965,6 +2249,18 @@ mod tests {
         assert_eq!(report.verdict, Verdict::Benign);
         assert_eq!(report.risk.score, 0);
         assert_eq!(report.analysis_status, AnalysisStatus::PrefilterOnly);
+    }
+
+    #[test]
+    fn quoted_signature_marker_text_does_not_trigger_signature_inspection() {
+        let report = Detector::default()
+            .analyze(DetectorInput::powershell_script(
+                "Write-Output '# SIG # Begin signature block'\nWrite-Output '# SIG # End signature block'",
+            ))
+            .unwrap();
+
+        assert_eq!(report.analysis_status, AnalysisStatus::PrefilterOnly);
+        assert!(report.script_signatures.is_empty());
     }
 
     #[test]
