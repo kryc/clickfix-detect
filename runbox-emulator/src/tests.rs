@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use emulator_core::{
     AnalysisLimits, BinaryFormat, CausalRelation, Engine, EventKind, Host, NetworkResponse,
+    ProcessIntent, ProcessResult,
 };
 use flate2::{write::GzEncoder, Compression};
 use powershell_emulator::PowerShellEmulator;
@@ -1288,4 +1289,63 @@ fn linux_systemd_reload_is_not_persistence_by_itself() {
             .get("persistence_kind")
             .is_some_and(|kind| kind == "linux_systemd")
     }));
+}
+
+fn child_result(limits: AnalysisLimits, program: &str, args: &[&str]) -> ProcessResult {
+    let mut runbox = Runbox::new(limits);
+    let command_line = std::iter::once(program)
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
+    runbox
+        .process_request(ProcessIntent {
+            program: program.into(),
+            args: args.iter().map(|argument| (*argument).to_owned()).collect(),
+            command_line,
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap()
+}
+
+/// Program, arguments, expected stdout, expected stderr, expected exit code.
+type ChildCase<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], i32);
+
+#[test]
+fn child_process_results_do_not_depend_on_tracing() {
+    let cases: [ChildCase<'_>; 4] = [
+        ("cmd.exe", &["/c", "echo hi| findstr hi"], &["hi"], &[], 0),
+        ("cmd.exe", &["/c", "echo hi| findstr nope"], &[], &[], 1),
+        (
+            "cmd.exe",
+            &["/c", "echo one& powershell -c Write-Output two"],
+            &["one", "two"],
+            &[],
+            0,
+        ),
+        (
+            "missing-tool.exe",
+            &[],
+            &[],
+            &["unsupported executable: missing-tool.exe"],
+            1,
+        ),
+    ];
+    for max_trace_events in [0, 1, AnalysisLimits::default().max_trace_events] {
+        for (program, args, stdout, stderr, exit_code) in cases {
+            let limits = AnalysisLimits {
+                max_trace_events,
+                ..AnalysisLimits::default()
+            };
+            let result = child_result(limits, program, args);
+            let context = format!("{program} {args:?} at trace cap {max_trace_events}");
+            assert_eq!(result.stdout, stdout, "{context}");
+            assert_eq!(result.stderr, stderr, "{context}");
+            assert_eq!(result.exit_code, exit_code, "{context}");
+        }
+    }
 }

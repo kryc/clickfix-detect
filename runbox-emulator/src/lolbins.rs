@@ -177,6 +177,7 @@ impl Runbox {
                 }
             } else {
                 for line in String::from_utf8_lossy(&response.body).lines() {
+                    self.record_process_result(&[line.to_owned()], &[], 0);
                     self.host.emit(
                         TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)
                             .with_data("stream", "stdout")
@@ -517,6 +518,7 @@ impl Runbox {
         exit_code: i32,
         depth: usize,
     ) {
+        self.record_process_result(stdout, stderr, exit_code);
         for line in stdout {
             self.host.emit(
                 TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)

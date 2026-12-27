@@ -311,13 +311,14 @@ impl Runbox {
             self.emulate_bash_with_args(&content, path.trim_matches('"'), arguments, depth + 1)
         } else if matches!(extension.as_str(), "cmd" | "bat") {
             let mut emulator = CmdEmulator::new();
-            emulator.emulate_batch_with_args(
+            let result = emulator.emulate_batch_with_args(
                 &content,
                 path.trim_matches('"'),
                 arguments,
                 self,
                 depth + 1,
             )?;
+            self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
             Ok(())
         } else if extension == "js" {
             self.emulate_windows_script(

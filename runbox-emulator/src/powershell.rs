@@ -88,7 +88,8 @@ impl Runbox {
         depth: usize,
     ) -> Result<(), RunboxError> {
         let mut emulator = PowerShellEmulator::new();
-        emulator.emulate(script, self, depth)?;
+        let result = emulator.emulate(script, self, depth)?;
+        self.record_process_result(&result.stdout, &[], 0);
         Ok(())
     }
 }

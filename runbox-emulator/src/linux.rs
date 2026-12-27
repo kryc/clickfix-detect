@@ -514,6 +514,7 @@ impl Runbox {
         exit_code: i32,
         depth: usize,
     ) {
+        self.record_process_result(stdout, stderr, exit_code);
         for line in stdout {
             self.host.emit(
                 TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)
