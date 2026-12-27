@@ -623,3 +623,26 @@ fn process_argument_strings_keep_empty_quoted_arguments() {
     assert_eq!(intents[0].args, ["/c", "", "x"]);
     assert_eq!(intents[1].args, ["/c", "", "y"]);
 }
+
+#[test]
+fn process_launch_apis_include_the_current_directory() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    emulator.set_current_directory(r"C:\work");
+    run(&mut emulator, &mut host, r#"cmd.exe /c "echo test""#);
+    run(
+        &mut emulator,
+        &mut host,
+        r#"Start-Process cmd.exe -ArgumentList '/c echo test'"#,
+    );
+    run(
+        &mut emulator,
+        &mut host,
+        r#"[Diagnostics.Process]::Start("cmd.exe", "/c echo test")"#,
+    );
+    let intents = host.take_process_intents();
+    assert_eq!(intents.len(), 3);
+    assert!(intents
+        .iter()
+        .all(|intent| intent.current_directory == r"c:\work"));
+}

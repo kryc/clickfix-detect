@@ -220,6 +220,7 @@ impl PowerShellEmulator {
     }
 
     pub(crate) fn request_command_line(
+        &self,
         command_line: &str,
         origin: &str,
         host: &mut dyn Host,
@@ -229,10 +230,11 @@ impl PowerShellEmulator {
         let Some(program) = words.first() else {
             return Ok(Some(ProcessResult::default()));
         };
-        Self::request_process(program, words[1..].to_vec(), origin, host, depth)
+        self.request_process(program, words[1..].to_vec(), origin, host, depth)
     }
 
     pub(crate) fn spawn(
+        &self,
         program: &str,
         args: Vec<String>,
         origin: &str,
@@ -250,13 +252,14 @@ impl PowerShellEmulator {
             origin: origin.into(),
             depth: depth + 1,
             stdin: Vec::new(),
-            current_directory: String::new(),
+            current_directory: self.current_location.clone(),
             causes: Vec::new(),
         })?;
         Ok(())
     }
 
     pub(crate) fn request_process(
+        &self,
         program: &str,
         args: Vec<String>,
         origin: &str,
@@ -274,7 +277,7 @@ impl PowerShellEmulator {
             origin: origin.into(),
             depth: depth + 1,
             stdin: Vec::new(),
-            current_directory: String::new(),
+            current_directory: self.current_location.clone(),
             causes: Vec::new(),
         })?)
     }

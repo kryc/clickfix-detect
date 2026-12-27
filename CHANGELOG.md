@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate PowerShell's current location through modeled process launches.
 - Start PowerShell child interpreters and associated scripts in the caller's directory.
 - Start cmd child interpreters and associated batch scripts in the caller's directory.
 - Start Bash child interpreters and associated scripts in the caller's directory.

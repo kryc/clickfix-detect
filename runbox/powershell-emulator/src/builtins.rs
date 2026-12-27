@@ -577,7 +577,7 @@ impl PowerShellEmulator {
                         named_or_positional(arguments, &["-arguments"], 0).unwrap_or_default();
                     let words = crate::syntax::split_windows_command_line(command_line);
                     if let Some(program) = words.first() {
-                        Self::spawn(
+                        self.spawn(
                             program,
                             words[1..].to_vec(),
                             "PowerShell WMI/CIM process creation",

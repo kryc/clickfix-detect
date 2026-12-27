@@ -467,7 +467,7 @@ impl PowerShellEmulator {
                     value => split_windows_command_line(&value.as_string()),
                 };
                 Ok(Some(
-                    match Self::request_process(
+                    match self.request_process(
                         &program,
                         args,
                         "PowerShell Start-Process",
@@ -501,7 +501,7 @@ impl PowerShellEmulator {
                         );
                     }
                 }
-                match Self::request_process(&command, args, "PowerShell command", host, depth)? {
+                match self.request_process(&command, args, "PowerShell command", host, depth)? {
                     Some(result) => Ok(Some(self.consume_process_output(&result, host, depth))),
                     None => Ok(Some(Value::Object("BlockedProcess".into()))),
                 }
