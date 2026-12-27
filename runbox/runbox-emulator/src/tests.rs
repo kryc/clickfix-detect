@@ -3160,3 +3160,31 @@ fn remote_msiexec_does_not_install_http_error_page() {
     assert_eq!(result.exit_code, 1619);
     assert!(runbox.host().snapshot().artifacts.is_empty());
 }
+#[test]
+fn remote_msbuild_rejects_http_error_page() {
+    let mut runbox = Runbox::default();
+    runbox.host_mut().register_network_response(
+        "GET",
+        "https://example.invalid/a.proj",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"<Project><Exec Command=\"echo unexpected\"/></Project>".to_vec(),
+        },
+    );
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "msbuild.exe".into(),
+            args: vec!["https://example.invalid/a.proj".into()],
+            command_line: "msbuild.exe https://example.invalid/a.proj".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+}

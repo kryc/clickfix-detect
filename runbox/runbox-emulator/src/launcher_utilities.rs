@@ -95,6 +95,7 @@ impl Runbox {
                     origin: "MSBuild remote project".into(),
                     depth: intent.depth,
                 })
+                .filter(|response| response.status < 400)
                 .map(|response| response.body)
         } else {
             let path = resolve_process_path(&intent.current_directory, project);
