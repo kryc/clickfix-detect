@@ -587,43 +587,30 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
+        let assignment_count = command
+            .words
+            .iter()
+            .take_while(|word| is_assignment_word(document, word))
+            .count();
+        let declaration = command
+            .words
+            .get(assignment_count)
+            .is_some_and(|word| is_declaration_word(document, word));
         let mut words = Vec::new();
-        for word in &command.words {
-            words.extend(self.expand_word_values(document, word, host, depth)?);
-        }
-        let mut assignment_count = 0;
-        for word in &words {
-            if let Some((name, value)) = parse_assignment(word) {
-                if let Some(values) = parse_array_assignment_value(value) {
-                    self.runtime.arrays.insert(name.into(), values.clone());
-                    self.runtime
-                        .variables
-                        .insert(name.into(), values.first().cloned().unwrap_or_default());
-                } else {
-                    self.runtime.arrays.remove(name);
-                    self.runtime.variables.insert(name.into(), value.into());
-                }
-                if self.runtime.exported.contains(name) {
-                    host.set_environment(
-                        name,
-                        self.runtime.variables.get(name).map_or("", String::as_str),
-                    );
-                }
-                host.emit(
-                    TraceEvent::new(
-                        depth,
-                        Engine::Bash,
-                        EventKind::VariableAssignment,
-                        format!("assigned shell variable {name}"),
-                    )
-                    .with_data("value", value),
-                );
-                assignment_count += 1;
+        for word in &command.words[assignment_count..] {
+            if declaration && is_assignment_word(document, word) {
+                words.push(self.expand_word(document, word, host, depth)?);
             } else {
-                break;
+                words.extend(self.expand_word_values(document, word, host, depth)?);
             }
         }
-        let arguments = &words[assignment_count..];
+        for word in &command.words[..assignment_count] {
+            let word = self.expand_word(document, word, host, depth)?;
+            if let Some((name, value)) = parse_assignment(&word) {
+                self.assign_variable(name, value, host, depth);
+            }
+        }
+        let arguments = words.as_slice();
         let mut input = self.pipe_input.take().unwrap_or_default();
         let raw_input = self.pipe_raw_input.take();
         let input_causes = std::mem::take(&mut self.pipe_causes);
@@ -697,6 +684,33 @@ impl BashEmulator {
         }
         self.pipe_input = None;
         Ok(output)
+    }
+
+    fn assign_variable(&mut self, name: &str, value: &str, host: &mut dyn Host, depth: usize) {
+        if let Some(values) = parse_array_assignment_value(value) {
+            self.runtime.arrays.insert(name.into(), values.clone());
+            self.runtime
+                .variables
+                .insert(name.into(), values.first().cloned().unwrap_or_default());
+        } else {
+            self.runtime.arrays.remove(name);
+            self.runtime.variables.insert(name.into(), value.into());
+        }
+        if self.runtime.exported.contains(name) {
+            host.set_environment(
+                name,
+                self.runtime.variables.get(name).map_or("", String::as_str),
+            );
+        }
+        host.emit(
+            TraceEvent::new(
+                depth,
+                Engine::Bash,
+                EventKind::VariableAssignment,
+                format!("assigned shell variable {name}"),
+            )
+            .with_data("value", value),
+        );
     }
 
     fn flush_output_process_substitutions(
@@ -956,6 +970,24 @@ fn parse_assignment(word: &str) -> Option<(&str, &str)> {
     }
 
     Some((name, value))
+}
+
+/// Whether a word is an assignment before expansion: its first fragment must
+/// be unquoted literal text with a valid name followed by `=`.
+fn is_assignment_word(document: &ParsedDocument, word: &ast::Word) -> bool {
+    word.fragments
+        .first()
+        .is_some_and(|span| parse_assignment(&document.source()[span.start..span.end]).is_some())
+}
+
+fn is_declaration_word(document: &ParsedDocument, word: &ast::Word) -> bool {
+    matches!(
+        word.fragments.as_slice(),
+        [span] if matches!(
+            &document.source()[span.start..span.end],
+            "export" | "local" | "declare" | "typeset" | "readonly"
+        )
+    )
 }
 
 pub(crate) fn parse_array_assignment_value(value: &str) -> Option<Vec<String>> {

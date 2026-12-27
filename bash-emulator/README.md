@@ -18,7 +18,8 @@ Supported language surfaces include:
   `for`, C-style arithmetic `for`, `while`, and `until`;
 - assignments, exported variables, shell functions, positional arguments,
   indexed arrays, IFS field splitting, virtual wildcard expansion,
-  return/exit/break/continue flow, and bounded loops;
+  return/exit/break/continue flow, and bounded loops. Assignment values keep
+  their spaces; field splitting applies to unquoted expansions, not literals;
 - stdin/stdout/stderr pipelines, expandable and quoted heredocs, `<<-` tab
   stripping, input and output process substitution, and file redirection,
   including binary-safe Base64 and GZip decode pipelines;

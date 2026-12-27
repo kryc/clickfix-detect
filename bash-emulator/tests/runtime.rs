@@ -177,7 +177,9 @@ values=(one "two words" three)
 for value in "${values[@]}"; do echo "array:$value"; done
 echo "count:${#values[@]}"
 IFS=,
-for value in alpha,beta; do echo "ifs:$value"; done
+joined=alpha,beta
+for value in $joined; do echo "ifs:$value"; done
+for value in alpha,beta; do echo "literal:$value"; done
 touch /tmp/b.txt /tmp/a.txt /tmp/ignored.bin
 for path in /tmp/*.txt; do echo "glob:$path"; done
 "#,
@@ -195,9 +197,65 @@ for path in /tmp/*.txt; do echo "glob:$path"; done
             "count:3",
             "ifs:alpha",
             "ifs:beta",
+            "literal:alpha,beta",
             "glob:/tmp/a.txt",
             "glob:/tmp/b.txt",
         ]
+    );
+}
+
+#[test]
+fn quoted_assignments_keep_spaces_and_only_expansions_split() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    let result = emulator
+        .emulate(
+            r#"
+title="one two"; echo "$title"
+pair='a b' other=$title; echo "$pair|$other"
+for word in $title; do echo "word:$word"; done
+export greeting="hi there"; echo "$greeting"
+IFS=,; v=alpha,beta; echo $v
+echo alpha,beta
+empty=""; set -- $empty "" x$empty; echo "$#"
+"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+
+    assert_eq!(
+        result.stdout,
+        [
+            "one two",
+            "a b|one two",
+            "word:one",
+            "word:two",
+            "hi there",
+            "alpha beta",
+            "alpha,beta",
+            "2",
+        ]
+    );
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+}
+
+#[test]
+fn ifs_non_whitespace_delimiters_preserve_empty_fields() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate(
+            r#"IFS=,; value=",a,,b,"; set -- $value
+echo "$#"; echo "<$1>|<$2>|<$3>|<$4>"
+value="one two"; set -- pre${value}" tail"; echo "$#"; echo "$1|$2"
+"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["4", "<>|<a>|<>|<b>", "1", "preone two tail|"]
     );
 }
 
