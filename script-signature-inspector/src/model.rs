@@ -8,6 +8,7 @@ pub enum ScriptSignatureStatus {
     IntegrityValid,
     CryptographicallyValid,
     Invalid,
+    Limited,
     Unsupported,
 }
 

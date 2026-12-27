@@ -31,30 +31,45 @@ pub fn inspect(
     extension: &str,
     limits: &ScriptSignatureLimits,
 ) -> ScriptSignatureInspection {
-    let extension = normalize_extension(extension);
-    let decoded = decode_script(bytes);
-    let Some(family) = marker_family(&extension) else {
-        let mut inspection = empty_inspection(&extension, decoded.encoding, MarkerFamily::Hash);
+    let mut inspection = inspect_uncapped(bytes, &normalize_extension(extension), limits);
+    inspection.issues.truncate(limits.max_issues);
+    inspection
+}
+
+fn inspect_uncapped(
+    bytes: &[u8],
+    extension: &str,
+    limits: &ScriptSignatureLimits,
+) -> ScriptSignatureInspection {
+    let encoding = detect_encoding(bytes);
+    let Some(family) = marker_family(extension) else {
+        let mut inspection = empty_inspection(extension, encoding, MarkerFamily::Hash);
         inspection.status = ScriptSignatureStatus::Unsupported;
         inspection.issues.push(format!(
             "unsupported PowerShell signature extension .{extension}"
         ));
         return inspection;
     };
-    let mut inspection = empty_inspection(&extension, decoded.encoding, family);
+    let mut inspection = empty_inspection(extension, encoding, family);
     if bytes.len() > limits.max_script_bytes {
-        inspection.status = ScriptSignatureStatus::Unsupported;
+        inspection.status = ScriptSignatureStatus::Limited;
         inspection.issues.push(format!(
             "script exceeds the {}-byte signature inspection limit",
             limits.max_script_bytes
         ));
         return inspection;
     }
+    let decoded = decode_script(bytes, encoding);
     let parsed = match parse_block(bytes, &decoded, family, limits) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return inspection,
-        Err(issue) => {
+        Err(BlockError::Invalid(issue)) => {
             inspection.status = ScriptSignatureStatus::Invalid;
+            inspection.issues.push(issue);
+            return inspection;
+        }
+        Err(BlockError::Limited(issue)) => {
+            inspection.status = ScriptSignatureStatus::Limited;
             inspection.issues.push(issue);
             return inspection;
         }
@@ -100,7 +115,6 @@ pub fn inspect(
             .push("PowerShell SIP content digest does not match the script".into());
     }
     verify_cms(&parsed.pkcs7, content_valid, limits, &mut inspection);
-    inspection.issues.truncate(limits.max_issues);
     inspection
 }
 
@@ -109,6 +123,24 @@ struct DecodedScript {
     text: String,
     units: Vec<u16>,
     encoding: ScriptEncoding,
+}
+
+#[derive(Debug)]
+enum BlockError {
+    Invalid(String),
+    Limited(String),
+}
+
+impl From<String> for BlockError {
+    fn from(issue: String) -> Self {
+        Self::Invalid(issue)
+    }
+}
+
+impl From<&str> for BlockError {
+    fn from(issue: &str) -> Self {
+        Self::Invalid(issue.into())
+    }
 }
 
 #[derive(Debug)]
@@ -196,7 +228,7 @@ fn parse_block(
     decoded: &DecodedScript,
     family: MarkerFamily,
     limits: &ScriptSignatureLimits,
-) -> Result<Option<ParsedBlock>, String> {
+) -> Result<Option<ParsedBlock>, BlockError> {
     let (begin, end) = markers(family);
     let begin_positions = marker_line_positions(&decoded.text, begin);
     let end_positions = marker_line_positions(&decoded.text, end);
@@ -208,7 +240,8 @@ fn parse_block(
     if begin_count != 1 || end_count != 1 {
         return Err(format!(
             "expected one signature block, found {begin_count} begin and {end_count} end markers"
-        ));
+        )
+        .into());
     }
     let begin_text = begin_positions[0];
     let end_text = end_positions[0];
@@ -222,13 +255,17 @@ fn parse_block(
     let block_text = &decoded.text[begin_text..end_text + end.len()];
     let encoded = extract_base64(block_text, family)?;
     if encoded.len() > limits.max_signature_bytes.saturating_mul(2) {
-        return Err("signature block exceeds the configured size limit".into());
+        return Err(BlockError::Limited(
+            "signature block exceeds the configured size limit".into(),
+        ));
     }
     let pkcs7 = base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .map_err(|error| format!("signature Base64 decode failed: {error}"))?;
     if pkcs7.len() > limits.max_signature_bytes {
-        return Err("decoded signature exceeds the configured size limit".into());
+        return Err(BlockError::Limited(
+            "decoded signature exceeds the configured size limit".into(),
+        ));
     }
     let (signature_start, signature_end) = signature_byte_range(raw, decoded.encoding, begin, end)?;
     let signed_payload = signed_payload(&decoded.units, family)?;
@@ -371,61 +408,74 @@ fn find_marker_line_bytes(
     }
     let marker = encode_text(marker, encoding);
     let start = find_subslice(raw, &marker)?;
-    let bom_bytes = match encoding {
+    (start == 0 || start == bom_length(encoding)).then_some((start, start))
+}
+
+fn detect_encoding(raw: &[u8]) -> ScriptEncoding {
+    if raw.starts_with(&[0xff, 0xfe, 0x00, 0x00]) {
+        ScriptEncoding::Utf32Le
+    } else if raw.starts_with(&[0x00, 0x00, 0xfe, 0xff]) {
+        ScriptEncoding::Utf32Be
+    } else if raw.starts_with(&[0xff, 0xfe]) {
+        ScriptEncoding::Utf16Le
+    } else if raw.starts_with(&[0xfe, 0xff]) {
+        ScriptEncoding::Utf16Be
+    } else if raw.starts_with(&[0xef, 0xbb, 0xbf]) {
+        ScriptEncoding::Utf8Bom
+    } else {
+        ScriptEncoding::Utf8
+    }
+}
+
+fn bom_length(encoding: ScriptEncoding) -> usize {
+    match encoding {
         ScriptEncoding::Utf8Bom => 3,
         ScriptEncoding::Utf16Le | ScriptEncoding::Utf16Be => 2,
         ScriptEncoding::Utf32Le | ScriptEncoding::Utf32Be => 4,
         ScriptEncoding::Utf8 => 0,
-    };
-    (start == 0 || start == bom_bytes).then_some((start, start))
+    }
 }
 
-fn decode_script(raw: &[u8]) -> DecodedScript {
-    if raw.starts_with(&[0xff, 0xfe, 0x00, 0x00]) {
-        return decode_utf32(&raw[4..], true, ScriptEncoding::Utf32Le);
-    }
-    if raw.starts_with(&[0x00, 0x00, 0xfe, 0xff]) {
-        return decode_utf32(&raw[4..], false, ScriptEncoding::Utf32Be);
-    }
-    if raw.starts_with(&[0xff, 0xfe]) {
-        let mut units = vec![0xfeff];
-        units.extend(
-            raw[2..]
+fn decode_script(raw: &[u8], encoding: ScriptEncoding) -> DecodedScript {
+    let body = &raw[bom_length(encoding)..];
+    match encoding {
+        ScriptEncoding::Utf32Le => decode_utf32(body, true, encoding),
+        ScriptEncoding::Utf32Be => decode_utf32(body, false, encoding),
+        ScriptEncoding::Utf16Le => {
+            let mut units = vec![0xfeff];
+            units.extend(
+                body.chunks_exact(2)
+                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
+            );
+            DecodedScript {
+                text: String::from_utf16_lossy(&units),
+                units,
+                encoding,
+            }
+        }
+        ScriptEncoding::Utf16Be => {
+            let units = body
                 .chunks_exact(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
-        );
-        return DecodedScript {
-            text: String::from_utf16_lossy(&units),
-            units,
-            encoding: ScriptEncoding::Utf16Le,
-        };
-    }
-    if raw.starts_with(&[0xfe, 0xff]) {
-        let units = raw[2..]
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-            .collect::<Vec<_>>();
-        return DecodedScript {
-            text: String::from_utf16_lossy(&units),
-            units,
-            encoding: ScriptEncoding::Utf16Be,
-        };
-    }
-    let (encoding, text) = if let Some(raw) = raw.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-        (
-            ScriptEncoding::Utf8Bom,
-            format!("\u{feff}{}", String::from_utf8_lossy(raw)),
-        )
-    } else {
-        (
-            ScriptEncoding::Utf8,
-            String::from_utf8_lossy(raw).into_owned(),
-        )
-    };
-    DecodedScript {
-        units: text.encode_utf16().collect(),
-        text,
-        encoding,
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>();
+            DecodedScript {
+                text: String::from_utf16_lossy(&units),
+                units,
+                encoding,
+            }
+        }
+        ScriptEncoding::Utf8Bom | ScriptEncoding::Utf8 => {
+            let text = if encoding == ScriptEncoding::Utf8Bom {
+                format!("\u{feff}{}", String::from_utf8_lossy(body))
+            } else {
+                String::from_utf8_lossy(body).into_owned()
+            };
+            DecodedScript {
+                units: text.encode_utf16().collect(),
+                text,
+                encoding,
+            }
+        }
     }
 }
 
@@ -525,7 +575,7 @@ fn verify_cms(
             return;
         }
     };
-    let certificates = signed_data
+    let mut certificates = signed_data
         .certificates
         .as_ref()
         .map(|certificates| {
@@ -536,11 +586,19 @@ fn verify_cms(
                     CertificateChoices::Certificate(certificate) => Some(certificate),
                     CertificateChoices::Other(_) => None,
                 })
-                .take(limits.max_certificates)
+                .take(limits.max_certificates.saturating_add(1))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let certificates_limited = certificates.len() > limits.max_certificates;
+    certificates.truncate(limits.max_certificates);
     inspection.certificate_count = certificates.len();
+    if certificates_limited {
+        inspection.issues.push(format!(
+            "CMS certificate count exceeds the configured limit of {}",
+            limits.max_certificates
+        ));
+    }
     let encapsulated = signed_data
         .encap_content_info
         .econtent
@@ -551,16 +609,20 @@ fn verify_cms(
     let mut crypto_valid = true;
     let mut timestamp_present = false;
     let mut timestamp_valid = true;
+    // Checks skipped because a caller limit was exhausted are unknown, not failed.
+    let mut verification_limited = false;
+    let mut message_limited = false;
+    let mut timestamp_limited = false;
     let mut timestamp_signers = 0_usize;
     if signed_data.signer_infos.0.is_empty() {
         message_valid = false;
         crypto_valid = false;
         inspection.issues.push("CMS contains no signers".into());
     } else if signed_data.signer_infos.0.len() > limits.max_signers {
-        message_valid = false;
-        crypto_valid = false;
+        verification_limited = true;
+        message_limited = true;
         inspection.issues.push(format!(
-            "CMS signer count exceeds the configured limit of {}",
+            "CMS signer count exceeds the configured limit of {}; remaining signers were not verified",
             limits.max_signers
         ));
     }
@@ -621,7 +683,11 @@ fn verify_cms(
                 }),
             _ => false,
         };
-        crypto_valid &= signer_valid;
+        if certificate.is_none() && certificates_limited {
+            verification_limited = true;
+        } else {
+            crypto_valid &= signer_valid;
+        }
         let issuer = captured
             .as_ref()
             .and_then(|certificate| certificate.issuer_common_name())
@@ -837,7 +903,11 @@ fn verify_cms(
                             }
                             _ => false,
                         };
-                        timestamp_valid &= signer_valid;
+                        if certificate.is_none() && certificates_limited {
+                            timestamp_limited = true;
+                        } else {
+                            timestamp_valid &= signer_valid;
+                        }
                         let signing_time = counter_signer
                             .signed_attrs
                             .as_ref()
@@ -878,13 +948,19 @@ fn verify_cms(
             }
         }
     }
-    inspection.cms_message_digest_valid = Some(message_valid);
-    inspection.cryptographic_signature_valid = Some(crypto_valid);
+    inspection.cms_message_digest_valid = check_result(message_valid, message_limited);
+    inspection.cryptographic_signature_valid = check_result(crypto_valid, verification_limited);
     inspection.timestamp.present = timestamp_present;
-    inspection.timestamp.cryptographic_valid = timestamp_present.then_some(timestamp_valid);
+    inspection.timestamp.cryptographic_valid = timestamp_present
+        .then(|| check_result(timestamp_valid, timestamp_limited))
+        .flatten();
     inspection.timestamp.signer_count = timestamp_signers;
     if content_valid && message_valid && crypto_valid && timestamp_valid {
-        inspection.status = ScriptSignatureStatus::CryptographicallyValid;
+        inspection.status = if verification_limited || timestamp_limited {
+            ScriptSignatureStatus::Limited
+        } else {
+            ScriptSignatureStatus::CryptographicallyValid
+        };
     } else {
         inspection.status = ScriptSignatureStatus::Invalid;
         if !message_valid {
@@ -902,6 +978,17 @@ fn verify_cms(
                 .issues
                 .push("timestamp token cryptography is invalid".into());
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_result(passed: bool, limited: bool) -> Option<bool> {
+    if !passed {
+        Some(false)
+    } else if limited {
+        None
+    } else {
+        Some(true)
     }
 }
 
@@ -1112,6 +1199,91 @@ mod tests {
         assert_eq!(timestamped.timestamp.cryptographic_valid, Some(true));
         assert!(!timestamped.timestamp.signers.is_empty());
         assert!(timestamped.timestamp.signing_time.is_some());
+    }
+
+    #[test]
+    fn exhausted_caller_limits_are_limited_not_invalid() {
+        let valid = include_bytes!("../tests/fixtures/valid-ascii.ps1");
+        for limits in [
+            ScriptSignatureLimits {
+                max_certificates: 0,
+                ..ScriptSignatureLimits::default()
+            },
+            ScriptSignatureLimits {
+                max_signers: 0,
+                ..ScriptSignatureLimits::default()
+            },
+        ] {
+            let inspection = inspect(valid, "ps1", &limits);
+            assert_eq!(
+                inspection.status,
+                ScriptSignatureStatus::Limited,
+                "{limits:?}: {:?}",
+                inspection.issues
+            );
+            assert_eq!(inspection.content_digest_valid, Some(true));
+            assert_eq!(inspection.cryptographic_signature_valid, None);
+            assert!(!inspection.issues.is_empty());
+        }
+
+        let small_signature = inspect(
+            valid,
+            "ps1",
+            &ScriptSignatureLimits {
+                max_signature_bytes: 16,
+                ..ScriptSignatureLimits::default()
+            },
+        );
+        assert_eq!(small_signature.status, ScriptSignatureStatus::Limited);
+
+        let large_script = inspect(
+            include_bytes!("../tests/fixtures/valid-utf16le.ps1"),
+            "ps1",
+            &ScriptSignatureLimits {
+                max_script_bytes: 16,
+                ..ScriptSignatureLimits::default()
+            },
+        );
+        assert_eq!(large_script.status, ScriptSignatureStatus::Limited);
+        assert_eq!(large_script.encoding, ScriptEncoding::Utf16Le);
+
+        let tampered = inspect(
+            include_bytes!("../tests/fixtures/tampered.ps1"),
+            "ps1",
+            &ScriptSignatureLimits {
+                max_signers: 0,
+                ..ScriptSignatureLimits::default()
+            },
+        );
+        assert_eq!(tampered.status, ScriptSignatureStatus::Invalid);
+        assert_eq!(tampered.content_digest_valid, Some(false));
+    }
+
+    #[test]
+    fn issue_cap_applies_to_early_returns() {
+        let limits = ScriptSignatureLimits {
+            max_script_bytes: 1,
+            max_issues: 0,
+            ..ScriptSignatureLimits::default()
+        };
+        assert!(inspect(b"Write-Output safe", "txt", &limits)
+            .issues
+            .is_empty());
+        assert!(inspect(b"Write-Output safe", "ps1", &limits)
+            .issues
+            .is_empty());
+        let malformed =
+            b"# SIG # Begin signature block\r\n# !!!!\r\n# SIG # End signature block\r\n";
+        assert!(inspect(
+            malformed,
+            "ps1",
+            &ScriptSignatureLimits {
+                max_issues: 0,
+                ..ScriptSignatureLimits::default()
+            }
+        )
+        .issues
+        .is_empty());
     }
 
     #[test]
