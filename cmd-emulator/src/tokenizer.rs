@@ -263,7 +263,7 @@ fn consume_caret(
 
 fn consume_variable(source: &str, offset: &mut usize, delimiter: char) -> TokenKind {
     *offset += delimiter.len_utf8();
-    if let Some(relative) = source[*offset..].find(delimiter) {
+    if let Some(relative) = find_on_line(&source[*offset..], delimiter) {
         *offset += relative + delimiter.len_utf8();
         if delimiter == '%' {
             TokenKind::PercentVariable
@@ -297,12 +297,17 @@ fn consume_percent(source: &str, offset: &mut usize) -> TokenKind {
         consume_batch_reference_tail(source, offset);
         return TokenKind::BatchParameter;
     }
-    if let Some(relative) = source[*offset..].find('%') {
+    if let Some(relative) = find_on_line(&source[*offset..], '%') {
         *offset += relative + 1;
         return TokenKind::PercentVariable;
     }
     consume_word(source, offset);
     TokenKind::Word
+}
+
+fn find_on_line(source: &str, delimiter: char) -> Option<usize> {
+    let line_end = source.find(['\r', '\n']).unwrap_or(source.len());
+    source[..line_end].find(delimiter)
 }
 
 fn consume_batch_reference_tail(source: &str, offset: &mut usize) {

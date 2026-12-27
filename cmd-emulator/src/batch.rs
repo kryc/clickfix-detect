@@ -122,6 +122,7 @@ fn logical_lines(source: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut depth = 0_i32;
+    let mut previous_continued = false;
     for raw in source.lines() {
         let trimmed_end = raw.trim_end();
         let continued = trailing_caret(trimmed_end);
@@ -131,8 +132,11 @@ fn logical_lines(source: &str) -> Vec<String> {
             raw
         };
         if !current.is_empty() {
-            current.push(' ');
+            // Caret continuations join physical lines; other lines inside an
+            // open block remain separate statements.
+            current.push(if previous_continued { ' ' } else { '\n' });
         }
+        previous_continued = continued;
         current.push_str(piece);
         depth += paren_delta(piece);
         if continued || depth > 0 {
