@@ -551,7 +551,9 @@ network activity still identifies those requests as blocked.
 Modeled `curl`, `wget`, `finger`, and BITS transfers report a nonzero exit
 status when no network response is available.
 Modeled PowerShell `WebClient` download methods and `WebRequest.GetResponse`
-raise catchable errors when their response is unavailable.
+raise catchable errors when their response is unavailable. The modeled
+`HttpClient` methods also report these errors immediately; asynchronous tasks
+are not modeled.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console

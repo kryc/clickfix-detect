@@ -964,7 +964,11 @@ impl PowerShellEmulator {
                     depth,
                 });
                 match (method.as_str(), response) {
-                    (_, None) => Value::Object("BlockedNetworkResponse".into()),
+                    (_, None) => {
+                        return Err(PowerShellError::Evaluation(
+                            "HttpClient network response unavailable".into(),
+                        ));
+                    }
                     ("getstringasync", Some(response)) => {
                         Value::String(decode_utf8(&response.body))
                     }
@@ -984,10 +988,10 @@ impl PowerShellEmulator {
                     origin: format!("PowerShell HttpClient.{method}"),
                     depth,
                 });
-                response.map_or_else(
-                    || Value::Object("BlockedNetworkResponse".into()),
-                    crate::builtins::network_response_value,
-                )
+                let response = response.ok_or_else(|| {
+                    PowerShellError::Evaluation("HttpClient network response unavailable".into())
+                })?;
+                crate::builtins::network_response_value(response)
             }
             (Value::Object(type_name), "ismatch")
                 if type_name.to_ascii_lowercase().starts_with("regex:") =>
