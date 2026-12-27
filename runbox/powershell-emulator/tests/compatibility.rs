@@ -57,6 +57,54 @@ fn httpclient_unavailable_responses_raise_catchable_errors() {
 }
 
 #[test]
+fn webclient_upload_unavailable_response_raises_catchable_error() {
+    let (stdout, host) = emulate(
+        r"
+        $client = [Net.WebClient]::new()
+        try { $client.UploadString('https://example.invalid/upload', 'data'); Write-Output 'unexpected' }
+        catch { Write-Output 'upload failed' }
+        ",
+    );
+    assert_eq!(stdout, ["upload failed"]);
+    assert_eq!(host.snapshot().network_activity.len(), 1);
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_network_responder(|request: &emulator_core::NetworkRequest| {
+        assert_eq!(request.method, "PUT");
+        assert_eq!(request.body, b"sent");
+        Ok(Some(NetworkResponse::text("reply")))
+    });
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "$client = [Net.WebClient]::new(); $client.UploadString('https://example.invalid/upload', 'PUT', 'sent')",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["reply"]);
+
+    host.set_network_responder(|request: &emulator_core::NetworkRequest| {
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.body, [0, 1, 2]);
+        Ok(Some(NetworkResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: vec![3, 4],
+        }))
+    });
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "$client = [Net.WebClient]::new(); $client.UploadData('https://example.invalid/upload', [Convert]::FromBase64String('AAEC'))",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(
+        matches!(result.last_value, Some(powershell_emulator::Value::Bytes(bytes)) if bytes == [3, 4])
+    );
+}
+
+#[test]
 fn evaluates_arithmetic_strings_characters_and_ranges() {
     let (stdout, _) = emulate(
         r#"

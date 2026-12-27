@@ -829,23 +829,7 @@ impl PowerShellEmulator {
             (Value::Object(type_name), "uploadstring" | "uploaddata")
                 if type_name.to_ascii_lowercase().contains("webclient") =>
             {
-                let url = args.first().map_or_else(String::new, Value::as_string);
-                let response = host.network_request(NetworkIntent {
-                    method: "POST".into(),
-                    url,
-                    origin: format!("PowerShell WebClient.{method}"),
-                    depth,
-                });
-                Ok(response.map_or_else(
-                    || Value::Object("BlockedNetworkResponse".into()),
-                    |response| {
-                        if normalized_method == "uploadstring" {
-                            Value::String(decode_utf8(&response.body))
-                        } else {
-                            Value::Bytes(response.body)
-                        }
-                    },
-                ))
+                dotnet::webclient_upload(&normalized_method, args, host, depth)
             }
             (_, "tostring") => Ok(Value::String(receiver.as_string())),
             _ => {

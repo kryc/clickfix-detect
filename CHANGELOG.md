@@ -12,6 +12,7 @@ move the relevant entries into a dated section.
 - Raise catchable errors for PowerShell WebClient download failures.
 - Raise catchable errors when PowerShell WebRequest responses are unavailable.
 - Raise catchable errors when modeled PowerShell HttpClient responses are unavailable.
+- Model WebClient uploads with request bodies and report unavailable responses.
 - Report modeled downloader failures when no network response is available.
 - Report a failed BITS transfer when its network response is unavailable.
 - Add pluggable virtual network responders with request details and explicit
