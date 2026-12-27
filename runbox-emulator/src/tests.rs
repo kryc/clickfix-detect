@@ -1349,3 +1349,50 @@ fn child_process_results_do_not_depend_on_tracing() {
         }
     }
 }
+
+#[test]
+fn relative_script_launches_resolve_from_the_callers_directory() {
+    let mut runbox = Runbox::default();
+    for (path, content) in [
+        (r"C:\Work\stage.cmd", "@echo off\r\necho batch=%~f0\r\n"),
+        (r"C:\Work\stage.ps1", "Write-Output 'powershell=ok'"),
+        (r"C:\Work\stage.js", "WScript.Echo('jscript=ok');"),
+        (r"C:\Work\stage.sh", "echo bash=$0"),
+    ] {
+        runbox
+            .host_mut()
+            .write_file(path, content.as_bytes(), false, Engine::Runbox, 0)
+            .unwrap();
+    }
+
+    let result = runbox
+        .emulate(RunboxInput::RawCommand(
+            r#"cmd.exe /c "cd C:\Work & stage.cmd & powershell -File stage.ps1 & cscript //nologo stage.js & bash stage.sh""#
+                .into(),
+        ))
+        .unwrap();
+
+    let outputs = result
+        .snapshot
+        .trace
+        .iter()
+        .filter(|event| event.kind == EventKind::Output)
+        .map(|event| event.message.as_str())
+        .collect::<Vec<_>>();
+    for expected in [
+        r"batch=C:\Work\stage.cmd",
+        "powershell=ok",
+        "jscript=ok",
+        r"bash=C:\Work\stage.sh",
+    ] {
+        assert!(
+            outputs.contains(&expected),
+            "missing {expected} in {outputs:?}"
+        );
+    }
+    assert!(!result
+        .snapshot
+        .trace
+        .iter()
+        .any(|event| event.message.contains("absent from the virtual filesystem")));
+}

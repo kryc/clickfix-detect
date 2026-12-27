@@ -1,5 +1,5 @@
 use bash_emulator::BashEmulator;
-use emulator_core::{ArtifactKind, Engine, EventKind, Host, TraceEvent};
+use emulator_core::{ArtifactKind, Engine, EventKind, Host, ProcessIntent, TraceEvent};
 
 use crate::{Runbox, RunboxError};
 
@@ -7,10 +7,9 @@ impl Runbox {
     pub(crate) fn dispatch_bash_arguments(
         &mut self,
         shell: &str,
-        arguments: &[String],
-        stdin: &[String],
-        depth: usize,
+        intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        let (arguments, depth) = (&intent.args, intent.depth);
         if let Some(index) = arguments.iter().position(|argument| {
             argument == "-c"
                 || argument.starts_with('-')
@@ -30,7 +29,7 @@ impl Runbox {
             .iter()
             .position(|argument| !argument.starts_with('-'));
         if let Some(index) = script_index {
-            let path = &arguments[index];
+            let path = &self.resolve_launch_path(&intent.current_directory, &arguments[index]);
             let Some(bytes) = self.host.read_file(path, Engine::Bash, depth) else {
                 self.host.unsupported(
                     Engine::Bash,
@@ -50,8 +49,13 @@ impl Runbox {
             return self.emulate_bash_with_args(&script, path, &arguments[index + 1..], depth);
         }
 
-        if !stdin.is_empty() {
-            return self.emulate_bash_with_args(&stdin.join("\n"), shell, &[] as &[String], depth);
+        if !intent.stdin.is_empty() {
+            return self.emulate_bash_with_args(
+                &intent.stdin.join("\n"),
+                shell,
+                &[] as &[String],
+                depth,
+            );
         }
 
         self.host.unsupported(

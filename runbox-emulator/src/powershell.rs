@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use emulator_core::{ArtifactKind, Engine, EventKind, Host, TraceEvent};
+use emulator_core::{ArtifactKind, Engine, EventKind, Host, ProcessIntent, TraceEvent};
 use powershell_emulator::PowerShellEmulator;
 
 use crate::command_line::find_argument;
@@ -8,9 +8,9 @@ use crate::{Runbox, RunboxError};
 impl Runbox {
     pub(crate) fn dispatch_powershell_arguments(
         &mut self,
-        arguments: &[String],
-        depth: usize,
+        intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        let (arguments, depth) = (&intent.args, intent.depth);
         if let Some(index) = find_argument(
             arguments,
             &["-encodedcommand", "-enc", "-e", "/encodedcommand"],
@@ -51,6 +51,7 @@ impl Runbox {
 
         if let Some(index) = find_argument(arguments, &["-file", "-f"]) {
             if let Some(path) = arguments.get(index + 1) {
+                let path = &self.resolve_launch_path(&intent.current_directory, path);
                 if let Some(bytes) = self.host.read_file(path, Engine::Runbox, depth) {
                     return self.emulate_powershell(&String::from_utf8_lossy(&bytes), depth);
                 }
