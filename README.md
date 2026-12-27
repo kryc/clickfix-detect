@@ -483,7 +483,11 @@ for url in &report.network_urls {
 
 `AnalysisReport::prefilter` records the decision and matched signals.
 `InputSummary::sha256` is optional and omitted for the definitely-benign fast
-path. Browser clipboard integrations can call
+path. Use `DetectorInput::from_bytes` for file or stream input: it decodes
+UTF-8 (with or without a BOM) and BOM-marked UTF-16 for emulation, while
+`InputSummary::size`, `InputSummary::sha256`, and script-signature
+verification use the original bytes. The CLI does this for `--file` and
+standard input. Browser clipboard integrations can call
 `clickfix_wasm::prefilter_payload` and invoke full analysis only for a
 `candidate` decision.
 

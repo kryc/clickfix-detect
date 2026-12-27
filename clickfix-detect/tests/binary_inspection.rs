@@ -1,15 +1,14 @@
 use base64::Engine as _;
-use clickfix_detect::{Detector, DetectorInput, InputKind, REPORT_SCHEMA_VERSION};
+use clickfix_detect::{Detector, DetectorInput, REPORT_SCHEMA_VERSION};
 use emulator_core::{BinaryFormat, InspectionStatus};
 
 #[test]
 fn decoded_linux_binary_is_exposed_in_detector_report() {
     let encoded = base64::engine::general_purpose::STANDARD.encode(minimal_elf64());
     let report = Detector::default()
-        .analyze_full(DetectorInput {
-            kind: InputKind::LinuxShellScript,
-            content: format!("echo '{encoded}' | base64 -d > /tmp/payload"),
-        })
+        .analyze_full(DetectorInput::linux_shell_script(format!(
+            "echo '{encoded}' | base64 -d > /tmp/payload"
+        )))
         .unwrap();
 
     assert_eq!(REPORT_SCHEMA_VERSION, "7");

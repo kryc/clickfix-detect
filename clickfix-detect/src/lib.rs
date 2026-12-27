@@ -451,41 +451,95 @@ static PREFILTER_MATCHER: LazyLock<AhoCorasick> = LazyLock::new(|| {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DetectorInput {
     pub kind: InputKind,
+    /// Decoded text that is emulated and scored.
     pub content: String,
+    /// Original bytes when the input came from a file or byte stream. Hashes,
+    /// sizes and script-signature verification use these bytes when present.
+    pub original_bytes: Option<Vec<u8>>,
 }
 
 impl DetectorInput {
+    /// Build an input from original bytes, decoding UTF-8 (with or without a
+    /// BOM) or BOM-marked UTF-16 while keeping the bytes for verification.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the bytes exceed the input limit or are not valid
+    /// text in a supported encoding.
+    pub fn from_bytes(kind: InputKind, bytes: Vec<u8>) -> Result<Self, DetectorError> {
+        if bytes.len() > MAX_DETECTOR_INPUT_BYTES {
+            return Err(DetectorError::InputTooLarge);
+        }
+        let content = decode_text_bytes(&bytes)?;
+        Ok(Self {
+            kind,
+            content,
+            original_bytes: Some(bytes),
+        })
+    }
+
+    fn text(kind: InputKind, content: impl Into<String>) -> Self {
+        Self {
+            kind,
+            content: content.into(),
+            original_bytes: None,
+        }
+    }
+
     #[must_use]
     pub fn raw_command(content: impl Into<String>) -> Self {
-        Self {
-            kind: InputKind::RawCommand,
-            content: content.into(),
-        }
+        Self::text(InputKind::RawCommand, content)
     }
 
     #[must_use]
     pub fn powershell_script(content: impl Into<String>) -> Self {
-        Self {
-            kind: InputKind::PowerShellScript,
-            content: content.into(),
-        }
+        Self::text(InputKind::PowerShellScript, content)
     }
 
     #[must_use]
     pub fn bash_script(content: impl Into<String>) -> Self {
-        Self {
-            kind: InputKind::BashScript,
-            content: content.into(),
-        }
+        Self::text(InputKind::BashScript, content)
     }
 
     #[must_use]
     pub fn linux_shell_script(content: impl Into<String>) -> Self {
-        Self {
-            kind: InputKind::LinuxShellScript,
-            content: content.into(),
-        }
+        Self::text(InputKind::LinuxShellScript, content)
     }
+}
+
+/// Decode script bytes as UTF-8 (optionally BOM-prefixed) or BOM-marked UTF-16.
+///
+/// # Errors
+///
+/// Returns an error when the bytes are not valid text in a supported encoding.
+pub fn decode_text_bytes(bytes: &[u8]) -> Result<String, DetectorError> {
+    let invalid = |error: &dyn std::fmt::Display| DetectorError::InvalidEncoding(error.to_string());
+    if let Some(bytes) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+        return std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|error| invalid(&error));
+    }
+    let utf16 = |bytes: &[u8], decode: fn([u8; 2]) -> u16| {
+        if bytes.len() % 2 != 0 {
+            return Err(DetectorError::InvalidEncoding(
+                "UTF-16 input has an incomplete code unit".into(),
+            ));
+        }
+        let units = bytes
+            .chunks_exact(2)
+            .map(|chunk| decode([chunk[0], chunk[1]]))
+            .collect::<Vec<_>>();
+        String::from_utf16(&units).map_err(|error| invalid(&error))
+    };
+    if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        return utf16(bytes, u16::from_le_bytes);
+    }
+    if let Some(bytes) = bytes.strip_prefix(&[0xfe, 0xff]) {
+        return utf16(bytes, u16::from_be_bytes);
+    }
+    std::str::from_utf8(bytes)
+        .map(str::to_owned)
+        .map_err(|error| invalid(&error))
 }
 
 #[derive(Debug, Error)]
@@ -494,6 +548,8 @@ pub enum DetectorError {
     Runbox(#[from] RunboxError),
     #[error("detector input exceeds the {MAX_DETECTOR_INPUT_BYTES} byte limit")]
     InputTooLarge,
+    #[error("detector input is not valid text: {0}")]
+    InvalidEncoding(String),
 }
 
 #[derive(Debug, Clone)]
@@ -652,25 +708,32 @@ impl Detector {
         input: DetectorInput,
         mode: AnalysisMode,
     ) -> Result<AnalysisReport, DetectorError> {
-        let DetectorInput { kind, content } = input;
+        let DetectorInput {
+            kind,
+            content,
+            original_bytes,
+        } = input;
         let prefilter = Self::prefilter(&content);
-        if prefilter.decision == PrefilterDecision::Oversized {
+        let source_bytes = original_bytes.as_deref().unwrap_or(content.as_bytes());
+        if prefilter.decision == PrefilterDecision::Oversized
+            || source_bytes.len() > MAX_DETECTOR_INPUT_BYTES
+        {
             return Err(DetectorError::InputTooLarge);
         }
         let input_kind = input_kind_name(kind);
-        let direct_script_signature = direct_script_signature(kind, &content);
+        let direct_script_signature = direct_script_signature(kind, &content, source_bytes);
         if mode == AnalysisMode::HotPath
             && prefilter.decision == PrefilterDecision::DefinitelyBenign
             && direct_script_signature.is_none()
         {
             return Ok(prefilter_benign_report(
                 input_kind,
-                content.len(),
+                source_bytes.len(),
                 prefilter,
                 mode,
             ));
         }
-        let input_summary = summarize_candidate_input(input_kind, content.as_bytes());
+        let input_summary = summarize_candidate_input(input_kind, source_bytes);
         let mut runbox = match kind {
             InputKind::BashScript => Runbox::new_macos(self.limits.clone()),
             InputKind::LinuxShellScript => Runbox::new_linux(self.limits.clone()),
@@ -709,23 +772,8 @@ impl Detector {
         let risk = assess_risk(&findings);
         let verdict = verdict_for_score(risk.score);
         let confidence = assess_confidence(&snapshot);
-        let network_urls = snapshot
-            .network_activity
-            .iter()
-            .flat_map(network_activity_urls)
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let safe_network_urls = snapshot
-            .network_activity
-            .iter()
-            .flat_map(network_activity_urls)
-            .filter(|url| self.safe_sources.is_safe(url))
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let (network_urls, safe_network_urls) =
+            collect_network_urls(&snapshot.network_activity, &self.safe_sources);
 
         Ok(AnalysisReport {
             schema_version: REPORT_SCHEMA_VERSION.into(),
@@ -753,6 +801,22 @@ impl Detector {
             prefilter,
         })
     }
+}
+
+fn collect_network_urls(
+    activity: &[NetworkActivity],
+    safe_sources: &SafeSourcePolicy,
+) -> (Vec<String>, Vec<String>) {
+    let urls = activity
+        .iter()
+        .flat_map(network_activity_urls)
+        .collect::<BTreeSet<_>>();
+    let safe = urls
+        .iter()
+        .filter(|url| safe_sources.is_safe(url))
+        .map(|url| (*url).to_owned())
+        .collect();
+    (urls.into_iter().map(str::to_owned).collect(), safe)
 }
 
 fn network_activity_urls(activity: &NetworkActivity) -> impl Iterator<Item = &str> {
@@ -799,14 +863,17 @@ fn contains_long_base64_token(input: &[u8]) -> bool {
     false
 }
 
-fn direct_script_signature(kind: InputKind, content: &str) -> Option<ScriptSignatureRecord> {
+fn direct_script_signature(
+    kind: InputKind,
+    content: &str,
+    bytes: &[u8],
+) -> Option<ScriptSignatureRecord> {
     if kind != InputKind::PowerShellScript
         || (!content.contains("SIG # Begin signature block")
             && !content.contains("SIG # End signature block"))
     {
         return None;
     }
-    let bytes = content.as_bytes();
     let inspection = inspect_script_signature(bytes, "ps1", &ScriptSignatureLimits::default());
     if inspection.status == ScriptSignatureStatus::NotPresent {
         return None;
