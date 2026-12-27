@@ -549,7 +549,8 @@ default synthetic response. ClickFix explicitly uses an empty synthetic
 response for blocked requests to explore possible download chains; its
 network activity still identifies those requests as blocked.
 Modeled `curl`, `wget`, `finger`, and BITS transfers report a nonzero exit
-status when no network response is available.
+status when no network response is available. Remote `mshta` documents also
+report a failure when they cannot be retrieved.
 Modeled PowerShell `WebClient` transfer methods and `WebRequest.GetResponse`
 raise catchable errors when their response is unavailable. The modeled
 `HttpClient` methods also report these errors immediately; asynchronous tasks

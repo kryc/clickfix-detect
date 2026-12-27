@@ -3003,3 +3003,23 @@ fn powershell_child_preserves_error_stream_without_trace() {
     assert_eq!(result.stdout, ["after"]);
     assert_eq!(result.stderr, ["failure"]);
 }
+#[test]
+fn remote_mshta_reports_unavailable_document() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "mshta.exe".into(),
+            args: vec!["https://example.invalid/page.hta".into()],
+            command_line: "mshta.exe https://example.invalid/page.hta".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(!result.stderr.is_empty());
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+}
