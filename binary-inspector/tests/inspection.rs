@@ -110,6 +110,66 @@ fn inspection_limits_produce_partial_reports() {
     assert_eq!(inspection.inspected_bytes, 64);
 }
 
+#[test]
+fn elf_nobits_sections_have_no_file_bytes_and_header_table_is_not_overlay() {
+    let bytes = relocatable_elf64_with_bss();
+    let inspection = inspect(&bytes, &BinaryInspectionLimits::default()).unwrap();
+
+    assert_eq!(inspection.kind, BinaryKind::Object);
+    let bss = inspection
+        .sections
+        .iter()
+        .find(|section| section.name == ".bss")
+        .unwrap();
+    assert_eq!(bss.virtual_size, 32);
+    assert_eq!(bss.file_size, 0);
+    assert_eq!(bss.entropy_milli_bits, None);
+    assert_eq!(inspection.overlay_bytes, 0);
+
+    let mut appended = bytes;
+    appended.extend_from_slice(b"trailing");
+    let inspection = inspect(&appended, &BinaryInspectionLimits::default()).unwrap();
+    assert_eq!(inspection.overlay_bytes, b"trailing".len());
+}
+
+/// ELF64 `ET_REL` object: header, `.shstrtab` data, then a trailing
+/// three-entry section-header table (null, `.bss`, `.shstrtab`).
+fn relocatable_elf64_with_bss() -> Vec<u8> {
+    const SHSTRTAB: &[u8] = b"\0.bss\0.shstrtab\0";
+    let names = 64;
+    let table = names + SHSTRTAB.len();
+    let mut bytes = vec![0_u8; table + 3 * 64];
+    bytes[0..4].copy_from_slice(b"\x7fELF");
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    put_u16(&mut bytes, 16, 1);
+    put_u16(&mut bytes, 18, 62);
+    put_u32(&mut bytes, 20, 1);
+    put_u64(&mut bytes, 40, table as u64);
+    put_u16(&mut bytes, 52, 64);
+    put_u16(&mut bytes, 58, 64);
+    put_u16(&mut bytes, 60, 3);
+    put_u16(&mut bytes, 62, 2);
+    bytes[names..table].copy_from_slice(SHSTRTAB);
+
+    let bss = table + 64;
+    put_u32(&mut bytes, bss, 1);
+    put_u32(&mut bytes, bss + 4, 8);
+    put_u64(&mut bytes, bss + 8, 3);
+    put_u64(&mut bytes, bss + 24, table as u64);
+    put_u64(&mut bytes, bss + 32, 32);
+    put_u64(&mut bytes, bss + 48, 8);
+
+    let strtab = table + 128;
+    put_u32(&mut bytes, strtab, 6);
+    put_u32(&mut bytes, strtab + 4, 3);
+    put_u64(&mut bytes, strtab + 24, names as u64);
+    put_u64(&mut bytes, strtab + 32, SHSTRTAB.len() as u64);
+    put_u64(&mut bytes, strtab + 48, 1);
+    bytes
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

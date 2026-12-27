@@ -6,7 +6,7 @@ use goblin::elf::{
     header::{ET_CORE, ET_DYN, ET_EXEC, ET_REL},
     note::NT_GNU_BUILD_ID,
     program_header::{PF_R, PF_W, PF_X, PT_GNU_RELRO, PT_GNU_STACK, PT_LOAD},
-    section_header::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE},
+    section_header::{SectionHeader, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS},
     sym::STB_GLOBAL,
     Elf,
 };
@@ -56,22 +56,7 @@ pub(crate) fn inspect(
     let stack_canary = imports
         .iter()
         .any(|import| import.symbol == "__stack_chk_fail");
-    let overlay_bytes = heuristics::overlay_bytes(
-        inspected_bytes,
-        binary
-            .section_headers
-            .iter()
-            .filter_map(|section| {
-                usize::try_from(section.sh_offset)
-                    .ok()?
-                    .checked_add(usize::try_from(section.sh_size).ok()?)
-            })
-            .chain(binary.program_headers.iter().filter_map(|header| {
-                usize::try_from(header.p_offset)
-                    .ok()?
-                    .checked_add(usize::try_from(header.p_filesz).ok()?)
-            })),
-    );
+    let overlay_bytes = heuristics::overlay_bytes(inspected_bytes, file_extents(binary));
     let packer_markers = heuristics::packer_markers(bytes, &sections);
     let high_entropy_sections = heuristics::high_entropy_sections(&sections);
     BinaryInspection {
@@ -124,10 +109,11 @@ fn sections(binary: &Elf<'_>, bytes: &[u8], limit: usize) -> Vec<BinarySection> 
         .iter()
         .take(limit)
         .map(|section| {
+            let file_size = section_file_size(section);
             let data = usize::try_from(section.sh_offset)
                 .ok()
                 .and_then(|start| {
-                    usize::try_from(section.sh_size)
+                    usize::try_from(file_size)
                         .ok()
                         .and_then(|size| start.checked_add(size))
                         .and_then(|end| bytes.get(start..end))
@@ -142,7 +128,7 @@ fn sections(binary: &Elf<'_>, bytes: &[u8], limit: usize) -> Vec<BinarySection> 
                 virtual_address: section.sh_addr,
                 virtual_size: section.sh_size,
                 file_offset: section.sh_offset,
-                file_size: section.sh_size,
+                file_size,
                 readable: section.sh_flags & u64::from(SHF_ALLOC) != 0,
                 writable: section.sh_flags & u64::from(SHF_WRITE) != 0,
                 executable: section.sh_flags & u64::from(SHF_EXECINSTR) != 0,
@@ -181,6 +167,53 @@ fn sections(binary: &Elf<'_>, bytes: &[u8], limit: usize) -> Vec<BinarySection> 
         });
     }
     sections
+}
+
+/// `SHT_NOBITS` sections (such as `.bss`) occupy memory but no file bytes.
+fn section_file_size(section: &SectionHeader) -> u64 {
+    if section.sh_type == SHT_NOBITS {
+        0
+    } else {
+        section.sh_size
+    }
+}
+
+/// End offsets of every file-backed region: section contents, segment file
+/// images and the program- and section-header tables themselves.
+fn file_extents<'a>(binary: &'a Elf<'_>) -> impl Iterator<Item = usize> + 'a {
+    let range_end = |offset: u64, size: u64| {
+        usize::try_from(offset)
+            .ok()?
+            .checked_add(usize::try_from(size).ok()?)
+    };
+    let table_end = |offset: u64, count: usize, entry_size: u16| {
+        let size = count.checked_mul(usize::from(entry_size))?;
+        if size == 0 {
+            return None;
+        }
+        usize::try_from(offset).ok()?.checked_add(size)
+    };
+    let header = &binary.header;
+    binary
+        .section_headers
+        .iter()
+        .filter_map(move |section| range_end(section.sh_offset, section_file_size(section)))
+        .chain(
+            binary
+                .program_headers
+                .iter()
+                .filter_map(move |segment| range_end(segment.p_offset, segment.p_filesz)),
+        )
+        .chain(table_end(
+            header.e_phoff,
+            binary.program_headers.len(),
+            header.e_phentsize,
+        ))
+        .chain(table_end(
+            header.e_shoff,
+            binary.section_headers.len(),
+            header.e_shentsize,
+        ))
 }
 
 fn build_id(binary: &Elf<'_>, bytes: &[u8], warnings: &mut Vec<String>) -> Option<String> {

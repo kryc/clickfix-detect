@@ -90,6 +90,10 @@ move the relevant entries into a dated section.
   target also covers 32-bit and universal binaries, the Windows Script target
   covers VBScript and all script hosts, and the Bash target runs two
   interactive submissions.
+- ELF inspection reports `SHT_NOBITS` sections such as `.bss` with zero file
+  bytes and no entropy while keeping their virtual size, and overlay
+  calculation now includes the program- and section-header tables, so a
+  normal relocatable object no longer reports a trailing overlay.
 
 
 ### Changed
