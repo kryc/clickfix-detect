@@ -245,6 +245,8 @@ pub struct DeletedFile {
     pub executable: bool,
     #[serde(default)]
     pub attributes: VirtualFileAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
 }
 
 /// Metadata for an open replacement target retained during a move.
@@ -257,6 +259,8 @@ pub struct DisplacedFile {
     pub executable: bool,
     #[serde(default)]
     pub attributes: VirtualFileAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
     /// False if the evidence budget stopped the move before replacement.
     #[serde(default = "default_true")]
     pub move_completed: bool,
@@ -264,6 +268,10 @@ pub struct DisplacedFile {
 
 const fn default_true() -> bool {
     true
+}
+
+const fn default_file_mode() -> u16 {
+    0o644
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -467,6 +475,7 @@ struct VirtualFile {
     truncated: bool,
     executable: bool,
     attributes: VirtualFileAttributes,
+    posix_mode: u16,
     baseline: bool,
     binary_inspection_sha256: Option<String>,
     script_signature_sha256: Option<String>,
@@ -483,6 +492,7 @@ impl Clone for VirtualFile {
             truncated: self.truncated,
             executable: self.executable,
             attributes: self.attributes,
+            posix_mode: self.posix_mode,
             baseline: self.baseline,
             binary_inspection_sha256: self.binary_inspection_sha256.clone(),
             script_signature_sha256: self.script_signature_sha256.clone(),
@@ -509,6 +519,11 @@ impl VirtualFile {
             truncated: false,
             executable,
             attributes: VirtualFileAttributes::default(),
+            posix_mode: if executable {
+                0o755
+            } else {
+                default_file_mode()
+            },
             baseline,
             binary_inspection_sha256: None,
             script_signature_sha256: None,
@@ -540,6 +555,7 @@ impl DisplacedFile {
             sha256: file.sha256(),
             executable: file.executable,
             attributes: file.attributes,
+            posix_mode: Some(file.posix_mode),
             move_completed: true,
         }
     }
@@ -632,6 +648,8 @@ pub enum HostError {
     DepthLimit { depth: usize, limit: usize },
     #[error("virtual file limit reached")]
     FileLimit,
+    #[error("invalid POSIX file mode")]
+    InvalidFileMode,
     #[error("virtual file handle limit reached")]
     FileHandleLimit,
     #[error("virtual disk full")]
@@ -1688,6 +1706,78 @@ impl VirtualHost {
         self.files
             .get(&self.normalize_path(path))
             .map(|file| file.attributes)
+    }
+
+    /// Returns the POSIX permission and special-mode bits of a live file.
+    #[must_use]
+    pub fn virtual_file_mode(&self, path: &str) -> Option<u16> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.posix_mode)
+    }
+
+    /// Sets POSIX file mode metadata, updating modeled executable status.
+    ///
+    /// Returns false if the file does not exist. Permission bits other than
+    /// execute are not yet enforced.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_file_mode(&mut self, path: &str, mode: u16) -> Result<bool, HostError> {
+        self.set_virtual_file_mode_from(path, mode, Engine::Runbox, 0)
+    }
+
+    /// Sets a file mode and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_file_mode_from(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if mode > 0o7777 {
+            return Err(HostError::InvalidFileMode);
+        }
+        let normalized = self.normalize_path(path);
+        let Some(file) = self.files.get(&normalized) else {
+            return Ok(false);
+        };
+        if file.posix_mode == mode {
+            return Ok(true);
+        }
+        let becoming_executable = !file.executable && mode & 0o111 != 0;
+        if becoming_executable {
+            self.register_executable(path, engine, depth)?;
+        } else {
+            let baseline = file.baseline;
+            if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+                self.record_limit(engine, depth, "virtual file limit reached");
+                return Err(HostError::FileLimit);
+            }
+            let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
+            if let Some(file) = self.files.get_mut(&normalized) {
+                file.baseline = false;
+            }
+            self.retained_file_count += usize::from(baseline);
+            self.retained_file_bytes += promoted_len;
+        }
+        let Some(file) = self.files.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        file.posix_mode = mode;
+        file.executable = mode & 0o111 != 0;
+        self.emit(
+            TraceEvent::new(depth, engine, EventKind::FileWrite, "set virtual file mode")
+                .with_data("path", normalized)
+                .with_data("mode", format!("{mode:04o}")),
+        );
+        Ok(true)
     }
 
     /// Sets metadata attributes without enforcing access restrictions.
@@ -3402,6 +3492,7 @@ impl Host for VirtualHost {
                 sha256: file.sha256(),
                 executable: file.executable,
                 attributes: file.attributes,
+                posix_mode: Some(file.posix_mode),
             });
             if let Some(content_id) = content_id {
                 self.deleted_file_content.push(content_id);
@@ -3684,6 +3775,7 @@ impl Host for VirtualHost {
                 destination_file.id = file.id;
                 destination_file.executable = file.executable;
                 destination_file.attributes = file.attributes;
+                destination_file.posix_mode = file.posix_mode;
             }
             self.volume_used_bytes -= file.content.len();
             if !file.baseline {
@@ -3913,6 +4005,7 @@ impl Host for VirtualHost {
             self.file_paths_by_id.insert(id, normalized.clone());
         }
         file.executable = true;
+        file.posix_mode |= 0o111;
         file.baseline = false;
         self.retained_file_count += usize::from(consumes_slot);
         self.retained_file_bytes += promoted_len;
@@ -5936,6 +6029,48 @@ mod tests {
             host.virtual_directory_attributes(r"C:\Parent\Child"),
             Some(VirtualDirectoryAttributes::default())
         );
+    }
+
+    #[test]
+    fn file_modes_follow_files_and_update_executable_status() {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/a", b"data").unwrap();
+        assert_eq!(host.virtual_file_mode("/tmp/a"), Some(0o644));
+        assert!(host.set_virtual_file_mode("/tmp/a", 0o750).unwrap());
+        assert!(host.is_executable("/tmp/a"));
+        host.add_virtual_file("/tmp/a", b"new").unwrap();
+        assert!(host
+            .move_file("/tmp/a", "/tmp/b", Engine::Runbox, 0)
+            .unwrap());
+        assert_eq!(host.virtual_file_mode("/tmp/b"), Some(0o750));
+        assert!(host.set_virtual_file_mode("/tmp/b", 0o640).unwrap());
+        assert!(!host.is_executable("/tmp/b"));
+        assert!(matches!(
+            host.set_virtual_file_mode("/tmp/b", 0o10000),
+            Err(HostError::InvalidFileMode)
+        ));
+        assert_eq!(host.virtual_file_mode("/tmp/b"), Some(0o640));
+        host.register_executable("/tmp/b", Engine::Runbox, 0)
+            .unwrap();
+        assert_eq!(host.virtual_file_mode("/tmp/b"), Some(0o751));
+        host.add_virtual_file("/tmp/c", b"new").unwrap();
+        assert!(host.finish_file_move("/tmp/b", "/tmp/c", Engine::Runbox, 0));
+        assert_eq!(host.virtual_file_mode("/tmp/c"), Some(0o751));
+        assert!(host.delete_file("/tmp/c", Engine::Runbox, 0));
+        assert_eq!(host.deleted_files()[0].posix_mode, Some(0o751));
+    }
+
+    #[test]
+    fn file_mode_changes_respect_baseline_limits() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_virtual_files: 0,
+            ..AnalysisLimits::default()
+        });
+        assert!(matches!(
+            host.set_virtual_file_mode("/etc/os-release", 0o600),
+            Err(HostError::FileLimit)
+        ));
+        assert_eq!(host.virtual_file_mode("/etc/os-release"), Some(0o644));
     }
 
     #[test]

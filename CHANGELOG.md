@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Track POSIX virtual-file modes, including executable status and retained evidence.
 - Support directory selection with `attrib /D`.
 - Track Windows-style directory attributes as metadata.
 - Support filename wildcards, default listing, and `/S` recursion in `attrib`.

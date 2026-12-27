@@ -101,6 +101,10 @@ that bound is exceeded. When a recursive file move hits its traversal limit, the
 report is partial and source directories remain available. These flags are
 metadata only: they do not yet restrict operations or update automatically.
 Attribute-change trace events include the resulting flag values.
+Virtual files also carry POSIX mode bits (default `0644`, or `0755` for
+predefined executables); execute bits control the modeled executable status.
+Other permission bits are not yet enforced. Modes follow file moves and are
+retained in deleted and displaced file evidence.
 Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards,
 `/S` recursion, and `/D` directory selection. Wildcard directory components
 are not yet supported. Attribute queries are recorded as
