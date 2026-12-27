@@ -115,6 +115,32 @@ fn httpclient_unavailable_responses_raise_catchable_errors() {
 }
 
 #[test]
+fn httpclient_get_content_methods_reject_http_errors_but_getasync_returns_response() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_network_responder(|_: &emulator_core::NetworkRequest| {
+        Ok(Some(NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        }))
+    });
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $client = [Net.Http.HttpClient]::new()
+            try { $client.GetStringAsync('https://example.invalid/a') } catch { Write-Output 'string failed' }
+            try { $client.GetByteArrayAsync('https://example.invalid/b') } catch { Write-Output 'bytes failed' }
+            $response = $client.GetAsync('https://example.invalid/c')
+            Write-Output $response.StatusCode
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["string failed", "bytes failed", "404"]);
+}
+
+#[test]
 fn webclient_upload_unavailable_response_raises_catchable_error() {
     let (stdout, host) = emulate(
         r"

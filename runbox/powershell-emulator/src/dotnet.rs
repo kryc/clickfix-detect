@@ -1013,6 +1013,16 @@ impl PowerShellEmulator {
                     origin: format!("PowerShell HttpClient.{method}"),
                     depth,
                 });
+                if method != "getasync" {
+                    if let Some(response) = &response {
+                        if !(200..300).contains(&response.status) {
+                            return Err(PowerShellError::Evaluation(format!(
+                                "HttpClient HTTP status {}",
+                                response.status
+                            )));
+                        }
+                    }
+                }
                 match (method.as_str(), response) {
                     (_, None) => {
                         return Err(PowerShellError::Evaluation(
