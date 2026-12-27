@@ -1027,6 +1027,9 @@ impl PowerShellEmulator {
                         depth,
                     )?;
                 }
+                if let Some(mode) = host.file_mode(&source.path) {
+                    host.set_file_mode(&destination_path, mode, Engine::PowerShell, depth)?;
+                }
             }
             return Ok(Some(Value::String(destination_path)));
         }
@@ -1114,6 +1117,9 @@ impl PowerShellEmulator {
             if let Some(attributes) = host.directory_attributes(directory) {
                 host.set_directory_attributes(&target, attributes, Engine::PowerShell, depth)?;
             }
+            if let Some(mode) = host.directory_mode(directory) {
+                host.set_directory_mode(&target, mode, Engine::PowerShell, depth)?;
+            }
             self.directories.insert(target.clone(), target);
         }
         for file in &files {
@@ -1126,6 +1132,9 @@ impl PowerShellEmulator {
                 host.write_file(&target, &bytes, false, Engine::PowerShell, depth)?;
                 if let Some(attributes) = host.file_attributes(file) {
                     host.set_file_attributes(&target, attributes, Engine::PowerShell, depth)?;
+                }
+                if let Some(mode) = host.file_mode(file) {
+                    host.set_file_mode(&target, mode, Engine::PowerShell, depth)?;
                 }
             }
         }
