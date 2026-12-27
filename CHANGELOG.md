@@ -52,6 +52,9 @@ move the relevant entries into a dated section.
   `max_script_signature_bytes` and shares the inspection cache with scripts
   seen during emulation. The hot path skips inspection only when no
   line-anchored signature block marker is present.
+- Documentation now states report schema version 7 and describes
+  `script_signatures`; the README crate table lists
+  `script-signature-inspector`.
 
 
 ### Changed

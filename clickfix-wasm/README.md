@@ -29,9 +29,11 @@ inputs are not hashed, tokenized, or emulated.
 emulation. Reports identify their `analysis_mode` and whether analysis was
 `prefilter_only`, `emulated`, or `partial`.
 
-The current report schema is version 6. It includes `binary_inspections`,
-typed `causal_edges`, and optional binary-inspection SHA-256 links on artifacts
-and virtual files. Binary inspections now include signature-validation and ELF
+The current report schema is version 7. It includes `script_signatures`,
+`binary_inspections`, typed `causal_edges`, and optional binary-inspection and
+script-signature SHA-256 links on artifacts and virtual files. In the browser,
+signature results report content integrity (`integrity_valid`) rather than
+native signer verification (`cryptographically_valid`). Binary inspections now include signature-validation and ELF
 GNU-property results. Function signatures and accepted input kinds are
 unchanged.
 

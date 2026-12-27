@@ -9,6 +9,7 @@ an explicit bounded public-HTTP(S) opt-in.
 
 | Package | Purpose |
 | --- | --- |
+| `script-signature-inspector` | Bounded Authenticode signature-block inspection for PowerShell and other signable scripts |
 | `binary-inspector` | Bounded structural inspection for untrusted PE, ELF, thin Mach-O, and universal Mach-O bytes |
 | `emulator-core` | Shared trace events, evidence, artifacts, limits, host traits, and the in-memory virtual host |
 | `cmd-emulator` | Standalone, tokenized and AST-driven `cmd.exe`/batch emulation with virtual files and typed process intents |
@@ -138,7 +139,10 @@ Unsupported operations are always traced explicitly. The project does not
 claim complete Windows PowerShell, JScript, VBScript, COM, DOM, or Win32
 compatibility yet.
 
-Report schema version 6 includes typed causal edges between network activity,
+Report schema version 7 adds `script_signatures`: PowerShell and other
+signable script inspections (Authenticode signature blocks) with their
+sources, linked from virtual files by SHA-256. It also includes typed causal
+edges between network activity,
 artifacts, virtual files, extraction and decode operations, executable marking,
 and modeled process launches, plus binary signature-validation and ELF GNU
 property metadata. Detection uses causal edges for staged-execution and
