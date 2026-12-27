@@ -97,7 +97,9 @@ its content accessors, separately from deleted-file evidence. Complete versions
 written through an unlinked handle are retained under the same evidence budget
 and exposed through `unlinked_file_writes` and its content accessors. The
 open-handle limit is configured by `AnalysisLimits::max_open_virtual_files`
-and shared by read and write handles.
+and shared by read and write handles. Handles cannot be used with an unrelated
+host. Cloning a host copies its existing handles and their positions; handles
+opened independently after cloning are not shared.
 
 ## Safety model
 
