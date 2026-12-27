@@ -6,12 +6,13 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use thiserror::Error;
 
 /// Logical size of a complete content chunk.
 pub const CHUNK_SIZE: usize = 64 * 1024;
 const MIN_COMPRESSIBLE_SIZE: usize = 256;
+const LIVE_TAIL_BLOCK_SIZE: usize = 1024;
 
 /// SHA-256 identity of complete content or an individual chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -113,6 +114,43 @@ impl Chunk {
     }
 }
 
+/// Interns live-file chunks without keeping obsolete file contents alive.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LiveChunkPool {
+    chunks: BTreeMap<(ContentId, bool), Weak<Chunk>>,
+}
+
+impl LiveChunkPool {
+    fn intern(&mut self, id: ContentId, bytes: &[u8], compress: bool) -> Arc<Chunk> {
+        if let Some(chunk) = self.chunks.get(&(id, compress)).and_then(Weak::upgrade) {
+            return chunk;
+        }
+        let chunk = Arc::new(Chunk::new(bytes, compress));
+        self.chunks.insert((id, compress), Arc::downgrade(&chunk));
+        chunk
+    }
+
+    pub(crate) fn prune(&mut self) {
+        self.chunks.retain(|_, chunk| chunk.strong_count() > 0);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.chunks.len()
+    }
+
+    fn forget_unused(&mut self, id: ContentId, compress: bool) {
+        let key = (id, compress);
+        if self
+            .chunks
+            .get(&key)
+            .is_some_and(|chunk| chunk.strong_count() == 0)
+        {
+            self.chunks.remove(&key);
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Blob {
     len: usize,
@@ -122,22 +160,25 @@ struct Blob {
 /// Incrementally builds complete content without rehashing earlier bytes.
 ///
 /// The incomplete final chunk remains in a staging buffer until finalized.
+/// Live virtual files compress full staging blocks before the chunk is complete.
 #[derive(Debug, Clone)]
 pub struct ContentBuilder {
     compress: bool,
     digest: Sha256,
     len: usize,
     chunks: Vec<(ContentId, Arc<Chunk>)>,
+    pending_blocks: Vec<(ContentId, Arc<Chunk>)>,
     tail: Vec<u8>,
 }
 
 impl ContentBuilder {
-    fn new(compress: bool) -> Self {
+    pub(crate) fn new(compress: bool) -> Self {
         Self {
             compress,
             digest: Sha256::new(),
             len: 0,
             chunks: Vec::new(),
+            pending_blocks: Vec::new(),
             tail: Vec::new(),
         }
     }
@@ -152,6 +193,24 @@ impl ContentBuilder {
         self.len == 0
     }
 
+    pub(crate) fn has_shared_chunks(&self) -> bool {
+        !self.chunks.is_empty() || !self.pending_blocks.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stored_bytes(&self) -> usize {
+        self.chunks
+            .iter()
+            .map(|(_, chunk)| chunk.stored_len())
+            .sum::<usize>()
+            + self
+                .pending_blocks
+                .iter()
+                .map(|(_, chunk)| chunk.stored_len())
+                .sum::<usize>()
+            + self.tail.len()
+    }
+
     /// Identity of the complete content appended so far.
     #[must_use]
     pub fn id(&self) -> ContentId {
@@ -159,7 +218,79 @@ impl ContentBuilder {
     }
 
     /// Appends bytes, compressing each full chunk as it is completed.
-    pub fn append(&mut self, mut bytes: &[u8]) {
+    ///
+    /// # Panics
+    ///
+    /// Panics if previously staged live content cannot be decompressed.
+    pub fn append(&mut self, bytes: &[u8]) {
+        if !self.pending_blocks.is_empty() {
+            self.tail = self
+                .pending_bytes()
+                .expect("live content decompression failed");
+            self.pending_blocks.clear();
+        }
+        self.append_with(bytes, |_id, bytes, compress| {
+            Arc::new(Chunk::new(bytes, compress))
+        });
+    }
+
+    pub(crate) fn append_shared(&mut self, bytes: &[u8], pool: &mut LiveChunkPool) {
+        self.digest.update(bytes);
+        self.len += bytes.len();
+        if self.pending_blocks.is_empty() && self.tail.len() >= LIVE_TAIL_BLOCK_SIZE {
+            let existing = std::mem::take(&mut self.tail);
+            self.append_live_tail(&existing, pool);
+        }
+        self.append_live_tail(bytes, pool);
+    }
+
+    fn append_live_tail(&mut self, mut bytes: &[u8], pool: &mut LiveChunkPool) {
+        while !bytes.is_empty() {
+            let take = bytes.len().min(LIVE_TAIL_BLOCK_SIZE - self.tail.len());
+            self.tail.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.tail.len() == LIVE_TAIL_BLOCK_SIZE {
+                self.append_live_block(pool);
+            }
+        }
+    }
+
+    fn append_live_block(&mut self, pool: &mut LiveChunkPool) {
+        let id = ContentId::of(&self.tail);
+        self.pending_blocks
+            .push((id, pool.intern(id, &self.tail, self.compress)));
+        self.tail.clear();
+        if self.pending_blocks.len() * LIVE_TAIL_BLOCK_SIZE == CHUNK_SIZE {
+            let bytes = self
+                .pending_bytes()
+                .expect("live content decompression failed");
+            let id = ContentId::of(&bytes);
+            self.chunks
+                .push((id, pool.intern(id, &bytes, self.compress)));
+            for (id, block) in self.pending_blocks.drain(..) {
+                drop(block);
+                pool.forget_unused(id, self.compress);
+            }
+        }
+    }
+
+    fn pending_bytes(&self) -> Result<Vec<u8>, ContentStoreError> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(self.pending_blocks.len() * LIVE_TAIL_BLOCK_SIZE + self.tail.len())
+            .map_err(|_| ContentStoreError::Allocation)?;
+        for (_, block) in &self.pending_blocks {
+            bytes.extend_from_slice(&block.decompress()?);
+        }
+        bytes.extend_from_slice(&self.tail);
+        Ok(bytes)
+    }
+
+    fn append_with(
+        &mut self,
+        mut bytes: &[u8],
+        mut make_chunk: impl FnMut(ContentId, &[u8], bool) -> Arc<Chunk>,
+    ) {
         self.digest.update(bytes);
         self.len += bytes.len();
         while !bytes.is_empty() {
@@ -169,7 +300,7 @@ impl ContentBuilder {
             if self.tail.len() == CHUNK_SIZE {
                 let id = ContentId::of(&self.tail);
                 self.chunks
-                    .push((id, Arc::new(Chunk::new(&self.tail, self.compress))));
+                    .push((id, make_chunk(id, &self.tail, self.compress)));
                 self.tail.clear();
             }
         }
@@ -211,9 +342,10 @@ impl ContentBuilder {
                         .ok_or(ContentStoreError::InvalidChunk)?,
                 );
             } else if index == self.chunks.len() {
+                let pending = self.pending_bytes()?;
                 output.extend_from_slice(
-                    self.tail
-                        .get(from..to.min(self.tail.len()))
+                    pending
+                        .get(from..to.min(pending.len()))
                         .ok_or(ContentStoreError::InvalidChunk)?,
                 );
             } else {
@@ -314,18 +446,16 @@ impl ContentStore {
         if self.blobs.contains_key(&id) {
             return Ok(id);
         }
+        let pending = builder.pending_bytes()?;
         let mut chunks =
-            Vec::with_capacity(builder.chunks.len() + usize::from(!builder.tail.is_empty()));
+            Vec::with_capacity(builder.chunks.len() + usize::from(!pending.is_empty()));
         for (chunk_id, chunk) in &builder.chunks {
             self.insert_chunk(*chunk_id, Arc::clone(chunk));
             chunks.push(*chunk_id);
         }
-        if !builder.tail.is_empty() {
-            let chunk_id = ContentId::of(&builder.tail);
-            self.insert_chunk(
-                chunk_id,
-                Arc::new(Chunk::new(&builder.tail, builder.compress)),
-            );
+        if !pending.is_empty() {
+            let chunk_id = ContentId::of(&pending);
+            self.insert_chunk(chunk_id, Arc::new(Chunk::new(&pending, builder.compress)));
             chunks.push(chunk_id);
         }
         self.blobs.insert(
@@ -471,6 +601,81 @@ impl ContentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_chunks_share_content_and_release_obsolete_versions() {
+        let bytes = vec![b'x'; CHUNK_SIZE];
+        let mut pool = LiveChunkPool::default();
+        let mut first = ContentBuilder::new(true);
+        let mut second = ContentBuilder::new(true);
+        first.append_shared(&bytes, &mut pool);
+        second.append_shared(&bytes, &mut pool);
+        assert!(Arc::ptr_eq(&first.chunks[0].1, &second.chunks[0].1));
+        assert!(first.chunks[0].1.stored_len() < bytes.len());
+        assert_eq!(first.read().unwrap(), bytes);
+        drop(first);
+        pool.prune();
+        assert_eq!(pool.chunks.len(), 1);
+        drop(second);
+        pool.prune();
+        assert!(pool.chunks.is_empty());
+    }
+
+    #[test]
+    fn live_tail_is_compressed_and_incremental_across_boundaries() {
+        let mut pool = LiveChunkPool::default();
+        let mut builder = ContentBuilder::new(true);
+        let bytes = vec![b'x'; CHUNK_SIZE + LIVE_TAIL_BLOCK_SIZE + 17];
+        for part in bytes.chunks(137) {
+            builder.append_shared(part, &mut pool);
+        }
+        assert_eq!(builder.id(), ContentId::of(&bytes));
+        assert_eq!(builder.read().unwrap(), bytes);
+        assert_eq!(
+            builder.read_range(CHUNK_SIZE - 3, 10).unwrap(),
+            vec![b'x'; 10]
+        );
+        assert_eq!(builder.chunks.len(), 1);
+        assert_eq!(builder.pending_blocks.len(), 1);
+        assert!(builder.pending_blocks[0].1.stored_len() < LIVE_TAIL_BLOCK_SIZE);
+        assert_eq!(builder.tail.len(), 17);
+        assert_eq!(pool.chunks.len(), 2);
+        let mut store = ContentStore::default();
+        let id = store.finish(&builder).unwrap();
+        assert_eq!(store.read(id).unwrap(), Some(bytes));
+        builder.append(b"after");
+        assert!(builder.read().unwrap().ends_with(b"after"));
+    }
+
+    #[test]
+    fn live_ranges_match_original_bytes_for_varied_boundaries() {
+        let bytes = (0..(CHUNK_SIZE * 2 + 1500))
+            .map(|index| u8::try_from(index.wrapping_mul(37) % 251).unwrap())
+            .collect::<Vec<_>>();
+        let mut pool = LiveChunkPool::default();
+        let mut builder = ContentBuilder::new(true);
+        for part in bytes.chunks(713) {
+            builder.append_shared(part, &mut pool);
+        }
+        for offset in [
+            0,
+            1000,
+            1024,
+            CHUNK_SIZE - 5,
+            CHUNK_SIZE,
+            bytes.len() - 3,
+            bytes.len() + 1,
+        ] {
+            for length in [0, 1, 23, CHUNK_SIZE, usize::MAX] {
+                let start = offset.min(bytes.len());
+                let end = offset.saturating_add(length).min(bytes.len());
+                assert_eq!(
+                    builder.read_range(offset, length).unwrap(),
+                    bytes[start..end]
+                );
+            }
+        }
+    }
 
     #[test]
     fn incremental_builder_preserves_bytes_and_identity_across_chunk_boundaries() {

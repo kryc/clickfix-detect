@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Store live virtual files in compressed content-addressed chunks, with
+  incremental appends and bounded ranged reads.
 - Retain deleted virtual files as compressed, queryable evidence under the
   shared logical-byte budget while freeing their virtual-disk capacity.
 - Let detector callers retain the Runbox and query complete artefact content.
