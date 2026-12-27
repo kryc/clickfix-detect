@@ -208,3 +208,27 @@ fn recursive_batch_calls_stop_at_depth_limit() {
         CmdError::Host(HostError::DepthLimit { .. })
     ));
 }
+
+#[test]
+fn multiline_blocks_keep_statement_boundaries() {
+    let mut host = host();
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate_batch(
+            "if 1==1 (\r\n  echo one\r\n  :: note\r\n  echo two\r\n) else (\r\n  echo wrong\r\n)\r\nfor %%A in (a b) do (\n  echo loop-%%A\n  echo ^\ncontinued-%%A\n)\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "one",
+            "two",
+            "loop-a",
+            "continued-a",
+            "loop-b",
+            "continued-b"
+        ]
+    );
+}

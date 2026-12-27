@@ -44,16 +44,14 @@ impl ParsedDocument {
     }
 
     pub(crate) fn is_non_executable(&self) -> bool {
-        self.tokens
-            .iter()
-            .any(|token| matches!(token.kind, TokenKind::Label | TokenKind::Comment))
+        self.first_significant_token()
+            .is_some_and(|token| matches!(token.kind, TokenKind::Label | TokenKind::Comment))
     }
 
     pub(crate) fn label(&self) -> Option<String> {
         let token = self
-            .tokens
-            .iter()
-            .find(|token| token.kind == TokenKind::Label)?;
+            .first_significant_token()
+            .filter(|token| token.kind == TokenKind::Label)?;
         let label = token
             .text(self.source())
             .trim()
@@ -62,6 +60,15 @@ impl ParsedDocument {
             .next()
             .unwrap_or_default();
         (!label.is_empty()).then(|| label.to_ascii_lowercase())
+    }
+
+    fn first_significant_token(&self) -> Option<&Token> {
+        self.tokens.iter().find(|token| {
+            !matches!(
+                token.kind,
+                TokenKind::Whitespace | TokenKind::Newline | TokenKind::EchoControl
+            )
+        })
     }
 
     pub(crate) fn text(&self, span: Span) -> &str {
@@ -97,6 +104,18 @@ fn parse_program_range(document: &ParsedDocument, range: Span) -> Program {
         match token.kind {
             TokenKind::LeftParen => depth += 1,
             TokenKind::RightParen => depth = depth.saturating_sub(1),
+            TokenKind::Newline if depth == 0 => {
+                if let Some(command) =
+                    parse_command(document, trim_range(document, start, token.span.start))
+                {
+                    parts.push(ChainPart {
+                        operator: next_operator,
+                        command,
+                    });
+                    next_operator = ChainOperator::Always;
+                }
+                start = token.span.end;
+            }
             TokenKind::Operator(operator) if depth == 0 => {
                 if let Some(command) =
                     parse_command(document, trim_range(document, start, token.span.start))

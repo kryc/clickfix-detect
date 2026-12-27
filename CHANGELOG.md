@@ -108,6 +108,10 @@ move the relevant entries into a dated section.
   imports and exports only, and section headers plus file-backed `PT_LOAD`
   segments, so the null dynamic symbol no longer triggers a spurious import
   truncation and appended load segments are not dropped silently.
+- cmd batch blocks spanning several physical lines keep each line as its own
+  statement, so a multiline `if (...)` or `for ... do (...)` block with two
+  `echo` lines prints two lines. Caret (`^`) continuations still join lines,
+  and `::`/`rem` lines inside a block no longer disable the whole block.
 
 
 ### Changed
