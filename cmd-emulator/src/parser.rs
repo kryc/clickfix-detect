@@ -206,7 +206,7 @@ fn parse_command(document: &ParsedDocument, range: Span) -> Option<Command> {
         {
             target_index += 1;
         }
-        let target = tokens.get(target_index).map(|target| target.span);
+        let target = redirect_target(tokens, &mut target_index);
         let excluded_end = target.map_or(token.span.end, |target| target.end);
         excluded.push(Span {
             start: token.span.start,
@@ -608,6 +608,36 @@ fn split_else(document: &ParsedDocument, range: Span) -> (Span, Option<Span>) {
         }
     }
     (range, None)
+}
+
+/// Returns the redirect word starting at `index`, which spans adjacent tokens
+/// such as `%DIR%\name.txt`, and leaves `index` on its last token.
+fn redirect_target(tokens: &[Token], index: &mut usize) -> Option<Span> {
+    let first = tokens.get(*index)?;
+    let mut end = first.span.end;
+    while let Some(next) = tokens.get(*index + 1) {
+        if next.span.start != end || !is_redirect_target_part(&next.kind) {
+            break;
+        }
+        end = next.span.end;
+        *index += 1;
+    }
+    Some(Span {
+        start: first.span.start,
+        end,
+    })
+}
+
+fn is_redirect_target_part(kind: &TokenKind) -> bool {
+    !matches!(
+        kind,
+        TokenKind::Whitespace
+            | TokenKind::Newline
+            | TokenKind::LeftParen
+            | TokenKind::RightParen
+            | TokenKind::Operator(_)
+            | TokenKind::Redirect(_)
+    )
 }
 
 fn complement_ranges(range: Span, excluded: &[Span]) -> Vec<Span> {

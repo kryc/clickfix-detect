@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- cmd redirection targets expand environment variables, delayed expansion,
+  and batch arguments, including targets made of adjacent tokens.
 - cmd `call :label` resumes the caller's command chain and loop after the
   subroutine returns.
 - Signed UTF-8 BOM and UTF-16 PowerShell files read through `--file` or

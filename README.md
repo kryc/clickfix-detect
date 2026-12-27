@@ -96,7 +96,8 @@ before hashing.
 - Standalone `cmd-emulator`: batch labels, arguments, `goto`, subroutine
   calls, `if`, bounded `for`, stdout pipelines, environment expansion,
   chaining, redirection, virtual files, and synchronous typed process results.
-  Subroutine calls resume the enclosing command chain or loop on return.
+  Subroutine calls resume the enclosing command chain or loop on return;
+  redirection targets support environment and batch-argument expansion.
 - Runbox command utilities: `find`, `findstr`, `more`, `sort`, `where`,
   `curl`/`wget`, BITS, `certutil`, `reg`, basic `xcopy`/`robocopy`, `attrib`,
   `chcp`, scheduled tasks, services, firewall/portproxy state, WMIC process
