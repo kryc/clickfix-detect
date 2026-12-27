@@ -2,8 +2,7 @@ use bash_emulator::BashEmulator;
 use clap::{Parser, ValueEnum};
 use cli_support::EnvironmentOverride;
 use emulator_core::{AnalysisLimits, Host, HostPlatform, HostSnapshot, VirtualHost};
-use rustyline::{error::ReadlineError, DefaultEditor};
-use std::io::{self, BufRead, IsTerminal};
+use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -93,76 +92,47 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    if io::stdin().is_terminal() {
-        run_terminal_interactive(arguments)
-    } else {
-        run_stream_interactive(arguments)
-    }
+    cli_support::run_line_session(&mut BashSession {
+        emulator: BashEmulator::new(),
+        host: create_host(arguments),
+        trace: arguments.trace,
+        trace_index: 0,
+    })
 }
 
-fn run_terminal_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let mut host = create_host(arguments);
-    let mut emulator = BashEmulator::new();
-    let mut editor = DefaultEditor::new()?;
-    let mut trace_index = 0;
-    loop {
-        let host_name = match host.platform() {
+struct BashSession {
+    emulator: BashEmulator,
+    host: VirtualHost,
+    trace: bool,
+    trace_index: usize,
+}
+
+impl cli_support::LineSession for BashSession {
+    fn prompt(&self) -> String {
+        let host_name = match self.host.platform() {
             HostPlatform::MacOs => "mac",
             HostPlatform::Linux => "linux",
             HostPlatform::Windows => "windows",
         };
-        let prompt = format!("analysis@{host_name}:{}$ ", emulator.current_directory());
-        match editor.readline(&prompt) {
-            Ok(line) => {
-                let trimmed = line.trim();
-                if matches!(trimmed, "exit" | "quit" | ":exit" | ":quit") {
-                    break;
-                }
-                if !trimmed.is_empty() {
-                    editor.add_history_entry(trimmed)?;
-                    evaluate(
-                        trimmed,
-                        &mut emulator,
-                        &mut host,
-                        arguments.trace,
-                        &mut trace_index,
-                    );
-                }
-            }
-            Err(ReadlineError::Interrupted) => {}
-            Err(ReadlineError::Eof) => break,
-            Err(error) => return Err(error.into()),
-        }
+        format!(
+            "analysis@{host_name}:{}$ ",
+            self.emulator.current_directory()
+        )
     }
-    Ok(())
-}
 
-fn run_stream_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
-    let mut host = create_host(arguments);
-    let mut emulator = BashEmulator::new();
-    let mut trace_index = 0;
-    loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if matches!(trimmed, "exit" | "quit" | ":exit" | ":quit") {
-            break;
-        }
-        if !trimmed.is_empty() {
-            evaluate(
-                trimmed,
-                &mut emulator,
-                &mut host,
-                arguments.trace,
-                &mut trace_index,
-            );
-        }
+    fn is_exit(&self, line: &str) -> bool {
+        matches!(line, "exit" | "quit" | ":exit" | ":quit")
     }
-    Ok(())
+
+    fn evaluate(&mut self, line: &str) {
+        evaluate(
+            line,
+            &mut self.emulator,
+            &mut self.host,
+            self.trace,
+            &mut self.trace_index,
+        );
+    }
 }
 
 fn evaluate(

@@ -2,8 +2,7 @@ use clap::Parser;
 use cli_support::EnvironmentOverride;
 use cmd_emulator::CmdEmulator;
 use emulator_core::{AnalysisLimits, Host, HostSnapshot, VirtualHost};
-use rustyline::{error::ReadlineError, DefaultEditor};
-use std::io::{self, BufRead, IsTerminal};
+use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -91,71 +90,39 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    if io::stdin().is_terminal() {
-        run_terminal_interactive(arguments)
-    } else {
-        run_stream_interactive(arguments)
-    }
+    cli_support::run_line_session(&mut CmdSession {
+        emulator: CmdEmulator::new().with_delayed_expansion(arguments.delayed_expansion),
+        host: create_host(arguments),
+        trace: arguments.trace,
+        trace_index: 0,
+    })
 }
 
-fn run_terminal_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let mut host = create_host(arguments);
-    let mut emulator = CmdEmulator::new().with_delayed_expansion(arguments.delayed_expansion);
-    let mut editor = DefaultEditor::new()?;
-    let mut trace_index = 0;
-    loop {
-        let prompt = format!("{}> ", emulator.current_directory());
-        match editor.readline(&prompt) {
-            Ok(line) => {
-                let trimmed = line.trim();
-                if matches_ignore_ascii_case(trimmed, &["exit", "quit"]) {
-                    break;
-                }
-                if !trimmed.is_empty() {
-                    editor.add_history_entry(trimmed)?;
-                    evaluate_interactive(
-                        trimmed,
-                        &mut emulator,
-                        &mut host,
-                        arguments.trace,
-                        &mut trace_index,
-                    );
-                }
-            }
-            Err(ReadlineError::Interrupted) => {}
-            Err(ReadlineError::Eof) => break,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
+struct CmdSession {
+    emulator: CmdEmulator,
+    host: VirtualHost,
+    trace: bool,
+    trace_index: usize,
 }
 
-fn run_stream_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
-    let mut host = create_host(arguments);
-    let mut emulator = CmdEmulator::new().with_delayed_expansion(arguments.delayed_expansion);
-    let mut trace_index = 0;
-    loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if matches_ignore_ascii_case(trimmed, &["exit", "quit"]) {
-            break;
-        }
-        if !trimmed.is_empty() {
-            evaluate_interactive(
-                trimmed,
-                &mut emulator,
-                &mut host,
-                arguments.trace,
-                &mut trace_index,
-            );
-        }
+impl cli_support::LineSession for CmdSession {
+    fn prompt(&self) -> String {
+        format!("{}> ", self.emulator.current_directory())
     }
-    Ok(())
+
+    fn is_exit(&self, line: &str) -> bool {
+        matches_ignore_ascii_case(line, &["exit", "quit"])
+    }
+
+    fn evaluate(&mut self, line: &str) {
+        evaluate_interactive(
+            line,
+            &mut self.emulator,
+            &mut self.host,
+            self.trace,
+            &mut self.trace_index,
+        );
+    }
 }
 
 fn evaluate_interactive(
@@ -224,8 +191,8 @@ fn matches_ignore_ascii_case(value: &str, candidates: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rustyline::history::{History, SearchDirection};
+    use rustyline::DefaultEditor;
 
     #[test]
     fn line_editor_retains_history() {
