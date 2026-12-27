@@ -573,6 +573,9 @@ fn call_http(
         "open" => {
             method = argument(arguments, 0).string();
             url = argument(arguments, 1).string();
+            headers.clear();
+            status = 0;
+            body.clear();
         }
         "setrequestheader" => {
             headers.insert(
@@ -588,17 +591,18 @@ fn call_http(
                 }
                 value => value.string().into_bytes(),
             };
-            if let Some(response) = host.network_request_detailed(NetworkRequest {
-                method: method.clone(),
-                url: url.clone(),
-                headers: headers.clone(),
-                body: request_body,
-                origin: "Windows script HTTP COM".into(),
-                depth,
-            }) {
-                status = response.status;
-                body = response.body;
-            }
+            let response = host
+                .network_request_detailed(NetworkRequest {
+                    method: method.clone(),
+                    url: url.clone(),
+                    headers: headers.clone(),
+                    body: request_body,
+                    origin: "Windows script HTTP COM".into(),
+                    depth,
+                })
+                .ok_or_else(|| ScriptError::Runtime("HTTP network response unavailable".into()))?;
+            status = response.status;
+            body = response.body;
         }
         _ => {}
     }
