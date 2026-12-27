@@ -1076,14 +1076,10 @@ impl PowerShellEmulator {
         let limit = virtual_traversal_limit(host);
         let files_incomplete = all_files.len() > limit;
         if files_incomplete {
-            host.emit(
-                TraceEvent::new(
-                    depth,
-                    Engine::PowerShell,
-                    EventKind::LimitReached,
-                    "bounded recursive virtual directory copy",
-                )
-                .with_data("limit", limit.to_string()),
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                &format!("recursive virtual directory copy limited to {limit} files"),
             );
         }
         let files = all_files.into_iter().take(limit).collect::<Vec<_>>();

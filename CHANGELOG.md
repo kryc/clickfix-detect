@@ -58,6 +58,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Report partial analysis when recursive PowerShell file traversal is limited.
 - Bound PowerShell directory traversal by the loop limit, not the file-count limit.
 - Preserve virtual-file attributes in PowerShell copies.
 - Preserve empty directories and their attributes in recursive PowerShell copies

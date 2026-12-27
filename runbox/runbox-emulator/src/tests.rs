@@ -2142,6 +2142,35 @@ fn directory_traversal_limit_stops_before_moving_files() {
 }
 
 #[test]
+fn limited_recursive_file_moves_report_partial_and_keep_source_directory() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_virtual_files: 3,
+        max_loop_iterations: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\a", b"a")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\b", b"b")
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Move-Item 'C:\src' 'C:\dest' -Recurse".into(),
+        ))
+        .unwrap();
+    assert!(result.snapshot.limits_reached > 0);
+    assert!(runbox.host().directory_exists(r"C:\src"));
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\src\b"),
+        Some(b"b".as_slice())
+    );
+    assert!(runbox.host().deleted_files().is_empty());
+}
+
+#[test]
 fn recursive_move_works_with_a_full_virtual_disk() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_virtual_files: 2,
