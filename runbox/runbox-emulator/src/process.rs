@@ -326,12 +326,20 @@ impl Host for Runbox {
                 error,
                 HostError::StepLimit
                     | HostError::DepthLimit { .. }
+                    | HostError::InputLimit { .. }
                     | HostError::ChildProcessLimit
                     | HostError::EvidenceLimit
             ) =>
             {
                 Some(error)
             }
+            Err(
+                RunboxError::Cmd(CmdError::InputTooLarge)
+                | RunboxError::Bash(BashError::InputTooLarge)
+                | RunboxError::WindowsScript(ScriptError::InputTooLarge),
+            ) => Some(HostError::InputLimit {
+                limit: self.host.limits().max_input_bytes,
+            }),
             Err(error) => {
                 result.exit_code = 1;
                 result.stderr.push(error.to_string());

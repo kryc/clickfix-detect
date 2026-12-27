@@ -38,6 +38,7 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
+        host.check_input_size(script.len(), Engine::PowerShell, depth)?;
         let parser = ParsedSource::parse(script)
             .map_err(|diagnostic| PowerShellError::Parser(diagnostic.to_string()))?;
         self.execute_script(&parser, parser.source(), host, depth)

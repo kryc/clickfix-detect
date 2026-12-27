@@ -19,8 +19,6 @@ use std::collections::BTreeMap;
 use syntax::{unquote_and_unescape, ChainOperator, Stream};
 use thiserror::Error;
 
-const MAX_INPUT_BYTES: usize = 1024 * 1024;
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CmdResult {
     pub stdout: Vec<String>,
@@ -41,7 +39,7 @@ pub struct CmdParseSummary {
 pub enum CmdError {
     #[error(transparent)]
     Host(#[from] HostError),
-    #[error("cmd input exceeds the {MAX_INPUT_BYTES} byte limit")]
+    #[error("cmd input exceeds the configured byte limit")]
     InputTooLarge,
     #[error("cmd loop iteration limit {limit} reached")]
     LoopLimit { limit: usize },
@@ -158,9 +156,11 @@ impl CmdEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CmdResult, CmdError> {
-        if command.len() > MAX_INPUT_BYTES {
-            return Err(CmdError::InputTooLarge);
-        }
+        host.check_input_size(command.len(), Engine::Cmd, depth)
+            .map_err(|error| match error {
+                HostError::InputLimit { .. } => CmdError::InputTooLarge,
+                other => CmdError::Host(other),
+            })?;
         host.consume_step(Engine::Cmd, depth, "parsing cmd input")?;
         let document = ParsedDocument::parse(command);
         host.emit(
@@ -211,9 +211,11 @@ impl CmdEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CmdResult, CmdError> {
-        if batch.len() > MAX_INPUT_BYTES {
-            return Err(CmdError::InputTooLarge);
-        }
+        host.check_input_size(batch.len(), Engine::Cmd, depth)
+            .map_err(|error| match error {
+                HostError::InputLimit { .. } => CmdError::InputTooLarge,
+                other => CmdError::Host(other),
+            })?;
         let arguments = args.iter().map(|value| value.as_ref().into()).collect();
         let mut context = BatchContext::new(batch, file_name, arguments);
         context.depth = depth;

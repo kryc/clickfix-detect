@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Make Runbox and interpreter input limits configurable per profile.
 - Add serde-compatible Runbox platform profiles with limit overrides.
 - Propagate PowerShell's current location through modeled process launches.
 - Start PowerShell child interpreters and associated scripts in the caller's directory.

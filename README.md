@@ -51,6 +51,9 @@ modeled COM launch paths.
 `RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;
 `Runbox::from_profile` accepts a profile with runtime limit overrides. Profiles
 are serializable and accept partial `limits` overrides when deserialized.
+`limits.max_input_bytes` bounds Runbox and interpreter input in bytes, defaults
+to 1 MiB, and can be raised or lowered per instance. Oversized child input
+records a resource limit and stops analysis.
 The common byte-oriented `*`/`?` shell matcher lives in
 `emulator_core::pattern`; Windows callers use ASCII-insensitive matching and
 POSIX callers use case-sensitive matching.

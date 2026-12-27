@@ -39,6 +39,87 @@ fn profiles_select_platform_and_deserialize_limit_overrides() {
     );
 }
 
+#[test]
+fn configured_input_limit_applies_to_runbox_and_individual_interpreters() {
+    let limits = AnalysisLimits {
+        max_input_bytes: 4,
+        ..AnalysisLimits::default()
+    };
+    for input in [
+        RunboxInput::RawCommand("echo x".into()),
+        RunboxInput::PowerShellScript("echo x".into()),
+        RunboxInput::BashScript("echo x".into()),
+        RunboxInput::LinuxShellScript("echo x".into()),
+    ] {
+        assert!(Runbox::new(limits.clone()).emulate(input).is_err());
+    }
+    let mut host = emulator_core::VirtualHost::new(limits.clone());
+    assert!(cmd_emulator::CmdEmulator::new()
+        .emulate("echo x", &mut host, 0)
+        .is_err());
+    assert!(cmd_emulator::CmdEmulator::new()
+        .emulate_batch("echo x", &mut host, 0)
+        .is_err());
+    assert!(powershell_emulator::PowerShellEmulator::new()
+        .emulate("echo x", &mut host, 0)
+        .is_err());
+    assert!(windows_script_emulator::WindowsScriptEmulator::new()
+        .emulate(
+            "hello",
+            windows_script_emulator::ScriptLanguage::JScript,
+            windows_script_emulator::ScriptHost::WScript,
+            &[] as &[String],
+            &mut host,
+            0
+        )
+        .is_err());
+    let mut linux = emulator_core::VirtualHost::linux(limits);
+    assert!(bash_emulator::BashEmulator::new()
+        .emulate("echo x", &mut linux, 0)
+        .is_err());
+    assert!(bash_emulator::BashEmulator::new()
+        .emulate("echo", &mut linux, 0)
+        .is_ok());
+    assert!(bash_emulator::BashEmulator::new()
+        .emulate("#éé", &mut linux, 0)
+        .is_err());
+}
+
+#[test]
+fn input_limit_can_be_raised_above_the_previous_hard_cap() {
+    let source = format!("#{}", "x".repeat(1024 * 1024));
+    let mut host = emulator_core::VirtualHost::linux(AnalysisLimits {
+        max_input_bytes: source.len(),
+        ..AnalysisLimits::default()
+    });
+    assert!(bash_emulator::BashEmulator::new()
+        .emulate(&source, &mut host, 0)
+        .is_ok());
+}
+
+#[test]
+fn oversized_child_input_propagates_as_an_analysis_limit() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_input_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let intent = ProcessIntent {
+        program: "bash".into(),
+        args: vec!["-c".into(), "echo x".into()],
+        command_line: "bash -c 'echo x'".into(),
+        origin: "test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    assert!(matches!(
+        runbox.process_request(intent),
+        Err(emulator_core::HostError::InputLimit { limit: 4 })
+    ));
+    assert!(runbox.host().snapshot().limits_reached > 0);
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

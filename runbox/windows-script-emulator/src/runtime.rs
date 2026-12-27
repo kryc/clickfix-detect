@@ -772,6 +772,7 @@ pub(crate) fn execute_source(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Flow, ScriptError> {
+    host.check_input_size(source.len(), runtime.engine(), depth)?;
     match language {
         ScriptLanguage::JScript => crate::jscript::execute(source, runtime, host, depth),
         ScriptLanguage::VBScript => crate::vbscript::execute(source, runtime, host, depth),
