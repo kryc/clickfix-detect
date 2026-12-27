@@ -195,6 +195,29 @@ fn caps_adversarial_ranges_and_repetition() {
 }
 
 #[test]
+fn short_circuits_logical_operators() {
+    let (stdout, _) = emulate(
+        r"
+        $global:calls = 0
+        function Touch { $global:calls += 1; $true }
+        Write-Output ($false -and $(throw 'unexpected'))
+        Write-Output ($true -or $(throw 'unexpected'))
+        Write-Output ($false -AND (Touch))
+        Write-Output ($true -Or (Touch))
+        Write-Output $global:calls
+        Write-Output ($true -and (Touch))
+        Write-Output ($false -or (Touch))
+        Write-Output $global:calls
+        ",
+    );
+
+    assert_eq!(
+        stdout,
+        ["False", "True", "False", "True", "0", "True", "True", "2"]
+    );
+}
+
+#[test]
 fn restores_caller_scope_when_function_throws() {
     let (stdout, _) = emulate(
         r"

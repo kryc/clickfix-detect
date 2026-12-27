@@ -75,6 +75,9 @@ move the relevant entries into a dated section.
   parameter default) now restore the caller's variables, so a caller's
   `catch` block and later statements no longer see the function's locals.
   Deliberate `$global:` writes still persist.
+- PowerShell `-and` and `-or` short-circuit: the right operand is no longer
+  evaluated when the left operand decides the result, so
+  `$false -and $(throw 'x')` returns `False` instead of aborting.
 
 
 ### Changed
