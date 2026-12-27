@@ -307,7 +307,7 @@ impl Runbox {
         };
         let content = String::from_utf8_lossy(&bytes);
         if extension == "ps1" {
-            self.emulate_powershell(&content, depth + 1)
+            self.emulate_powershell(&content, &intent.current_directory, depth + 1)
         } else if matches!(extension.as_str(), "sh" | "command") {
             self.emulate_bash_with_args(
                 &content,

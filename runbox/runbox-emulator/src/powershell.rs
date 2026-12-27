@@ -36,7 +36,7 @@ impl Runbox {
                             )
                             .with_data("decoded_bytes", script.len().to_string()),
                         );
-                        return self.emulate_powershell(&script, depth);
+                        return self.emulate_powershell(&script, &intent.current_directory, depth);
                     }
                     Err(error) => {
                         self.host.unsupported(
@@ -54,7 +54,11 @@ impl Runbox {
             if let Some(path) = arguments.get(index + 1) {
                 let path = &self.resolve_launch_path(&intent.current_directory, path);
                 if let Some(bytes) = self.host.read_file(path, Engine::Runbox, depth) {
-                    return self.emulate_powershell(&String::from_utf8_lossy(&bytes), depth);
+                    return self.emulate_powershell(
+                        &String::from_utf8_lossy(&bytes),
+                        &intent.current_directory,
+                        depth,
+                    );
                 }
                 self.host.unsupported(
                     Engine::Runbox,
@@ -69,7 +73,7 @@ impl Runbox {
 
         if let Some(index) = find_argument(arguments, &["-command", "-c"]) {
             let script = arguments[index + 1..].join(" ");
-            return self.emulate_powershell(&script, depth);
+            return self.emulate_powershell(&script, &intent.current_directory, depth);
         }
 
         let script = arguments
@@ -79,7 +83,7 @@ impl Runbox {
             .collect::<Vec<_>>()
             .join(" ");
         if !script.is_empty() {
-            self.emulate_powershell(&script, depth)?;
+            self.emulate_powershell(&script, &intent.current_directory, depth)?;
         }
         Ok(())
     }
@@ -87,9 +91,13 @@ impl Runbox {
     pub(crate) fn emulate_powershell(
         &mut self,
         script: &str,
+        current_directory: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
         let mut emulator = PowerShellEmulator::new();
+        if !current_directory.is_empty() {
+            emulator.set_current_directory(current_directory);
+        }
         let result = emulator.emulate(script, self, depth)?;
         self.record_process_result(&result.stdout, &[], 0);
         Ok(())

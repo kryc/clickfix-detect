@@ -149,7 +149,7 @@ impl Runbox {
                     )
                     .with_data("bytes", script.len().to_string()),
                 );
-                self.emulate_powershell(&script, 0)?;
+                self.emulate_powershell(&script, "", 0)?;
             }
             RunboxInput::BashScript(script) => {
                 self.host.emit(
