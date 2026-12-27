@@ -33,6 +33,8 @@ move the relevant entries into a dated section.
   `/s`) whose names match the whole pattern, including `?`; `del *.txt` no
   longer removes `note.dat`. `rmdir /s` removes only the directory's own
   descendants, not files in sibling directories sharing a name prefix.
+- The Windows command-line splitter keeps empty quoted arguments: `tool one
+  "" two ""` now yields five arguments instead of three.
 
 
 ### Changed
