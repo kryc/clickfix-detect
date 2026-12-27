@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject recursive PowerShell directory moves into the source subtree.
 - Move virtual files without requiring additional file slots or disk capacity,
   retaining complete contents and executable metadata.
 - Preserve virtual file and directory path spelling independently of normalized

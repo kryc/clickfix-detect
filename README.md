@@ -57,6 +57,7 @@ Moving or renaming a file does not create deleted-file evidence. Custom
 distinct paths; its default refuses them to avoid modifying aliases. The
 virtual host moves files without needing spare file slots or disk capacity;
 recursive directory moves can stop partway through if a later move fails.
+PowerShell rejects moving a directory into itself or one of its descendants.
 An artefact's `truncated` field refers to its report preview, not its stored
 bytes. `Detector::analyze_with_mode_retaining_runbox` returns the report and
 the Runbox, allowing callers to query these bytes after analysis (including
