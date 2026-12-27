@@ -553,7 +553,8 @@ status when no network response is available.
 Modeled PowerShell `WebClient` transfer methods and `WebRequest.GetResponse`
 raise catchable errors when their response is unavailable. The modeled
 `HttpClient` methods also report these errors immediately; asynchronous tasks
-are not modeled.
+are not modeled. PowerShell HTTP COM objects pass headers and bodies to
+responders, and `Send` raises a catchable error when no response is available.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console

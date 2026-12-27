@@ -1,7 +1,7 @@
 use crate::archives::extract_zip;
 use crate::syntax::{normalize_variable, split_windows_command_line};
 use crate::{PowerShellEmulator, PowerShellError, Value};
-use emulator_core::{windows::classify_com_progid, Engine, Host, NetworkIntent};
+use emulator_core::{windows::classify_com_progid, Engine, Host, NetworkRequest};
 use std::collections::BTreeMap;
 
 static NULL_VALUE: Value = Value::Null;
@@ -180,6 +180,10 @@ impl PowerShellEmulator {
                     [
                         ("Method".into(), Value::String(method)),
                         ("Url".into(), Value::String(url)),
+                        ("Headers".into(), Value::Map(BTreeMap::new())),
+                        ("Status".into(), Value::Number(0)),
+                        ("ResponseBody".into(), Value::Bytes(Vec::new())),
+                        ("ResponseText".into(), Value::String(String::new())),
                     ],
                 );
                 Value::Null
@@ -201,27 +205,38 @@ impl PowerShellEmulator {
             ("msxml2.xmlhttp" | "winhttp.winhttprequest.5.1", "send") => {
                 let method = property(properties, "Method").as_string();
                 let url = property(properties, "Url").as_string();
-                let response = host.network_request(NetworkIntent {
-                    method: if method.is_empty() {
-                        "GET".into()
-                    } else {
-                        method
-                    },
-                    url,
-                    origin: format!("PowerShell COM {com_type}.Send"),
-                    depth,
-                });
-                if let Some(response) = response {
-                    let text = String::from_utf8_lossy(&response.body).into_owned();
-                    self.update_com_properties(
-                        receiver_expression,
-                        [
-                            ("Status".into(), Value::Number(i64::from(response.status))),
-                            ("ResponseBody".into(), Value::Bytes(response.body)),
-                            ("ResponseText".into(), Value::String(text)),
-                        ],
-                    );
-                }
+                let headers = match properties.get("Headers") {
+                    Some(Value::Map(headers)) => headers
+                        .iter()
+                        .map(|(name, value)| (name.clone(), value.as_string()))
+                        .collect(),
+                    _ => BTreeMap::new(),
+                };
+                let response = host
+                    .network_request_detailed(NetworkRequest {
+                        method: if method.is_empty() {
+                            "GET".into()
+                        } else {
+                            method
+                        },
+                        url,
+                        headers,
+                        body: args.first().map_or_else(Vec::new, Value::as_bytes),
+                        origin: format!("PowerShell COM {com_type}.Send"),
+                        depth,
+                    })
+                    .ok_or_else(|| {
+                        PowerShellError::Evaluation("HTTP COM network response unavailable".into())
+                    })?;
+                let text = String::from_utf8_lossy(&response.body).into_owned();
+                self.update_com_properties(
+                    receiver_expression,
+                    [
+                        ("Status".into(), Value::Number(i64::from(response.status))),
+                        ("ResponseBody".into(), Value::Bytes(response.body)),
+                        ("ResponseText".into(), Value::String(text)),
+                    ],
+                );
                 Value::Null
             }
             ("adodb.stream", "open" | "close") | ("textstream", "close") => Value::Null,

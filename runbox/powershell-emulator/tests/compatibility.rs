@@ -105,6 +105,48 @@ fn webclient_upload_unavailable_response_raises_catchable_error() {
 }
 
 #[test]
+fn http_com_send_reports_unavailable_response() {
+    let (stdout, host) = emulate(
+        r"
+        $client = New-Object -ComObject MSXML2.XMLHTTP
+        $client.Open('POST', 'https://example.invalid/upload', $false)
+        try { $client.Send('body'); Write-Output 'unexpected' }
+        catch { Write-Output 'send failed' }
+        ",
+    );
+    assert_eq!(stdout, ["send failed"]);
+    assert_eq!(host.snapshot().network_activity.len(), 1);
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_network_responder(|request: &emulator_core::NetworkRequest| {
+        if request.url.ends_with("/blocked") {
+            assert!(request.headers.is_empty());
+            return Ok(None);
+        }
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.headers["X-Test"], "value");
+        assert_eq!(request.body, b"body");
+        Ok(Some(NetworkResponse::text("reply")))
+    });
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $client = New-Object -ComObject MSXML2.XMLHTTP
+            $client.Open('POST', 'https://example.invalid/upload', $false)
+            $client.SetRequestHeader('X-Test', 'value')
+            $client.Send('body')
+            Write-Output $client.ResponseText
+            $client.Open('GET', 'https://example.invalid/blocked', $false)
+            try { $client.Send() } catch { Write-Output $client.Status }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["reply", "0"]);
+}
+
+#[test]
 fn evaluates_arithmetic_strings_characters_and_ranges() {
     let (stdout, _) = emulate(
         r#"
