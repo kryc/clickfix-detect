@@ -603,6 +603,8 @@ Rust source files use LF line endings; signed script fixtures retain their
 original bytes.
 The performance gate includes repeated virtual-file appends; binary and script
 signature inspections still run on each applicable write.
+Detection rules reuse a causal-graph index while considering all paths for
+classification, even when displayed evidence is limited.
 
 Pushing a `v<workspace-version>` tag runs the release workflow, verifies the
 tag against Cargo metadata, tests the revision, and publishes Linux CLI and
