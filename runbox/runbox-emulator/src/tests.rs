@@ -3223,3 +3223,42 @@ fn bitsadmin_rejects_http_error_page() {
     assert_ne!(result.exit_code, 0);
     assert!(runbox.host().virtual_file(r"C:\Temp\missing").is_none());
 }
+#[test]
+fn remote_wmic_rejects_http_error_stylesheet() {
+    let mut runbox = Runbox::default();
+    runbox.host_mut().register_network_response(
+        "GET",
+        "https://example.invalid/a.xsl",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        },
+    );
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "wmic.exe".into(),
+            args: vec![
+                "os".into(),
+                "get".into(),
+                "name".into(),
+                "/format:https://example.invalid/a.xsl".into(),
+            ],
+            command_line: "wmic.exe os get name /format:https://example.invalid/a.xsl".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+    assert!(!runbox
+        .host()
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.message.contains("was retrieved")));
+}

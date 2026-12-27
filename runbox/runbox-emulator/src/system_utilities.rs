@@ -263,7 +263,7 @@ impl Runbox {
                 origin: "wmic remote XSL".into(),
                 depth,
             });
-            if let Some(response) = response {
+            if let Some(response) = response.as_ref().filter(|response| response.status < 400) {
                 self.add_network_artifact(
                     ArtifactKind::Script,
                     "wmic-format.xsl",
@@ -277,12 +277,11 @@ impl Runbox {
                     "WMIC remote XSL was retrieved but not executed",
                 );
             } else {
-                self.emit_utility_result(
-                    &[],
-                    &["WMIC: network response unavailable".into()],
-                    1,
-                    depth,
+                let message = response.map_or_else(
+                    || "WMIC: network response unavailable".into(),
+                    |response| format!("WMIC: HTTP status {}", response.status),
                 );
+                self.emit_utility_result(&[], &[message], 1, depth);
             }
         } else {
             self.host
