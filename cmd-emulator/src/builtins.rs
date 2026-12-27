@@ -726,13 +726,9 @@ fn call(
         let Some(label) = words.first() else {
             return Ok(failure("The syntax of the command is incorrect."));
         };
-        if emulator.request_batch_action(BatchAction::Call {
-            label: label.clone(),
-            args: words[1..].to_vec(),
-        }) {
-            return Ok(success());
-        }
-        return Ok(failure("CALL :label was unexpected at this time."));
+        return Ok(emulator
+            .call_label(label, words[1..].to_vec(), host)?
+            .unwrap_or_else(|| failure("CALL :label was unexpected at this time.")));
     }
     emulator.execute_chain(trimmed, host, depth + 1)
 }

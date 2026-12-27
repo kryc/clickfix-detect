@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- cmd `call :label` resumes the caller's command chain and loop after the
+  subroutine returns.
 - Signed UTF-8 BOM and UTF-16 PowerShell files read through `--file` or
   standard input are verified, hashed, and sized from their original bytes
   instead of re-encoded text. `DetectorInput` gains `original_bytes` and a

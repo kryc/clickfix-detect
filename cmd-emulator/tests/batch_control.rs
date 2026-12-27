@@ -232,3 +232,36 @@ fn multiline_blocks_keep_statement_boundaries() {
         ]
     );
 }
+
+#[test]
+fn call_resumes_command_chain_and_loop_after_return() {
+    let mut host = host();
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate_batch(
+            r"
+call :say first & echo after
+for %%A in (1 2) do (call :say loop && echo next)
+echo done-%ERRORLEVEL%
+goto :eof
+:say
+echo say-%1
+exit /b 0
+",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "say-first",
+            "after",
+            "say-loop",
+            "next",
+            "say-loop",
+            "next",
+            "done-0"
+        ]
+    );
+}

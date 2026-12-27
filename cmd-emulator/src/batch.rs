@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone)]
 pub(crate) enum BatchAction {
     Goto(String),
-    Call { label: String, args: Vec<String> },
     Return(i32),
 }
 
@@ -20,6 +19,7 @@ pub(crate) struct BatchContext {
     pub lines: Vec<ParsedDocument>,
     pub labels: BTreeMap<String, usize>,
     pub file_name: String,
+    pub depth: usize,
     pub args: Vec<String>,
     pub shift: usize,
     pub pc: usize,
@@ -42,6 +42,7 @@ impl BatchContext {
             lines,
             labels,
             file_name: file_name.into(),
+            depth: 0,
             args,
             shift: 0,
             pc: 0,

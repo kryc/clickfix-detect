@@ -210,22 +210,69 @@ impl CmdEmulator {
             return Err(CmdError::InputTooLarge);
         }
         let arguments = args.iter().map(|value| value.as_ref().into()).collect();
-        self.batch = Some(BatchContext::new(batch, file_name, arguments));
-        let result = self.run_batch_context(host, depth);
+        let mut context = BatchContext::new(batch, file_name, arguments);
+        context.depth = depth;
+        self.batch = Some(context);
+        let result = self.run_batch_frames(host, 0);
         self.batch = None;
-        result
+        result.map(|output| CmdResult {
+            stdout: output.stdout,
+            stderr: output.stderr,
+            exit_code: output.code,
+            exited: output.exited,
+        })
     }
 
-    fn run_batch_context(
+    /// Runs a batch subroutine to completion so the caller's command chain
+    /// and loop position resume after it returns.
+    pub(crate) fn call_label(
+        &mut self,
+        label: &str,
+        args: Vec<String>,
+        host: &mut dyn Host,
+    ) -> Result<Option<CommandOutput>, CmdError> {
+        let Some(batch) = self.batch.as_mut() else {
+            return Ok(None);
+        };
+        let floor = batch.call_depth() + 1;
+        host.consume_step(
+            Engine::Cmd,
+            batch.depth.saturating_add(floor),
+            "calling batch subroutine",
+        )?;
+        if !batch.call(label, args) {
+            return Ok(Some(CommandOutput {
+                stderr: vec![format!(
+                    "The system cannot find the batch label specified - {label}"
+                )],
+                code: 1,
+                ..CommandOutput::default()
+            }));
+        }
+        self.run_batch_frames(host, floor).map(Some)
+    }
+
+    /// Executes batch lines until the call stack drops below `floor`.
+    fn run_batch_frames(
         &mut self,
         host: &mut dyn Host,
-        depth: usize,
-    ) -> Result<CmdResult, CmdError> {
-        let mut result = CommandOutput::default();
+        floor: usize,
+    ) -> Result<CommandOutput, CmdError> {
+        let mut result = CommandOutput {
+            code: if floor == 0 {
+                0
+            } else {
+                self.runtime.error_level
+            },
+            ..CommandOutput::default()
+        };
         loop {
             let Some(context) = self.batch.as_ref() else {
                 break;
             };
+            if context.call_depth() < floor {
+                break;
+            }
             if context.pc >= context.lines.len() {
                 if context.call_depth() == 0 {
                     break;
@@ -236,7 +283,7 @@ impl CmdEmulator {
                     .return_from_call();
                 continue;
             }
-            let execution_depth = depth.saturating_add(context.call_depth());
+            let execution_depth = context.depth.saturating_add(context.call_depth());
             host.consume_step(
                 Engine::Cmd,
                 execution_depth,
@@ -259,26 +306,15 @@ impl CmdEmulator {
                 .expect("batch context exists")
                 .action
                 .take();
-            self.apply_batch_action(action, &mut result, host, execution_depth)?;
+            self.apply_batch_action(action, &mut result);
             if result.exited {
                 break;
             }
         }
-        Ok(CmdResult {
-            stdout: result.stdout,
-            stderr: result.stderr,
-            exit_code: result.code,
-            exited: result.exited,
-        })
+        Ok(result)
     }
 
-    fn apply_batch_action(
-        &mut self,
-        action: Option<BatchAction>,
-        result: &mut CommandOutput,
-        host: &mut dyn Host,
-        depth: usize,
-    ) -> Result<(), CmdError> {
+    fn apply_batch_action(&mut self, action: Option<BatchAction>, result: &mut CommandOutput) {
         match action {
             Some(BatchAction::Goto(label)) => {
                 if !self
@@ -286,21 +322,6 @@ impl CmdEmulator {
                     .as_mut()
                     .expect("batch context exists")
                     .jump(&label)
-                {
-                    result.stderr.push(format!(
-                        "The system cannot find the batch label specified - {label}"
-                    ));
-                    result.code = 1;
-                    self.runtime.error_level = 1;
-                }
-            }
-            Some(BatchAction::Call { label, args }) => {
-                host.consume_step(Engine::Cmd, depth + 1, "calling batch subroutine")?;
-                if !self
-                    .batch
-                    .as_mut()
-                    .expect("batch context exists")
-                    .call(&label, args)
                 {
                     result.stderr.push(format!(
                         "The system cannot find the batch label specified - {label}"
@@ -319,7 +340,6 @@ impl CmdEmulator {
             }
             None => {}
         }
-        Ok(())
     }
 
     pub(crate) fn expand(&mut self, source: &str, host: &dyn Host) -> String {
