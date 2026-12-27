@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support filename wildcards, default listing, and `/S` recursion in `attrib`.
 - Track Windows-style virtual-file attributes as metadata across moves and
   retain them with deleted and displaced file evidence.
 - Add bounded virtual-file write handles with independent positions, sparse and
