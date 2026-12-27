@@ -1170,6 +1170,23 @@ mod tests {
     }
 
     #[test]
+    fn validates_signed_non_ascii_utf8_and_raw_offsets() {
+        let bytes = include_bytes!("../tests/fixtures/valid-nonascii.ps1");
+        let inspection = inspect(bytes, "ps1", &ScriptSignatureLimits::default());
+        assert_eq!(
+            inspection.status,
+            ScriptSignatureStatus::CryptographicallyValid,
+            "{:?}",
+            inspection.issues
+        );
+        assert_eq!(inspection.encoding, ScriptEncoding::Utf8);
+        assert_eq!(inspection.content_digest_valid, Some(true));
+        assert_eq!(inspection.signature_start, 28);
+        assert_eq!(inspection.signature_end, bytes.len());
+        assert!(bytes[inspection.signature_start..].starts_with(b"\r\n# SIG # Begin"));
+    }
+
+    #[test]
     fn validates_xml_style_and_timestamped_signatures() {
         let xml = inspect(
             include_bytes!("../tests/fixtures/valid-types.ps1xml"),
