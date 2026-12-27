@@ -95,6 +95,8 @@ moves and changes when a file is removed and recreated.
 archive attributes on files; the attributes follow file identity across moves
 and are retained in deleted and displaced file metadata. These flags are
 metadata only: they do not yet restrict operations or update automatically.
+Runbox models `attrib` queries and `+`/`-` changes for these flags on explicit
+file paths; wildcard and recursive options are not yet supported.
 `VirtualHost` also offers bounded read and write handles with independent
 positions that survive moves and deletion. Append handles write at the current
 end; sparse writes fill gaps with zero bytes. Open files replaced by a move are

@@ -317,10 +317,7 @@ impl Runbox {
             "xcopy" | "xcopy.exe" | "robocopy" | "robocopy.exe" => {
                 self.emulate_copy_utility(&program, intent)
             }
-            "attrib" | "attrib.exe" => {
-                self.emulate_attrib(intent);
-                Ok(())
-            }
+            "attrib" | "attrib.exe" => self.emulate_attrib(intent),
             "chcp" | "chcp.com" => {
                 self.emulate_chcp(intent);
                 Ok(())
