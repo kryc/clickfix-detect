@@ -39,7 +39,7 @@ impl Runbox {
             "ls" => self.emulate_linux_ls(intent),
             "find" => self.emulate_linux_find(intent),
             "ssh" | "scp" | "nc" | "netcat" => self.emulate_linux_network_tool(program, intent),
-            "chmod" => self.emulate_linux_chmod(intent)?,
+            "chmod" => self.emulate_posix_chmod(intent)?,
             "chown" | "chgrp" | "chattr" | "mount" | "umount" | "iptables" | "nft" | "ufw"
             | "setenforce" => self.emulate_linux_system_utility(program, intent),
             "date" => self.emit_linux_output(
@@ -489,21 +489,53 @@ impl Runbox {
         self.emit_linux_output(&[], &[], 0, intent.depth);
     }
 
-    fn emulate_linux_chmod(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
-        let executable = intent
-            .args
-            .first()
-            .is_some_and(|mode| mode.contains('x') || mode.ends_with("755"));
-        if executable {
-            for path in intent.args.iter().skip(1) {
-                self.host.register_executable(
-                    &resolve_linux_path(&intent.current_directory, path),
-                    Engine::Bash,
-                    intent.depth,
-                )?;
+    pub(crate) fn emulate_posix_chmod(
+        &mut self,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
+        let Some(mode) = intent.args.first() else {
+            self.emit_utility_result(&[], &["chmod: missing mode".into()], 1, intent.depth);
+            return Ok(());
+        };
+        if intent.args.len() < 2 {
+            self.emit_utility_result(&[], &["chmod: missing file".into()], 1, intent.depth);
+            return Ok(());
+        }
+        let current_directory = if intent.current_directory.is_empty() {
+            self.host.environment("HOME").unwrap_or("/home/analysis")
+        } else {
+            &intent.current_directory
+        }
+        .to_owned();
+        let mut errors = Vec::new();
+        for path in &intent.args[1..] {
+            let path = resolve_linux_path(&current_directory, path);
+            match emulator_core::permissions::apply_to_file(
+                &mut self.host,
+                &path,
+                mode,
+                Engine::Bash,
+                intent.depth,
+            )? {
+                emulator_core::permissions::ModeUpdate::Applied => {}
+                emulator_core::permissions::ModeUpdate::Invalid => {
+                    errors.push(format!("chmod: invalid mode: {mode}"));
+                    break;
+                }
+                emulator_core::permissions::ModeUpdate::Missing => {
+                    errors.push(format!("chmod: file not found: {path}"));
+                }
+                emulator_core::permissions::ModeUpdate::Unsupported => {
+                    self.host.unsupported(
+                        Engine::Bash,
+                        intent.depth,
+                        "chmod file mode is unavailable",
+                    );
+                    errors.push(format!("chmod: unsupported file mode: {path}"));
+                }
             }
         }
-        self.emit_linux_output(&[], &[], 0, intent.depth);
+        self.emit_utility_result(&[], &errors, i32::from(!errors.is_empty()), intent.depth);
         Ok(())
     }
 

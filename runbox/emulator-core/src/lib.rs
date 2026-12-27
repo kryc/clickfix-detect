@@ -14,6 +14,7 @@ pub mod content;
 pub mod evidence;
 mod network;
 pub mod pattern;
+pub mod permissions;
 pub mod windows;
 
 pub use binary_inspector::{
@@ -804,6 +805,26 @@ pub trait Host {
     /// Returns file attributes if the host supports them.
     fn file_attributes(&self, _path: &str) -> Option<VirtualFileAttributes> {
         None
+    }
+
+    /// Returns POSIX file mode bits if the host supports them.
+    fn file_mode(&self, _path: &str) -> Option<u16> {
+        None
+    }
+
+    /// Sets POSIX file mode bits when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit or invalid-mode error.
+    fn set_file_mode(
+        &mut self,
+        _path: &str,
+        _mode: u16,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
     }
 
     /// Sets file attributes when supported by the host.
@@ -3815,6 +3836,20 @@ impl Host for VirtualHost {
 
     fn file_attributes(&self, path: &str) -> Option<VirtualFileAttributes> {
         self.virtual_file_attributes(path)
+    }
+
+    fn file_mode(&self, path: &str) -> Option<u16> {
+        self.virtual_file_mode(path)
+    }
+
+    fn set_file_mode(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_mode_from(path, mode, engine, depth)
     }
 
     fn set_file_attributes(

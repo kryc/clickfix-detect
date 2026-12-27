@@ -137,6 +137,43 @@ fn ls_lists_virtual_files_without_runbox_on_linux() {
 }
 
 #[test]
+fn chmod_updates_numeric_and_symbolic_file_permissions() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tool", b"script").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator
+        .emulate("chmod 750 /tmp/tool", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/tool"), Some(0o750));
+    assert!(host.is_executable("/tmp/tool"));
+    emulator
+        .emulate("chmod u-x,g-w /tmp/tool", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/tool"), Some(0o650));
+    assert!(host.is_executable("/tmp/tool"));
+    emulator
+        .emulate("chmod a-x /tmp/tool", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/tool"), Some(0o640));
+    assert!(!host.is_executable("/tmp/tool"));
+    let result = emulator
+        .emulate("chmod +x /tmp/missing", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(host.virtual_file("/tmp/missing").is_none());
+    let result = emulator
+        .emulate("chmod 700 /tmp/missing /tmp/tool", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(host.virtual_file_mode("/tmp/tool"), Some(0o700));
+    let result = emulator
+        .emulate("chmod u+X /tmp/tool", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(host.virtual_file_mode("/tmp/tool"), Some(0o700));
+}
+
+#[test]
 fn arithmetic_for_loops_update_variables_and_honor_conditions() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();
