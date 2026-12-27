@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Retain deleted virtual files as compressed, queryable evidence under the
+  shared logical-byte budget while freeing their virtual-disk capacity.
 - Let detector callers retain the Runbox and query complete artefact content.
 - Retain complete compressed bytes of captured artefacts and stop with a partial
   analysis when the configurable logical evidence budget fills.

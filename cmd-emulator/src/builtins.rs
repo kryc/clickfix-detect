@@ -23,12 +23,12 @@ pub(crate) fn execute_parts(
         "pushd" => Ok(pushd(emulator, rest, host)),
         "popd" => Ok(popd(emulator)),
         "md" | "mkdir" => mkdir(emulator, rest, host, depth),
-        "rd" | "rmdir" => Ok(rmdir(emulator, rest, host, depth)),
+        "rd" | "rmdir" => rmdir(emulator, rest, host, depth),
         "dir" => Ok(dir(emulator, rest, host, depth)),
         "type" => Ok(type_files(emulator, rest, host, depth)),
         "copy" => copy(emulator, rest, host, depth),
         "move" => move_files(emulator, rest, host, depth),
-        "del" | "erase" => Ok(delete(emulator, rest, host, depth)),
+        "del" | "erase" => delete(emulator, rest, host, depth),
         "ren" | "rename" => rename(emulator, rest, host, depth),
         "ver" => Ok(output("Microsoft Windows [Version 10.0.22631.0]")),
         "path" => Ok(path(rest, host)),
@@ -270,7 +270,7 @@ fn rmdir(
     rest: &str,
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, CmdError> {
     let words = split_words(rest);
     let recursive = words.iter().any(|word| word.eq_ignore_ascii_case("/s"));
     let paths = words
@@ -278,7 +278,7 @@ fn rmdir(
         .filter(|word| !word.starts_with('/'))
         .collect::<Vec<_>>();
     if paths.is_empty() {
-        return failure("The syntax of the command is incorrect.");
+        return Ok(failure("The syntax of the command is incorrect."));
     }
     for path in paths {
         let resolved = emulator.runtime.resolve_path(path);
@@ -299,27 +299,30 @@ fn rmdir(
         children.sort();
         children.dedup();
         if (!files.is_empty() || !children.is_empty()) && !recursive {
-            return failure("The directory is not empty.");
+            return Ok(failure("The directory is not empty."));
         }
         let mut removed_host = false;
         if recursive {
             for file in files {
                 host.delete_file(&file, Engine::Cmd, depth);
+                host.check_analysis_limit()?;
             }
             for child in children {
                 emulator.runtime.directories.remove(&child);
             }
             removed_host = host.delete_directory(&resolved, true, Engine::Cmd, depth);
+            host.check_analysis_limit()?;
         }
         let removed_runtime = emulator.runtime.directories.remove(&normalized);
         if !recursive {
             removed_host = host.delete_directory(&resolved, false, Engine::Cmd, depth);
+            host.check_analysis_limit()?;
         }
         if !removed_runtime && !removed_host {
-            return failure("The system cannot find the file specified.");
+            return Ok(failure("The system cannot find the file specified."));
         }
     }
-    success()
+    Ok(success())
 }
 
 #[allow(clippy::too_many_lines)]
@@ -545,6 +548,7 @@ fn move_files(
             .find(|word| !word.starts_with('/'))
         {
             host.delete_file(&emulator.runtime.resolve_path(&source), Engine::Cmd, depth);
+            host.check_analysis_limit()?;
         }
         Ok(output("        1 file(s) moved."))
     } else {
@@ -570,7 +574,12 @@ fn directory_files(
         .collect()
 }
 
-fn delete(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize) -> CommandOutput {
+fn delete(
+    emulator: &CmdEmulator,
+    rest: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, CmdError> {
     let words = split_words(rest);
     let recursive = words.iter().any(|word| word.eq_ignore_ascii_case("/s"));
     let words = words
@@ -578,7 +587,7 @@ fn delete(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize)
         .filter(|word| !word.starts_with('/'))
         .collect::<Vec<_>>();
     if words.is_empty() {
-        return failure("The syntax of the command is incorrect.");
+        return Ok(failure("The syntax of the command is incorrect."));
     }
     let mut missing = false;
     for word in words {
@@ -601,15 +610,20 @@ fn delete(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize)
             }
             for file in files {
                 host.delete_file(&file, Engine::Cmd, depth);
+                host.check_analysis_limit()?;
             }
-        } else if !host.delete_file(&path, Engine::Cmd, depth) {
-            missing = true;
+        } else {
+            let removed = host.delete_file(&path, Engine::Cmd, depth);
+            host.check_analysis_limit()?;
+            if !removed {
+                missing = true;
+            }
         }
     }
     if missing {
-        failure("Could Not Find the specified file.")
+        Ok(failure("Could Not Find the specified file."))
     } else {
-        success()
+        Ok(success())
     }
 }
 
@@ -635,6 +649,7 @@ fn rename(
     };
     host.write_file(&target, &bytes, false, Engine::Cmd, depth)?;
     host.delete_file(&source, Engine::Cmd, depth);
+    host.check_analysis_limit()?;
     Ok(success())
 }
 

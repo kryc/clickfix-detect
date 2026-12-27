@@ -64,9 +64,9 @@ impl PowerShellEmulator {
                     depth,
                 )?;
                 let recurse = find_switch(arguments, "-recurse").is_some();
-                Some(Value::Bool(
-                    self.remove_provider_item(&path, recurse, host, depth),
-                ))
+                let removed = self.remove_provider_item(&path, recurse, host, depth);
+                host.check_analysis_limit()?;
+                Some(Value::Bool(removed))
             }
             "get-itemproperty" | "gp" => {
                 let path = self.provider_argument(
@@ -555,6 +555,9 @@ impl PowerShellEmulator {
                 } else {
                     host.delete_file(&target.path, Engine::PowerShell, depth)
                 };
+                if host.check_analysis_limit().is_err() {
+                    return removed;
+                }
                 if recurse {
                     let limit = virtual_traversal_limit(host);
                     if descendants.len() > limit {
@@ -570,6 +573,9 @@ impl PowerShellEmulator {
                     }
                     for child in descendants.into_iter().take(limit) {
                         removed |= host.delete_file(&child, Engine::PowerShell, depth);
+                        if host.check_analysis_limit().is_err() {
+                            return removed;
+                        }
                     }
                     self.directories
                         .retain(|directory, _| !directory.starts_with(&prefix));
@@ -995,6 +1001,7 @@ impl PowerShellEmulator {
             host.write_file(&destination_path, &bytes, false, Engine::PowerShell, depth)?;
             if move_item {
                 host.delete_file(&source.path, Engine::PowerShell, depth);
+                host.check_analysis_limit()?;
             }
             return Ok(Some(Value::String(destination_path)));
         }
@@ -1067,6 +1074,7 @@ impl PowerShellEmulator {
         if move_item {
             for file in files {
                 host.delete_file(&file, Engine::PowerShell, depth);
+                host.check_analysis_limit()?;
             }
             self.directories.retain(|directory, _| {
                 directory != &source_root && !directory.starts_with(&source_prefix)

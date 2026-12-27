@@ -303,13 +303,16 @@ impl PowerShellEmulator {
                     host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
                     if method == "move" {
                         host.delete_file(&source, Engine::PowerShell, depth);
+                        host.check_analysis_limit()?;
                     }
                 }
                 Value::Null
             }
             ("io.file", "delete") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(host.delete_file(&path, Engine::PowerShell, depth))
+                let removed = host.delete_file(&path, Engine::PowerShell, depth);
+                host.check_analysis_limit()?;
+                Value::Bool(removed)
             }
             ("io.directory", "exists") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);

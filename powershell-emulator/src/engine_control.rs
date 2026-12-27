@@ -60,7 +60,9 @@ impl PowerShellEmulator {
                 continue;
             }
             host.consume_step(Engine::PowerShell, depth, "executing PowerShell statement")?;
-            if let Some(value) = self.execute_parsed_statement(parser, statement, host, depth)? {
+            let value = self.execute_parsed_statement(parser, statement, host, depth)?;
+            host.check_analysis_limit()?;
+            if let Some(value) = value {
                 last = Some(value.clone());
                 if Self::parsed_statement_emits_value(statement) {
                     self.emit_value(value.clone());

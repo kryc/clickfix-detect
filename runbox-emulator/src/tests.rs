@@ -1493,6 +1493,144 @@ fn network_artifact_keeps_its_source_when_evidence_budget_fills() {
     }));
 }
 
+#[test]
+fn deleting_files_stops_bash_when_evidence_budget_fills() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_total_evidence_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox.host_mut().add_virtual_file("/tmp/a", b"aa").unwrap();
+    runbox.host_mut().add_virtual_file("/tmp/b", b"bb").unwrap();
+    let result = runbox.emulate(RunboxInput::LinuxShellScript(
+        "rm /tmp/a /tmp/b; echo later > /tmp/later".into(),
+    ));
+
+    assert!(matches!(
+        result,
+        Err(crate::RunboxError::Bash(bash_emulator::BashError::Host(
+            emulator_core::HostError::EvidenceLimit
+        )))
+    ));
+    assert_eq!(
+        runbox.host().deleted_file_content(1).unwrap(),
+        Some(b"aa".to_vec())
+    );
+    assert!(runbox.host().virtual_file("/tmp/a").is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/b"), Some(b"bb".as_slice()));
+    assert!(runbox.host().virtual_file("/tmp/later").is_none());
+}
+
+#[test]
+fn deleting_files_stops_cmd_when_evidence_budget_fills() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_total_evidence_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\evidence\a.txt", b"aa")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\evidence\b.txt", b"bb")
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::RawCommand(
+        r"cmd.exe /c del C:\evidence\*.txt & echo later>C:\later.txt".into(),
+    ));
+
+    assert!(matches!(
+        result,
+        Err(crate::RunboxError::Cmd(cmd_emulator::CmdError::Host(
+            emulator_core::HostError::EvidenceLimit
+        )))
+    ));
+    assert_eq!(
+        runbox.host().deleted_file_content(1).unwrap(),
+        Some(b"aa".to_vec())
+    );
+    assert!(runbox.host().virtual_file(r"C:\evidence\a.txt").is_none());
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\evidence\b.txt"),
+        Some(b"bb".as_slice())
+    );
+    assert!(runbox.host().virtual_file(r"C:\later.txt").is_none());
+}
+
+#[test]
+fn recursive_delete_stops_powershell_when_evidence_budget_fills() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_total_evidence_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\evidence\a.txt", b"aa")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\evidence\b.txt", b"bb")
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::PowerShellScript(
+        r"Remove-Item C:\evidence -Recurse; Set-Content C:\later.txt later".into(),
+    ));
+
+    assert!(matches!(
+        result,
+        Err(crate::RunboxError::PowerShell(
+            powershell_emulator::PowerShellError::Host(emulator_core::HostError::EvidenceLimit)
+        ))
+    ));
+    assert_eq!(
+        runbox.host().deleted_file_content(1).unwrap(),
+        Some(b"aa".to_vec())
+    );
+    assert!(runbox.host().virtual_file(r"C:\evidence\a.txt").is_none());
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\evidence\b.txt"),
+        Some(b"bb".as_slice())
+    );
+    assert!(runbox.host().virtual_file(r"C:\later.txt").is_none());
+}
+
+#[test]
+fn deleting_files_stops_windows_script_when_evidence_budget_fills() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_total_evidence_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\a.txt", b"aa")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\b.txt", b"bb")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(
+            r"C:\test.js",
+            br#"var fso = new ActiveXObject("Scripting.FileSystemObject"); fso.DeleteFile("C:\\a.txt"); fso.DeleteFile("C:\\b.txt");"#,
+        )
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::RawCommand(r"wscript.exe C:\test.js".into()));
+
+    assert!(matches!(
+        result,
+        Err(crate::RunboxError::WindowsScript(
+            windows_script_emulator::ScriptError::Host(emulator_core::HostError::EvidenceLimit)
+        ))
+    ));
+    assert_eq!(
+        runbox.host().deleted_file_content(1).unwrap(),
+        Some(b"aa".to_vec())
+    );
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\b.txt"),
+        Some(b"bb".as_slice())
+    );
+}
+
 /// Program, arguments, expected stdout, expected stderr, expected exit code.
 type ChildCase<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], i32);
 

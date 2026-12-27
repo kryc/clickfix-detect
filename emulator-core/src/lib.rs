@@ -215,6 +215,16 @@ pub struct VirtualFileSnapshot {
     pub script_signature_sha256: Option<String>,
 }
 
+/// Metadata for a file retained after its removal from the virtual filesystem.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletedFile {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub executable: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VirtualDirectorySnapshot {
     pub path: String,
@@ -646,6 +656,8 @@ pub struct VirtualHost {
     artifacts: Vec<Artifact>,
     evidence: evidence::EvidenceStore,
     artifact_content: Vec<content::ContentId>,
+    deleted_files: Vec<DeletedFile>,
+    deleted_file_content: Vec<content::ContentId>,
     binary_inspections: BTreeMap<String, BinaryInspectionRecord>,
     script_signatures: BTreeMap<String, ScriptSignatureRecord>,
     causal_edges: Vec<CausalEdge>,
@@ -737,6 +749,8 @@ impl VirtualHost {
             artifacts: Vec::new(),
             evidence,
             artifact_content: Vec::new(),
+            deleted_files: Vec::new(),
+            deleted_file_content: Vec::new(),
             binary_inspections: BTreeMap::new(),
             script_signatures: BTreeMap::new(),
             causal_edges: Vec::new(),
@@ -1665,6 +1679,50 @@ impl VirtualHost {
         self.evidence.read_range(*content_id, offset, length)
     }
 
+    /// Deleted files in the order they were retained.
+    #[must_use]
+    pub fn deleted_files(&self) -> &[DeletedFile] {
+        &self.deleted_files
+    }
+
+    /// Reads the complete retained bytes of a deleted file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn deleted_file_content(
+        &self,
+        id: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.deleted_file_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read(*content_id)
+    }
+
+    /// Reads a byte range of retained deleted-file content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn deleted_file_content_range(
+        &self,
+        id: usize,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.deleted_file_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read_range(*content_id, offset, length)
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> HostSnapshot {
         let virtual_files = self
@@ -2268,11 +2326,36 @@ impl Host for VirtualHost {
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
         let normalized = self.normalize_path(path);
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return false;
+        }
+        let content_id = if let Some(file) = self.files.get(&normalized) {
+            match self.evidence.retain(&file.bytes) {
+                Ok(id) => Some(id),
+                Err(_) => {
+                    self.record_evidence_limit(depth);
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
         let removed_file = self.files.remove(&normalized);
         if let Some(file) = &removed_file {
             if !file.baseline {
                 self.retained_file_count -= 1;
                 self.retained_file_bytes -= file.bytes.len();
+            }
+            self.deleted_files.push(DeletedFile {
+                id: self.deleted_files.len() + 1,
+                path: normalized.clone(),
+                size: file.bytes.len(),
+                sha256: file.sha256(),
+                executable: file.executable,
+            });
+            if let Some(content_id) = content_id {
+                self.deleted_file_content.push(content_id);
             }
         }
         let removed = removed_file.is_some();
@@ -2285,6 +2368,9 @@ impl Host for VirtualHost {
             )
             .with_data("found", removed.to_string()),
         );
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+        }
         removed
     }
 
@@ -2362,6 +2448,10 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> bool {
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return false;
+        }
         let normalized = self.normalize_path(path);
         let separator = self.path_separator();
         let prefix = format!("{}{separator}", normalized.trim_end_matches(separator));
@@ -2377,20 +2467,20 @@ impl Host for VirtualHost {
             return false;
         }
         if recurse {
+            let files = self
+                .files
+                .keys()
+                .filter(|candidate| candidate.starts_with(&prefix))
+                .cloned()
+                .collect::<Vec<_>>();
+            for file in files {
+                self.delete_file(&file, engine, depth);
+                if self.evidence.is_exhausted() {
+                    return false;
+                }
+            }
             self.directories
                 .retain(|candidate, _| !candidate.starts_with(&prefix));
-            let mut removed_count = 0;
-            let mut removed_bytes = 0;
-            self.files.retain(|candidate, file| {
-                let keep = !candidate.starts_with(&prefix);
-                if !keep && !file.baseline {
-                    removed_count += 1;
-                    removed_bytes += file.bytes.len();
-                }
-                keep
-            });
-            self.retained_file_count -= removed_count;
-            self.retained_file_bytes -= removed_bytes;
         }
         let removed = self.directories.remove(&normalized).is_some();
         self.emit(
@@ -2982,6 +3072,91 @@ mod tests {
             Err(HostError::EvidenceLimit)
         ));
         assert_eq!(host.snapshot().limits_reached, 1);
+    }
+
+    #[test]
+    fn deleting_files_frees_capacity_and_retains_each_complete_version() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_virtual_file_bytes: 4,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\test.bin", b"abcd").unwrap();
+        assert!(host.remove_virtual_file(r"C:\test.bin"));
+        assert!(host.virtual_file(r"C:\test.bin").is_none());
+        host.add_virtual_file(r"C:\test.bin", &[0, 0xff, 2, 3])
+            .unwrap();
+        assert!(host.remove_virtual_file(r"C:\test.bin"));
+
+        assert_eq!(host.deleted_files().len(), 2);
+        assert_eq!(host.deleted_files()[0].path, r"c:\test.bin");
+        assert_eq!(host.deleted_files()[0].size, 4);
+        assert_eq!(
+            host.deleted_file_content(1).unwrap(),
+            Some(b"abcd".to_vec())
+        );
+        assert_eq!(
+            host.deleted_file_content(2).unwrap(),
+            Some(vec![0, 0xff, 2, 3])
+        );
+        assert_eq!(
+            host.deleted_file_content_range(2, 1, 2).unwrap(),
+            Some(vec![0xff, 2])
+        );
+        assert_eq!(host.deleted_file_content(0).unwrap(), None);
+        assert_eq!(host.deleted_file_content(3).unwrap(), None);
+    }
+
+    #[test]
+    fn recursive_delete_retains_triggering_file_and_stops_before_later_files() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_total_evidence_bytes: 5,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/dir/a", b"aa").unwrap();
+        host.add_virtual_file("/tmp/dir/b", b"bbbb").unwrap();
+        host.add_virtual_file("/tmp/dir/c", b"ccc").unwrap();
+        host.add_virtual_file("/tmp/dir-sibling/d", b"d").unwrap();
+
+        assert!(!host.remove_virtual_directory("/tmp/dir", true));
+        assert_eq!(host.deleted_files().len(), 2);
+        assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"aa".to_vec()));
+        assert_eq!(
+            host.deleted_file_content(2).unwrap(),
+            Some(b"bbbb".to_vec())
+        );
+        assert!(host.virtual_file("/tmp/dir/a").is_none());
+        assert!(host.virtual_file("/tmp/dir/b").is_none());
+        assert_eq!(host.virtual_file("/tmp/dir/c"), Some(b"ccc".as_slice()));
+        assert_eq!(
+            host.virtual_file("/tmp/dir-sibling/d"),
+            Some(b"d".as_slice())
+        );
+        assert!(host.directory_exists("/tmp/dir"));
+        assert!(matches!(
+            host.check_analysis_limit(),
+            Err(HostError::EvidenceLimit)
+        ));
+    }
+
+    #[test]
+    fn artifacts_and_deleted_files_share_the_logical_evidence_budget() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_evidence_bytes: 5,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\test.bin", b"bbbb").unwrap();
+        let id = host.add_artifact(ArtifactKind::Binary, "decoded", "", b"aa", 0);
+        assert!(host.remove_virtual_file(r"C:\test.bin"));
+
+        assert_eq!(host.artifact_content(id).unwrap(), Some(b"aa".to_vec()));
+        assert_eq!(
+            host.deleted_file_content(1).unwrap(),
+            Some(b"bbbb".to_vec())
+        );
+        assert!(matches!(
+            host.check_analysis_limit(),
+            Err(HostError::EvidenceLimit)
+        ));
     }
 
     #[test]
