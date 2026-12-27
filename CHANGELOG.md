@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add bounded virtual-file read handles that survive moves and deletion,
+  retaining open files displaced by moves as queryable evidence.
 - Honor the create flag when Windows Script opens a missing text file.
 - Support character-counted reads and line skipping in Windows Script streams.
 - Report end-of-stream accurately for Windows Script text files.
