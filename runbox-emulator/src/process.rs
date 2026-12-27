@@ -1,7 +1,7 @@
 use emulator_core::{
-    AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind,
-    Host, HostError, Ioc, NetworkIntent, NetworkRequest, NetworkResponse, ProcessIntent,
-    ProcessResult, ScriptSignatureInspection, TraceEvent,
+    AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, Host,
+    HostError, Ioc, NetworkIntent, NetworkRequest, NetworkResponse, ProcessIntent, ProcessResult,
+    ScriptSignatureInspection, TraceEvent,
 };
 
 use crate::command_line::quote_argument;
@@ -212,11 +212,12 @@ impl Host for Runbox {
         intent: ProcessIntent,
     ) -> Result<Option<ProcessResult>, HostError> {
         self.host.record_process_request(&intent)?;
-        let trace_start = self.host.snapshot().trace.len();
         let network_start = self.host.snapshot().network_activity.len();
         let artifact_start = self.host.snapshot().artifacts.len();
-        let mut result = ProcessResult::default();
-        if let Err(error) = self.dispatch_process(&intent) {
+        self.process_frames.push(ProcessResult::default());
+        let dispatched = self.dispatch_process(&intent);
+        let mut result = self.process_frames.pop().unwrap_or_default();
+        if let Err(error) = dispatched {
             result.exit_code = 1;
             result.stderr.push(error.to_string());
         }
@@ -251,37 +252,6 @@ impl Host for Runbox {
         );
         result.causes.sort();
         result.causes.dedup();
-        for event in snapshot.trace.iter().skip(trace_start) {
-            if let Some(exit_code) = event
-                .data
-                .get("exit_code")
-                .and_then(|value| value.parse::<i32>().ok())
-            {
-                result.exit_code = exit_code;
-            }
-            if event.kind == EventKind::Output {
-                let value = event
-                    .data
-                    .get("value")
-                    .cloned()
-                    .unwrap_or_else(|| event.message.clone());
-                if event
-                    .data
-                    .get("stream")
-                    .is_some_and(|stream| stream == "stderr")
-                {
-                    result.stderr.push(value);
-                } else {
-                    result.stdout.push(value);
-                }
-            }
-            if event.kind == EventKind::Unsupported
-                && event.message.starts_with("unsupported executable:")
-            {
-                result.exit_code = 1;
-                result.stderr.push(event.message.clone());
-            }
-        }
         Ok(Some(result))
     }
 

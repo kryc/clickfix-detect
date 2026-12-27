@@ -26,6 +26,7 @@ impl Runbox {
         }
         let mut emulator = CmdEmulator::new().with_delayed_expansion(delayed_expansion);
         let result = emulator.emulate(&command, self, depth)?;
+        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
         self.host.emit(
             TraceEvent::new(depth, Engine::Cmd, EventKind::Command, "cmd.exe completed")
                 .with_data("exit_code", result.exit_code.to_string()),

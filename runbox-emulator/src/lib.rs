@@ -16,7 +16,7 @@ use bash_emulator::BashError;
 use cmd_emulator::CmdError;
 use emulator_core::{
     AnalysisLimits, Engine, EventKind, Host, HostError, HostPlatform, HostSnapshot, NetworkPolicy,
-    ProcessIntent, TraceEvent, VirtualHost,
+    ProcessIntent, ProcessResult, TraceEvent, VirtualHost,
 };
 use powershell_emulator::PowerShellError;
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,8 @@ pub enum RunboxError {
 #[derive(Debug)]
 pub struct Runbox {
     host: VirtualHost,
+    /// Results of in-progress synchronous child processes, innermost last.
+    process_frames: Vec<ProcessResult>,
 }
 
 impl Default for Runbox {
@@ -72,6 +74,7 @@ impl Runbox {
     pub fn new(limits: AnalysisLimits) -> Self {
         Self {
             host: VirtualHost::new(limits),
+            process_frames: Vec::new(),
         }
     }
 
@@ -79,6 +82,7 @@ impl Runbox {
     pub fn new_macos(limits: AnalysisLimits) -> Self {
         Self {
             host: VirtualHost::macos(limits),
+            process_frames: Vec::new(),
         }
     }
 
@@ -86,6 +90,7 @@ impl Runbox {
     pub fn new_linux(limits: AnalysisLimits) -> Self {
         Self {
             host: VirtualHost::linux(limits),
+            process_frames: Vec::new(),
         }
     }
 
@@ -342,14 +347,33 @@ impl Runbox {
                     &format!("unmodeled process {program}"),
                     intent.depth,
                 );
-                self.host.unsupported(
-                    Engine::Runbox,
+                self.unsupported_executable(
                     intent.depth,
                     &format!("unsupported executable: {program}"),
                 );
                 Ok(())
             }
         }
+    }
+
+    /// Record output and status for the innermost synchronous child process.
+    /// The trace is an observation log; it is never used to rebuild results.
+    pub(crate) fn record_process_result(
+        &mut self,
+        stdout: &[String],
+        stderr: &[String],
+        exit_code: i32,
+    ) {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdout.extend_from_slice(stdout);
+            frame.stderr.extend_from_slice(stderr);
+            frame.exit_code = exit_code;
+        }
+    }
+
+    fn unsupported_executable(&mut self, depth: usize, message: &str) {
+        self.record_process_result(&[], &[message.to_owned()], 1);
+        self.host.unsupported(Engine::Runbox, depth, message);
     }
 
     fn block_virtual_binary_execution(&mut self, intent: &ProcessIntent) -> bool {
@@ -368,8 +392,7 @@ impl Runbox {
             &format!("attempted virtual binary execution {path}"),
             intent.depth,
         );
-        self.host.unsupported(
-            Engine::Runbox,
+        self.unsupported_executable(
             intent.depth,
             &format!(
                 "unsupported executable: native binary execution intentionally not performed: {path}"

@@ -13,6 +13,10 @@ move the relevant entries into a dated section.
   standard input are verified, hashed, and sized from their original bytes
   instead of re-encoded text. `DetectorInput` gains `original_bytes` and a
   `from_bytes` constructor, and `DetectorError` gains `InvalidEncoding`.
+- Runbox synchronous child processes return the interpreter's or utility's
+  actual stdout, stderr, and exit code instead of rebuilding them from trace
+  events. Pipelines no longer duplicate intermediate output, failed filters
+  no longer report filtered lines, and results are unchanged by trace caps.
 
 ### Changed
 

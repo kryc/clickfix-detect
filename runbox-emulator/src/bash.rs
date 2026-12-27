@@ -75,6 +75,7 @@ impl Runbox {
     ) -> Result<(), RunboxError> {
         let mut emulator = BashEmulator::new();
         let result = emulator.emulate_with_args(script, script_name, arguments, self, depth)?;
+        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
         self.host.emit(
             TraceEvent::new(depth, Engine::Bash, EventKind::Command, "Bash completed")
                 .with_data("exit_code", result.exit_code.to_string()),
