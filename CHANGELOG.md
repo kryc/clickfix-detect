@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Track Windows-style virtual-file attributes as metadata across moves and
+  retain them with deleted and displaced file evidence.
 - Add bounded virtual-file write handles with independent positions, sparse and
   append writes, and complete queryable evidence for writes after unlinking.
 - Add bounded virtual-file read handles that survive moves and deletion,
