@@ -544,30 +544,7 @@ impl PowerShellEmulator {
             .map(|argument| self.eval_expression(argument_parser, argument, host, depth))
             .collect::<Result<Vec<_>, _>>()?;
         let outer_variables = self.variables.clone();
-        self.variables
-            .insert("args".into(), Value::Array(values.clone()));
-        for (index, parameter) in function.parameters.iter().enumerate() {
-            let value = if let Some(value) = values.get(index).cloned() {
-                value
-            } else if let Some(default) = &parameter.default {
-                self.eval_expression(
-                    &function.parser,
-                    function.parser.text(*default),
-                    host,
-                    depth,
-                )?
-            } else {
-                Value::Null
-            };
-            self.variables.insert(parameter.name.clone(), value);
-        }
-        let (result, output) = self.execute_script_collect(
-            &function.parser,
-            function.parser.text(function.body),
-            host,
-            depth,
-        )?;
-        let flow = self.flow.take();
+        let executed = self.execute_function_body(function, &values, host, depth);
         let globals = self
             .variables
             .iter()
@@ -576,6 +553,8 @@ impl PowerShellEmulator {
             .collect::<Vec<_>>();
         self.variables = outer_variables;
         self.variables.extend(globals);
+        let (result, output) = executed?;
+        let flow = self.flow.take();
         match flow {
             FlowControl::Return(value) => Ok(value.or_else(|| output_value(&output)).or(result)),
             FlowControl::Exit(value) => {
@@ -592,6 +571,38 @@ impl PowerShellEmulator {
             }
             FlowControl::None => Ok(output_value(&output).or(result)),
         }
+    }
+
+    fn execute_function_body(
+        &mut self,
+        function: &FunctionDefinition,
+        values: &[Value],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(Option<Value>, Vec<Value>), PowerShellError> {
+        self.variables
+            .insert("args".into(), Value::Array(values.to_vec()));
+        for (index, parameter) in function.parameters.iter().enumerate() {
+            let value = if let Some(value) = values.get(index).cloned() {
+                value
+            } else if let Some(default) = &parameter.default {
+                self.eval_expression(
+                    &function.parser,
+                    function.parser.text(*default),
+                    host,
+                    depth,
+                )?
+            } else {
+                Value::Null
+            };
+            self.variables.insert(parameter.name.clone(), value);
+        }
+        self.execute_script_collect(
+            &function.parser,
+            function.parser.text(function.body),
+            host,
+            depth,
+        )
     }
 
     pub(crate) fn eval_joined_arguments(
