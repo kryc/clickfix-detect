@@ -27,6 +27,7 @@ move the relevant entries into a dated section.
 - Reject HTTP error pages as WMIC stylesheets.
 - Reject HTTP error pages as remote regsvr32 scriptlets.
 - Skip external markup scripts whose HTTP response is an error.
+- Distinguish bitsadmin HTTP errors from unavailable network responses.
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
 - Preserve Windows Script CLI traces when execution fails.

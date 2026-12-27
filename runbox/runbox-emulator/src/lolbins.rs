@@ -220,7 +220,7 @@ impl Runbox {
     ) -> Result<(), RunboxError> {
         let command_line = arguments.join(" ");
         let urls = urls(&command_line).collect::<Vec<_>>();
-        let mut failed = false;
+        let mut errors = Vec::new();
         for url in urls {
             let response = self.host.network_request(NetworkIntent {
                 method: "GET".into(),
@@ -228,7 +228,7 @@ impl Runbox {
                 origin: "runbox bitsadmin".into(),
                 depth,
             });
-            if let Some(response) = response.filter(|response| response.status < 400) {
+            if let Some(response) = response.as_ref().filter(|response| response.status < 400) {
                 if let Some(destination) = arguments.last().filter(|value| {
                     !value.starts_with('/') && !value.to_ascii_lowercase().starts_with("http")
                 }) {
@@ -244,7 +244,10 @@ impl Runbox {
                     )?;
                 }
             } else {
-                failed = true;
+                errors.push(response.map_or_else(
+                    || "BITSADMIN: network response unavailable".into(),
+                    |response| format!("BITSADMIN: HTTP status {}", response.status),
+                ));
             }
         }
         self.host.emit(
@@ -256,13 +259,8 @@ impl Runbox {
             )
             .with_data("arguments", command_line),
         );
-        if failed {
-            self.emit_utility_result(
-                &[],
-                &["BITSADMIN: network response unavailable".into()],
-                1,
-                depth,
-            );
+        if !errors.is_empty() {
+            self.emit_utility_result(&[], &errors, 1, depth);
         }
         Ok(())
     }

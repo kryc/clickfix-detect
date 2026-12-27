@@ -3221,6 +3221,7 @@ fn bitsadmin_rejects_http_error_page() {
         .unwrap()
         .unwrap();
     assert_ne!(result.exit_code, 0);
+    assert!(result.stderr.iter().any(|line| line.contains("404")));
     assert!(runbox.host().virtual_file(r"C:\Temp\missing").is_none());
 }
 #[test]
