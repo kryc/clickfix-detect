@@ -85,6 +85,11 @@ move the relevant entries into a dated section.
 - PowerShell `Sort-Object` orders numbers numerically (`10, 2, 9` sorts to
   `2, 9, 10`) instead of as text. A typed key is computed once per value and
   the same comparison drives `-Descending` and `-Unique`.
+- Fuzz targets cover their intended inputs: the script-signature target no
+  longer derives the extension from the content's first byte, the Mach-O
+  target also covers 32-bit and universal binaries, the Windows Script target
+  covers VBScript and all script hosts, and the Bash target runs two
+  interactive submissions.
 
 
 ### Changed

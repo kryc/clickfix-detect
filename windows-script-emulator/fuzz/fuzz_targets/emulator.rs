@@ -8,8 +8,22 @@ fuzz_target!(|data: &[u8]| {
     if data.len() > 64 * 1024 {
         return;
     }
+    // The first byte selects the language and host; the rest is the script.
+    let Some((selector, data)) = data.split_first() else {
+        return;
+    };
     let Ok(source) = std::str::from_utf8(data) else {
         return;
+    };
+    let language = if selector % 2 == 0 {
+        ScriptLanguage::JScript
+    } else {
+        ScriptLanguage::VBScript
+    };
+    let script_host = match (selector / 2) % 3 {
+        0 => ScriptHost::WScript,
+        1 => ScriptHost::CScript,
+        _ => ScriptHost::Mshta,
     };
     let mut host = VirtualHost::new(AnalysisLimits {
         max_steps: 2_000,
@@ -24,8 +38,8 @@ fuzz_target!(|data: &[u8]| {
     let mut emulator = WindowsScriptEmulator::new();
     let _ = emulator.emulate(
         source,
-        ScriptLanguage::JScript,
-        ScriptHost::WScript,
+        language,
+        script_host,
         &[] as &[String],
         &mut host,
         0,
