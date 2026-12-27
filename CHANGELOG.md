@@ -82,6 +82,9 @@ move the relevant entries into a dated section.
   `'hello' -is [string]` and `3 -is [int]` are `True`. Type names are
   normalized once (brackets, `System.` prefix, aliases and `T[]` arrays)
   and shared by both operators.
+- PowerShell `Sort-Object` orders numbers numerically (`10, 2, 9` sorts to
+  `2, 9, 10`) instead of as text. A typed key is computed once per value and
+  the same comparison drives `-Descending` and `-Unique`.
 
 
 ### Changed
