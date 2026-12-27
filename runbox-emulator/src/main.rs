@@ -130,71 +130,42 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 fn run_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
     match (arguments.shell, io::stdin().is_terminal()) {
-        (ShellMode::Cmd, true) => run_terminal_interactive(arguments),
-        (ShellMode::Cmd, false) => run_stream_interactive(arguments),
+        (ShellMode::Cmd, _) => cli_support::run_line_session(&mut CmdSession {
+            runbox: create_runbox(arguments),
+            emulator: CmdEmulator::new().with_delayed_expansion(arguments.delayed_expansion),
+            trace: arguments.trace,
+            trace_index: 0,
+        }),
         (ShellMode::Powershell, true) => run_powershell_terminal_interactive(arguments),
         (ShellMode::Powershell, false) => run_powershell_stream_interactive(arguments),
     }
 }
 
-fn run_terminal_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let mut runbox = create_runbox(arguments);
-    let mut emulator = CmdEmulator::new().with_delayed_expansion(arguments.delayed_expansion);
-    let mut editor = DefaultEditor::new()?;
-    let mut trace_index = 0;
-    loop {
-        let prompt = format!("{}> ", emulator.current_directory());
-        match editor.readline(&prompt) {
-            Ok(line) => {
-                let trimmed = line.trim();
-                if matches_ignore_ascii_case(trimmed, &["exit", "quit"]) {
-                    break;
-                }
-                if !trimmed.is_empty() {
-                    editor.add_history_entry(trimmed)?;
-                    evaluate_interactive(
-                        trimmed,
-                        &mut emulator,
-                        &mut runbox,
-                        arguments.trace,
-                        &mut trace_index,
-                    );
-                }
-            }
-            Err(ReadlineError::Interrupted) => {}
-            Err(ReadlineError::Eof) => break,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
+struct CmdSession {
+    runbox: Runbox,
+    emulator: CmdEmulator,
+    trace: bool,
+    trace_index: usize,
 }
 
-fn run_stream_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
-    let mut runbox = create_runbox(arguments);
-    let mut emulator = CmdEmulator::new().with_delayed_expansion(arguments.delayed_expansion);
-    let mut trace_index = 0;
-    loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if matches_ignore_ascii_case(trimmed, &["exit", "quit"]) {
-            break;
-        }
-        if !trimmed.is_empty() {
-            evaluate_interactive(
-                trimmed,
-                &mut emulator,
-                &mut runbox,
-                arguments.trace,
-                &mut trace_index,
-            );
-        }
+impl cli_support::LineSession for CmdSession {
+    fn prompt(&self) -> String {
+        format!("{}> ", self.emulator.current_directory())
     }
-    Ok(())
+
+    fn is_exit(&self, line: &str) -> bool {
+        matches_ignore_ascii_case(line, &["exit", "quit"])
+    }
+
+    fn evaluate(&mut self, line: &str) {
+        evaluate_interactive(
+            line,
+            &mut self.emulator,
+            &mut self.runbox,
+            self.trace,
+            &mut self.trace_index,
+        );
+    }
 }
 
 fn run_powershell_terminal_interactive(

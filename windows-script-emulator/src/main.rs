@@ -3,7 +3,6 @@
 use clap::Parser;
 use cli_support::EnvironmentOverride;
 use emulator_core::{AnalysisLimits, Host, HostSnapshot, NetworkPolicy, VirtualHost};
-use rustyline::{error::ReadlineError, DefaultEditor};
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use windows_script_emulator::{ScriptHost, ScriptLanguage, ScriptResult, WindowsScriptEmulator};
@@ -110,48 +109,56 @@ fn interactive(
     language: ScriptLanguage,
     host_kind: ScriptHost,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut editor = DefaultEditor::new()?;
-    let mut emulator = WindowsScriptEmulator::new();
-    let mut host = create_host(arguments);
-    let mut trace_index = 0;
-    loop {
-        let prompt = match language {
+    cli_support::run_terminal_line_session(&mut ScriptSession {
+        arguments,
+        language,
+        host_kind,
+        emulator: WindowsScriptEmulator::new(),
+        host: create_host(arguments),
+        trace_index: 0,
+    })
+}
+
+struct ScriptSession<'a> {
+    arguments: &'a Arguments,
+    language: ScriptLanguage,
+    host_kind: ScriptHost,
+    emulator: WindowsScriptEmulator,
+    host: VirtualHost,
+    trace_index: usize,
+}
+
+impl cli_support::LineSession for ScriptSession<'_> {
+    fn prompt(&self) -> String {
+        match self.language {
             ScriptLanguage::JScript => "js> ",
             ScriptLanguage::VBScript => "vbs> ",
-        };
-        match editor.readline(prompt) {
-            Ok(line) => {
-                let line = line.trim();
-                if line.eq_ignore_ascii_case("exit") || line.eq_ignore_ascii_case("quit") {
-                    break;
-                }
-                if line.is_empty() {
-                    continue;
-                }
-                editor.add_history_entry(line)?;
-                match emulator.emulate(
-                    line,
-                    language,
-                    host_kind,
-                    &arguments.script_arguments,
-                    &mut host,
-                    0,
-                ) {
-                    Ok(result) => print_result(&result),
-                    Err(error) => eprintln!("windows-script-emulator: {error}"),
-                }
-                let snapshot = host.snapshot();
-                if arguments.trace {
-                    print_trace(&snapshot, trace_index);
-                }
-                trace_index = snapshot.trace.len();
-            }
-            Err(ReadlineError::Interrupted) => {}
-            Err(ReadlineError::Eof) => break,
-            Err(error) => return Err(error.into()),
         }
+        .into()
     }
-    Ok(())
+
+    fn is_exit(&self, line: &str) -> bool {
+        line.eq_ignore_ascii_case("exit") || line.eq_ignore_ascii_case("quit")
+    }
+
+    fn evaluate(&mut self, line: &str) {
+        match self.emulator.emulate(
+            line,
+            self.language,
+            self.host_kind,
+            &self.arguments.script_arguments,
+            &mut self.host,
+            0,
+        ) {
+            Ok(result) => print_result(&result),
+            Err(error) => eprintln!("windows-script-emulator: {error}"),
+        }
+        let snapshot = self.host.snapshot();
+        if self.arguments.trace {
+            print_trace(&snapshot, self.trace_index);
+        }
+        self.trace_index = snapshot.trace.len();
+    }
 }
 
 fn create_host(arguments: &Arguments) -> VirtualHost {

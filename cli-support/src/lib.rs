@@ -4,6 +4,11 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::str::FromStr;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod single_line;
+#[cfg(not(target_arch = "wasm32"))]
+pub use single_line::{run_line_session, run_terminal_line_session, LineSession};
+
 /// Reads UTF-8 source from a file, command, positional argument, or input.
 ///
 /// The returned label is the file path, `<stdin>`, or `None` for inline input.

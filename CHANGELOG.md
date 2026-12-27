@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Share single-line interactive session handling across emulator CLIs.
 - Share emulator CLI source input handling without changing ClickFix byte input.
 - Share native CLI environment override parsing while preserving shell-specific behavior.
 - Reuse compiled PowerShell wildcard and regular-expression filter patterns.

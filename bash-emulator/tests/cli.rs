@@ -1,4 +1,5 @@
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 #[test]
 fn cli_emulates_bash_source() {
@@ -42,4 +43,23 @@ fn cli_environment_override_keeps_verbatim_name() {
         .output()
         .unwrap();
     assert!(!invalid.status.success());
+}
+
+#[test]
+fn piped_interactive_session_keeps_state_and_stops_at_exit() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bash-emulator"))
+        .arg("--interactive")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"name=world\n\necho \"$name\"\n:quit\necho ignored\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "world\n");
 }
