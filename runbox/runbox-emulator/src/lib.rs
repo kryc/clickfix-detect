@@ -126,6 +126,18 @@ impl Runbox {
         result
     }
 
+    /// Run one queued process to completion, returning false if the queue is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when dispatch reaches a host resource limit.
+    pub fn run_next_process(&mut self) -> Result<bool, RunboxError> {
+        self.host.begin_execution();
+        let result = self.dispatch_next_process();
+        self.host.end_execution();
+        result
+    }
+
     #[must_use]
     pub fn with_network_policy(mut self, policy: NetworkPolicy) -> Self {
         self.host.set_network_policy(policy);
@@ -261,7 +273,12 @@ impl Runbox {
     }
 
     fn drain_process_intents(&mut self) -> Result<(), RunboxError> {
-        while let Some((id, intent)) = self.host.pop_scheduled_process() {
+        while self.dispatch_next_process()? {}
+        Ok(())
+    }
+
+    fn dispatch_next_process(&mut self) -> Result<bool, RunboxError> {
+        if let Some((id, intent)) = self.host.pop_scheduled_process() {
             let started = self.host.begin_process(id);
             debug_assert!(started);
             self.process_frames.push(ProcessResult::default());
@@ -299,8 +316,9 @@ impl Runbox {
                     ),
                 }
             }
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     fn dispatch_command_line(

@@ -569,6 +569,8 @@ process requests, including
 their parent IDs and queued, running, exited, interrupted, or handed-off state.
 `max_process_records` bounds these records independently of the child-process budget.
 Runbox snapshots include the process records and their current lifecycle states.
+Hosts can dispatch one queued process at a time with `run_next_process`; each
+dispatch currently runs that process to completion.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.
