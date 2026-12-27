@@ -48,7 +48,14 @@ pub(crate) fn parse(source: &str, language: ScriptLanguage) -> Result<Expr, Scri
     if parser.items.is_empty() {
         return Ok(Expr::Value(Value::Undefined));
     }
-    parser.parse_expression(0)
+    let expression = parser.parse_expression(0)?;
+    if let Some(item) = parser.peek() {
+        return Err(ScriptError::Syntax(format!(
+            "unexpected token {}",
+            item.text
+        )));
+    }
+    Ok(expression)
 }
 
 struct Parser {

@@ -144,6 +144,7 @@ pub fn tokenize(source: &str, language: ScriptLanguage) -> Tokenization {
         } else if ch.is_ascii_digit() {
             offset += ch.len_utf8();
             if source[start..].starts_with("0x") || source[start..].starts_with("0X") {
+                offset += 1;
                 advance_while(source, &mut offset, |value| value.is_ascii_hexdigit());
             } else {
                 let mut seen_exponent = false;

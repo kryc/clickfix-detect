@@ -20,6 +20,9 @@ an explicit bounded public-HTTP(S) opt-in.
 | `clickfix-detect` | Weighted detection rules, Rust API, human/JSON reports, and the CLI |
 | `clickfix-wasm` | Browser-safe wasm-bindgen wrapper around `clickfix-detect` |
 
+The Windows Script emulator parses JScript hexadecimal literals and reports
+unexpected trailing expression tokens as syntax errors.
+
 Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches
 to `powershell-emulator`, `cmd-emulator`, `bash-emulator`, and
 `windows-script-emulator`.
