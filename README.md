@@ -54,6 +54,10 @@ are serializable and accept partial `limits` overrides when deserialized.
 `limits.max_input_bytes` bounds Runbox and interpreter input in bytes, defaults
 to 1 MiB, and can be raised or lowered per instance. Oversized child input
 records a resource limit and stops analysis.
+`limits.max_steps` is a cumulative session budget; optional
+`limits.max_execution_steps` limits each top-level submission separately,
+including nested interpreters and child processes. It defaults to `None`, and
+the execution budget resets even when a submission ends with an error.
 `Detector::new` uses the same configurable input limit before prefiltering;
 byte-oriented callers can use `DetectorInput::from_bytes_with_limit` when
 using a non-default limit. The CLI and current WASM exports use the 1 MiB default.

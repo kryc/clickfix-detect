@@ -232,6 +232,15 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<PowerShellResult, PowerShellError> {
+        emulator_core::with_execution(host, |host| self.emulate_inner(script, host, depth))
+    }
+
+    fn emulate_inner(
+        &mut self,
+        script: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<PowerShellResult, PowerShellError> {
         host.check_input_size(script.len(), Engine::PowerShell, depth)?;
         self.flow = FlowControl::None;
         self.emitted_values.clear();

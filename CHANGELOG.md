@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add optional per-execution step budgets alongside cumulative session limits.
 - Honor configurable detector input limits before prefiltering and byte decoding.
 - Make Runbox and interpreter input limits configurable per profile.
 - Add serde-compatible Runbox platform profiles with limit overrides.

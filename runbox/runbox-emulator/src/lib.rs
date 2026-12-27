@@ -120,7 +120,10 @@ impl Runbox {
     /// Returns an error when a queued child emulator reaches a host resource
     /// limit or cannot complete its modeled execution.
     pub fn drain_pending_processes(&mut self) -> Result<(), RunboxError> {
-        self.drain_process_intents()
+        self.host.begin_execution();
+        let result = self.drain_process_intents();
+        self.host.end_execution();
+        result
     }
 
     #[must_use]
@@ -136,6 +139,13 @@ impl Runbox {
     /// Returns an error when a nested emulator fails or a configured host
     /// resource limit rejects an operation.
     pub fn emulate(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
+        self.host.begin_execution();
+        let result = self.emulate_inner(input);
+        self.host.end_execution();
+        result
+    }
+
+    fn emulate_inner(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
         let input_len = match &input {
             RunboxInput::RawCommand(input)
             | RunboxInput::PowerShellScript(input)
