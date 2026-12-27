@@ -1351,6 +1351,35 @@ fn child_process_results_do_not_depend_on_tracing() {
 }
 
 #[test]
+fn long_multilingual_command_previews_end_on_character_boundaries() {
+    // "é" is two bytes, so a 2,048-byte preview would split a character.
+    let text = format!("a{}語ok", "é".repeat(1_100));
+    let command = format!(r"cmd.exe /c echo {text}>C:\Temp\multi.txt");
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .emulate(RunboxInput::RawCommand(command.clone()))
+        .unwrap();
+
+    assert!(result.snapshot.virtual_files.iter().any(|file| {
+        file.path.ends_with(r"\temp\multi.txt")
+            && file
+                .text
+                .as_deref()
+                .is_some_and(|stored| stored.trim_end() == text)
+    }));
+    let preview = result
+        .snapshot
+        .trace
+        .iter()
+        .find(|event| event.kind == EventKind::Input)
+        .and_then(|event| event.data.get("command"))
+        .unwrap();
+    let kept = preview.strip_suffix("...").unwrap();
+    assert!(kept.len() <= 2_048);
+    assert!(command.starts_with(kept));
+}
+
+#[test]
 fn copy_utilities_respect_directory_boundaries_and_relative_paths() {
     let mut runbox = Runbox::default();
     for (path, content) in [

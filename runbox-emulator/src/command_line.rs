@@ -102,7 +102,11 @@ pub(crate) fn limited(input: &str, max: usize) -> String {
     if input.len() <= max {
         input.into()
     } else {
-        format!("{}...", &input[..max])
+        let mut end = max;
+        while !input.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &input[..end])
     }
 }
 
