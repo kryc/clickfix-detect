@@ -21,6 +21,10 @@ fuzz_target!(|data: &[u8]| {
         max_virtual_files: 128,
         ..AnalysisLimits::default()
     });
+    // Run the input as two interactive submissions split at the first NUL so
+    // state carried between submissions (functions, variables) is exercised.
     let mut emulator = BashEmulator::new();
-    let _ = emulator.emulate(source, &mut host, 0);
+    let (first, second) = source.split_once('\0').unwrap_or((source, ""));
+    let _ = emulator.emulate(first, &mut host, 0);
+    let _ = emulator.emulate(second, &mut host, 0);
 });
