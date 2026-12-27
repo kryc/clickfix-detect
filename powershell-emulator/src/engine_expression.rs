@@ -183,6 +183,20 @@ impl PowerShellEmulator {
                 right,
             } => {
                 let left = self.eval_parsed_expression(parser, left, host, depth)?;
+                let short_circuit = if operator.eq_ignore_ascii_case("-and") {
+                    Some(false)
+                } else if operator.eq_ignore_ascii_case("-or") {
+                    Some(true)
+                } else {
+                    None
+                };
+                if let Some(stop_on) = short_circuit {
+                    if left.truthy() == stop_on {
+                        return Ok(Value::Bool(stop_on));
+                    }
+                    let right = self.eval_parsed_expression(parser, right, host, depth)?;
+                    return Ok(Value::Bool(right.truthy()));
+                }
                 let right = self.eval_parsed_expression(parser, right, host, depth)?;
                 Ok(self.apply_binary(left, operator, right, host, depth))
             }
