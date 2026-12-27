@@ -616,6 +616,8 @@ pub struct VirtualHost {
     limits_reached: usize,
     child_processes: usize,
     retention_limits_reached: BTreeSet<RetentionLimit>,
+    /// Retained trace index for each network activity's intent event, if any.
+    network_trace_events: BTreeMap<usize, usize>,
 }
 
 impl VirtualHost {
@@ -711,6 +713,7 @@ impl VirtualHost {
             limits_reached: 0,
             child_processes: 0,
             retention_limits_reached: BTreeSet::new(),
+            network_trace_events: BTreeMap::new(),
         }
     }
 
@@ -1742,7 +1745,7 @@ impl VirtualHost {
             error: None,
         });
         let activity_index = self.network_activity.len() - 1;
-        self.emit(
+        if let Some(event_index) = self.emit_retained(
             TraceEvent::new(
                 intent.depth,
                 Engine::Runbox,
@@ -1753,8 +1756,32 @@ impl VirtualHost {
             .with_data("url", intent.url)
             .with_data("origin", intent.origin)
             .with_data("network_access", access),
-        );
+        ) {
+            self.network_trace_events
+                .insert(activity_index, event_index);
+        }
         activity_index
+    }
+
+    /// Append an event to the trace, returning its index when it was retained.
+    fn emit_retained(&mut self, mut event: TraceEvent) -> Option<usize> {
+        if self.trace.len() >= self.limits.max_trace_events {
+            if self.retention_limits_reached.insert(RetentionLimit::Trace) {
+                self.limits_reached += 1;
+                self.push_bounded_warning("trace event limit reached".into());
+            }
+            return None;
+        }
+        event.sequence = self.trace.len() + 1;
+        self.trace.push(event);
+        Some(self.trace.len() - 1)
+    }
+
+    /// The retained intent event for a network activity. Metadata must never be
+    /// attached to an unrelated event when the intent event was not retained.
+    fn network_trace_event_mut(&mut self, activity_index: usize) -> Option<&mut TraceEvent> {
+        let event_index = *self.network_trace_events.get(&activity_index)?;
+        self.trace.get_mut(event_index)
     }
 
     fn record_network_response(
@@ -1768,7 +1795,7 @@ impl VirtualHost {
             activity.status = Some(response.status);
             activity.response_bytes = Some(response.body.len());
         }
-        if let Some(event) = self.trace.last_mut() {
+        if let Some(event) = self.network_trace_event_mut(activity_index) {
             event
                 .data
                 .insert("response_status".into(), response.status.to_string());
@@ -1804,7 +1831,7 @@ impl VirtualHost {
                 });
             }
         }
-        if let Some(event) = self.trace.last_mut() {
+        if let Some(event) = self.network_trace_event_mut(activity_index) {
             event
                 .data
                 .insert("final_url".into(), fetch.final_url.clone());
@@ -1859,16 +1886,8 @@ impl Host for VirtualHost {
         Ok(())
     }
 
-    fn emit(&mut self, mut event: TraceEvent) {
-        if self.trace.len() >= self.limits.max_trace_events {
-            if self.retention_limits_reached.insert(RetentionLimit::Trace) {
-                self.limits_reached += 1;
-                self.push_bounded_warning("trace event limit reached".into());
-            }
-            return;
-        }
-        event.sequence = self.trace.len() + 1;
-        self.trace.push(event);
+    fn emit(&mut self, event: TraceEvent) {
+        self.emit_retained(event);
     }
 
     fn add_ioc(&mut self, ioc: Ioc) {
@@ -2471,7 +2490,7 @@ impl Host for VirtualHost {
             "blocked"
         };
         let activity_index = self.record_network_intent(intent, access);
-        if let Some(event) = self.trace.last_mut() {
+        if let Some(event) = self.network_trace_event_mut(activity_index) {
             event
                 .data
                 .insert("request_body_bytes".into(), request.body.len().to_string());
@@ -2931,6 +2950,37 @@ mod tests {
         assert_eq!(activity.outcome, NetworkOutcome::Fixture);
         assert_eq!(activity.status, Some(200));
         assert_eq!(activity.response_bytes, Some(7));
+    }
+
+    #[test]
+    fn full_trace_does_not_attach_network_metadata_to_earlier_events() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_trace_events: 1,
+            ..AnalysisLimits::default()
+        });
+        host.register_network_response(
+            "GET",
+            "https://example.invalid/payload",
+            NetworkResponse::text("ok"),
+        );
+        let host_api: &mut dyn Host = &mut host;
+        host_api.emit(TraceEvent::new(0, Engine::Cmd, EventKind::Input, "input"));
+        let retained = host.snapshot().trace;
+        let host_api: &mut dyn Host = &mut host;
+        let response = host_api.network_request(NetworkIntent {
+            method: "GET".into(),
+            url: "https://example.invalid/payload".into(),
+            origin: "unit test".into(),
+            depth: 1,
+        });
+
+        assert_eq!(response, Some(NetworkResponse::text("ok")));
+        let snapshot = host.snapshot();
+        assert_eq!(snapshot.trace.len(), 1);
+        assert_eq!(snapshot.trace[0].message, retained[0].message);
+        assert_eq!(snapshot.trace[0].data, retained[0].data);
+        assert_eq!(snapshot.network_activity[0].status, Some(200));
+        assert_eq!(snapshot.network_activity[0].response_bytes, Some(2));
     }
 
     #[test]

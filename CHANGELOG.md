@@ -17,6 +17,9 @@ move the relevant entries into a dated section.
   actual stdout, stderr, and exit code instead of rebuilding them from trace
   events. Pipelines no longer duplicate intermediate output, failed filters
   no longer report filtered lines, and results are unchanged by trace caps.
+- Reaching the trace event limit no longer attaches network response,
+  redirect, or request-body metadata to an unrelated earlier trace event.
+
 
 ### Changed
 
