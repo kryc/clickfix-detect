@@ -348,11 +348,31 @@ impl NetworkResponse {
 #[derive(Debug, Clone)]
 struct VirtualFile {
     bytes: Vec<u8>,
+    digest: Sha256,
     truncated: bool,
     executable: bool,
     baseline: bool,
     binary_inspection_sha256: Option<String>,
     script_signature_sha256: Option<String>,
+}
+
+impl VirtualFile {
+    fn new(bytes: Vec<u8>, executable: bool, baseline: bool) -> Self {
+        let digest = Sha256::new_with_prefix(&bytes);
+        Self {
+            bytes,
+            digest,
+            truncated: false,
+            executable,
+            baseline,
+            binary_inspection_sha256: None,
+            script_signature_sha256: None,
+        }
+    }
+
+    fn sha256(&self) -> String {
+        hex::encode(self.digest.clone().finalize())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -611,6 +631,8 @@ pub struct VirtualHost {
     script_signatures: BTreeMap<String, ScriptSignatureRecord>,
     causal_edges: Vec<CausalEdge>,
     files: BTreeMap<String, VirtualFile>,
+    retained_file_count: usize,
+    retained_file_bytes: usize,
     directories: BTreeMap<String, bool>,
     environment: BTreeMap<String, String>,
     registry: BTreeMap<String, String>,
@@ -671,14 +693,7 @@ impl VirtualHost {
             .map(|path| {
                 (
                     normalize_path_for(platform, path),
-                    VirtualFile {
-                        bytes: Vec::new(),
-                        truncated: false,
-                        executable: true,
-                        baseline: true,
-                        binary_inspection_sha256: None,
-                        script_signature_sha256: None,
-                    },
+                    VirtualFile::new(Vec::new(), true, true),
                 )
             })
             .collect();
@@ -686,14 +701,7 @@ impl VirtualHost {
             for (path, bytes) in Self::linux_baseline_files() {
                 files.insert(
                     normalize_posix_path(path),
-                    VirtualFile {
-                        bytes: bytes.as_bytes().to_vec(),
-                        truncated: false,
-                        executable: false,
-                        baseline: true,
-                        binary_inspection_sha256: None,
-                        script_signature_sha256: None,
-                    },
+                    VirtualFile::new(bytes.as_bytes().to_vec(), false, true),
                 );
             }
         }
@@ -708,6 +716,8 @@ impl VirtualHost {
             script_signatures: BTreeMap::new(),
             causal_edges: Vec::new(),
             files,
+            retained_file_count: 0,
+            retained_file_bytes: 0,
             directories,
             environment,
             registry: BTreeMap::new(),
@@ -1601,7 +1611,7 @@ impl VirtualHost {
             .map(|(path, file)| VirtualFileSnapshot {
                 path: path.clone(),
                 size: file.bytes.len(),
-                sha256: sha256_hex(&file.bytes),
+                sha256: file.sha256(),
                 text: String::from_utf8(file.bytes.clone()).ok(),
                 truncated: file.truncated,
                 executable: file.executable,
@@ -1735,14 +1745,6 @@ impl VirtualHost {
         }
     }
 
-    fn retained_file_bytes(&self) -> usize {
-        self.files
-            .values()
-            .filter(|file| !file.baseline)
-            .map(|file| file.bytes.len())
-            .sum()
-    }
-
     /// Check that a baseline file's existing bytes fit the reportable budget
     /// before it is promoted. Promotion never truncates baseline content; when
     /// it does not fit, the operation is rejected and the file stays baseline.
@@ -1760,7 +1762,7 @@ impl VirtualHost {
         else {
             return Ok(0);
         };
-        if self.retained_file_bytes().saturating_add(baseline_len)
+        if self.retained_file_bytes.saturating_add(baseline_len)
             > self.limits.max_total_virtual_file_bytes
         {
             self.record_limit(
@@ -2056,16 +2058,13 @@ impl Host for VirtualHost {
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
         let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
-        if consumes_slot
-            && self.files.values().filter(|file| !file.baseline).count()
-                >= self.limits.max_virtual_files
-        {
+        if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
 
         let existing = self.files.get(&normalized);
-        let retained_without_target = self.retained_file_bytes().saturating_sub(
+        let retained_without_target = self.retained_file_bytes.saturating_sub(
             existing
                 .filter(|file| !file.baseline)
                 .map_or(0, |file| file.bytes.len()),
@@ -2079,47 +2078,45 @@ impl Host for VirtualHost {
             .limits
             .max_total_virtual_file_bytes
             .saturating_sub(retained_without_target);
-        if previous_len.checked_add(bytes.len()).is_none_or(|length| {
-            length > self.limits.max_artifact_bytes || length > total_remaining
-        }) {
+        let Some(new_len) = previous_len.checked_add(bytes.len()).filter(|&length| {
+            length <= self.limits.max_artifact_bytes && length <= total_remaining
+        }) else {
             self.record_limit(
                 engine,
                 depth,
                 format!("virtual file {normalized} exceeds the remaining virtual file budget"),
             );
             return Err(HostError::DiskFull);
-        }
+        };
         self.ensure_parent_directories(&normalized);
-        let file = self.files.entry(normalized.clone()).or_insert(VirtualFile {
-            bytes: Vec::new(),
-            truncated: false,
-            executable: false,
-            baseline: false,
-            binary_inspection_sha256: None,
-            script_signature_sha256: None,
-        });
+        let file = self
+            .files
+            .entry(normalized.clone())
+            .or_insert_with(|| VirtualFile::new(Vec::new(), false, false));
         file.baseline = false;
         if !append {
             file.bytes.clear();
+            file.digest = Sha256::new();
             file.truncated = false;
             file.binary_inspection_sha256 = None;
             file.script_signature_sha256 = None;
         }
         file.bytes.extend_from_slice(bytes);
-        let final_bytes = self
-            .files
-            .get(&normalized)
-            .map_or_else(Vec::new, |entry| entry.bytes.clone());
-        let final_sha256 = sha256_hex(&final_bytes);
-        let inspection_bytes = if append {
-            final_bytes.as_slice()
-        } else {
-            bytes
-        };
-        let binary_inspection_sha256 =
-            self.inspect_binary_bytes(&normalized, inspection_bytes, engine, depth);
-        let script_signature_sha256 =
-            self.inspect_script_signature_bytes(&normalized, inspection_bytes, engine, depth);
+        file.digest.update(bytes);
+        let final_sha256 = file.sha256();
+        let needs_inspection = probe_format(&file.bytes).is_some()
+            || normalized
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| script_extension_supported(extension));
+        let inspection_bytes = needs_inspection.then(|| file.bytes.clone());
+        self.retained_file_count += usize::from(consumes_slot);
+        self.retained_file_bytes = retained_without_target + new_len;
+        let binary_inspection_sha256 = inspection_bytes
+            .as_deref()
+            .and_then(|bytes| self.inspect_binary_bytes(&normalized, bytes, engine, depth));
+        let script_signature_sha256 = inspection_bytes.as_deref().and_then(|bytes| {
+            self.inspect_script_signature_bytes(&normalized, bytes, engine, depth)
+        });
         if let Some(file) = self.files.get_mut(&normalized) {
             file.binary_inspection_sha256 =
                 binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
@@ -2174,7 +2171,14 @@ impl Host for VirtualHost {
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
         let normalized = self.normalize_path(path);
-        let removed = self.files.remove(&normalized).is_some();
+        let removed_file = self.files.remove(&normalized);
+        if let Some(file) = &removed_file {
+            if !file.baseline {
+                self.retained_file_count -= 1;
+                self.retained_file_bytes -= file.bytes.len();
+            }
+        }
+        let removed = removed_file.is_some();
         self.emit(
             TraceEvent::new(
                 depth,
@@ -2278,8 +2282,18 @@ impl Host for VirtualHost {
         if recurse {
             self.directories
                 .retain(|candidate, _| !candidate.starts_with(&prefix));
-            self.files
-                .retain(|candidate, _| !candidate.starts_with(&prefix));
+            let mut removed_count = 0;
+            let mut removed_bytes = 0;
+            self.files.retain(|candidate, file| {
+                let keep = !candidate.starts_with(&prefix);
+                if !keep && !file.baseline {
+                    removed_count += 1;
+                    removed_bytes += file.bytes.len();
+                }
+                keep
+            });
+            self.retained_file_count -= removed_count;
+            self.retained_file_bytes -= removed_bytes;
         }
         let removed = self.directories.remove(&normalized).is_some();
         self.emit(
@@ -2304,24 +2318,19 @@ impl Host for VirtualHost {
         let normalized = self.normalize_path(path);
         self.ensure_parent_directories(&normalized);
         let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
-        if consumes_slot
-            && self.files.values().filter(|file| !file.baseline).count()
-                >= self.limits.max_virtual_files
-        {
+        if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
-        self.reserve_baseline_promotion(&normalized, engine, depth)?;
-        let file = self.files.entry(normalized.clone()).or_insert(VirtualFile {
-            bytes: Vec::new(),
-            truncated: false,
-            executable: true,
-            baseline: false,
-            binary_inspection_sha256: None,
-            script_signature_sha256: None,
-        });
+        let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
+        let file = self
+            .files
+            .entry(normalized.clone())
+            .or_insert_with(|| VirtualFile::new(Vec::new(), true, false));
         file.executable = true;
         file.baseline = false;
+        self.retained_file_count += usize::from(consumes_slot);
+        self.retained_file_bytes += promoted_len;
         let bytes = file.bytes.clone();
         let binary_inspection_sha256 =
             self.inspect_binary_bytes(&normalized, &bytes, engine, depth);
@@ -3091,6 +3100,84 @@ mod tests {
         assert_eq!(activity.outcome, NetworkOutcome::Fixture);
         assert_eq!(activity.status, Some(200));
         assert_eq!(activity.response_bytes, Some(7));
+    }
+
+    #[test]
+    fn file_accounting_and_digests_follow_every_mutation() {
+        fn check(host: &VirtualHost) {
+            let retained: Vec<_> = host.files.values().filter(|file| !file.baseline).collect();
+            assert_eq!(host.retained_file_count, retained.len());
+            assert_eq!(
+                host.retained_file_bytes,
+                retained.iter().map(|file| file.bytes.len()).sum::<usize>()
+            );
+            for file in host.files.values() {
+                assert_eq!(file.sha256(), sha256_hex(&file.bytes));
+            }
+        }
+
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_artifact_bytes: 256,
+            ..AnalysisLimits::default()
+        });
+        check(&host);
+        host.add_virtual_file("/tmp/work/a", b"first").unwrap();
+        host.write_file("/tmp/work/a", b"second", true, Engine::Bash, 0)
+            .unwrap();
+        host.add_virtual_executable("/tmp/work/a").unwrap();
+        host.add_virtual_executable("/etc/os-release").unwrap();
+        check(&host);
+
+        let mut cloned = host.clone();
+        host.add_virtual_file("/tmp/work/a", b"replacement")
+            .unwrap();
+        assert!(host.add_virtual_file("/tmp/work/a", &[0; 257]).is_err());
+        check(&host);
+        check(&cloned);
+        assert!(host.remove_virtual_directory("/tmp/work", true));
+        assert!(host.remove_virtual_file("/etc/os-release"));
+        assert!(cloned.remove_virtual_file("/tmp/work/a"));
+        check(&host);
+        check(&cloned);
+    }
+
+    #[test]
+    fn each_inspectable_append_keeps_its_own_evidence() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let script = r"C:\Temp\sample.ps1";
+        host.add_virtual_file(script, b"Write-Output 1").unwrap();
+        host.write_file(script, b"\n", true, Engine::Runbox, 0)
+            .unwrap();
+
+        let binary = r"C:\Temp\sample.bin";
+        let elf = minimal_elf64();
+        host.add_virtual_file(binary, &elf).unwrap();
+        host.write_file(binary, b"x", true, Engine::Runbox, 0)
+            .unwrap();
+
+        let snapshot = host.snapshot();
+        assert_eq!(snapshot.script_signatures.len(), 2);
+        assert_eq!(snapshot.binary_inspections.len(), 2);
+        let script_file = snapshot
+            .virtual_files
+            .iter()
+            .find(|file| file.path.ends_with("sample.ps1"))
+            .unwrap();
+        assert_eq!(
+            script_file.script_signature_sha256.as_deref(),
+            Some(sha256_hex(b"Write-Output 1\n").as_str())
+        );
+        let binary_file = snapshot
+            .virtual_files
+            .iter()
+            .find(|file| file.path.ends_with("sample.bin"))
+            .unwrap();
+        let mut appended = elf;
+        appended.push(b'x');
+        assert_eq!(
+            binary_file.binary_inspection_sha256.as_deref(),
+            Some(sha256_hex(&appended).as_str())
+        );
     }
 
     #[test]
