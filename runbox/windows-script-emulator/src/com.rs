@@ -363,13 +363,19 @@ fn call_fso(
             Ok(Value::Com(runtime.com_objects.len() - 1))
         }
         "opentextfile" => {
+            host.check_analysis_limit()?;
             let mode = argument(arguments, 1).number() as i32;
             let mode = match mode {
                 2 => TextFileMode::Write,
                 8 => TextFileMode::Append,
                 _ => TextFileMode::Read,
             };
-            if mode == TextFileMode::Write {
+            let exists = host.virtual_file_size(&path).is_some()
+                || host.read_file(&path, runtime.engine(), depth).is_some();
+            if !exists && !argument(arguments, 2).truthy() {
+                return Err(ScriptError::Runtime("text file not found".into()));
+            }
+            if mode == TextFileMode::Write || !exists {
                 host.write_file(&path, b"", false, runtime.engine(), depth)?;
             }
             runtime.com_objects.push(ComObject::TextFile {
@@ -814,6 +820,7 @@ mod tests {
             max_artifact_bytes: 3,
             ..AnalysisLimits::default()
         });
+        host.add_virtual_file(r"C:\test", b"").unwrap();
         for _ in 0..2 {
             call_fso(
                 &mut runtime,
@@ -862,6 +869,7 @@ mod tests {
             max_artifact_bytes: 3,
             ..AnalysisLimits::default()
         });
+        host.add_virtual_file(r"C:\test", b"").unwrap();
         for _ in 0..2 {
             call_fso(
                 &mut runtime,
@@ -989,6 +997,40 @@ mod tests {
             call(&mut runtime, reader, "readall", &[], &mut host, 0).unwrap(),
             Value::String("\u{fffd}z".into())
         );
+    }
+
+    #[test]
+    fn open_text_file_honors_the_create_argument() {
+        let mut runtime = Runtime::default();
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let path = Value::String(r"C:\missing".into());
+        assert!(call_fso(&mut runtime, "opentextfile", &[path.clone()], &mut host, 0).is_err());
+        assert!(call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[path.clone(), Value::Number(2.0)],
+            &mut host,
+            0,
+        )
+        .is_err());
+        assert!(call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[path.clone(), Value::Number(8.0)],
+            &mut host,
+            0,
+        )
+        .is_err());
+        assert!(host.virtual_file(r"C:\missing").is_none());
+        call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[path, Value::Number(1.0), Value::Bool(true)],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        assert_eq!(host.virtual_file(r"C:\missing"), Some(b"".as_slice()));
     }
 
     #[test]

@@ -32,6 +32,7 @@ current path-based model does not yet retain handles across file moves.
 Oversized positioned writes are rejected and recorded as resource limits.
 The `AtEndOfStream` property reflects the current virtual file size.
 Text streams also support character-counted `Read` and `SkipLine`.
+`OpenTextFile` requires the create flag for a missing file.
 
 Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches
 to `powershell-emulator`, `cmd-emulator`, `bash-emulator`, and
