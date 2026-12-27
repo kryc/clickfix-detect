@@ -22,15 +22,17 @@ impl BashEmulator {
         if let Some(values) = self.expand_array_word(&raw, host) {
             return Ok(values);
         }
-        let value = self.expand_word(document, word, host, depth)?;
-        let values = Self::expand_braces(&value, host.limits().max_loop_iterations.max(1));
-        if word_is_quoted(&raw) {
-            return Ok(values);
-        }
+        let pieces = self.expand_word_pieces(document, word, host, depth)?;
+        let quoted = word_is_quoted(&raw);
+        let limit = host.limits().max_loop_iterations.max(1);
         let mut expanded = Vec::new();
-        for value in values {
-            for field in self.split_fields(&value, host) {
-                expanded.extend(self.expand_glob(&field, host, depth));
+        for field in self.split_fields(&pieces, host) {
+            for value in Self::expand_braces(&field, limit) {
+                if quoted {
+                    expanded.push(value);
+                } else {
+                    expanded.extend(self.expand_glob(&value, host, depth));
+                }
             }
         }
         Ok(expanded)
@@ -208,25 +210,45 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<String, BashError> {
-        let mut output = String::new();
+        Ok(self
+            .expand_word_pieces(document, word, host, depth)?
+            .into_iter()
+            .map(|piece| piece.text)
+            .collect())
+    }
+
+    fn expand_word_pieces(
+        &mut self,
+        document: &ParsedDocument,
+        word: &Word,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Vec<Piece>, BashError> {
+        let mut output = Vec::new();
         for span in &word.fragments {
             let fragment = &document.source()[span.start..span.end];
             if fragment.starts_with('\'') {
-                output.push_str(fragment.trim_matches('\''));
+                push_piece(&mut output, fragment.trim_matches('\''), Quoting::Quoted);
             } else if fragment.starts_with('"') {
                 let inner = fragment
                     .strip_prefix('"')
                     .and_then(|value| value.strip_suffix('"'))
                     .unwrap_or(fragment);
-                output.push_str(&self.expand_text(inner, host, depth)?);
+                push_piece(&mut output, "", Quoting::Quoted);
+                self.expand_text_into(inner, true, &mut output, host, depth)?;
             } else if fragment.starts_with('\\') {
-                output.push_str(fragment.strip_prefix('\\').unwrap_or(fragment));
+                push_piece(
+                    &mut output,
+                    fragment.strip_prefix('\\').unwrap_or(fragment),
+                    Quoting::Quoted,
+                );
             } else if fragment.starts_with('`') {
                 let command = fragment
                     .strip_prefix('`')
                     .and_then(|value| value.strip_suffix('`'))
                     .unwrap_or_default();
-                output.push_str(&self.execute_substitution(command, host, depth + 1)?);
+                let value = self.execute_substitution(command, host, depth + 1)?;
+                push_piece(&mut output, &value, Quoting::Expanded);
             } else if fragment.starts_with("<(") {
                 let command = &fragment[2..fragment.len().saturating_sub(1)];
                 let content = self.execute_substitution(command, host, depth + 1)?;
@@ -238,7 +260,7 @@ impl BashEmulator {
                     format!("{content}\n").into_bytes()
                 };
                 host.write_file(&path, &bytes, false, emulator_core::Engine::Bash, depth)?;
-                output.push_str(&path);
+                push_piece(&mut output, &path, Quoting::Literal);
             } else if fragment.starts_with(">(") {
                 let command = &fragment[2..fragment.len().saturating_sub(1)];
                 self.runtime.temporary_file_counter += 1;
@@ -247,25 +269,24 @@ impl BashEmulator {
                 self.runtime
                     .output_process_substitutions
                     .insert(path.clone(), command.into());
-                output.push_str(&path);
+                push_piece(&mut output, &path, Quoting::Literal);
             } else {
-                output.push_str(&self.expand_text(fragment, host, depth)?);
+                self.expand_text_into(fragment, false, &mut output, host, depth)?;
             }
         }
-        if output == "~" {
-            Ok(self
-                .runtime
-                .variable("HOME", host.environment("HOME"))
-                .to_string())
-        } else if let Some(rest) = output.strip_prefix("~/") {
-            Ok(format!(
-                "{}/{}",
-                self.runtime.variable("HOME", host.environment("HOME")),
-                rest
-            ))
-        } else {
-            Ok(output)
+        let single = output.len() == 1;
+        if let Some(first) = output
+            .first_mut()
+            .filter(|piece| piece.quoting == Quoting::Literal)
+        {
+            let home = self.runtime.variable("HOME", host.environment("HOME"));
+            if first.text == "~" && single {
+                first.text = home.to_string();
+            } else if let Some(rest) = first.text.strip_prefix("~/") {
+                first.text = format!("{home}/{rest}");
+            }
         }
+        Ok(output)
     }
 
     pub(crate) fn expand_text(
@@ -274,16 +295,37 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<String, BashError> {
-        let mut output = String::new();
+        let mut output = Vec::new();
+        self.expand_text_into(source, true, &mut output, host, depth)?;
+        Ok(output.into_iter().map(|piece| piece.text).collect())
+    }
+
+    /// Expand `source`, marking substitution results as eligible for field
+    /// splitting unless `quoted` is set.
+    fn expand_text_into(
+        &mut self,
+        source: &str,
+        quoted: bool,
+        output: &mut Vec<Piece>,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(), BashError> {
+        let (literal, expanded) = if quoted {
+            (Quoting::Quoted, Quoting::Quoted)
+        } else {
+            (Quoting::Literal, Quoting::Expanded)
+        };
         let mut offset = 0;
         while offset < source.len() {
             if source[offset..].starts_with("$((") {
                 if let Some(end) = source[offset + 3..].find("))") {
                     let expression = &source[offset + 3..offset + 3 + end];
-                    output.push_str(
+                    push_piece(
+                        output,
                         &self
                             .evaluate_arithmetic_expression(expression, host)
                             .to_string(),
+                        expanded,
                     );
                     offset += 3 + end + 2;
                     continue;
@@ -291,7 +333,11 @@ impl BashEmulator {
             }
             if source[offset..].starts_with("$(") {
                 if let Some((command, consumed)) = balanced_substitution(&source[offset + 2..]) {
-                    output.push_str(&self.execute_substitution(command, host, depth + 1)?);
+                    push_piece(
+                        output,
+                        &self.execute_substitution(command, host, depth + 1)?,
+                        expanded,
+                    );
                     offset += consumed + 2;
                     continue;
                 }
@@ -300,7 +346,11 @@ impl BashEmulator {
                 let remaining = &source[offset + 1..];
                 if let Some(braced) = remaining.strip_prefix('{') {
                     if let Some(end) = braced.find('}') {
-                        output.push_str(&self.expand_parameter(&braced[..end], host, depth)?);
+                        push_piece(
+                            output,
+                            &self.expand_parameter(&braced[..end], host, depth)?,
+                            expanded,
+                        );
                         offset += end + 3;
                         continue;
                     }
@@ -320,7 +370,11 @@ impl BashEmulator {
                     .unwrap_or(0);
                 if length > 0 {
                     let name = &remaining[..length];
-                    output.push_str(&self.runtime.variable(name, host.environment(name)));
+                    push_piece(
+                        output,
+                        &self.runtime.variable(name, host.environment(name)),
+                        expanded,
+                    );
                     offset += length + 1;
                     continue;
                 }
@@ -328,7 +382,11 @@ impl BashEmulator {
             if source.as_bytes()[offset] == b'`' {
                 if let Some(end) = source[offset + 1..].find('`') {
                     let command = &source[offset + 1..offset + 1 + end];
-                    output.push_str(&self.execute_substitution(command, host, depth + 1)?);
+                    push_piece(
+                        output,
+                        &self.execute_substitution(command, host, depth + 1)?,
+                        expanded,
+                    );
                     offset += end + 2;
                     continue;
                 }
@@ -341,15 +399,15 @@ impl BashEmulator {
                 offset += 1;
                 if offset < source.len() {
                     let escaped = source[offset..].chars().next().expect("escaped character");
-                    output.push(escaped);
+                    push_piece(output, escaped.encode_utf8(&mut [0; 4]), literal);
                     offset += escaped.len_utf8();
                 }
             } else {
-                output.push(ch);
+                push_piece(output, ch.encode_utf8(&mut [0; 4]), literal);
                 offset += ch.len_utf8();
             }
         }
-        Ok(output)
+        Ok(())
     }
 
     fn expand_parameter(
@@ -427,18 +485,50 @@ impl BashEmulator {
         }
     }
 
-    fn split_fields(&self, value: &str, host: &dyn Host) -> Vec<String> {
-        let Some(ifs) = self.ifs_value(host) else {
-            return vec![value.into()];
-        };
-        if ifs.is_empty() {
-            return vec![value.into()];
+    /// Join expansion pieces into fields, splitting only unquoted expansion
+    /// results on `IFS`.
+    fn split_fields(&self, pieces: &[Piece], host: &dyn Host) -> Vec<String> {
+        let ifs = self.ifs(host);
+        let mut fields = Vec::new();
+        let mut current = String::new();
+        let mut keep_empty = false;
+        let mut pending_whitespace = false;
+        for piece in pieces {
+            if piece.quoting == Quoting::Expanded && !ifs.is_empty() {
+                for character in piece.text.chars() {
+                    if ifs.contains(character) {
+                        if matches!(character, ' ' | '\t' | '\n') {
+                            pending_whitespace = true;
+                        } else {
+                            fields.push(std::mem::take(&mut current));
+                            keep_empty = false;
+                            pending_whitespace = false;
+                        }
+                    } else {
+                        if pending_whitespace && (!current.is_empty() || keep_empty) {
+                            fields.push(std::mem::take(&mut current));
+                            keep_empty = false;
+                        }
+                        pending_whitespace = false;
+                        current.push(character);
+                    }
+                }
+            } else {
+                if pending_whitespace && !piece.text.is_empty() {
+                    if !current.is_empty() || keep_empty {
+                        fields.push(std::mem::take(&mut current));
+                        keep_empty = false;
+                    }
+                    pending_whitespace = false;
+                }
+                current.push_str(&piece.text);
+                keep_empty |= piece.quoting == Quoting::Quoted;
+            }
         }
-        value
-            .split(|character| ifs.contains(character))
-            .filter(|field| !field.is_empty())
-            .map(str::to_owned)
-            .collect()
+        if !current.is_empty() || keep_empty {
+            fields.push(current);
+        }
+        fields
     }
 
     fn expand_glob(&self, pattern: &str, host: &mut dyn Host, depth: usize) -> Vec<String> {
@@ -498,6 +588,29 @@ impl BashEmulator {
             directory.trim_end_matches('/'),
             self.runtime.temporary_file_counter
         )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quoting {
+    Quoted,
+    Literal,
+    Expanded,
+}
+
+#[derive(Debug, Clone)]
+struct Piece {
+    text: String,
+    quoting: Quoting,
+}
+
+fn push_piece(pieces: &mut Vec<Piece>, text: &str, quoting: Quoting) {
+    match pieces.last_mut() {
+        Some(last) if last.quoting == quoting => last.text.push_str(text),
+        _ => pieces.push(Piece {
+            text: text.into(),
+            quoting,
+        }),
     }
 }
 

@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Bash assignments preserve quoted spaces, and IFS field splitting applies
+  to unquoted expansions rather than literal word fragments.
 - POSIX virtual file paths preserve unresolved parent components and create
   relative parent directories consistently, so relative create, list, and
   remove operations use the same paths.
