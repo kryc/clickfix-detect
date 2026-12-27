@@ -538,6 +538,8 @@ Matching remove/query methods are available for virtual files, directories,
 executables, environment variables, registry values, and exact network
 fixtures. `Detector::with_network_policy` and `Runbox::with_network_policy`
 provide the same opt-in policy at higher layers.
+Virtual-file writes that exceed byte limits return `HostError::DiskFull`
+without changing the existing file or storing a partial new file.
 
 When real HTTP(S) retrieval is enabled, each redirect hop is resolved once,
 checked against the public-address policy, and the resulting socket-address set
