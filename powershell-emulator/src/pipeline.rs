@@ -1,6 +1,6 @@
 use crate::parser::ParsedSource;
 use crate::syntax::{find_switch, named_or_positional};
-use crate::{PowerShellEmulator, PowerShellError, Value};
+use crate::{wildcard_regex, PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{Engine, Host};
 use regex::RegexBuilder;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,7 @@ impl PowerShellEmulator {
                 let operator = arguments.get(1).map_or("-eq", String::as_str);
                 let expected_expression = arguments.get(2..).unwrap_or_default().join(" ");
                 let expected = self.eval_expression(parser, &expected_expression, host, depth)?;
+                let regex = comparison_regex(operator, &expected.as_string());
                 Some(Value::Array(
                     pipeline_values(self.variables.get("input").cloned())
                         .into_iter()
@@ -34,6 +35,7 @@ impl PowerShellEmulator {
                                 &Self::read_member(value.clone(), property),
                                 operator,
                                 &expected,
+                                regex.as_ref(),
                             )
                         })
                         .collect(),
@@ -397,7 +399,25 @@ impl PowerShellEmulator {
     }
 }
 
-fn compare_property(actual: &Value, operator: &str, expected: &Value) -> bool {
+fn comparison_regex(operator: &str, expected: &str) -> Option<regex::Regex> {
+    match operator.to_ascii_lowercase().as_str() {
+        "-like" | "-ilike" => wildcard_regex(expected, false),
+        "-clike" => wildcard_regex(expected, true),
+        "-match" | "-imatch" => RegexBuilder::new(expected)
+            .case_insensitive(true)
+            .build()
+            .ok(),
+        "-cmatch" => RegexBuilder::new(expected).build().ok(),
+        _ => None,
+    }
+}
+
+fn compare_property(
+    actual: &Value,
+    operator: &str,
+    expected: &Value,
+    regex: Option<&regex::Regex>,
+) -> bool {
     let actual_string = actual.as_string();
     let expected_string = expected.as_string();
     match operator.to_ascii_lowercase().as_str() {
@@ -405,15 +425,9 @@ fn compare_property(actual: &Value, operator: &str, expected: &Value) -> bool {
         "-ne" | "-ine" => !actual_string.eq_ignore_ascii_case(&expected_string),
         "-ceq" => actual_string == expected_string,
         "-cne" => actual_string != expected_string,
-        "-like" | "-ilike" => wildcard_match(&actual_string, &expected_string, false),
-        "-clike" => wildcard_match(&actual_string, &expected_string, true),
-        "-match" | "-imatch" => RegexBuilder::new(&expected_string)
-            .case_insensitive(true)
-            .build()
-            .is_ok_and(|regex| regex.is_match(&actual_string)),
-        "-cmatch" => RegexBuilder::new(&expected_string)
-            .build()
-            .is_ok_and(|regex| regex.is_match(&actual_string)),
+        "-like" | "-ilike" | "-clike" | "-match" | "-imatch" | "-cmatch" => {
+            regex.is_some_and(|regex| regex.is_match(&actual_string))
+        }
         "-gt" | "-ge" | "-lt" | "-le" => {
             let Some(actual) = actual.as_f64() else {
                 return false;
@@ -431,22 +445,6 @@ fn compare_property(actual: &Value, operator: &str, expected: &Value) -> bool {
         }
         _ => actual.truthy(),
     }
-}
-
-fn wildcard_match(input: &str, pattern: &str, case_sensitive: bool) -> bool {
-    let mut regex = String::from("^");
-    for character in pattern.chars() {
-        match character {
-            '*' => regex.push_str(".*"),
-            '?' => regex.push('.'),
-            other => regex.push_str(&regex::escape(&other.to_string())),
-        }
-    }
-    regex.push('$');
-    RegexBuilder::new(&regex)
-        .case_insensitive(!case_sensitive)
-        .build()
-        .is_ok_and(|regex| regex.is_match(input))
 }
 
 fn has_named_block(arguments: &[String]) -> bool {
@@ -727,6 +725,27 @@ fn csv_escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn property_patterns_preserve_matching_semantics() {
+        for (actual, operator, expected, matches) in [
+            ("Report.TXT", "-like", "*.txt", true),
+            ("Report.TXT", "-clike", "*.txt", false),
+            ("a[1]", "-like", "a[?]", true),
+            ("a\nb", "-like", "a*b", false),
+            ("HELLO", "-match", "^hello$", true),
+            ("HELLO", "-cmatch", "^hello$", false),
+            ("anything", "-match", "[", false),
+        ] {
+            let actual = Value::String(actual.into());
+            let expected = Value::String(expected.into());
+            let regex = comparison_regex(operator, &expected.as_string());
+            assert_eq!(
+                compare_property(&actual, operator, &expected, regex.as_ref()),
+                matches
+            );
+        }
+    }
 
     #[test]
     fn csv_parser_handles_quoted_fields() {
