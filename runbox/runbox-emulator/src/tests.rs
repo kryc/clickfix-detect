@@ -1339,10 +1339,14 @@ fn attrib_updates_and_displays_virtual_file_attributes() {
         .virtual_file_attributes(r"C:\work\a.txt")
         .unwrap();
     assert!(attributes.hidden && attributes.read_only);
+    let trace_start = runbox.host().snapshot().trace.len();
     let result = runbox
         .process_request(request(&["a.txt"]))
         .unwrap()
         .unwrap();
+    assert!(runbox.host().snapshot().trace[trace_start..]
+        .iter()
+        .all(|event| !event.message.contains("metadata change")));
     assert!(result
         .stdout
         .iter()
