@@ -8,6 +8,7 @@ use emulator_core::{
 use runbox_emulator::{Runbox, RunboxError, RunboxInput};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 use thiserror::Error;
 use url::Url;
@@ -91,9 +92,7 @@ impl SafeSourcePolicy {
     }
 
     pub fn remove_exact_url(&mut self, value: &str) -> bool {
-        normalize_safe_url(value)
-            .ok()
-            .is_some_and(|value| self.exact.remove(&value))
+        normalize_safe_url(value).is_ok_and(|value| self.exact.remove(&value))
     }
 
     pub fn remove_url_prefix(&mut self, value: &str) -> bool {
@@ -1151,8 +1150,9 @@ fn prefilter_benign_report(
 #[must_use]
 pub fn render_human(report: &AnalysisReport) -> String {
     let mut output = String::new();
-    output.push_str(&format!(
-        "Verdict: {:?}\nAnalysis: {:?} ({:?})\nRisk: {} / 100 ({:?})\nConfidence: {} / 100 ({:.0}% complete)\n",
+    writeln!(
+        output,
+        "Verdict: {:?}\nAnalysis: {:?} ({:?})\nRisk: {} / 100 ({:?})\nConfidence: {} / 100 ({:.0}% complete)",
         report.verdict,
         report.analysis_status,
         report.analysis_mode,
@@ -1160,14 +1160,16 @@ pub fn render_human(report: &AnalysisReport) -> String {
         report.risk.level,
         report.confidence.score,
         report.confidence.completeness * 100.0
-    ));
-    output.push_str(&format!(
-        "Findings: {}  IOCs: {}  Artifacts: {}  Virtual files: {}\n",
+    ).expect("writing to a String cannot fail");
+    writeln!(
+        output,
+        "Findings: {}  IOCs: {}  Artifacts: {}  Virtual files: {}",
         report.findings.len(),
         report.iocs.len(),
         report.artifacts.len(),
         report.virtual_files.len()
-    ));
+    )
+    .expect("writing to a String cannot fail");
     if report.analysis_status == AnalysisStatus::PrefilterOnly {
         output.push_str("Prefilter: no known signals; hashing and emulation skipped\n");
     }
@@ -1175,43 +1177,49 @@ pub fn render_human(report: &AnalysisReport) -> String {
     if !report.findings.is_empty() {
         output.push_str("\nFindings\n");
         for finding in &report.findings {
-            output.push_str(&format!(
-                "- [{:?}] {} (+{}): {}\n",
+            writeln!(
+                output,
+                "- [{:?}] {} (+{}): {}",
                 finding.severity, finding.rule_id, finding.score, finding.title
-            ));
+            )
+            .expect("writing to a String cannot fail");
             for evidence in &finding.evidence {
-                output.push_str(&format!("  evidence: {evidence}\n"));
+                writeln!(output, "  evidence: {evidence}")
+                    .expect("writing to a String cannot fail");
             }
         }
     }
     if !report.iocs.is_empty() {
         output.push_str("\nIOCs\n");
         for ioc in &report.iocs {
-            output.push_str(&format!(
-                "- {:?}: {} ({})\n",
-                ioc.kind, ioc.value, ioc.source
-            ));
+            writeln!(output, "- {:?}: {} ({})", ioc.kind, ioc.value, ioc.source)
+                .expect("writing to a String cannot fail");
         }
     }
     if !report.virtual_files.is_empty() {
         output.push_str("\nVirtual files\n");
         for file in &report.virtual_files {
-            output.push_str(&format!(
-                "- {} ({} bytes, sha256 {})\n",
+            writeln!(
+                output,
+                "- {} ({} bytes, sha256 {})",
                 file.path, file.size, file.sha256
-            ));
+            )
+            .expect("writing to a String cannot fail");
         }
     }
     if !report.binary_inspections.is_empty() {
         output.push_str("\nBinary inspections\n");
         for record in &report.binary_inspections {
             let inspection = &record.inspection;
-            output.push_str(&format!(
+            write!(
+                output,
                 "- {:?} {:?} {} bytes, sha256 {}",
                 inspection.format, inspection.kind, inspection.original_size, inspection.sha256
-            ));
+            )
+            .expect("writing to a String cannot fail");
             if !inspection.architectures.is_empty() {
-                output.push_str(&format!(" [{}]", inspection.architectures.join(", ")));
+                write!(output, " [{}]", inspection.architectures.join(", "))
+                    .expect("writing to a String cannot fail");
             }
             if inspection.status == InspectionStatus::Partial {
                 output.push_str(" (partial)");
@@ -1220,34 +1228,41 @@ pub fn render_human(report: &AnalysisReport) -> String {
         }
     }
     render_script_signatures_human(&mut output, &report.script_signatures);
-    if !report.network_activity.is_empty() {
-        output.push_str("\nNetwork activity\n");
-        for activity in &report.network_activity {
-            output.push_str(&format!(
-                "- {:?} {} {} ({})",
-                activity.outcome, activity.method, activity.url, activity.origin
-            ));
-            if let Some(status) = activity.status {
-                output.push_str(&format!(" status={status}"));
-            }
-            if let Some(bytes) = activity.response_bytes {
-                output.push_str(&format!(" bytes={bytes}"));
-            }
-            if let Some(error) = &activity.error {
-                output.push_str(&format!(" error={error}"));
-            }
-            output.push('\n');
-        }
-    }
+    render_network_activity_human(&mut output, &report.network_activity);
     if !report.safe_network_urls.is_empty() {
         output.push_str("\nConfigured safe network sources used\n");
         for url in &report.safe_network_urls {
-            output.push_str(&format!("- {url}\n"));
+            writeln!(output, "- {url}").expect("writing to a String cannot fail");
         }
     }
     render_analysis_gaps_human(&mut output, &report.confidence);
     render_warnings_human(&mut output, &report.warnings);
     output
+}
+
+fn render_network_activity_human(output: &mut String, activities: &[NetworkActivity]) {
+    if activities.is_empty() {
+        return;
+    }
+    output.push_str("\nNetwork activity\n");
+    for activity in activities {
+        write!(
+            output,
+            "- {:?} {} {} ({})",
+            activity.outcome, activity.method, activity.url, activity.origin
+        )
+        .expect("writing to a String cannot fail");
+        if let Some(status) = activity.status {
+            write!(output, " status={status}").expect("writing to a String cannot fail");
+        }
+        if let Some(bytes) = activity.response_bytes {
+            write!(output, " bytes={bytes}").expect("writing to a String cannot fail");
+        }
+        if let Some(error) = &activity.error {
+            write!(output, " error={error}").expect("writing to a String cannot fail");
+        }
+        output.push('\n');
+    }
 }
 
 fn render_warnings_human(output: &mut String, warnings: &[String]) {
@@ -1257,19 +1272,22 @@ fn render_warnings_human(output: &mut String, warnings: &[String]) {
     }
     output.push_str("\nWarnings\n");
     for warning in warnings.iter().take(SHOWN) {
-        output.push_str(&format!("- {warning}\n"));
+        writeln!(output, "- {warning}").expect("writing to a String cannot fail");
     }
     if warnings.len() > SHOWN {
-        output.push_str(&format!("- ... and {} more\n", warnings.len() - SHOWN));
+        writeln!(output, "- ... and {} more", warnings.len() - SHOWN)
+            .expect("writing to a String cannot fail");
     }
 }
 
 fn render_analysis_gaps_human(output: &mut String, confidence: &Confidence) {
     if confidence.unsupported_operations > 0 || confidence.limits_reached > 0 {
-        output.push_str(&format!(
-            "\nAnalysis gaps: {} unsupported operation(s), {} limit event(s)\n",
+        writeln!(
+            output,
+            "\nAnalysis gaps: {} unsupported operation(s), {} limit event(s)",
             confidence.unsupported_operations, confidence.limits_reached
-        ));
+        )
+        .expect("writing to a String cannot fail");
     }
 }
 
@@ -1280,13 +1298,16 @@ fn render_script_signatures_human(output: &mut String, records: &[ScriptSignatur
     output.push_str("\nPowerShell signatures\n");
     for record in records {
         let inspection = &record.inspection;
-        output.push_str(&format!(
+        write!(
+            output,
             "- {:?} .{} sha256 {}",
             inspection.status, inspection.extension, record.sha256
-        ));
+        )
+        .expect("writing to a String cannot fail");
         if let Some(signer) = inspection.signers.first() {
             if !signer.subject.is_empty() {
-                output.push_str(&format!(" signer={}", signer.subject));
+                write!(output, " signer={}", signer.subject)
+                    .expect("writing to a String cannot fail");
             }
         }
         if inspection.timestamp.present {
@@ -2416,7 +2437,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(report.analysis_status, AnalysisStatus::PrefilterOnly);
-        assert!(report.script_signatures.is_empty());
+        assert_eq!(
+            report.script_signatures,
+            [] as [emulator_core::ScriptSignatureRecord; 0]
+        );
     }
 
     #[test]
@@ -2734,7 +2758,7 @@ systemctl enable --now /etc/systemd/system/example.service
             ))
             .unwrap();
         assert_eq!(lookalike.verdict, Verdict::Malicious);
-        assert!(lookalike.safe_network_urls.is_empty());
+        assert_eq!(lookalike.safe_network_urls, [] as [std::string::String; 0]);
 
         let mixed = Detector::default()
             .analyze(DetectorInput::powershell_script(

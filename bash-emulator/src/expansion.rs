@@ -281,7 +281,7 @@ impl BashEmulator {
         {
             let home = self.runtime.variable("HOME", host.environment("HOME"));
             if first.text == "~" && single {
-                first.text = home.to_string();
+                first.text.clone_from(&home);
             } else if let Some(rest) = first.text.strip_prefix("~/") {
                 first.text = format!("{home}/{rest}");
             }
@@ -475,13 +475,12 @@ impl BashEmulator {
                 let separator = self.ifs(host).chars().next().unwrap_or(' ');
                 Some(vec![values.join(&separator.to_string())])
             }
-            index => Some(vec![index
+            index => (quoted || !values.is_empty()).then_some(vec![index
                 .parse::<usize>()
                 .ok()
                 .and_then(|index| values.get(index))
                 .cloned()
-                .unwrap_or_default()])
-            .filter(|_| quoted || !values.is_empty()),
+                .unwrap_or_default()]),
         }
     }
 

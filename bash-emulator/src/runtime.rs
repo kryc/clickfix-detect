@@ -2,19 +2,14 @@ use crate::ast::Command;
 use crate::parser::ParsedDocument;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum FlowControl {
+    #[default]
     None,
     Break,
     Continue,
     Return(i32),
     Exit(i32),
-}
-
-impl Default for FlowControl {
-    fn default() -> Self {
-        Self::None
-    }
 }
 
 /// A function body with the parsed source its spans refer to.

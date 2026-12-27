@@ -320,8 +320,8 @@ fn cmstp_commands(source: &str) -> Vec<String> {
             .push(line.into());
     }
     let mut command_sections = sections
-        .iter()
-        .filter_map(|(_, lines)| {
+        .values()
+        .filter_map(|lines| {
             lines.iter().find_map(|line| {
                 let (name, value) = line.split_once('=')?;
                 (name.to_ascii_lowercase().starts_with("runpresetupcommands")

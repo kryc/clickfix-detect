@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn unmatched_quote_stops_at_the_end_of_the_line() {
         let result = assert_complete("echo \"unfinished");
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, Vec::new());
         assert_eq!(result.tokens.last().unwrap().kind, TokenKind::QuotedString);
     }
 }

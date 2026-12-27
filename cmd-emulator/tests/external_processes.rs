@@ -11,7 +11,7 @@ fn pipeline_stdout_is_attached_to_external_process_intents() {
         .unwrap();
     let intents = host.take_process_intents();
 
-    assert!(result.stdout.is_empty());
+    assert_eq!(result.stdout, [] as [std::string::String; 0]);
     assert_eq!(intents.len(), 1);
     assert_eq!(intents[0].program, "findstr");
     assert_eq!(intents[0].stdin, ["Alpha", "beta"]);

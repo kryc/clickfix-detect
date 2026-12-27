@@ -502,8 +502,7 @@ impl PowerShellEmulator {
             self.variables.insert(variable.clone(), value);
             last = self.execute_script(parser, parser.text(statement.body), host, depth + 1)?;
             match self.flow.take() {
-                FlowControl::None => {}
-                FlowControl::Continue => continue,
+                FlowControl::None | FlowControl::Continue => {}
                 FlowControl::Break => break,
                 flow @ (FlowControl::Return(_) | FlowControl::Exit(_)) => {
                     self.flow = flow;

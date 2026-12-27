@@ -123,7 +123,10 @@ mod tests {
             split_windows_command_line(r#"a "b c" d\"e C:\dir\ "x y\\""#),
             ["a", "b c", r#"d"e"#, r"C:\dir\", r"x y\"]
         );
-        assert!(split_windows_command_line("   ").is_empty());
+        assert_eq!(
+            split_windows_command_line("   "),
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]

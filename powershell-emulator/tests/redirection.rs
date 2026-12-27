@@ -9,7 +9,7 @@ fn success_output_redirects_to_a_utf16le_virtual_file() {
     let result = emulator
         .emulate("echo 'abc' > test.txt", &mut host, 0)
         .unwrap();
-    assert!(result.stdout.is_empty());
+    assert_eq!(result.stdout, [] as [std::string::String; 0]);
 
     let bytes = host
         .read_file(

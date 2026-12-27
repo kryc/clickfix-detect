@@ -26,7 +26,7 @@ fn malformed_recognized_binaries_return_partial_reports() {
         let inspection = inspect(bytes, &BinaryInspectionLimits::default()).unwrap();
         assert_eq!(inspection.format, format);
         assert_eq!(inspection.status, InspectionStatus::Partial);
-        assert!(!inspection.warnings.is_empty());
+        assert_ne!(inspection.warnings, [] as [std::string::String; 0]);
     }
 }
 
@@ -127,7 +127,10 @@ fn elf_truncation_counts_the_entries_that_collection_reports() {
         ..BinaryInspectionLimits::default()
     };
     let inspection = inspect(&minimal_elf64(), &limits).unwrap();
-    assert!(inspection.sections.is_empty());
+    assert_eq!(
+        inspection.sections,
+        [] as [binary_inspector::BinarySection; 0]
+    );
     assert!(inspection
         .warnings
         .iter()

@@ -589,8 +589,8 @@ fn published_payloads_are_decoded_without_runtime_rewriting() {
             "{} decoded payload changed; verify it against the cited publication and refanging policy before updating the hash",
             case.id
         );
-        assert!(!case.publisher.is_empty());
-        assert!(!case.source_title.is_empty());
+        assert_ne!(case.publisher, "");
+        assert_ne!(case.source_title, "");
         assert!(case.source_url.starts_with("https://"));
         assert!(matches!(
             case.completeness,

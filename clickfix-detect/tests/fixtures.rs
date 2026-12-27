@@ -12,7 +12,7 @@ fn benign_clickfix_style_prompt_has_no_effects() {
         .unwrap();
 
     assert_eq!(report.verdict, Verdict::Benign);
-    assert!(report.iocs.is_empty());
+    assert_eq!(report.iocs, [] as [emulator_core::Ioc; 0]);
     assert!(report.virtual_files.is_empty());
     assert!(!report
         .trace

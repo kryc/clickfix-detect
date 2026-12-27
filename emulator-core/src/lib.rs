@@ -86,16 +86,12 @@ pub enum Engine {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum HostPlatform {
+    #[default]
     Windows,
     MacOs,
     Linux,
-}
-
-impl Default for HostPlatform {
-    fn default() -> Self {
-        Self::Windows
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2787,7 +2783,7 @@ mod tests {
         assert_eq!(snapshot.trace.len(), 1);
         assert_eq!(snapshot.iocs.len(), 1);
         assert!(snapshot.limits_reached >= 3);
-        assert!(!snapshot.warnings.is_empty());
+        assert_ne!(snapshot.warnings, [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -2865,10 +2861,10 @@ mod tests {
             snapshot.binary_inspections[0].inspection.status,
             InspectionStatus::Partial
         );
-        assert!(!snapshot.binary_inspections[0]
-            .inspection
-            .warnings
-            .is_empty());
+        assert_ne!(
+            snapshot.binary_inspections[0].inspection.warnings,
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
@@ -2984,15 +2980,24 @@ mod tests {
             assert!(host.directory_exists("../shared"), "{platform:?}");
             assert!(host.virtual_file("shared/b.txt").is_none(), "{platform:?}");
             assert!(host.delete_directory("../shared", true, engine, 0));
-            assert!(host.list_files("../shared/", engine, 0).is_empty());
+            assert_eq!(
+                host.list_files("../shared/", engine, 0),
+                [] as [std::string::String; 0]
+            );
 
             assert!(!host.delete_directory("notes", false, engine, 0));
             assert!(
                 host.delete_directory("notes", true, engine, 0),
                 "{platform:?}"
             );
-            assert!(host.list_files("notes/", engine, 0).is_empty());
-            assert!(host.list_directories("notes", engine, 0).is_empty());
+            assert_eq!(
+                host.list_files("notes/", engine, 0),
+                [] as [std::string::String; 0]
+            );
+            assert_eq!(
+                host.list_directories("notes", engine, 0),
+                [] as [std::string::String; 0]
+            );
             assert!(!host.directory_exists("notes/day"));
         }
     }

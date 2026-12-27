@@ -37,7 +37,7 @@ fn interactive_mode_analyzes_multiple_payloads() {
     assert_eq!(stdout.matches("Verdict:").count(), 2);
     assert!(stdout.contains("launcher.lolbin"));
     assert!(stdout.contains("installer.remote-msi"));
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]

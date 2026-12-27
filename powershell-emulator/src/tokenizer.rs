@@ -1215,7 +1215,7 @@ mod tests {
         let source = "$env:TEMP = [Text.Encoding]::UTF8.GetString($bytes) -replace 'x','y'";
         let tokenization = tokenize(source);
 
-        assert!(tokenization.diagnostics.is_empty());
+        assert_eq!(tokenization.diagnostics, Vec::new());
         assert_eq!(
             kinds(source),
             vec![
@@ -1246,7 +1246,7 @@ mod tests {
         let source = "Write-Output \"a`n#b\" `\r\n  # comment\r\n'x''y'";
         let tokenization = tokenize(source);
 
-        assert!(tokenization.diagnostics.is_empty());
+        assert_eq!(tokenization.diagnostics, Vec::new());
         assert!(tokenization
             .tokens
             .iter()
@@ -1270,7 +1270,7 @@ mod tests {
             .filter(|token| matches!(token.kind, TokenKind::HereString(_)))
             .collect::<Vec<_>>();
 
-        assert!(tokenization.diagnostics.is_empty());
+        assert_eq!(tokenization.diagnostics, Vec::new());
         assert_eq!(here_strings.len(), 2);
         assert_eq!(
             here_strings[0].kind,
@@ -1293,7 +1293,7 @@ mod tests {
             .filter(|token| !token.kind.is_trivia())
             .collect::<Vec<_>>();
 
-        assert!(tokenization.diagnostics.is_empty());
+        assert_eq!(tokenization.diagnostics, Vec::new());
         assert_eq!(
             significant
                 .iter()
@@ -1315,7 +1315,7 @@ mod tests {
         let source = r#""$(if ($true) { "yes" } else { "no" })""#;
         let tokenization = tokenize(source);
 
-        assert!(tokenization.diagnostics.is_empty());
+        assert_eq!(tokenization.diagnostics, Vec::new());
         assert_eq!(tokenization.tokens.len(), 1);
         assert_eq!(
             tokenization.tokens[0].kind,
@@ -1363,7 +1363,7 @@ mod tests {
             .filter(|token| !token.kind.is_trivia() && token.kind != TokenKind::NewLine)
             .collect::<Vec<_>>();
 
-        assert!(tokenization.diagnostics.is_empty());
+        assert_eq!(tokenization.diagnostics, Vec::new());
         assert_eq!(
             significant[2].kind,
             TokenKind::String(StringKind::Expandable)
@@ -1406,7 +1406,7 @@ mod tests {
             .map(|token| (token.kind, token.text(source)))
             .collect::<Vec<_>>();
 
-        assert!(tokenization.diagnostics.is_empty());
+        assert_eq!(tokenization.diagnostics, Vec::new());
         assert!(significant.contains(&(TokenKind::Operator, "?.")));
         assert!(significant.contains(&(TokenKind::Operator, "?[")));
         assert!(significant.contains(&(TokenKind::Operator, "--%")));

@@ -38,7 +38,7 @@ fn command_mode_dispatches_powershell_and_returns_stdout() {
         String::from_utf8(output.stdout).unwrap().trim(),
         "hello from powershell"
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn powershell_mode_dispatches_cmd_and_returns_stdout() {
         String::from_utf8(output.stdout).unwrap().trim(),
         "hello-from-cmd"
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]

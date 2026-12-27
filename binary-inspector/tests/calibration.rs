@@ -39,7 +39,7 @@ fn generated_cross_format_corpus_keeps_heuristics_non_scoring_and_measurable() {
 
     let report = calibrate(&samples, &BinaryInspectionLimits::default());
     assert_eq!(report.inspected_samples, samples.len());
-    assert!(report.rejected_samples.is_empty());
+    assert_eq!(report.rejected_samples, [] as [std::string::String; 0]);
     let benign = report
         .summaries
         .iter()
