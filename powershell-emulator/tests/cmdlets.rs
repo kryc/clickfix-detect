@@ -29,6 +29,27 @@ fn pipeline_collection_cmdlets_transform_objects() {
 }
 
 #[test]
+fn sort_object_orders_numbers_numerically() {
+    let (stdout, _) = emulate(
+        r"
+        $ascending = 10, 2, 9 | Sort-Object
+        $descending = 10, 2, 9, 2.5 | Sort-Object -Descending
+        $unique = 10, 2, 10, 9, 2 | Sort-Object -Unique
+        $text = 'b', 'B', 'a' | Sort-Object -Unique
+        $items = @(@{ n = 10 }, @{ n = 9 })
+        $rows = $items | Sort-Object n | ForEach-Object { $_.n }
+        Write-Output ($ascending -join ',')
+        Write-Output ($descending -join ',')
+        Write-Output ($unique -join ',')
+        Write-Output ($text -join ',')
+        Write-Output ($rows -join ',')
+        ",
+    );
+
+    assert_eq!(stdout, ["2,9,10", "10,9,2.5,2", "2,9,10", "a,b", "9,10"]);
+}
+
+#[test]
 fn com_objects_use_virtual_effects_and_blocked_networking() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

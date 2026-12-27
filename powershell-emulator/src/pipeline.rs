@@ -136,11 +136,12 @@ impl PowerShellEmulator {
                     .map(|value| value.trim_matches(['\'', '"']).to_string());
                 let descending = find_switch(arguments, "-descending").is_some();
                 let unique = find_switch(arguments, "-unique").is_some();
-                let mut values = pipeline_values(self.variables.get("input").cloned());
-                values.sort_by(|left, right| {
-                    let left = sort_key(left, property.as_deref());
-                    let right = sort_key(right, property.as_deref());
-                    let ordering = left.cmp(&right);
+                let mut keyed = pipeline_values(self.variables.get("input").cloned())
+                    .into_iter()
+                    .map(|value| (SortKey::new(&value, property.as_deref()), value))
+                    .collect::<Vec<_>>();
+                keyed.sort_by(|(left, _), (right, _)| {
+                    let ordering = left.cmp(right);
                     if descending {
                         ordering.reverse()
                     } else {
@@ -148,11 +149,11 @@ impl PowerShellEmulator {
                     }
                 });
                 if unique {
-                    values.dedup_by(|left, right| {
-                        sort_key(left, property.as_deref()) == sort_key(right, property.as_deref())
-                    });
+                    keyed.dedup_by(|(left, _), (right, _)| left == right);
                 }
-                Some(Value::Array(values))
+                Some(Value::Array(
+                    keyed.into_iter().map(|(_, value)| value).collect(),
+                ))
             }
             "group-object" | "group" => {
                 let property = named_or_positional(arguments, &["-property"], 0)
@@ -536,6 +537,67 @@ fn sort_key(value: &Value, property: Option<&str>) -> String {
         },
     )
 }
+
+/// Typed `Sort-Object` key: nulls first, then numbers in numeric order, then
+/// other values compared as case-insensitive text.
+#[derive(Debug)]
+enum SortKey {
+    Null,
+    Integer(i64),
+    Float(f64),
+    Text(String),
+}
+
+impl SortKey {
+    fn new(value: &Value, property: Option<&str>) -> Self {
+        let value = property.map_or_else(
+            || value.clone(),
+            |property| PowerShellEmulator::read_member(value.clone(), property),
+        );
+        match value {
+            Value::Null => Self::Null,
+            Value::Number(number) => Self::Integer(number),
+            Value::Float(number) => Self::Float(number),
+            other => Self::Text(other.as_string().to_ascii_lowercase()),
+        }
+    }
+
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Null => 0,
+            Self::Integer(_) | Self::Float(_) => 1,
+            Self::Text(_) => 2,
+        }
+    }
+}
+
+impl Ord for SortKey {
+    #[allow(clippy::cast_precision_loss)]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Integer(left), Self::Integer(right)) => left.cmp(right),
+            (Self::Integer(left), Self::Float(right)) => (*left as f64).total_cmp(right),
+            (Self::Float(left), Self::Integer(right)) => left.total_cmp(&(*right as f64)),
+            (Self::Float(left), Self::Float(right)) => left.total_cmp(right),
+            (Self::Text(left), Self::Text(right)) => left.cmp(right),
+            _ => self.rank().cmp(&other.rank()),
+        }
+    }
+}
+
+impl PartialOrd for SortKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for SortKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for SortKey {}
 
 fn compare_objects(reference: Value, difference: Value) -> Vec<Value> {
     let reference = pipeline_values(Some(reference));
