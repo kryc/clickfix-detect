@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid copying entire WSH child-process streams for each line read.
 - Account for virtual-file sizes and SHA-256 incrementally, avoiding repeated
   whole-file work on ordinary appends while retaining per-write inspections.
 
