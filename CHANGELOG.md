@@ -7,6 +7,11 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+### Changed
+
+- CI runs pushes only for `main`, cancels superseded runs, and caches Cargo
+  build output and tools to reduce Actions usage.
+
 ## 0.2.0 - 2026-10-02
 
 ### Added
