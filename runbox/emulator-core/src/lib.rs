@@ -1234,7 +1234,7 @@ impl VirtualHost {
             environment,
             registry: BTreeMap::new(),
             network_responses: BTreeMap::new(),
-            default_network_response: Some(NetworkResponse::text("")),
+            default_network_response: None,
             network_policy: NetworkPolicy::default(),
             network_activity: Vec::new(),
             process_intents: VecDeque::new(),
@@ -5656,20 +5656,34 @@ mod tests {
     }
 
     #[test]
-    fn virtual_host_returns_an_empty_blocked_response_by_default() {
+    fn virtual_host_blocks_unconfigured_requests_without_synthetic_responses() {
         let mut host = VirtualHost::new(AnalysisLimits::default());
-
-        let response = host
+        assert!(host
             .network_request(NetworkIntent {
                 method: "GET".into(),
                 url: "https://example.invalid/default".into(),
                 origin: "unit test".into(),
                 depth: 0,
             })
-            .unwrap();
-
-        assert_eq!(response, NetworkResponse::text(""));
-        assert_eq!(host.snapshot().trace[0].kind, EventKind::NetworkIntent);
+            .is_none());
+        assert!(host
+            .network_request_detailed(NetworkRequest {
+                method: "POST".into(),
+                url: "https://example.invalid/default".into(),
+                headers: BTreeMap::new(),
+                body: b"body".to_vec(),
+                origin: "unit test".into(),
+                depth: 0,
+            })
+            .is_none());
+        let snapshot = host.snapshot();
+        assert_eq!(snapshot.network_activity.len(), 2);
+        assert!(snapshot
+            .network_activity
+            .iter()
+            .all(
+                |activity| activity.outcome == NetworkOutcome::Blocked && activity.status.is_none()
+            ));
     }
 
     #[test]
