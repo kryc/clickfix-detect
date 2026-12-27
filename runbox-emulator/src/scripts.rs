@@ -82,7 +82,7 @@ impl Runbox {
                     "application/hta",
                     &response.body,
                     depth,
-                );
+                )?;
                 return self.emulate_windows_script(
                     &String::from_utf8_lossy(&response.body),
                     ScriptLanguage::JScript,

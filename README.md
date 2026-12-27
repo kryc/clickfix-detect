@@ -39,11 +39,16 @@ POSIX callers use case-sensitive matching.
 PowerShell retains its separate regex-based wildcard rules and reuses compiled
 patterns within provider and property filters.
 `emulator_core::content` provides chunk-addressed compressed storage with
-bounded decompression caching and incremental content building. It is not yet
-integrated with virtual files or artefact retention.
-`emulator_core::evidence` adds a logical-byte budget to that store: the item
-that fills or exceeds the budget remains available in full, and callers must
-stop collecting when it is exhausted. This API is not yet wired into emulation.
+bounded decompression caching and incremental content building.
+`VirtualHost` stores captured artefacts in this compressed store and exposes
+their complete bytes through `artifact_content` and `artifact_content_range`.
+The runtime-configurable `max_total_evidence_bytes` limit currently counts
+logical artefact bytes: the artefact that fills or exceeds it is retained in
+full, then emulation stops and ClickFix reports a partial analysis. An
+artefact's `truncated` field refers to its report preview, not its stored
+bytes. Keep the Runbox host to query the bytes; serialized ClickFix reports
+contain previews, not the content store.
+Virtual-file storage and deleted-file retention are not yet integrated.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.

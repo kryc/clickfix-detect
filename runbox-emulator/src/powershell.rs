@@ -26,6 +26,7 @@ impl Runbox {
                             script.as_bytes(),
                             depth,
                         );
+                        self.host.check_analysis_limit()?;
                         self.host.emit(
                             TraceEvent::new(
                                 depth,

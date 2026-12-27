@@ -35,6 +35,7 @@ impl Runbox {
             &cabinet,
             intent.depth,
         );
+        self.host.check_analysis_limit()?;
         self.emit_utility_result(
             &[format!("Cabinet created: {destination}")],
             &[],
@@ -111,6 +112,7 @@ impl Runbox {
                 &bytes,
                 intent.depth,
             );
+            self.host.check_analysis_limit()?;
             self.emit_utility_result(&[], &[], 0, intent.depth);
             return Ok(());
         }

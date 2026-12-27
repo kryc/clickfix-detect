@@ -39,6 +39,12 @@ impl EvidenceStore {
         self.logical_bytes
     }
 
+    /// Stored chunk payload bytes, excluding metadata and cache.
+    #[must_use]
+    pub const fn stored_bytes(&self) -> usize {
+        self.content.stored_bytes()
+    }
+
     #[must_use]
     pub const fn is_exhausted(&self) -> bool {
         self.logical_bytes >= self.budget

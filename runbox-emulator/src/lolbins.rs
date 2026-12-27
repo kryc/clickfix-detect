@@ -668,6 +668,7 @@ impl Runbox {
                         &response.body,
                         depth,
                     );
+                    self.host.check_analysis_limit()?;
                     self.emulate_scriptlet(
                         &String::from_utf8_lossy(&response.body),
                         ScriptLanguage::JScript,

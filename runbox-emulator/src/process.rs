@@ -38,6 +38,10 @@ impl Host for Runbox {
         self.host.limits()
     }
 
+    fn check_analysis_limit(&self) -> Result<(), HostError> {
+        self.host.check_analysis_limit()
+    }
+
     fn consume_step(
         &mut self,
         engine: Engine,
@@ -226,7 +230,10 @@ impl Host for Runbox {
                 | RunboxError::WindowsScript(ScriptError::Host(error)),
             ) if matches!(
                 error,
-                HostError::StepLimit | HostError::DepthLimit { .. } | HostError::ChildProcessLimit
+                HostError::StepLimit
+                    | HostError::DepthLimit { .. }
+                    | HostError::ChildProcessLimit
+                    | HostError::EvidenceLimit
             ) =>
             {
                 Some(error)

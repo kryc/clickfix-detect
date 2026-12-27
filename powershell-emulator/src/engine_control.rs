@@ -294,6 +294,7 @@ impl PowerShellEmulator {
                 target_text.as_bytes(),
                 depth,
             );
+            host.check_analysis_limit()?;
             return self.execute_source(&target_text, host, depth + 1);
         }
         let expanded_command = std::iter::once(target_text.clone())
@@ -402,7 +403,7 @@ impl PowerShellEmulator {
             return Ok(None);
         }
         let mut value = self.eval_statement_or_expression(parser, right, host, depth)?;
-        value = Self::decode_layers(value, host, depth);
+        value = Self::decode_layers(value, host, depth)?;
         if let Some(environment_name) = name.strip_prefix("env:") {
             host.set_environment(environment_name, &value.as_string());
         }

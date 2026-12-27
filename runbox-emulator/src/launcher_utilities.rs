@@ -118,7 +118,7 @@ impl Runbox {
                 "application/xml",
                 &bytes,
                 intent.depth,
-            );
+            )?;
         } else {
             self.host.add_artifact(
                 ArtifactKind::Script,
@@ -127,6 +127,7 @@ impl Runbox {
                 &bytes,
                 intent.depth,
             );
+            self.host.check_analysis_limit()?;
         }
         let project_text = String::from_utf8_lossy(&bytes);
         let mut dispatched = 0_usize;
@@ -196,6 +197,7 @@ impl Runbox {
             &bytes,
             intent.depth,
         );
+        self.host.check_analysis_limit()?;
         let commands = cmstp_commands(&String::from_utf8_lossy(&bytes));
         for command in &commands {
             self.dispatch_command_line(command, intent.depth + 1, "CMSTP INF command")?;

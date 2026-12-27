@@ -36,6 +36,7 @@ pub struct AnalysisLimits {
     pub max_artifact_bytes: usize,
     pub max_artifacts: usize,
     pub max_total_artifact_bytes: usize,
+    pub max_total_evidence_bytes: usize,
     pub max_virtual_files: usize,
     pub max_total_virtual_file_bytes: usize,
     pub max_binary_inspections: usize,
@@ -59,6 +60,7 @@ impl Default for AnalysisLimits {
             max_artifact_bytes: 4 * 1024 * 1024,
             max_artifacts: 256,
             max_total_artifact_bytes: 16 * 1024 * 1024,
+            max_total_evidence_bytes: 16 * 1024 * 1024,
             max_virtual_files: 1_024,
             max_total_virtual_file_bytes: 16 * 1024 * 1024,
             max_binary_inspections: 64,
@@ -189,6 +191,7 @@ pub struct Artifact {
     pub sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Whether the preview was limited. `VirtualHost` retains complete bytes separately.
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary_inspection_sha256: Option<String>,
@@ -410,6 +413,7 @@ enum RetentionLimit {
     Trace,
     Ioc,
     Artifact,
+    Evidence,
     Warning,
     BinaryInspection,
     ScriptSignature,
@@ -461,17 +465,27 @@ pub enum HostError {
     DiskFull,
     #[error("child process limit reached")]
     ChildProcessLimit,
+    #[error("evidence budget exhausted")]
+    EvidenceLimit,
 }
 
 pub trait Host {
     fn limits(&self) -> &AnalysisLimits;
 
+    /// Check whether an analysis-wide resource limit has stopped execution.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::EvidenceLimit`] when retained evidence fills its budget.
+    fn check_analysis_limit(&self) -> Result<(), HostError> {
+        Ok(())
+    }
+
     /// Consume one operation from the analysis budget.
     ///
     /// # Errors
     ///
-    /// Returns [`HostError::StepLimit`] or [`HostError::DepthLimit`] when the
-    /// configured budget has been exhausted.
+    /// Returns an error when the step, depth, or evidence budget is exhausted.
     fn consume_step(
         &mut self,
         engine: Engine,
@@ -630,6 +644,8 @@ pub struct VirtualHost {
     trace: Vec<TraceEvent>,
     iocs: Vec<Ioc>,
     artifacts: Vec<Artifact>,
+    evidence: evidence::EvidenceStore,
+    artifact_content: Vec<content::ContentId>,
     binary_inspections: BTreeMap<String, BinaryInspectionRecord>,
     script_signatures: BTreeMap<String, ScriptSignatureRecord>,
     causal_edges: Vec<CausalEdge>,
@@ -709,12 +725,18 @@ impl VirtualHost {
             }
         }
 
+        let evidence = evidence::EvidenceStore::new(
+            limits.max_total_evidence_bytes,
+            content::ContentStoreConfig::default(),
+        );
         Self {
             platform,
             limits,
             trace: Vec::new(),
             iocs: Vec::new(),
             artifacts: Vec::new(),
+            evidence,
+            artifact_content: Vec::new(),
             binary_inspections: BTreeMap::new(),
             script_signatures: BTreeMap::new(),
             causal_edges: Vec::new(),
@@ -1605,6 +1627,44 @@ impl VirtualHost {
         &self.trace
     }
 
+    /// Reads the complete retained bytes for an artifact ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn artifact_content(
+        &self,
+        id: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.artifact_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read(*content_id)
+    }
+
+    /// Reads a byte range of retained artifact content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn artifact_content_range(
+        &self,
+        id: usize,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.artifact_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read_range(*content_id, offset, length)
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> HostSnapshot {
         let virtual_files = self
@@ -1655,6 +1715,16 @@ impl VirtualHost {
             EventKind::LimitReached,
             message,
         ));
+    }
+
+    fn record_evidence_limit(&mut self, depth: usize) {
+        if self
+            .retention_limits_reached
+            .insert(RetentionLimit::Evidence)
+        {
+            self.record_limit(Engine::Runbox, depth, "evidence budget exhausted");
+            self.push_bounded_warning("evidence budget exhausted".into());
+        }
     }
 
     fn push_bounded_warning(&mut self, warning: String) {
@@ -1925,12 +1995,24 @@ impl Host for VirtualHost {
         &self.limits
     }
 
+    fn check_analysis_limit(&self) -> Result<(), HostError> {
+        if self.evidence.is_exhausted() {
+            Err(HostError::EvidenceLimit)
+        } else {
+            Ok(())
+        }
+    }
+
     fn consume_step(
         &mut self,
         engine: Engine,
         depth: usize,
         operation: &str,
     ) -> Result<(), HostError> {
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return Err(HostError::EvidenceLimit);
+        }
         if depth > self.limits.max_depth {
             self.record_limit(
                 engine,
@@ -1991,6 +2073,10 @@ impl Host for VirtualHost {
         bytes: &[u8],
         depth: usize,
     ) -> usize {
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return 0;
+        }
         if self.artifacts.len() >= self.limits.max_artifacts {
             if self
                 .retention_limits_reached
@@ -2015,6 +2101,10 @@ impl Host for VirtualHost {
         let stored = &bytes[..retained_limit];
         let truncated = retained_limit < bytes.len();
         let id = self.artifacts.len() + 1;
+        let Ok(content_id) = self.evidence.retain(bytes) else {
+            self.record_evidence_limit(depth);
+            return 0;
+        };
         let binary_inspection_sha256 =
             self.inspect_binary_bytes(name, bytes, Engine::Runbox, depth);
         let script_signature_sha256 =
@@ -2031,6 +2121,7 @@ impl Host for VirtualHost {
             binary_inspection_sha256,
             script_signature_sha256,
         });
+        self.artifact_content.push(content_id);
         self.emit(
             TraceEvent::new(
                 depth,
@@ -2045,8 +2136,11 @@ impl Host for VirtualHost {
             self.record_limit(
                 Engine::Runbox,
                 depth,
-                format!("artifact {name} was truncated by retention limits"),
+                format!("artifact {name} text preview was truncated by report limits"),
             );
+        }
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
         }
         id
     }
@@ -2797,6 +2891,97 @@ mod tests {
         assert_eq!(snapshot.iocs.len(), 1);
         assert!(snapshot.limits_reached >= 3);
         assert_ne!(snapshot.warnings, [] as [std::string::String; 0]);
+    }
+
+    #[test]
+    fn artifacts_keep_complete_binary_bytes_when_previews_are_limited() {
+        let limits = AnalysisLimits {
+            max_artifact_bytes: 3,
+            max_total_artifact_bytes: 3,
+            ..AnalysisLimits::default()
+        };
+        let mut host = VirtualHost::new(limits);
+        let bytes = [0, 0xff, 2, 3, 4, 5];
+        let id = host.add_artifact(
+            ArtifactKind::Binary,
+            "binary",
+            "application/octet-stream",
+            &bytes,
+            0,
+        );
+
+        assert_eq!(host.artifact_content(id).unwrap(), Some(bytes.to_vec()));
+        assert_eq!(
+            host.artifact_content_range(id, 2, 3).unwrap(),
+            Some(vec![2, 3, 4])
+        );
+        assert_eq!(host.artifact_content(0).unwrap(), None);
+        assert_eq!(host.artifact_content(id + 1).unwrap(), None);
+        let snapshot = host.snapshot();
+        assert!(snapshot.artifacts[0].truncated);
+        assert!(snapshot.artifacts[0].text.is_none());
+    }
+
+    #[test]
+    fn artifact_content_is_compressed_and_queryable_across_chunks() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let bytes = vec![0x80; content::CHUNK_SIZE * 2 + 5];
+        let id = host.add_artifact(
+            ArtifactKind::Binary,
+            "large.bin",
+            "application/octet-stream",
+            &bytes,
+            0,
+        );
+
+        assert!(host.evidence.stored_bytes() < bytes.len());
+        assert_eq!(host.artifact_content(id).unwrap(), Some(bytes.clone()));
+        assert_eq!(
+            host.artifact_content_range(id, content::CHUNK_SIZE - 2, 5)
+                .unwrap(),
+            Some(bytes[content::CHUNK_SIZE - 2..content::CHUNK_SIZE + 3].to_vec())
+        );
+        assert_eq!(host.clone().artifact_content(id).unwrap(), Some(bytes));
+    }
+
+    #[test]
+    fn artifact_that_fills_evidence_budget_is_retained_before_execution_stops() {
+        for limit in [3, 4] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_total_evidence_bytes: limit,
+                ..AnalysisLimits::default()
+            });
+            let id =
+                host.add_artifact(ArtifactKind::DecodedText, "first", "text/plain", b"abcd", 0);
+            assert_eq!(host.artifact_content(id).unwrap(), Some(b"abcd".to_vec()));
+            assert!(matches!(
+                host.check_analysis_limit(),
+                Err(HostError::EvidenceLimit)
+            ));
+            assert!(matches!(
+                host.consume_step(Engine::Runbox, 0, "continuing"),
+                Err(HostError::EvidenceLimit)
+            ));
+            assert_eq!(
+                host.add_artifact(ArtifactKind::Binary, "later", "", b"x", 0),
+                0
+            );
+            assert_eq!(host.snapshot().artifacts.len(), 1);
+            assert_eq!(host.snapshot().limits_reached, 1);
+        }
+    }
+
+    #[test]
+    fn zero_evidence_budget_stops_before_emulation() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_evidence_bytes: 0,
+            ..AnalysisLimits::default()
+        });
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "starting"),
+            Err(HostError::EvidenceLimit)
+        ));
+        assert_eq!(host.snapshot().limits_reached, 1);
     }
 
     #[test]

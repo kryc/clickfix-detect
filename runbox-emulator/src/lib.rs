@@ -176,7 +176,9 @@ impl Runbox {
                 self.emulate_bash(&script, 0)?;
             }
         }
+        self.host.check_analysis_limit()?;
         self.drain_process_intents()?;
+        self.host.check_analysis_limit()?;
         Ok(RunboxResult {
             snapshot: self.host.snapshot(),
         })
@@ -335,7 +337,7 @@ impl Runbox {
                 Ok(())
             }
             "msiexec" | "msiexec.exe" => {
-                self.emulate_msiexec(&intent.args, intent.depth);
+                self.emulate_msiexec(&intent.args, intent.depth)?;
                 Ok(())
             }
             _ if has_script_extension(&intent.program) => self.emulate_shell_association(intent),

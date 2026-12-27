@@ -142,7 +142,7 @@ impl PowerShellEmulator {
                     .map_err(|error| {
                         PowerShellError::Evaluation(format!("invalid base64 input: {error}"))
                     })?;
-                Self::record_decode("base64", &bytes, host, depth);
+                Self::record_decode("base64", &bytes, host, depth)?;
                 Value::Bytes(bytes)
             }
 
@@ -564,6 +564,7 @@ impl PowerShellEmulator {
                     &bytes,
                     depth,
                 );
+                host.check_analysis_limit()?;
                 host.unsupported(
                     Engine::PowerShell,
                     depth,

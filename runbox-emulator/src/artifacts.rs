@@ -37,7 +37,7 @@ impl Runbox {
         media_type: &str,
         bytes: &[u8],
         depth: usize,
-    ) -> usize {
+    ) -> Result<usize, HostError> {
         let sources = self.latest_network_source();
         let id = self.host.add_artifact(kind, name, media_type, bytes, depth);
         for source in sources {
@@ -48,7 +48,8 @@ impl Runbox {
                 depth,
             });
         }
-        id
+        self.host.check_analysis_limit()?;
+        Ok(id)
     }
 
     pub(crate) fn write_network_file(

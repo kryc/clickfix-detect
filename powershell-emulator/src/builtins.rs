@@ -502,6 +502,7 @@ impl PowerShellEmulator {
                     source.as_bytes(),
                     depth,
                 );
+                host.check_analysis_limit()?;
                 for api in [
                     "VirtualAlloc",
                     "VirtualProtect",
