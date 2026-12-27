@@ -879,12 +879,13 @@ impl Runbox {
                 "modeled regsvr32 scriptlet invocation",
             ));
             if let Some(url) = first_url(&target) {
-                if let Some(response) = self.host.network_request(NetworkIntent {
+                let response = self.host.network_request(NetworkIntent {
                     method: "GET".into(),
                     url,
                     origin: "regsvr32 remote scriptlet".into(),
                     depth,
-                }) {
+                });
+                if let Some(response) = response.as_ref().filter(|response| response.status < 400) {
                     self.host.add_artifact(
                         ArtifactKind::Script,
                         "remote.sct",
@@ -899,12 +900,11 @@ impl Runbox {
                         depth + 1,
                     )?;
                 } else {
-                    self.emit_utility_result(
-                        &[],
-                        &["REGSVR32: network response unavailable".into()],
-                        1,
-                        depth,
+                    let message = response.map_or_else(
+                        || "REGSVR32: network response unavailable".into(),
+                        |response| format!("REGSVR32: HTTP status {}", response.status),
                     );
+                    self.emit_utility_result(&[], &[message], 1, depth);
                     return Ok(());
                 }
             } else if let Some(path) = arguments

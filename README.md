@@ -568,6 +568,7 @@ PowerShell web cmdlets likewise report HTTP errors without writing output files.
 HttpClient content methods reject non-success statuses, while `GetAsync`
 returns the response for inspection.
 `regsvr32` also reports failure when a remote scriptlet is unavailable.
+HTTP error pages are not treated as scriptlets.
 Modeled PowerShell `WebClient` transfer methods and `WebRequest.GetResponse`
 raise catchable errors when their response is unavailable. The modeled
 `HttpClient` methods also report these errors immediately; asynchronous tasks
