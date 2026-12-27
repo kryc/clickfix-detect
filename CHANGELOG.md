@@ -46,6 +46,12 @@ move the relevant entries into a dated section.
 
 - CI runs pushes only for `main`, cancels superseded runs, and caches Cargo
   build output and tools to reduce Actions usage.
+- Runbox child-process bookkeeping and the interactive Runbox shell use cheap
+  evidence counters (`VirtualHost::checkpoint`) and borrowed trace access
+  (`VirtualHost::trace_events`) instead of full snapshots. Ten child requests
+  with an unrelated 1 MiB virtual file dropped from about 67 ms to 0.04 ms
+  locally; the performance gate now covers this workload.
+
 
 ### Security
 

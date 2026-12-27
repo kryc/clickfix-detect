@@ -212,8 +212,8 @@ impl Host for Runbox {
         intent: ProcessIntent,
     ) -> Result<Option<ProcessResult>, HostError> {
         self.host.record_process_request(&intent)?;
-        let network_start = self.host.snapshot().network_activity.len();
-        let artifact_start = self.host.snapshot().artifacts.len();
+        let start = self.host.checkpoint();
+        let (network_start, artifact_start) = (start.network_activities, start.artifacts);
         self.process_frames.push(ProcessResult::default());
         let dispatched = self.dispatch_process(&intent);
         let mut result = self.process_frames.pop().unwrap_or_default();
@@ -221,11 +221,12 @@ impl Host for Runbox {
             result.exit_code = 1;
             result.stderr.push(error.to_string());
         }
-        let snapshot = self.host.snapshot();
+        let end = self.host.checkpoint();
+        let (network_end, artifact_end) = (end.network_activities, end.artifacts);
         let process = CausalEntity::Process {
             command_line: intent.command_line.clone(),
         };
-        for id in network_start + 1..=snapshot.network_activity.len() {
+        for id in network_start + 1..=network_end {
             self.host.add_causal_edge(CausalEdge {
                 from: CausalEntity::NetworkActivity { id },
                 to: process.clone(),
@@ -233,7 +234,7 @@ impl Host for Runbox {
                 depth: intent.depth,
             });
         }
-        for id in artifact_start + 1..=snapshot.artifacts.len() {
+        for id in artifact_start + 1..=artifact_end {
             self.host.add_causal_edge(CausalEdge {
                 from: process.clone(),
                 to: CausalEntity::Artifact { id },
@@ -243,11 +244,11 @@ impl Host for Runbox {
         }
         result.causes.extend(intent.causes);
         result.causes.extend(
-            (network_start + 1..=snapshot.network_activity.len())
+            (network_start + 1..=network_end)
                 .map(|id| emulator_core::CausalEntity::NetworkActivity { id }),
         );
         result.causes.extend(
-            (artifact_start + 1..=snapshot.artifacts.len())
+            (artifact_start + 1..=artifact_end)
                 .map(|id| emulator_core::CausalEntity::Artifact { id }),
         );
         result.causes.sort();
