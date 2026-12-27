@@ -97,9 +97,9 @@ across moves and are retained in deleted and displaced file metadata. Directory
 attributes are not yet preserved by modeled directory moves. These flags are
 metadata only: they do not yet restrict operations or update automatically.
 Attribute-change trace events include the resulting flag values.
-Runbox models `attrib` queries and `+`/`-` changes for files, including filename
-wildcards and `/S` recursion. Directory attributes (`/D`) and wildcard directory
-components are not yet supported. Attribute queries are recorded as
+Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards,
+`/S` recursion, and `/D` directory selection. Wildcard directory components
+are not yet supported. Attribute queries are recorded as
 invocations, not metadata changes.
 `VirtualHost` also offers bounded read and write handles with independent
 positions that survive moves and deletion. Append handles write at the current

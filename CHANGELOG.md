@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support directory selection with `attrib /D`.
 - Track Windows-style directory attributes as metadata.
 - Support filename wildcards, default listing, and `/S` recursion in `attrib`.
 - Track Windows-style virtual-file attributes as metadata across moves and
