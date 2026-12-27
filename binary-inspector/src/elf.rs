@@ -136,12 +136,7 @@ fn sections(binary: &Elf<'_>, bytes: &[u8], limit: usize) -> Vec<BinarySection> 
             }
         })
         .collect::<Vec<_>>();
-    for (index, segment) in binary
-        .program_headers
-        .iter()
-        .filter(|segment| segment.p_type == PT_LOAD && segment.p_filesz != 0)
-        .enumerate()
-    {
+    for (index, segment) in load_segments(binary).enumerate() {
         if sections.len() >= limit {
             break;
         }
@@ -314,33 +309,47 @@ fn read_u32(bytes: &[u8], little_endian: bool) -> u32 {
     }
 }
 
-fn imports(binary: &Elf<'_>, limit: usize) -> Vec<BinaryImport> {
+/// `PT_LOAD` segments with file contents, reported after the section headers.
+fn load_segments<'a>(
+    binary: &'a Elf<'_>,
+) -> impl Iterator<Item = &'a goblin::elf::ProgramHeader> + 'a {
+    binary
+        .program_headers
+        .iter()
+        .filter(|segment| segment.p_type == PT_LOAD && segment.p_filesz != 0)
+}
+
+fn import_names<'a>(binary: &'a Elf<'_>) -> impl Iterator<Item = &'a str> + 'a {
     binary
         .dynsyms
         .iter()
         .filter(|symbol| symbol.st_shndx == 0)
-        .filter_map(|symbol| {
-            binary
-                .dynstrtab
-                .get_at(symbol.st_name)
-                .filter(|name| !name.is_empty())
-                .map(|name| BinaryImport {
-                    library: None,
-                    symbol: name.to_owned(),
-                    ordinal: None,
-                })
-        })
-        .take(limit)
-        .collect()
+        .filter_map(|symbol| binary.dynstrtab.get_at(symbol.st_name))
+        .filter(|name| !name.is_empty())
 }
 
-fn exports(binary: &Elf<'_>, limit: usize) -> Vec<String> {
+fn export_names<'a>(binary: &'a Elf<'_>) -> impl Iterator<Item = &'a str> + 'a {
     binary
         .dynsyms
         .iter()
         .filter(|symbol| symbol.st_shndx != 0 && symbol.st_bind() == STB_GLOBAL)
         .filter_map(|symbol| binary.dynstrtab.get_at(symbol.st_name))
         .filter(|name| !name.is_empty())
+}
+
+fn imports(binary: &Elf<'_>, limit: usize) -> Vec<BinaryImport> {
+    import_names(binary)
+        .map(|name| BinaryImport {
+            library: None,
+            symbol: name.to_owned(),
+            ordinal: None,
+        })
+        .take(limit)
+        .collect()
+}
+
+fn exports(binary: &Elf<'_>, limit: usize) -> Vec<String> {
+    export_names(binary)
         .map(str::to_owned)
         .take(limit)
         .collect()
@@ -357,25 +366,13 @@ fn dependencies(binary: &Elf<'_>, limit: usize) -> Vec<String> {
 
 fn truncation_warnings(binary: &Elf<'_>, limits: &BinaryInspectionLimits) -> Vec<String> {
     let mut warnings = Vec::new();
-    if binary.section_headers.len() > limits.max_sections {
+    if binary.section_headers.len() + load_segments(binary).count() > limits.max_sections {
         warnings.push("ELF section list truncated".into());
     }
-    if binary
-        .dynsyms
-        .iter()
-        .filter(|symbol| symbol.st_shndx == 0)
-        .count()
-        > limits.max_imports
-    {
+    if import_names(binary).count() > limits.max_imports {
         warnings.push("ELF import list truncated".into());
     }
-    if binary
-        .dynsyms
-        .iter()
-        .filter(|symbol| symbol.st_shndx != 0 && symbol.st_bind() == STB_GLOBAL)
-        .count()
-        > limits.max_exports
-    {
+    if export_names(binary).count() > limits.max_exports {
         warnings.push("ELF export list truncated".into());
     }
     if binary.libraries.len() > limits.max_dependencies {

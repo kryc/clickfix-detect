@@ -98,6 +98,16 @@ move the relevant entries into a dated section.
   `file_offset` as an absolute file offset instead of an offset relative to
   its slice, so segments from different architectures with equal inner
   offsets no longer collide.
+- Binary capability tags match imported symbol names and library identities
+  separately, so linking `libSystem.B.dylib` (or importing APIs such as
+  `GetSystemTimeAsFileTime` or `SendMessageW`) no longer implies process
+  execution or network use. Symbols are normalized (leading underscores and
+  ELF `@version` suffixes removed) and matched by exact name or API prefix;
+  `SecItem*` keychain APIs now also tag credential access.
+- ELF truncation warnings count the same entries that are collected: named
+  imports and exports only, and section headers plus file-backed `PT_LOAD`
+  segments, so the null dynamic symbol no longer triggers a spurious import
+  truncation and appended load segments are not dropped silently.
 
 
 ### Changed
