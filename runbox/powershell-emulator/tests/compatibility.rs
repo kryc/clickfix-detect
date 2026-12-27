@@ -147,6 +147,40 @@ fn http_com_send_reports_unavailable_response() {
 }
 
 #[test]
+fn web_cmdlets_report_unavailable_responses_as_errors() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator
+        .emulate(
+            "Invoke-WebRequest 'https://example.invalid/a'; Write-Output 'after'",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert_eq!(
+        emulator.drain_stderr(),
+        ["Invoke-WebRequest: network response unavailable"]
+    );
+    emulator.drain_stdout();
+    let result = emulator.emulate(
+        "try { Invoke-RestMethod 'https://example.invalid/b' -ErrorAction Stop; Write-Output 'unexpected' } catch { Write-Output 'caught' }",
+        &mut host, 0,
+    ).unwrap();
+    assert_eq!(result.stdout, ["caught"]);
+    emulator.drain_stdout();
+    let result = emulator
+    .emulate(
+        "Invoke-WebRequest 'https://example.invalid/c' -ErrorAction SilentlyContinue; Write-Output 'continued'",
+        &mut host,
+        0,
+    )
+    .unwrap();
+    assert_eq!(result.stdout, ["continued"]);
+    assert!(emulator.drain_stderr().is_empty());
+}
+
+#[test]
 fn evaluates_arithmetic_strings_characters_and_ranges() {
     let (stdout, _) = emulate(
         r#"

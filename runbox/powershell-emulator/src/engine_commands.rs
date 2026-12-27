@@ -387,6 +387,41 @@ impl PowerShellEmulator {
                     origin: format!("PowerShell {command}"),
                     depth,
                 });
+                if response.is_none() {
+                    let name = if command == "invoke-restmethod" || command == "irm" {
+                        "Invoke-RestMethod"
+                    } else {
+                        "Invoke-WebRequest"
+                    };
+                    let message = format!("{name}: network response unavailable");
+                    let action =
+                        named_or_positional(arguments, &["-erroraction", "-ea"], usize::MAX)
+                            .unwrap_or("Continue")
+                            .trim_matches(['\'', '"']);
+                    if action.eq_ignore_ascii_case("stop") {
+                        return Err(PowerShellError::Evaluation(message));
+                    }
+                    self.variables.insert("?".into(), Value::Bool(false));
+                    if !action.eq_ignore_ascii_case("ignore") {
+                        let errors = self
+                            .variables
+                            .entry("error".into())
+                            .or_insert_with(|| Value::Array(Vec::new()));
+                        if let Value::Array(errors) = errors {
+                            errors.insert(0, Value::String(message.clone()));
+                        }
+                    }
+                    if !action.eq_ignore_ascii_case("silentlycontinue")
+                        && !action.eq_ignore_ascii_case("ignore")
+                    {
+                        self.error_output.push(message.clone());
+                        host.emit(
+                            TraceEvent::new(depth, Engine::PowerShell, EventKind::Output, message)
+                                .with_data("stream", "stderr"),
+                        );
+                    }
+                    return Ok(Some(Value::Null));
+                }
                 if let Some(session_name) = session_variable.or(web_session) {
                     let mut session = self.web_sessions.remove(&session_name).unwrap_or_default();
                     if let Some(response) = &response {
@@ -424,13 +459,6 @@ impl PowerShellEmulator {
                         CausalRelation::Downloaded,
                     )?;
                     return Ok(Some(Value::String(output_path)));
-                }
-                if response.is_none() && find_switch(arguments, "-outfile").is_some() {
-                    host.unsupported(
-                        Engine::PowerShell,
-                        depth,
-                        "network response is unavailable; -OutFile was not created",
-                    );
                 }
                 Ok(Some(response.map_or_else(
                     || Value::Object("BlockedNetworkResponse".into()),
