@@ -29,6 +29,7 @@ The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
 Windows Script text-file streams keep per-stream read/write positions; their
 current path-based model does not yet retain handles across file moves.
+Oversized positioned writes are rejected and recorded as resource limits.
 
 Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches
 to `powershell-emulator`, `cmd-emulator`, `bash-emulator`, and
