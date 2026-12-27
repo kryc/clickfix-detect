@@ -273,3 +273,15 @@ fn redirect_targets_are_expanded() {
         .unwrap();
     assert_eq!(result.stdout, ["hi", "hi", "delayed", "param"]);
 }
+
+#[test]
+fn adversarial_wildcard_finishes_without_exponential_backtracking() {
+    let mut host = host();
+    let name = format!(r"C:\Temp\{}.txt", "a".repeat(60));
+    host.add_virtual_file(&name, b"x").unwrap();
+    let pattern = format!(r"C:\Temp\{}b", "*a".repeat(30));
+    let result = CmdEmulator::new()
+        .emulate(&format!("dir /b {pattern}"), &mut host, 0)
+        .unwrap();
+    assert!(result.stdout.is_empty());
+}

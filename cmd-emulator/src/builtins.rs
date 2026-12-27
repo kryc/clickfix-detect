@@ -1,5 +1,6 @@
 use crate::batch::BatchAction;
 use crate::syntax::split_words;
+use crate::wildcard_match;
 use crate::{CmdEmulator, CmdError, CommandOutput};
 use emulator_core::{Engine, EventKind, Host, ProcessIntent, TraceEvent};
 
@@ -468,25 +469,6 @@ fn split_dir_pattern(path: &str) -> (String, String) {
         || (r"C:\".into(), path.into()),
         |(root, pattern)| (root.into(), pattern.into()),
     )
-}
-
-fn wildcard_match(value: &str, pattern: &str) -> bool {
-    wildcard_bytes(
-        value.to_ascii_lowercase().as_bytes(),
-        pattern.to_ascii_lowercase().as_bytes(),
-    )
-}
-
-fn wildcard_bytes(value: &[u8], pattern: &[u8]) -> bool {
-    match pattern {
-        [] => value.is_empty(),
-        [b'*', rest @ ..] => {
-            wildcard_bytes(value, rest)
-                || (!value.is_empty() && wildcard_bytes(&value[1..], pattern))
-        }
-        [b'?', rest @ ..] => !value.is_empty() && wildcard_bytes(&value[1..], rest),
-        [first, rest @ ..] => value.first() == Some(first) && wildcard_bytes(&value[1..], rest),
-    }
 }
 
 fn type_files(

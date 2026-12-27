@@ -1,5 +1,6 @@
 use crate::ast::ForTextOptions;
 use crate::syntax::split_words;
+use crate::wildcard_match;
 use crate::{CmdEmulator, CmdError, CommandOutput};
 use emulator_core::{Engine, Host};
 
@@ -136,23 +137,4 @@ pub(crate) fn assignments_for(variable: char, values: Vec<String>) -> Vec<(char,
             char::from_u32(u32::from(variable).saturating_add(offset)).map(|name| (name, value))
         })
         .collect()
-}
-
-fn wildcard_match(value: &str, pattern: &str) -> bool {
-    wildcard_bytes(
-        value.to_ascii_lowercase().as_bytes(),
-        pattern.to_ascii_lowercase().as_bytes(),
-    )
-}
-
-fn wildcard_bytes(value: &[u8], pattern: &[u8]) -> bool {
-    match pattern {
-        [] => value.is_empty(),
-        [b'*', rest @ ..] => {
-            wildcard_bytes(value, rest)
-                || (!value.is_empty() && wildcard_bytes(&value[1..], pattern))
-        }
-        [b'?', rest @ ..] => !value.is_empty() && wildcard_bytes(&value[1..], rest),
-        [first, rest @ ..] => value.first() == Some(first) && wildcard_bytes(&value[1..], rest),
-    }
 }

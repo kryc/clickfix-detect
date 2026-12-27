@@ -52,22 +52,7 @@ pub(crate) fn resolve_process_path(current_directory: &str, path: &str) -> Strin
 }
 
 pub(crate) fn wildcard_match(value: &str, pattern: &str) -> bool {
-    wildcard_bytes(
-        value.to_ascii_lowercase().as_bytes(),
-        pattern.to_ascii_lowercase().as_bytes(),
-    )
-}
-
-fn wildcard_bytes(value: &[u8], pattern: &[u8]) -> bool {
-    match pattern {
-        [] => value.is_empty(),
-        [b'*', rest @ ..] => {
-            wildcard_bytes(value, rest)
-                || (!value.is_empty() && wildcard_bytes(&value[1..], pattern))
-        }
-        [b'?', rest @ ..] => !value.is_empty() && wildcard_bytes(&value[1..], rest),
-        [first, rest @ ..] => value.first() == Some(first) && wildcard_bytes(&value[1..], rest),
-    }
+    emulator_core::pattern::wildcard_match(value, pattern, true)
 }
 
 pub(crate) fn extension(path: &str) -> String {

@@ -30,6 +30,9 @@ Cross-emulator Windows primitives live under `emulator_core::windows`. Every
 package uses the contracts in `emulator-core`; external commands return typed
 synchronous results when runbox has a model and remain deferred intents
 otherwise.
+The common byte-oriented `*`/`?` shell matcher lives in
+`emulator_core::pattern`; Windows callers use ASCII-insensitive matching and
+POSIX callers use case-sensitive matching.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.
