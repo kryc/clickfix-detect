@@ -28,3 +28,18 @@ fn cli_selects_linux_host() {
     assert!(stdout.contains("/home/analysis"));
     assert_eq!(output.stderr, [] as [u8; 0]);
 }
+
+#[test]
+fn cli_environment_override_keeps_verbatim_name() {
+    let output = Command::new(env!("CARGO_BIN_EXE_bash-emulator"))
+        .args(["--env", " =x", "-c", "echo ok"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "ok\n");
+    let invalid = Command::new(env!("CARGO_BIN_EXE_bash-emulator"))
+        .args(["--env", "=x", "-c", "echo no"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+}

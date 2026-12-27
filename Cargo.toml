@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "binary-inspector",
+    "cli-support",
     "script-signature-inspector",
     "emulator-core",
     "cmd-emulator",

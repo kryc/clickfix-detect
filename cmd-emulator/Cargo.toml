@@ -12,6 +12,7 @@ thiserror.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 clap.workspace = true
+cli-support = { path = "../cli-support" }
 rustyline.workspace = true
 
 [lints]

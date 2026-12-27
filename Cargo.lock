@@ -131,6 +131,7 @@ version = "0.3.0"
 dependencies = [
  "base64",
  "clap",
+ "cli-support",
  "emulator-core",
  "flate2",
  "rustyline",
@@ -329,6 +330,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cli-support"
+version = "0.3.0"
+
+[[package]]
 name = "clickfix-detect"
 version = "0.3.0"
 dependencies = [
@@ -369,6 +374,7 @@ name = "cmd-emulator"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "cli-support",
  "emulator-core",
  "rustyline",
  "serde",
@@ -900,6 +906,7 @@ dependencies = [
  "base64",
  "cbc",
  "clap",
+ "cli-support",
  "emulator-core",
  "flate2",
  "hex",
@@ -1011,6 +1018,7 @@ dependencies = [
  "base64",
  "bash-emulator",
  "clap",
+ "cli-support",
  "cmd-emulator",
  "emulator-core",
  "flate2",
@@ -1588,6 +1596,7 @@ version = "0.3.0"
 dependencies = [
  "base64",
  "clap",
+ "cli-support",
  "emulator-core",
  "regex",
  "rustyline",

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Share native CLI environment override parsing while preserving shell-specific behavior.
 - Reuse compiled PowerShell wildcard and regular-expression filter patterns.
 - Reuse causal-graph indexing and execution paths across detection rules.
 - Avoid copying entire WSH child-process streams for each line read.
