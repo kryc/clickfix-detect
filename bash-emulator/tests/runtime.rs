@@ -365,6 +365,145 @@ fn subshell_reads_advance_inherited_input() {
 }
 
 #[test]
+fn text_tools_read_virtual_file_operands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    let result = emulator
+        .emulate(
+            r#"
+printf 'b\na\nb\nb\n' > /tmp/data
+printf 'z\n' > /tmp/other
+head -n 1 /tmp/data
+tail -n 2 /tmp/data
+grep a /tmp/data
+sort /tmp/data
+uniq /tmp/data
+wc -l /tmp/data
+wc -c /tmp/data /tmp/other
+echo piped | head -n 1 -
+echo piped | grep -i P - /tmp/other /tmp/data
+head -n 1 /tmp/data /tmp/other
+cd /tmp && sort other data | uniq
+head /tmp/missing; echo "head:$?"
+grep a /tmp/data /tmp/missing; echo "grep:$?"
+wc /tmp/missing; echo "wc:$?"
+uniq /tmp/data /tmp/unique
+"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "b",
+            "b",
+            "b",
+            "a",
+            "a",
+            "b",
+            "b",
+            "b",
+            "b",
+            "a",
+            "b",
+            "4 /tmp/data",
+            "8 /tmp/data",
+            "2 /tmp/other",
+            "10 total",
+            "piped",
+            "(standard input):piped",
+            "==> /tmp/data <==",
+            "b",
+            "",
+            "==> /tmp/other <==",
+            "z",
+            "a",
+            "b",
+            "z",
+            "head:1",
+            "/tmp/data:a",
+            "grep:2",
+            "wc:1",
+        ]
+    );
+    assert_eq!(
+        result.stderr,
+        [
+            "head: /tmp/missing: No such file or directory",
+            "grep: /tmp/missing: No such file or directory",
+            "wc: /tmp/missing: No such file or directory",
+        ]
+    );
+    assert_eq!(host.virtual_file("/tmp/unique"), Some(&b"b\na\nb\n"[..]));
+}
+
+#[test]
+fn text_tool_file_operands_do_not_consume_unrelated_stdin() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate(
+            r#"
+printf 'b\na\n' > /tmp/data
+printf 'first\nsecond\n' > /tmp/input
+{ head -n 1 /tmp/data; read x; echo "head:$x"; } < /tmp/input
+{ tail -n 1 /tmp/data; read x; echo "tail:$x"; } < /tmp/input
+{ grep a /tmp/data; read x; echo "grep:$x"; } < /tmp/input
+{ sort /tmp/data; read x; echo "sort:$x"; } < /tmp/input
+{ uniq /tmp/data; read x; echo "uniq:$x"; } < /tmp/input
+{ wc -l /tmp/data; read x; echo "wc:$x"; } < /tmp/input
+printf 'b\na\n' | sort - -
+"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "b",
+            "head:first",
+            "a",
+            "tail:first",
+            "a",
+            "grep:first",
+            "a",
+            "b",
+            "sort:first",
+            "b",
+            "a",
+            "uniq:first",
+            "2 /tmp/data",
+            "wc:first",
+            "a",
+            "b",
+        ]
+    );
+}
+
+#[test]
+fn head_and_tail_preserve_file_bytes_without_final_newline() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.write_file(
+        "/tmp/input",
+        b"one\ntwo",
+        false,
+        emulator_core::Engine::Bash,
+        0,
+    )
+    .unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "head -n 2 /tmp/input | wc -c; tail -n 1 /tmp/input | wc -c; \
+             head -c 2 /tmp/input | wc -c; tail -c 2 /tmp/input | wc -c",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["7", "3", "2", "2"]);
+}
+
+#[test]
 fn output_process_substitution_consumes_virtual_output() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();
