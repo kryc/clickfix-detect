@@ -1,33 +1,10 @@
 use bash_emulator::BashEmulator;
 use clap::{Parser, ValueEnum};
+use cli_support::EnvironmentOverride;
 use emulator_core::{AnalysisLimits, Host, HostPlatform, HostSnapshot, VirtualHost};
 use rustyline::{error::ReadlineError, DefaultEditor};
 use std::io::{self, BufRead, IsTerminal, Read};
 use std::path::PathBuf;
-use std::str::FromStr;
-
-#[derive(Debug, Clone)]
-struct EnvironmentOverride {
-    name: String,
-    value: String,
-}
-
-impl FromStr for EnvironmentOverride {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let Some((name, value)) = value.split_once('=') else {
-            return Err("environment overrides must use NAME=VALUE".into());
-        };
-        if name.is_empty() {
-            return Err("environment variable name must not be empty".into());
-        }
-        Ok(Self {
-            name: name.into(),
-            value: value.into(),
-        })
-    }
-}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -68,7 +45,7 @@ struct Arguments {
     platform: ShellPlatform,
 
     /// Override a virtual environment variable. May be repeated.
-    #[arg(long = "env", value_name = "NAME=VALUE")]
+    #[arg(long = "env", value_name = "NAME=VALUE", value_parser = EnvironmentOverride::parse_verbatim)]
     environment: Vec<EnvironmentOverride>,
 
     /// Maximum emulation steps.

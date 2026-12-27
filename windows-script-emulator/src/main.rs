@@ -1,35 +1,12 @@
 #![allow(clippy::pedantic)]
 
 use clap::Parser;
+use cli_support::EnvironmentOverride;
 use emulator_core::{AnalysisLimits, Host, HostSnapshot, NetworkPolicy, VirtualHost};
 use rustyline::{error::ReadlineError, DefaultEditor};
 use std::io::{self, IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use windows_script_emulator::{ScriptHost, ScriptLanguage, ScriptResult, WindowsScriptEmulator};
-
-#[derive(Debug, Clone)]
-struct EnvironmentOverride {
-    name: String,
-    value: String,
-}
-
-impl FromStr for EnvironmentOverride {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let (name, value) = value
-            .split_once('=')
-            .ok_or_else(|| "environment overrides must use NAME=VALUE".to_owned())?;
-        if name.trim().is_empty() {
-            return Err("environment variable name must not be empty".into());
-        }
-        Ok(Self {
-            name: name.trim().into(),
-            value: value.into(),
-        })
-    }
-}
 
 #[derive(Debug, Parser)]
 #[command(

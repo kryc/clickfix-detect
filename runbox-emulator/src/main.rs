@@ -1,4 +1,5 @@
 use clap::{Parser, ValueEnum};
+use cli_support::EnvironmentOverride;
 use cmd_emulator::{CmdEmulator, CmdResult};
 use emulator_core::{AnalysisLimits, Host, NetworkPolicy, TraceEvent};
 use powershell_emulator::{
@@ -9,30 +10,6 @@ use runbox_emulator::Runbox;
 use rustyline::{error::ReadlineError, DefaultEditor};
 use std::io::{self, BufRead, IsTerminal, Read};
 use std::path::PathBuf;
-use std::str::FromStr;
-
-#[derive(Debug, Clone)]
-struct EnvironmentOverride {
-    name: String,
-    value: String,
-}
-
-impl FromStr for EnvironmentOverride {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let Some((name, value)) = value.split_once('=') else {
-            return Err("environment overrides must use NAME=VALUE".into());
-        };
-        if name.trim().is_empty() {
-            return Err("environment variable name must not be empty".into());
-        }
-        Ok(Self {
-            name: name.trim().into(),
-            value: value.into(),
-        })
-    }
-}
 
 #[derive(Debug, Parser)]
 #[command(

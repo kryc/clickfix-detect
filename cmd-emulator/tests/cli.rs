@@ -16,6 +16,21 @@ fn command_flag_and_environment_override_print_output() {
 }
 
 #[test]
+fn environment_override_trims_name_and_preserves_equals_in_value() {
+    let output = command()
+        .args(["--env", " NAME =one=two", "-c", "echo %NAME%"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "one=two\n");
+    let invalid = command()
+        .args(["--env", " =x", "-c", "echo no"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+}
+
+#[test]
 fn standard_input_is_treated_as_batch_text() {
     let mut child = command()
         .stdin(Stdio::piped())
