@@ -361,10 +361,11 @@ impl NetworkResponse {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct VirtualFile {
-    bytes: Vec<u8>,
-    digest: Sha256,
+    content: content::ContentBuilder,
+    borrowed_bytes: std::sync::OnceLock<Vec<u8>>,
+    prefix: Vec<u8>,
     truncated: bool,
     executable: bool,
     baseline: bool,
@@ -372,12 +373,29 @@ struct VirtualFile {
     script_signature_sha256: Option<String>,
 }
 
+impl Clone for VirtualFile {
+    fn clone(&self) -> Self {
+        Self {
+            content: self.content.clone(),
+            borrowed_bytes: std::sync::OnceLock::new(),
+            prefix: self.prefix.clone(),
+            truncated: self.truncated,
+            executable: self.executable,
+            baseline: self.baseline,
+            binary_inspection_sha256: self.binary_inspection_sha256.clone(),
+            script_signature_sha256: self.script_signature_sha256.clone(),
+        }
+    }
+}
+
 impl VirtualFile {
     fn new(bytes: Vec<u8>, executable: bool, baseline: bool) -> Self {
-        let digest = Sha256::new_with_prefix(&bytes);
+        let mut content = content::ContentBuilder::new(true);
+        content.append(&bytes);
         Self {
-            bytes,
-            digest,
+            content,
+            borrowed_bytes: std::sync::OnceLock::new(),
+            prefix: bytes.into_iter().take(4).collect(),
             truncated: false,
             executable,
             baseline,
@@ -387,7 +405,18 @@ impl VirtualFile {
     }
 
     fn sha256(&self) -> String {
-        hex::encode(self.digest.clone().finalize())
+        self.content.id().to_hex()
+    }
+
+    fn borrowed_bytes(&self) -> Result<&[u8], content::ContentStoreError> {
+        if self.borrowed_bytes.get().is_none() {
+            let bytes = self.content.read()?;
+            let _ = self.borrowed_bytes.set(bytes);
+        }
+        Ok(self
+            .borrowed_bytes
+            .get()
+            .expect("virtual file bytes initialized"))
     }
 }
 
@@ -682,6 +711,7 @@ pub struct VirtualHost {
     script_signatures: BTreeMap<String, ScriptSignatureRecord>,
     causal_edges: Vec<CausalEdge>,
     files: BTreeMap<String, VirtualFile>,
+    live_chunks: content::LiveChunkPool,
     retained_file_count: usize,
     retained_file_bytes: usize,
     directories: BTreeMap<String, bool>,
@@ -775,6 +805,7 @@ impl VirtualHost {
             script_signatures: BTreeMap::new(),
             causal_edges: Vec::new(),
             files,
+            live_chunks: content::LiveChunkPool::default(),
             retained_file_count: 0,
             retained_file_bytes: 0,
             directories,
@@ -1364,11 +1395,37 @@ impl VirtualHost {
         self.delete_file(path, Engine::Runbox, 0)
     }
 
+    /// Returns borrowed contents, materializing them until the file changes or
+    /// the host is dropped. Use [`Self::virtual_file_content_range`] for a
+    /// bounded read that does not retain a whole-file decompression.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the file cannot be decompressed or allocated.
     #[must_use]
     pub fn virtual_file(&self, path: &str) -> Option<&[u8]> {
+        self.files.get(&self.normalize_path(path)).map(|file| {
+            file.borrowed_bytes()
+                .expect("virtual file decompression failed")
+        })
+    }
+
+    /// Reads a bounded range of a live virtual file without caching the
+    /// complete decompressed file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn virtual_file_content_range(
+        &self,
+        path: &str,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
         self.files
             .get(&self.normalize_path(path))
-            .map(|file| file.bytes.as_slice())
+            .map(|file| file.content.read_range(offset, length))
+            .transpose()
     }
 
     #[must_use]
@@ -1498,6 +1555,9 @@ impl VirtualHost {
         (!self.network_activity.is_empty()).then_some(self.network_activity.len())
     }
 
+    /// # Panics
+    ///
+    /// Panics if the file cannot be decompressed or allocated.
     pub fn inspect_virtual_binary(
         &mut self,
         path: &str,
@@ -1505,7 +1565,12 @@ impl VirtualHost {
         depth: usize,
     ) -> Option<String> {
         let normalized = self.normalize_path(path);
-        let bytes = self.files.get(&normalized)?.bytes.clone();
+        let bytes = self
+            .files
+            .get(&normalized)?
+            .content
+            .read()
+            .expect("virtual file decompression failed");
         let sha256 = self.inspect_binary_bytes(&normalized, &bytes, engine, depth)?;
         if let Some(file) = self.files.get_mut(&normalized) {
             file.binary_inspection_sha256 = Some(sha256.clone());
@@ -1588,6 +1653,9 @@ impl VirtualHost {
         Some(sha256)
     }
 
+    /// # Panics
+    ///
+    /// Panics if the file cannot be decompressed or allocated.
     pub fn inspect_virtual_script_signature(
         &mut self,
         path: &str,
@@ -1595,7 +1663,12 @@ impl VirtualHost {
         depth: usize,
     ) -> Option<String> {
         let normalized = self.normalize_path(path);
-        let bytes = self.files.get(&normalized)?.bytes.clone();
+        let bytes = self
+            .files
+            .get(&normalized)?
+            .content
+            .read()
+            .expect("virtual file decompression failed");
         let sha256 = self.inspect_script_signature_bytes(&normalized, &bytes, engine, depth)?;
         if let Some(file) = self.files.get_mut(&normalized) {
             file.script_signature_sha256 = Some(sha256.clone());
@@ -1743,6 +1816,9 @@ impl VirtualHost {
         self.evidence.read_range(*content_id, offset, length)
     }
 
+    /// # Panics
+    ///
+    /// Panics if a file cannot be decompressed or allocated.
     #[must_use]
     pub fn snapshot(&self) -> HostSnapshot {
         let virtual_files = self
@@ -1751,9 +1827,14 @@ impl VirtualHost {
             .filter(|(_, file)| !file.baseline)
             .map(|(path, file)| VirtualFileSnapshot {
                 path: path.clone(),
-                size: file.bytes.len(),
+                size: file.content.len(),
                 sha256: file.sha256(),
-                text: String::from_utf8(file.bytes.clone()).ok(),
+                text: String::from_utf8(
+                    file.content
+                        .read()
+                        .expect("virtual file decompression failed"),
+                )
+                .ok(),
                 truncated: file.truncated,
                 executable: file.executable,
                 binary_inspection_sha256: file.binary_inspection_sha256.clone(),
@@ -1909,7 +1990,7 @@ impl VirtualHost {
             .files
             .get(normalized)
             .filter(|file| file.baseline)
-            .map(|file| file.bytes.len())
+            .map(|file| file.content.len())
         else {
             return Ok(0);
         };
@@ -2239,13 +2320,15 @@ impl Host for VirtualHost {
         }
 
         let existing = self.files.get(&normalized);
+        let prune_replaced =
+            !append && existing.is_some_and(|file| file.content.has_shared_chunks());
         let retained_without_target = self.retained_file_bytes.saturating_sub(
             existing
                 .filter(|file| !file.baseline)
-                .map_or(0, |file| file.bytes.len()),
+                .map_or(0, |file| file.content.len()),
         );
         let previous_len = if append {
-            existing.map_or(0, |file| file.bytes.len())
+            existing.map_or(0, |file| file.content.len())
         } else {
             0
         };
@@ -2270,20 +2353,29 @@ impl Host for VirtualHost {
             .or_insert_with(|| VirtualFile::new(Vec::new(), false, false));
         file.baseline = false;
         if !append {
-            file.bytes.clear();
-            file.digest = Sha256::new();
+            file.content = content::ContentBuilder::new(true);
+            file.prefix.clear();
             file.truncated = false;
             file.binary_inspection_sha256 = None;
             file.script_signature_sha256 = None;
         }
-        file.bytes.extend_from_slice(bytes);
-        file.digest.update(bytes);
+        file.borrowed_bytes.take();
+        file.prefix
+            .extend(bytes.iter().copied().take(4 - file.prefix.len()));
+        file.content.append_shared(bytes, &mut self.live_chunks);
         let final_sha256 = file.sha256();
-        let needs_inspection = probe_format(&file.bytes).is_some()
+        let needs_inspection = probe_format(&file.prefix).is_some()
             || normalized
                 .rsplit_once('.')
                 .is_some_and(|(_, extension)| script_extension_supported(extension));
-        let inspection_bytes = needs_inspection.then(|| file.bytes.clone());
+        let inspection_bytes = needs_inspection.then(|| {
+            file.content
+                .read()
+                .expect("virtual file decompression failed")
+        });
+        if prune_replaced {
+            self.live_chunks.prune();
+        }
         self.retained_file_count += usize::from(consumes_slot);
         self.retained_file_bytes = retained_without_target + new_len;
         let binary_inspection_sha256 = inspection_bytes
@@ -2321,7 +2413,11 @@ impl Host for VirtualHost {
 
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>> {
         let normalized = self.normalize_path(path);
-        let bytes = self.files.get(&normalized).map(|file| file.bytes.clone());
+        let bytes = self.files.get(&normalized).map(|file| {
+            file.content
+                .read()
+                .expect("virtual file decompression failed")
+        });
         self.emit(
             TraceEvent::new(
                 depth,
@@ -2351,7 +2447,11 @@ impl Host for VirtualHost {
             return false;
         }
         let content_id = if let Some(file) = self.files.get(&normalized) {
-            if let Ok(id) = self.evidence.retain(&file.bytes) {
+            let bytes = file
+                .content
+                .read()
+                .expect("virtual file decompression failed");
+            if let Ok(id) = self.evidence.retain(&bytes) {
                 Some(id)
             } else {
                 self.record_evidence_limit(depth);
@@ -2364,12 +2464,12 @@ impl Host for VirtualHost {
         if let Some(file) = &removed_file {
             if !file.baseline {
                 self.retained_file_count -= 1;
-                self.retained_file_bytes -= file.bytes.len();
+                self.retained_file_bytes -= file.content.len();
             }
             self.deleted_files.push(DeletedFile {
                 id: self.deleted_files.len() + 1,
                 path: normalized.clone(),
-                size: file.bytes.len(),
+                size: file.content.len(),
                 sha256: file.sha256(),
                 executable: file.executable,
             });
@@ -2378,6 +2478,13 @@ impl Host for VirtualHost {
             }
         }
         let removed = removed_file.is_some();
+        let prune_removed = removed_file
+            .as_ref()
+            .is_some_and(|file| file.content.has_shared_chunks());
+        drop(removed_file);
+        if prune_removed {
+            self.live_chunks.prune();
+        }
         self.emit(
             TraceEvent::new(
                 depth,
@@ -2410,7 +2517,16 @@ impl Host for VirtualHost {
             .files
             .get(&source)
             .zip(self.files.get(&destination))
-            .is_some_and(|(source, destination)| source.bytes == destination.bytes);
+            .is_some_and(|(source, destination)| {
+                source
+                    .content
+                    .read()
+                    .expect("virtual file decompression failed")
+                    == destination
+                        .content
+                        .read()
+                        .expect("virtual file decompression failed")
+            });
         if !same_bytes {
             return false;
         }
@@ -2420,7 +2536,12 @@ impl Host for VirtualHost {
         if let Some(file) = self.files.remove(&source) {
             if !file.baseline {
                 self.retained_file_count -= 1;
-                self.retained_file_bytes -= file.bytes.len();
+                self.retained_file_bytes -= file.content.len();
+            }
+            let prune_removed = file.content.has_shared_chunks();
+            drop(file);
+            if prune_removed {
+                self.live_chunks.prune();
             }
             self.emit(
                 TraceEvent::new(
@@ -2582,7 +2703,10 @@ impl Host for VirtualHost {
         file.baseline = false;
         self.retained_file_count += usize::from(consumes_slot);
         self.retained_file_bytes += promoted_len;
-        let bytes = file.bytes.clone();
+        let bytes = file
+            .content
+            .read()
+            .expect("virtual file decompression failed");
         let binary_inspection_sha256 =
             self.inspect_binary_bytes(&normalized, &bytes, engine, depth);
         if let Some(file) = self.files.get_mut(&normalized) {
@@ -3536,10 +3660,13 @@ mod tests {
             assert_eq!(host.retained_file_count, retained.len());
             assert_eq!(
                 host.retained_file_bytes,
-                retained.iter().map(|file| file.bytes.len()).sum::<usize>()
+                retained
+                    .iter()
+                    .map(|file| file.content.len())
+                    .sum::<usize>()
             );
             for file in host.files.values() {
-                assert_eq!(file.sha256(), sha256_hex(&file.bytes));
+                assert_eq!(file.sha256(), sha256_hex(&file.content.read().unwrap()));
             }
         }
 
@@ -3903,6 +4030,67 @@ mod tests {
             host.read_file(r"c:\temp\drop.txt", Engine::PowerShell, 0),
             Some(b"payload".to_vec())
         );
+    }
+
+    #[test]
+    fn live_files_are_compressed_and_support_borrowed_and_ranged_reads() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<VirtualHost>();
+
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let bytes = vec![b'x'; content::CHUNK_SIZE + 8192];
+        host.add_virtual_file(r"C:\large", &bytes).unwrap();
+        let file = &host.files[&host.normalize_path(r"C:\large")];
+        assert!(file.content.stored_bytes() < bytes.len() / 4);
+        assert!(file.borrowed_bytes.get().is_none());
+        assert_eq!(
+            host.virtual_file_content_range(r"C:\large", content::CHUNK_SIZE - 3, 10)
+                .unwrap(),
+            Some(vec![b'x'; 10])
+        );
+        assert!(file.borrowed_bytes.get().is_none());
+        assert_eq!(host.virtual_file(r"C:\large"), Some(bytes.as_slice()));
+        assert!(file.borrowed_bytes.get().is_some());
+
+        let cloned = host.clone();
+        assert!(cloned.files[&cloned.normalize_path(r"C:\large")]
+            .borrowed_bytes
+            .get()
+            .is_none());
+        host.write_file(r"C:\large", b"tail", true, Engine::Runbox, 0)
+            .unwrap();
+        assert_eq!(
+            host.virtual_file_content_range(r"C:\large", bytes.len(), 10)
+                .unwrap(),
+            Some(b"tail".to_vec())
+        );
+        assert_eq!(cloned.virtual_file(r"C:\large"), Some(bytes.as_slice()));
+        assert_eq!(
+            host.virtual_file(r"C:\large").unwrap().len(),
+            bytes.len() + 4
+        );
+        assert_eq!(
+            host.virtual_file_content_range(r"C:\missing", 0, 1)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn replacing_and_deleting_live_files_reclaims_obsolete_chunks() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        for value in 1..=4 {
+            host.add_virtual_file(r"C:\large", &vec![value; content::CHUNK_SIZE])
+                .unwrap();
+            assert_eq!(host.live_chunks.len(), 1);
+        }
+        host.add_virtual_file(r"C:\copy", &vec![4; content::CHUNK_SIZE])
+            .unwrap();
+        assert_eq!(host.live_chunks.len(), 1);
+        assert!(host.remove_virtual_file(r"C:\large"));
+        assert_eq!(host.live_chunks.len(), 1);
+        assert!(host.remove_virtual_file(r"C:\copy"));
+        assert_eq!(host.live_chunks.len(), 0);
     }
 
     #[test]

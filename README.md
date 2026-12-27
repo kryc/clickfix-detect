@@ -55,8 +55,12 @@ An artefact's `truncated` field refers to its report preview, not its stored
 bytes. `Detector::analyze_with_mode_retaining_runbox` returns the report and
 the Runbox, allowing callers to query these bytes after analysis (including
 partial analysis). A prefilter-only result has no Runbox. Serialized ClickFix
-reports contain previews, not the content store. Live virtual-file storage is
-not yet integrated with the compressed store.
+reports contain previews, not the content store. Live virtual files use
+compressed, content-addressed 64 KiB chunks and logical-byte disk quotas;
+their incomplete chunk uses compressed staging blocks and a small raw tail.
+`virtual_file` preserves its borrowed API by retaining a decompressed copy
+until that file changes or the host is dropped. Use
+`virtual_file_content_range` for bounded reads without retaining that copy.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.
