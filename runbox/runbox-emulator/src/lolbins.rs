@@ -527,7 +527,7 @@ impl Runbox {
                 intent.depth,
                 Engine::Runbox,
                 EventKind::Command,
-                "modeled attrib.exe metadata change",
+                "modeled attrib.exe invocation",
             )
             .with_data("arguments", intent.args.join(" ")),
         );
