@@ -54,6 +54,9 @@ are serializable and accept partial `limits` overrides when deserialized.
 `limits.max_input_bytes` bounds Runbox and interpreter input in bytes, defaults
 to 1 MiB, and can be raised or lowered per instance. Oversized child input
 records a resource limit and stops analysis.
+`Detector::new` uses the same configurable input limit before prefiltering;
+byte-oriented callers can use `DetectorInput::from_bytes_with_limit` when
+using a non-default limit. The CLI and current WASM exports use the 1 MiB default.
 The common byte-oriented `*`/`?` shell matcher lives in
 `emulator_core::pattern`; Windows callers use ASCII-insensitive matching and
 POSIX callers use case-sensitive matching.
@@ -185,7 +188,7 @@ tools, shell operators, executable/script extensions, and encoding markers.
 Clipboard text with no known signals returns a lightweight prefilter-only
 Benign report with no SHA-256 or trace. Candidate inputs alone are hashed and
 passed into runbox. Use thorough analysis when a caller requires emulation
-regardless of the hot-path decision. Inputs larger than 1 MiB are rejected
+regardless of the hot-path decision. Default CLI inputs larger than 1 MiB are rejected
 before hashing.
 
 ## Current compatibility tier
