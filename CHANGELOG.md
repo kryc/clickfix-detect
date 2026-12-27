@@ -21,6 +21,7 @@ move the relevant entries into a dated section.
 - Reject non-success HTTP statuses in modeled HttpClient content methods.
 - Treat HTTP error responses as failed BITS transfers.
 - Return wget's server-error status for HTTP error responses.
+- Reject HTTP error pages as remote MSI packages.
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
 - Preserve Windows Script CLI traces when execution fails.
