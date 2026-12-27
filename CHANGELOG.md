@@ -71,6 +71,10 @@ move the relevant entries into a dated section.
 - Runbox trace previews of long command lines end on a UTF-8 character
   boundary instead of panicking when the 2,048-byte limit falls inside a
   multibyte character. The dispatched command line is unchanged.
+- PowerShell functions that throw (in the body or while evaluating a
+  parameter default) now restore the caller's variables, so a caller's
+  `catch` block and later statements no longer see the function's locals.
+  Deliberate `$global:` writes still persist.
 
 
 ### Changed

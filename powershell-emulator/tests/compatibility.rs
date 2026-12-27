@@ -193,3 +193,21 @@ fn caps_adversarial_ranges_and_repetition() {
         .iter()
         .any(|event| event.kind == EventKind::LimitReached));
 }
+
+#[test]
+fn restores_caller_scope_when_function_throws() {
+    let (stdout, _) = emulate(
+        r"
+        $value = 'outer'
+        function Fail { $value = 'inner'; $global:kept = 'global'; throw 'boom' }
+        try { Fail } catch { Write-Output $value }
+        Write-Output $value
+        Write-Output $global:kept
+        function Shadow($value = 'inner', $other = $(throw 'default')) { 'unreachable' }
+        try { Shadow } catch { Write-Output $value }
+        Write-Output $value
+        ",
+    );
+
+    assert_eq!(stdout, ["outer", "outer", "global", "outer", "outer"]);
+}
