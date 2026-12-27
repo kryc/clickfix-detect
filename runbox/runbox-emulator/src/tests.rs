@@ -1603,6 +1603,46 @@ fn powershell_copy_and_move_preserve_empty_virtual_directories_and_attributes() 
 }
 
 #[test]
+fn powershell_copy_preserves_virtual_file_attributes() {
+    let mut runbox = Runbox::default();
+    let attributes = emulator_core::VirtualFileAttributes {
+        hidden: true,
+        archive: true,
+        ..Default::default()
+    };
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\a", b"data")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_attributes(r"C:\src\a", attributes)
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Copy-Item 'C:\src' 'C:\dest' -Recurse".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\dest\a"),
+        Some(b"data".as_slice())
+    );
+    assert_eq!(
+        runbox.host().virtual_file_attributes(r"C:\dest\a"),
+        Some(attributes)
+    );
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Copy-Item 'C:\src\a' 'C:\single'".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_file_attributes(r"C:\single"),
+        Some(attributes)
+    );
+}
+
+#[test]
 fn child_cmd_directory_listing_uses_virtual_volume_capacity() {
     let result = child_result(
         AnalysisLimits {

@@ -58,6 +58,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Preserve virtual-file attributes in PowerShell copies.
 - Preserve empty directories and their attributes in recursive PowerShell copies
   and moves, including directories created outside PowerShell.
 - Include resulting flag values in virtual-file attribute change events.

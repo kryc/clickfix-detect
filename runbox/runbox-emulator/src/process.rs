@@ -141,6 +141,21 @@ impl Host for Runbox {
         self.host.virtual_file_size(path)
     }
 
+    fn file_attributes(&self, path: &str) -> Option<emulator_core::VirtualFileAttributes> {
+        self.host.file_attributes(path)
+    }
+
+    fn set_file_attributes(
+        &mut self,
+        path: &str,
+        attributes: emulator_core::VirtualFileAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host
+            .set_file_attributes(path, attributes, engine, depth)
+    }
+
     fn create_directory(
         &mut self,
         path: &str,
