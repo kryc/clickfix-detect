@@ -62,6 +62,8 @@ pub enum ContentStoreError {
     Allocation,
     #[error("stored content chunk is missing or invalid")]
     InvalidChunk,
+    #[error("content builder uses a different compression setting")]
+    IncompatibleBuilder,
 }
 
 #[derive(Debug)]
@@ -115,6 +117,111 @@ impl Chunk {
 struct Blob {
     len: usize,
     chunks: Vec<ContentId>,
+}
+
+/// Incrementally builds complete content without rehashing earlier bytes.
+///
+/// The incomplete final chunk remains in a staging buffer until finalized.
+#[derive(Debug, Clone)]
+pub struct ContentBuilder {
+    compress: bool,
+    digest: Sha256,
+    len: usize,
+    chunks: Vec<(ContentId, Arc<Chunk>)>,
+    tail: Vec<u8>,
+}
+
+impl ContentBuilder {
+    fn new(compress: bool) -> Self {
+        Self {
+            compress,
+            digest: Sha256::new(),
+            len: 0,
+            chunks: Vec::new(),
+            tail: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Identity of the complete content appended so far.
+    #[must_use]
+    pub fn id(&self) -> ContentId {
+        ContentId(self.digest.clone().finalize().into())
+    }
+
+    /// Appends bytes, compressing each full chunk as it is completed.
+    pub fn append(&mut self, mut bytes: &[u8]) {
+        self.digest.update(bytes);
+        self.len += bytes.len();
+        while !bytes.is_empty() {
+            let take = bytes.len().min(CHUNK_SIZE - self.tail.len());
+            self.tail.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.tail.len() == CHUNK_SIZE {
+                let id = ContentId::of(&self.tail);
+                self.chunks
+                    .push((id, Arc::new(Chunk::new(&self.tail, self.compress))));
+                self.tail.clear();
+            }
+        }
+    }
+
+    /// Reads the complete content currently in the builder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn read(&self) -> Result<Vec<u8>, ContentStoreError> {
+        self.read_range(0, usize::MAX)
+    }
+
+    /// Reads up to `length` bytes from `offset`, clamping to the content end.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn read_range(&self, offset: usize, length: usize) -> Result<Vec<u8>, ContentStoreError> {
+        let start = offset.min(self.len);
+        let end = offset.saturating_add(length).min(self.len);
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(end - start)
+            .map_err(|_| ContentStoreError::Allocation)?;
+        if start == end {
+            return Ok(output);
+        }
+        for index in start / CHUNK_SIZE..=(end - 1) / CHUNK_SIZE {
+            let chunk_start = index * CHUNK_SIZE;
+            let from = start.saturating_sub(chunk_start);
+            let to = end - chunk_start;
+            if let Some((_, chunk)) = self.chunks.get(index) {
+                let bytes = chunk.decompress()?;
+                output.extend_from_slice(
+                    bytes
+                        .get(from..to.min(bytes.len()))
+                        .ok_or(ContentStoreError::InvalidChunk)?,
+                );
+            } else if index == self.chunks.len() {
+                output.extend_from_slice(
+                    self.tail
+                        .get(from..to.min(self.tail.len()))
+                        .ok_or(ContentStoreError::InvalidChunk)?,
+                );
+            } else {
+                return Err(ContentStoreError::InvalidChunk);
+            }
+        }
+        Ok(output)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -186,6 +293,56 @@ impl ContentStore {
             stored_bytes: 0,
             cache: Mutex::new(Cache::default()),
         }
+    }
+
+    /// Creates an incremental builder using this store's compression setting.
+    #[must_use]
+    pub fn builder(&self) -> ContentBuilder {
+        ContentBuilder::new(self.config.compress)
+    }
+
+    /// Stores completed content from a builder and returns its identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the builder and store use different compression settings.
+    pub fn finish(&mut self, builder: &ContentBuilder) -> Result<ContentId, ContentStoreError> {
+        if self.config.compress != builder.compress {
+            return Err(ContentStoreError::IncompatibleBuilder);
+        }
+        let id = builder.id();
+        if self.blobs.contains_key(&id) {
+            return Ok(id);
+        }
+        let mut chunks =
+            Vec::with_capacity(builder.chunks.len() + usize::from(!builder.tail.is_empty()));
+        for (chunk_id, chunk) in &builder.chunks {
+            self.insert_chunk(*chunk_id, Arc::clone(chunk));
+            chunks.push(*chunk_id);
+        }
+        if !builder.tail.is_empty() {
+            let chunk_id = ContentId::of(&builder.tail);
+            self.insert_chunk(
+                chunk_id,
+                Arc::new(Chunk::new(&builder.tail, builder.compress)),
+            );
+            chunks.push(chunk_id);
+        }
+        self.blobs.insert(
+            id,
+            Blob {
+                len: builder.len,
+                chunks,
+            },
+        );
+        Ok(id)
+    }
+
+    fn insert_chunk(&mut self, id: ContentId, chunk: Arc<Chunk>) {
+        self.chunks.entry(id).or_insert_with(|| {
+            self.stored_bytes += chunk.stored_len();
+            chunk
+        });
     }
 
     /// Stores the complete content, returning its SHA-256 identity.
@@ -314,6 +471,53 @@ impl ContentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incremental_builder_preserves_bytes_and_identity_across_chunk_boundaries() {
+        let mut store = ContentStore::default();
+        let mut builder = store.builder();
+        assert!(builder.is_empty());
+        let mut expected = Vec::new();
+        for index in 0..1_024 {
+            let block = vec![u8::try_from(index % 251).unwrap(); 256];
+            builder.append(&block);
+            expected.extend_from_slice(&block);
+        }
+        assert_eq!(builder.len(), expected.len());
+        assert_eq!(builder.id(), ContentId::of(&expected));
+        assert_eq!(builder.read().unwrap(), expected);
+        assert_eq!(
+            builder.read_range(CHUNK_SIZE - 3, 10).unwrap(),
+            expected[CHUNK_SIZE - 3..CHUNK_SIZE + 7]
+        );
+        assert_eq!(builder.read_range(usize::MAX, 1).unwrap(), Vec::<u8>::new());
+        let id = store.finish(&builder).unwrap();
+        assert_eq!(store.read(id).unwrap(), Some(expected));
+        assert_eq!(store.finish(&builder).unwrap(), id);
+    }
+
+    #[test]
+    fn builder_clones_and_incompatible_stores_do_not_lose_content() {
+        let mut store = ContentStore::default();
+        let mut builder = store.builder();
+        builder.append(&vec![b'a'; CHUNK_SIZE + 2]);
+        let original_id = builder.id();
+        let mut cloned = builder.clone();
+        cloned.append(b"extra");
+        assert_eq!(builder.id(), original_id);
+        assert_ne!(cloned.id(), original_id);
+        let mut raw = ContentStore::new(ContentStoreConfig {
+            compress: false,
+            cached_chunks: 0,
+        });
+        assert!(matches!(
+            raw.finish(&builder),
+            Err(ContentStoreError::IncompatibleBuilder)
+        ));
+        let id = store.finish(&builder).unwrap();
+        assert_eq!(store.read(id).unwrap(), Some(builder.read().unwrap()));
+        assert!(cloned.read().unwrap().ends_with(b"extra"));
+    }
 
     #[test]
     fn compresses_and_deduplicates_chunks_across_distinct_blobs() {
