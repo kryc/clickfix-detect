@@ -2931,6 +2931,7 @@ fn unavailable_network_responses_fail_modeled_downloaders() {
             assert_ne!(result.exit_code, 0, "{program} reported success");
             assert!(!result.stderr.is_empty(), "{program} omitted its error");
         }
+
         assert!(runbox.host().virtual_file(r"C:\out.txt").is_none());
         let command = "curl https://example.invalid/a && echo should-not-run";
         let result = runbox
@@ -2949,4 +2950,31 @@ fn unavailable_network_responses_fail_modeled_downloaders() {
         assert_ne!(result.exit_code, 0);
         assert!(result.stdout.is_empty());
     }
+}
+
+#[test]
+fn bitsadmin_reports_failure_when_a_transfer_has_no_response() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bitsadmin.exe".into(),
+            args: vec![
+                "/transfer".into(),
+                "job".into(),
+                "https://example.invalid/file".into(),
+                r"C:\file".into(),
+            ],
+            command_line: r"bitsadmin.exe /transfer job https://example.invalid/file C:\file"
+                .into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(!result.stderr.is_empty());
+    assert!(runbox.host().virtual_file(r"C:\file").is_none());
 }

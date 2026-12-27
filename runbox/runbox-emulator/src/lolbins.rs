@@ -211,6 +211,7 @@ impl Runbox {
     ) -> Result<(), RunboxError> {
         let command_line = arguments.join(" ");
         let urls = urls(&command_line).collect::<Vec<_>>();
+        let mut failed = false;
         for url in urls {
             let response = self.host.network_request(NetworkIntent {
                 method: "GET".into(),
@@ -233,6 +234,8 @@ impl Runbox {
                         CausalRelation::Downloaded,
                     )?;
                 }
+            } else {
+                failed = true;
             }
         }
         self.host.emit(
@@ -244,6 +247,14 @@ impl Runbox {
             )
             .with_data("arguments", command_line),
         );
+        if failed {
+            self.emit_utility_result(
+                &[],
+                &["BITSADMIN: network response unavailable".into()],
+                1,
+                depth,
+            );
+        }
         Ok(())
     }
 
