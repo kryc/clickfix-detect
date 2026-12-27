@@ -1313,6 +1313,80 @@ fn child_result(limits: AnalysisLimits, program: &str, args: &[&str]) -> Process
 }
 
 #[test]
+fn attrib_updates_and_displays_virtual_file_attributes() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\work\a.txt", b"data")
+        .unwrap();
+    let request = |args: &[&str]| ProcessIntent {
+        program: "attrib.exe".into(),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
+        command_line: format!("attrib {}", args.join(" ")),
+        origin: "test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: r"C:\work".into(),
+        causes: Vec::new(),
+    };
+    let result = runbox
+        .process_request(request(&["+H", "+R", "a.txt"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    let attributes = runbox
+        .host()
+        .virtual_file_attributes(r"C:\work\a.txt")
+        .unwrap();
+    assert!(attributes.hidden && attributes.read_only);
+    let result = runbox
+        .process_request(request(&["a.txt"]))
+        .unwrap()
+        .unwrap();
+    assert!(result
+        .stdout
+        .iter()
+        .any(|line| line.contains('H') && line.contains('R') && line.contains(r"C:\work\a.txt")));
+    let result = runbox
+        .process_request(request(&["-H", "a.txt"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(
+        !runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\a.txt")
+            .unwrap()
+            .hidden
+    );
+    assert!(
+        runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\a.txt")
+            .unwrap()
+            .read_only
+    );
+    let result = runbox
+        .process_request(request(&["+H", "/S", "a.txt"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(
+        !runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\a.txt")
+            .unwrap()
+            .hidden
+    );
+    let result = runbox
+        .process_request(request(&["+H", "missing.txt"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(!result.stderr.is_empty());
+}
+
+#[test]
 fn child_cmd_directory_listing_uses_virtual_volume_capacity() {
     let result = child_result(
         AnalysisLimits {

@@ -521,7 +521,7 @@ impl Runbox {
         Ok(copied)
     }
 
-    pub(crate) fn emulate_attrib(&mut self, intent: &ProcessIntent) {
+    pub(crate) fn emulate_attrib(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         self.host.emit(
             TraceEvent::new(
                 intent.depth,
@@ -531,7 +531,85 @@ impl Runbox {
             )
             .with_data("arguments", intent.args.join(" ")),
         );
-        self.emit_utility_result(&[], &[], 0, intent.depth);
+        let mut changes = Vec::new();
+        let mut paths = Vec::new();
+        for argument in &intent.args {
+            let bytes = argument.as_bytes();
+            if matches!(bytes.first(), Some(b'+' | b'-')) {
+                if bytes.len() != 2
+                    || !matches!(bytes[1].to_ascii_lowercase(), b'r' | b'h' | b's' | b'a')
+                {
+                    self.emit_utility_result(
+                        &[],
+                        &["Unsupported attrib option".into()],
+                        1,
+                        intent.depth,
+                    );
+                    return Ok(());
+                }
+                changes.push((bytes[1].to_ascii_lowercase(), bytes[0] == b'+'));
+            } else if argument.starts_with('/') || argument.contains(['*', '?']) {
+                self.emit_utility_result(
+                    &[],
+                    &["Unsupported attrib option or pattern".into()],
+                    1,
+                    intent.depth,
+                );
+                return Ok(());
+            } else {
+                paths.push(resolve_process_path(&intent.current_directory, argument));
+            }
+        }
+        if paths.is_empty() {
+            self.emit_utility_result(
+                &[],
+                &["attrib requires a file path".into()],
+                1,
+                intent.depth,
+            );
+            return Ok(());
+        }
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        for path in paths {
+            let Some(mut attributes) = self.host.virtual_file_attributes(&path) else {
+                stderr.push(format!("File not found - {path}"));
+                continue;
+            };
+            if changes.is_empty() {
+                stdout.push(format!(
+                    "{}  {}  {}  {}  {}",
+                    if attributes.archive { 'A' } else { ' ' },
+                    if attributes.system { 'S' } else { ' ' },
+                    if attributes.hidden { 'H' } else { ' ' },
+                    if attributes.read_only { 'R' } else { ' ' },
+                    self.host.virtual_file_display_path(&path).unwrap_or(&path)
+                ));
+            } else {
+                for &(attribute, value) in &changes {
+                    match attribute {
+                        b'r' => attributes.read_only = value,
+                        b'h' => attributes.hidden = value,
+                        b's' => attributes.system = value,
+                        b'a' => attributes.archive = value,
+                        _ => unreachable!("attribute validated above"),
+                    }
+                }
+                self.host.set_virtual_file_attributes_from(
+                    &path,
+                    attributes,
+                    Engine::Runbox,
+                    intent.depth,
+                )?;
+            }
+        }
+        self.emit_utility_result(
+            &stdout,
+            &stderr,
+            i32::from(!stderr.is_empty()),
+            intent.depth,
+        );
+        Ok(())
     }
 
     pub(crate) fn emulate_chcp(&mut self, intent: &ProcessIntent) {

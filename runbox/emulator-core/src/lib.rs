@@ -1657,6 +1657,21 @@ impl VirtualHost {
         path: &str,
         attributes: VirtualFileAttributes,
     ) -> Result<bool, HostError> {
+        self.set_virtual_file_attributes_from(path, attributes, Engine::Runbox, 0)
+    }
+
+    /// Sets attributes and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error if the baseline file cannot be promoted.
+    pub fn set_virtual_file_attributes_from(
+        &mut self,
+        path: &str,
+        attributes: VirtualFileAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
         let normalized = self.normalize_path(path);
         let Some(file) = self.files.get(&normalized) else {
@@ -1667,10 +1682,10 @@ impl VirtualHost {
         }
         let baseline = file.baseline;
         if baseline && self.retained_file_count >= self.limits.max_virtual_files {
-            self.record_limit(Engine::Runbox, 0, "virtual file limit reached");
+            self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
-        let promoted_len = self.reserve_baseline_promotion(&normalized, Engine::Runbox, 0)?;
+        let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
         let Some(file) = self.files.get_mut(&normalized) else {
             return Ok(false);
         };
@@ -1680,8 +1695,8 @@ impl VirtualHost {
         self.retained_file_bytes += promoted_len;
         self.emit(
             TraceEvent::new(
-                0,
-                Engine::Runbox,
+                depth,
+                engine,
                 EventKind::FileWrite,
                 "set virtual file attributes",
             )
