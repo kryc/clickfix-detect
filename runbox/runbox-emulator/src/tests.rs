@@ -1564,6 +1564,45 @@ fn attrib_directory_option_changes_matching_directories_only_when_requested() {
 }
 
 #[test]
+fn powershell_copy_and_move_preserve_empty_virtual_directories_and_attributes() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_directory(r"C:\src\empty")
+        .unwrap();
+    let attributes = emulator_core::VirtualDirectoryAttributes {
+        hidden: true,
+        ..Default::default()
+    };
+    runbox
+        .host_mut()
+        .set_virtual_directory_attributes(r"C:\src\empty", attributes)
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Copy-Item 'C:\src' 'C:\copy' -Recurse".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_directory_attributes(r"C:\copy\empty"),
+        Some(attributes)
+    );
+    assert!(runbox.host().directory_exists(r"C:\src\empty"));
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Move-Item 'C:\src' 'C:\dest' -Recurse".into(),
+        ))
+        .unwrap();
+    assert!(runbox.host().directory_exists(r"C:\dest\empty"));
+    assert_eq!(
+        runbox.host().virtual_directory_attributes(r"C:\dest\empty"),
+        Some(attributes)
+    );
+    assert!(!runbox.host().directory_exists(r"C:\src"));
+    assert!(!runbox.host().directory_exists(r"C:\src\empty"));
+}
+
+#[test]
 fn child_cmd_directory_listing_uses_virtual_volume_capacity() {
     let result = child_result(
         AnalysisLimits {

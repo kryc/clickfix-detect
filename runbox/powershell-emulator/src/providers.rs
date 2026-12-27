@@ -1032,7 +1032,9 @@ impl PowerShellEmulator {
             .into_iter()
             .filter(|path| normalize_windows_path(path).starts_with(&source_prefix))
             .collect::<Vec<_>>();
-        let is_directory = self.directories.contains_key(&source_root) || !all_files.is_empty();
+        let is_directory = self.directories.contains_key(&source_root)
+            || host.directory_exists(&source_root)
+            || !all_files.is_empty();
         if !is_directory {
             return Ok(Some(Value::Null));
         }
@@ -1064,7 +1066,8 @@ impl PowerShellEmulator {
             ));
         }
         let limit = virtual_traversal_limit(host);
-        if all_files.len() > limit {
+        let files_incomplete = all_files.len() > limit;
+        if files_incomplete {
             host.emit(
                 TraceEvent::new(
                     depth,
@@ -1076,17 +1079,37 @@ impl PowerShellEmulator {
             );
         }
         let files = all_files.into_iter().take(limit).collect::<Vec<_>>();
-        let directories = self
+        let mut directories = self
             .directories
             .keys()
             .filter(|directory| **directory == source_root || directory.starts_with(&source_prefix))
             .cloned()
-            .collect::<Vec<_>>();
-        self.directories
-            .insert(destination_root.clone(), destination_root.clone());
+            .collect::<BTreeSet<_>>();
+        directories.extend(
+            host.list_directories(&source_root, Engine::PowerShell, depth)
+                .into_iter()
+                .filter(|directory| {
+                    let normalized = normalize_windows_path(directory);
+                    normalized == source_root || normalized.starts_with(&source_prefix)
+                })
+                .map(|directory| normalize_windows_path(&directory)),
+        );
+        directories.insert(source_root.clone());
+        if directories.len() > limit {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "virtual directory traversal limit reached",
+            );
+            return Ok(Some(Value::Null));
+        }
         for directory in &directories {
             let suffix = directory.strip_prefix(&source_root).unwrap_or_default();
             let target = format!("{destination_root}{suffix}");
+            host.create_directory(&target, Engine::PowerShell, depth)?;
+            if let Some(attributes) = host.directory_attributes(directory) {
+                host.set_directory_attributes(&target, attributes, Engine::PowerShell, depth)?;
+            }
             self.directories.insert(target.clone(), target);
         }
         for file in &files {
@@ -1099,10 +1122,14 @@ impl PowerShellEmulator {
                 host.write_file(&target, &bytes, false, Engine::PowerShell, depth)?;
             }
         }
-        if move_item {
-            self.directories.retain(|directory, _| {
-                directory != &source_root && !directory.starts_with(&source_prefix)
-            });
+        if move_item && !files_incomplete {
+            for directory in directories.iter().rev() {
+                if !host.directory_exists(directory)
+                    || host.delete_directory(directory, false, Engine::PowerShell, depth)
+                {
+                    self.directories.remove(directory);
+                }
+            }
         }
         Ok(Some(Value::String(destination_root)))
     }

@@ -800,6 +800,26 @@ pub trait Host {
         depth: usize,
     ) -> Result<(), HostError>;
     fn directory_exists(&self, path: &str) -> bool;
+    /// Returns directory attributes if the host supports them.
+    fn directory_attributes(&self, _path: &str) -> Option<VirtualDirectoryAttributes> {
+        None
+    }
+
+    /// Sets directory attributes when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit error when the operation cannot proceed.
+    fn set_directory_attributes(
+        &mut self,
+        _path: &str,
+        _attributes: VirtualDirectoryAttributes,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
     fn list_directories(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
     fn delete_directory(&mut self, path: &str, recurse: bool, engine: Engine, depth: usize)
         -> bool;
@@ -3733,6 +3753,20 @@ impl Host for VirtualHost {
 
     fn directory_exists(&self, path: &str) -> bool {
         self.directories.contains_key(&self.normalize_path(path))
+    }
+
+    fn directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
+        self.virtual_directory_attributes(path)
+    }
+
+    fn set_directory_attributes(
+        &mut self,
+        path: &str,
+        attributes: VirtualDirectoryAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_directory_attributes_from(path, attributes, engine, depth)
     }
 
     fn list_directories(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {

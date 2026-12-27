@@ -58,6 +58,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Preserve empty directories and their attributes in recursive PowerShell copies
+  and moves, including directories created outside PowerShell.
 - Include resulting flag values in virtual-file attribute change events.
 - Do not describe attribute queries as metadata changes in the trace.
 - Apply supported `attrib` changes to virtual files instead of treating them as a no-op.

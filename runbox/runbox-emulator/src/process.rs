@@ -154,6 +154,24 @@ impl Host for Runbox {
         self.host.directory_exists(path)
     }
 
+    fn directory_attributes(
+        &self,
+        path: &str,
+    ) -> Option<emulator_core::VirtualDirectoryAttributes> {
+        self.host.directory_attributes(path)
+    }
+
+    fn set_directory_attributes(
+        &mut self,
+        path: &str,
+        attributes: emulator_core::VirtualDirectoryAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host
+            .set_directory_attributes(path, attributes, engine, depth)
+    }
+
     fn list_directories(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {
         self.host.list_directories(prefix, engine, depth)
     }

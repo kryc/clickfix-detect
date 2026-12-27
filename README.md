@@ -93,8 +93,9 @@ existing report paths retain their platform-specific normalization.
 moves and changes when a file is removed and recreated.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
 archive attributes on files and directories; file attributes follow identity
-across moves and are retained in deleted and displaced file metadata. Directory
-attributes are not yet preserved by modeled directory moves. These flags are
+across moves and are retained in deleted and displaced file metadata.
+PowerShell recursive directory copies and moves retain directory attributes and
+empty directories. These flags are
 metadata only: they do not yet restrict operations or update automatically.
 Attribute-change trace events include the resulting flag values.
 Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards,
