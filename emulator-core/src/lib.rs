@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use thiserror::Error;
 
 mod network;
+pub mod pattern;
 pub mod windows;
 
 pub use binary_inspector::{

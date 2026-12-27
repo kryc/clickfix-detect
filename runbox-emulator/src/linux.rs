@@ -557,16 +557,5 @@ fn resolve_linux_path(current_directory: &str, path: &str) -> String {
 }
 
 fn linux_wildcard_match(value: &str, pattern: &str) -> bool {
-    fn matches_bytes(value: &[u8], pattern: &[u8]) -> bool {
-        match pattern {
-            [] => value.is_empty(),
-            [b'*', rest @ ..] => {
-                matches_bytes(value, rest)
-                    || (!value.is_empty() && matches_bytes(&value[1..], pattern))
-            }
-            [b'?', rest @ ..] => !value.is_empty() && matches_bytes(&value[1..], rest),
-            [first, rest @ ..] => value.first() == Some(first) && matches_bytes(&value[1..], rest),
-        }
-    }
-    matches_bytes(value.as_bytes(), pattern.as_bytes())
+    emulator_core::pattern::wildcard_match(value, pattern, false)
 }

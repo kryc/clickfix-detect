@@ -1040,18 +1040,7 @@ fn quote_shell(value: &str) -> String {
 }
 
 pub(crate) fn shell_pattern_matches(value: &str, pattern: &str) -> bool {
-    fn matches_bytes(value: &[u8], pattern: &[u8]) -> bool {
-        match pattern {
-            [] => value.is_empty(),
-            [b'*', rest @ ..] => {
-                matches_bytes(value, rest)
-                    || (!value.is_empty() && matches_bytes(&value[1..], pattern))
-            }
-            [b'?', rest @ ..] => !value.is_empty() && matches_bytes(&value[1..], rest),
-            [first, rest @ ..] => value.first() == Some(first) && matches_bytes(&value[1..], rest),
-        }
-    }
-    matches_bytes(value.as_bytes(), pattern.as_bytes())
+    emulator_core::pattern::wildcard_match(value, pattern, false)
 }
 
 fn trim_condition_group(expression: &str) -> &str {

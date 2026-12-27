@@ -767,20 +767,5 @@ fn compare_cmd_values(left: &str, right: &str, ignore_case: bool) -> std::cmp::O
 }
 
 fn wildcard_match(value: &str, pattern: &str) -> bool {
-    wildcard_bytes(
-        value.to_ascii_lowercase().as_bytes(),
-        pattern.to_ascii_lowercase().as_bytes(),
-    )
-}
-
-fn wildcard_bytes(value: &[u8], pattern: &[u8]) -> bool {
-    match pattern {
-        [] => value.is_empty(),
-        [b'*', rest @ ..] => {
-            wildcard_bytes(value, rest)
-                || (!value.is_empty() && wildcard_bytes(&value[1..], pattern))
-        }
-        [b'?', rest @ ..] => !value.is_empty() && wildcard_bytes(&value[1..], rest),
-        [first, rest @ ..] => value.first() == Some(first) && wildcard_bytes(&value[1..], rest),
-    }
+    emulator_core::pattern::wildcard_match(value, pattern, true)
 }

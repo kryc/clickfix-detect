@@ -16,6 +16,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Avoid exponential backtracking in shared cmd, Bash and Runbox wildcard matching.
 - Reject virtual-file writes that exceed byte limits without truncating or
   replacing stored content; report `HostError::DiskFull` instead.
 - Normalize Rust source files to LF without changing signed script fixtures.
