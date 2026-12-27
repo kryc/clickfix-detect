@@ -1752,6 +1752,48 @@ fn powershell_copy_preserves_virtual_file_attributes() {
 }
 
 #[test]
+fn powershell_copies_preserve_posix_file_and_directory_modes() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_directory(r"C:\src\empty")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\a", b"data")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode(r"C:\src\empty", 0o750)
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_mode(r"C:\src\a", 0o711)
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Copy-Item 'C:\src' 'C:\copy' -Recurse; Copy-Item 'C:\src\a' 'C:\single'".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_directory_mode(r"C:\copy\empty"),
+        Some(0o750)
+    );
+    assert_eq!(runbox.host().virtual_file_mode(r"C:\copy\a"), Some(0o711));
+    assert_eq!(runbox.host().virtual_file_mode(r"C:\single"), Some(0o711));
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Move-Item 'C:\src' 'C:\moved' -Recurse".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_directory_mode(r"C:\moved\empty"),
+        Some(0o750)
+    );
+    assert_eq!(runbox.host().virtual_file_mode(r"C:\moved\a"), Some(0o711));
+}
+
+#[test]
 fn child_cmd_directory_listing_uses_virtual_volume_capacity() {
     let result = child_result(
         AnalysisLimits {

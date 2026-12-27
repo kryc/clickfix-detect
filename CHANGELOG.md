@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve POSIX modes in PowerShell file copies and recursive directory copies
+  and moves.
 - Support POSIX `chmod` on virtual directories.
 - Track POSIX virtual-directory mode metadata.
 - Model numeric and symbolic file-mode changes in POSIX `chmod`.

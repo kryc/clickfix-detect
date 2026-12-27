@@ -106,7 +106,8 @@ predefined executables); execute bits control the modeled executable status.
 Other permission bits are not yet enforced. Modes follow file moves and are
 retained in deleted and displaced file evidence.
 Directories carry independent POSIX mode metadata, defaulting to `0755`; it is
-not yet enforced.
+not yet enforced. PowerShell copies preserve file modes and recursive directory
+copies and moves preserve directory modes.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are
