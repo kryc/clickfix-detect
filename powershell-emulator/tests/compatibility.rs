@@ -195,6 +195,39 @@ fn caps_adversarial_ranges_and_repetition() {
 }
 
 #[test]
+fn compares_values_with_type_literals() {
+    let (stdout, _) = emulate(
+        r"
+        $bytes = [byte[]](1, 2)
+        $checks = @(
+            ('hello' -is [string]),
+            (3 -is [int]),
+            (3 -is [System.Int32]),
+            (3 -isnot [string]),
+            ('hello' -isnot [string]),
+            (1.5 -is [double]),
+            ($true -is [bool]),
+            (@{} -is [hashtable]),
+            (@(1, 2) -is [array]),
+            (@(1, 2) -is [object[]]),
+            (@('a', 'b') -is [string[]]),
+            (@(1, 'b') -is [string[]]),
+            ($bytes -is [byte[]]),
+            ($bytes -is [string]),
+            ('hello' -is 'System.String'),
+            ('hello' -is [object])
+        )
+        Write-Output ($checks -join ',')
+        ",
+    );
+
+    assert_eq!(
+        stdout,
+        ["True,True,True,True,False,True,True,True,True,True,True,False,True,False,True,True"]
+    );
+}
+
+#[test]
 fn short_circuits_logical_operators() {
     let (stdout, _) = emulate(
         r"

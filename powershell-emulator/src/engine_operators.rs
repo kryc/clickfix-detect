@@ -2,6 +2,7 @@ use super::{
     bitwise_binary, bitwise_shift, compare_values, numeric_binary, values_equal, wildcard_match,
     Engine, EventKind, Host, PowerShellEmulator, TraceEvent, Value,
 };
+use crate::value::{normalize_type_name, value_is_type};
 
 impl PowerShellEmulator {
     pub(crate) fn apply_unary(operator: &str, value: Value) -> Value {
@@ -342,20 +343,7 @@ impl PowerShellEmulator {
                 })
             }
             "-is" | "-isnot" => {
-                let requested = right
-                    .as_string()
-                    .trim_matches(['[', ']'])
-                    .to_ascii_lowercase();
-                let matches = match requested.as_str() {
-                    "string" | "system.string" => matches!(left, Value::String(_)),
-                    "byte[]" | "system.byte[]" => matches!(left, Value::Bytes(_)),
-                    "array" | "object[]" | "system.array" => matches!(left, Value::Array(_)),
-                    "int" | "int32" | "int64" | "long" => matches!(left, Value::Number(_)),
-                    "double" | "float" | "decimal" => matches!(left, Value::Float(_)),
-                    "bool" | "boolean" => matches!(left, Value::Bool(_)),
-                    "hashtable" => matches!(left, Value::Map(_)),
-                    _ => false,
-                };
+                let matches = value_is_type(&left, &normalize_type_name(&right.as_string()));
                 Value::Bool(if normalized == "-isnot" {
                     !matches
                 } else {
