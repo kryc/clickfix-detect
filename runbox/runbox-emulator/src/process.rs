@@ -133,6 +133,10 @@ impl Host for Runbox {
         Some(self.host.virtual_volume())
     }
 
+    fn virtual_file_size(&self, path: &str) -> Option<usize> {
+        self.host.virtual_file_size(path)
+    }
+
     fn create_directory(
         &mut self,
         path: &str,

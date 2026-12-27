@@ -8,6 +8,36 @@ fn host() -> VirtualHost {
 }
 
 #[test]
+fn jscript_text_file_streams_preserve_positions() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\test.txt", b"old").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"
+var f = new ActiveXObject("Scripting.FileSystemObject");
+var output = f.OpenTextFile("C:\\test.txt", 2);
+output.Write("one");
+output.WriteLine("two");
+output.Close();
+var input = f.OpenTextFile("C:\\test.txt", 1);
+WScript.Echo(input.ReadLine());
+WScript.Echo(input.ReadAll());
+"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["onetwo", ""]);
+    assert_eq!(
+        host.virtual_file(r"C:\test.txt"),
+        Some(b"onetwo\r\n".as_slice())
+    );
+}
+
+#[test]
 fn jscript_decodes_and_emits_process_intent() {
     let mut host = host();
     let mut emulator = WindowsScriptEmulator::new();

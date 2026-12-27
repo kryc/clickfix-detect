@@ -13,7 +13,9 @@ pub(crate) enum ComObject {
     FileSystemObject,
     TextFile {
         path: String,
-        append: bool,
+        mode: TextFileMode,
+        position: usize,
+        closed: bool,
     },
     Http {
         method: String,
@@ -46,6 +48,13 @@ pub(crate) enum ComObject {
         path: String,
     },
     Unknown(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextFileMode {
+    Read,
+    Write,
+    Append,
 }
 
 pub(crate) fn create(runtime: &mut Runtime, program_id: &str) -> usize {
@@ -153,9 +162,14 @@ pub(crate) fn call(
     match object {
         ComObject::WScriptShell => call_shell(runtime, member, arguments, host, depth),
         ComObject::FileSystemObject => call_fso(runtime, member, arguments, host, depth),
-        ComObject::TextFile { path, append } => {
-            call_text_file(runtime, &path, append, member, arguments, host, depth)
-        }
+        ComObject::TextFile {
+            path,
+            mode,
+            position,
+            closed,
+        } => call_text_file(
+            runtime, id, &path, mode, position, closed, member, arguments, host, depth,
+        ),
         ComObject::Http {
             method,
             url,
@@ -322,16 +336,29 @@ fn call_fso(
     match member {
         "createtextfile" => {
             host.write_file(&path, b"", false, runtime.engine(), depth)?;
-            runtime
-                .com_objects
-                .push(ComObject::TextFile { path, append: true });
+            runtime.com_objects.push(ComObject::TextFile {
+                path,
+                mode: TextFileMode::Write,
+                position: 0,
+                closed: false,
+            });
             Ok(Value::Com(runtime.com_objects.len() - 1))
         }
         "opentextfile" => {
             let mode = argument(arguments, 1).number() as i32;
+            let mode = match mode {
+                2 => TextFileMode::Write,
+                8 => TextFileMode::Append,
+                _ => TextFileMode::Read,
+            };
+            if mode == TextFileMode::Write {
+                host.write_file(&path, b"", false, runtime.engine(), depth)?;
+            }
             runtime.com_objects.push(ComObject::TextFile {
                 path,
-                append: mode == 8,
+                mode,
+                position: 0,
+                closed: false,
             });
             Ok(Value::Com(runtime.com_objects.len() - 1))
         }
@@ -364,30 +391,101 @@ fn call_fso(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn call_text_file(
     runtime: &mut Runtime,
+    id: usize,
     path: &str,
-    append: bool,
+    mode: TextFileMode,
+    position: usize,
+    closed: bool,
     member: &str,
     arguments: &[Value],
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, ScriptError> {
+    if closed {
+        return Err(ScriptError::Runtime("text stream is closed".into()));
+    }
     match member {
         "write" | "writeline" => {
+            if mode == TextFileMode::Read {
+                return Err(ScriptError::Runtime("text stream is not writable".into()));
+            }
             let mut text = argument(arguments, 0).string();
             if member == "writeline" {
                 text.push_str("\r\n");
             }
-            host.write_file(path, text.as_bytes(), append, runtime.engine(), depth)?;
+            let position = if mode == TextFileMode::Append {
+                host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
+                host.virtual_file_size(path).unwrap_or_else(|| {
+                    host.read_file(path, runtime.engine(), depth)
+                        .map_or(0, |bytes| bytes.len())
+                })
+            } else if host.virtual_file_size(path) == Some(position) {
+                let end = position
+                    .checked_add(text.len())
+                    .ok_or(emulator_core::HostError::DiskFull)?;
+                host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
+                end
+            } else {
+                let mut bytes = host
+                    .read_file(path, runtime.engine(), depth)
+                    .unwrap_or_default();
+                let end = position
+                    .checked_add(text.len())
+                    .filter(|&end| end <= host.limits().max_artifact_bytes)
+                    .ok_or(emulator_core::HostError::DiskFull)?;
+                bytes.resize(bytes.len().max(end), 0);
+                bytes[position..end].copy_from_slice(text.as_bytes());
+                host.write_file(path, &bytes, false, runtime.engine(), depth)?;
+                end
+            };
+            if let Some(ComObject::TextFile {
+                position: cursor, ..
+            }) = runtime.com_objects.get_mut(id)
+            {
+                *cursor = position;
+            }
             Ok(Value::Undefined)
         }
-        "readall" => Ok(host
-            .read_file(path, runtime.engine(), depth)
-            .map_or(Value::String(String::new()), |bytes| {
-                Value::String(String::from_utf8_lossy(&bytes).into_owned())
-            })),
-        "close" => Ok(Value::Undefined),
+        "readall" | "readline" => {
+            if mode != TextFileMode::Read {
+                return Err(ScriptError::Runtime("text stream is not readable".into()));
+            }
+            let bytes = host
+                .read_file(path, runtime.engine(), depth)
+                .unwrap_or_default();
+            let start = position.min(bytes.len());
+            let (end, next) = if member == "readline" {
+                let end = bytes[start..]
+                    .iter()
+                    .position(|byte| matches!(byte, b'\r' | b'\n'))
+                    .map_or(bytes.len(), |offset| start + offset);
+                let mut next = end;
+                if bytes.get(next) == Some(&b'\r') {
+                    next += 1;
+                }
+                if bytes.get(next) == Some(&b'\n') {
+                    next += 1;
+                }
+                (end, next)
+            } else {
+                (bytes.len(), bytes.len())
+            };
+            if let Some(ComObject::TextFile { position, .. }) = runtime.com_objects.get_mut(id) {
+                *position = next;
+            }
+            Ok(Value::String(
+                String::from_utf8_lossy(&bytes[start..end]).into_owned(),
+            ))
+        }
+        "close" => {
+            if let Some(ComObject::TextFile { closed, .. }) = runtime.com_objects.get_mut(id) {
+                *closed = true;
+            }
+            Ok(Value::Undefined)
+        }
         _ => Ok(Value::Undefined),
     }
 }
@@ -569,6 +667,134 @@ fn replace_ascii_case_insensitive(source: &str, needle: &str, replacement: &str)
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn text_file_streams_advance_independently_across_reads_and_writes() {
+        let mut runtime = Runtime::default();
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\test.txt", b"old").unwrap();
+        let file = call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[Value::String(r"C:\test.txt".into()), Value::Number(2.0)],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        let Value::Com(writer) = file else {
+            panic!("expected stream")
+        };
+        call(
+            &mut runtime,
+            writer,
+            "write",
+            &[Value::String("one".into())],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        call(
+            &mut runtime,
+            writer,
+            "writeline",
+            &[Value::String("two".into())],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            host.virtual_file(r"C:\test.txt"),
+            Some(b"onetwo\r\n".as_slice())
+        );
+        let file = call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[Value::String(r"C:\test.txt".into()), Value::Number(1.0)],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        let Value::Com(reader) = file else {
+            panic!("expected stream")
+        };
+        assert_eq!(
+            call(&mut runtime, reader, "readline", &[], &mut host, 0).unwrap(),
+            Value::String("onetwo".into())
+        );
+        assert_eq!(
+            call(&mut runtime, reader, "readall", &[], &mut host, 0).unwrap(),
+            Value::String(String::new())
+        );
+        let file = call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[Value::String(r"C:\test.txt".into()), Value::Number(1.0)],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        let Value::Com(other_reader) = file else {
+            panic!("expected stream")
+        };
+        assert_eq!(
+            call(&mut runtime, other_reader, "readall", &[], &mut host, 0).unwrap(),
+            Value::String("onetwo\r\n".into())
+        );
+        assert_eq!(
+            call(&mut runtime, other_reader, "readall", &[], &mut host, 0).unwrap(),
+            Value::String(String::new())
+        );
+        call(&mut runtime, reader, "close", &[], &mut host, 0).unwrap();
+        assert!(call(&mut runtime, reader, "readall", &[], &mut host, 0).is_err());
+    }
+
+    #[test]
+    fn text_file_writers_keep_independent_positions_and_reject_large_writes() {
+        let mut runtime = Runtime::default();
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_artifact_bytes: 3,
+            ..AnalysisLimits::default()
+        });
+        for _ in 0..2 {
+            call_fso(
+                &mut runtime,
+                "opentextfile",
+                &[Value::String(r"C:\test".into()), Value::Number(2.0)],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        }
+        call(
+            &mut runtime,
+            0,
+            "write",
+            &[Value::String("abc".into())],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        call(
+            &mut runtime,
+            1,
+            "write",
+            &[Value::String("z".into())],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        assert_eq!(host.virtual_file(r"C:\test"), Some(b"zbc".as_slice()));
+        assert!(call(
+            &mut runtime,
+            0,
+            "write",
+            &[Value::String("d".into())],
+            &mut host,
+            0
+        )
+        .is_err());
+        assert_eq!(host.virtual_file(r"C:\test"), Some(b"zbc".as_slice()));
+    }
 
     #[test]
     fn process_stream_sequential_reads_keep_cursor_and_output() {
