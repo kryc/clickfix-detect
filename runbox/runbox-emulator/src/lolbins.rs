@@ -889,6 +889,14 @@ impl Runbox {
                         ScriptLanguage::JScript,
                         depth + 1,
                     )?;
+                } else {
+                    self.emit_utility_result(
+                        &[],
+                        &["REGSVR32: network response unavailable".into()],
+                        1,
+                        depth,
+                    );
+                    return Ok(());
                 }
             } else if let Some(path) = arguments
                 .iter()

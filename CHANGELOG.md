@@ -13,6 +13,7 @@ move the relevant entries into a dated section.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
 - Report synchronous BITS network failures through PowerShell's error stream.
+- Report unavailable remote `regsvr32` scriptlets as failed requests.
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
 - Preserve Windows Script CLI traces when execution fails.
