@@ -239,6 +239,10 @@ pub struct VirtualVolume {
     pub used_bytes: u64,
 }
 
+/// Identity of a virtual file within one host, independent of its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VirtualFileId(u64);
+
 impl VirtualVolume {
     #[must_use]
     pub const fn available_bytes(self) -> u64 {
@@ -379,6 +383,7 @@ impl NetworkResponse {
 
 #[derive(Debug)]
 struct VirtualFile {
+    id: VirtualFileId,
     content: content::ContentBuilder,
     borrowed_bytes: std::sync::OnceLock<Vec<u8>>,
     prefix: Vec<u8>,
@@ -393,6 +398,7 @@ struct VirtualFile {
 impl Clone for VirtualFile {
     fn clone(&self) -> Self {
         Self {
+            id: self.id,
             content: self.content.clone(),
             borrowed_bytes: std::sync::OnceLock::new(),
             prefix: self.prefix.clone(),
@@ -407,10 +413,17 @@ impl Clone for VirtualFile {
 }
 
 impl VirtualFile {
-    fn new(bytes: Vec<u8>, executable: bool, baseline: bool, display_path: String) -> Self {
+    fn new(
+        id: VirtualFileId,
+        bytes: Vec<u8>,
+        executable: bool,
+        baseline: bool,
+        display_path: String,
+    ) -> Self {
         let mut content = content::ContentBuilder::new(true);
         content.append(&bytes);
         Self {
+            id,
             content,
             borrowed_bytes: std::sync::OnceLock::new(),
             prefix: bytes.into_iter().take(4).collect(),
@@ -773,6 +786,7 @@ pub struct VirtualHost {
     script_signatures: BTreeMap<String, ScriptSignatureRecord>,
     causal_edges: Vec<CausalEdge>,
     files: BTreeMap<String, VirtualFile>,
+    next_file_id: u64,
     live_chunks: content::LiveChunkPool,
     retained_file_count: usize,
     retained_file_bytes: usize,
@@ -840,20 +854,25 @@ impl VirtualHost {
                 )
             })
             .collect();
+        let mut next_file_id = 1_u64;
         let mut files: BTreeMap<String, VirtualFile> = executable_paths
             .into_iter()
             .map(|path| {
+                let id = VirtualFileId(next_file_id);
+                next_file_id += 1;
                 (
                     normalize_path_for(platform, path),
-                    VirtualFile::new(Vec::new(), true, true, display_path_for(platform, path)),
+                    VirtualFile::new(id, Vec::new(), true, true, display_path_for(platform, path)),
                 )
             })
             .collect();
         if platform == HostPlatform::Linux {
             for (path, bytes) in Self::linux_baseline_files() {
+                let id = VirtualFileId(next_file_id);
+                next_file_id += 1;
                 files.insert(
                     normalize_posix_path(path),
-                    VirtualFile::new(bytes.as_bytes().to_vec(), false, true, path.into()),
+                    VirtualFile::new(id, bytes.as_bytes().to_vec(), false, true, path.into()),
                 );
             }
         }
@@ -877,6 +896,7 @@ impl VirtualHost {
             script_signatures: BTreeMap::new(),
             causal_edges: Vec::new(),
             files,
+            next_file_id,
             live_chunks: content::LiveChunkPool::default(),
             retained_file_count: 0,
             retained_file_bytes: 0,
@@ -1490,6 +1510,14 @@ impl VirtualHost {
             file.borrowed_bytes()
                 .expect("virtual file decompression failed")
         })
+    }
+
+    /// Returns a host-local identity that stays stable while the file is moved.
+    #[must_use]
+    pub fn virtual_file_id(&self, path: &str) -> Option<VirtualFileId> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.id)
     }
 
     /// Reads a bounded range of a live virtual file without caching the
@@ -2162,6 +2190,20 @@ impl VirtualHost {
         }
     }
 
+    fn allocate_file_id(
+        &mut self,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<VirtualFileId, HostError> {
+        let Some(next) = self.next_file_id.checked_add(1) else {
+            self.record_limit(engine, depth, "virtual file identities exhausted");
+            return Err(HostError::FileLimit);
+        };
+        let id = VirtualFileId(self.next_file_id);
+        self.next_file_id = next;
+        Ok(id)
+    }
+
     fn record_network_intent(&mut self, intent: NetworkIntent, access: &str) -> usize {
         self.add_ioc(Ioc {
             kind: IocKind::Url,
@@ -2508,13 +2550,23 @@ impl Host for VirtualHost {
         };
         let old_len = existing.map_or(0, |file| file.content.len());
         let volume_used = self.volume_after_write(old_len, new_len, engine, depth)?;
+        let new_id = if self.files.contains_key(&normalized) {
+            None
+        } else {
+            Some(self.allocate_file_id(engine, depth)?)
+        };
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
-        let file = self
-            .files
-            .entry(normalized.clone())
-            .or_insert_with(|| VirtualFile::new(Vec::new(), false, false, display));
+        let file = self.files.entry(normalized.clone()).or_insert_with(|| {
+            VirtualFile::new(
+                new_id.expect("new file identity"),
+                Vec::new(),
+                false,
+                false,
+                display,
+            )
+        });
         file.baseline = false;
         if !append {
             file.content = content::ContentBuilder::new(true);
@@ -2820,6 +2872,9 @@ impl Host for VirtualHost {
             return true;
         }
         if let Some(file) = self.files.remove(&source) {
+            if let Some(destination_file) = self.files.get_mut(&destination) {
+                destination_file.id = file.id;
+            }
             self.volume_used_bytes -= file.content.len();
             if !file.baseline {
                 self.retained_file_count -= 1;
@@ -3001,10 +3056,20 @@ impl Host for VirtualHost {
             return Err(HostError::FileLimit);
         }
         let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
-        let file = self
-            .files
-            .entry(normalized.clone())
-            .or_insert_with(|| VirtualFile::new(Vec::new(), true, false, display));
+        let new_id = if self.files.contains_key(&normalized) {
+            None
+        } else {
+            Some(self.allocate_file_id(engine, depth)?)
+        };
+        let file = self.files.entry(normalized.clone()).or_insert_with(|| {
+            VirtualFile::new(
+                new_id.expect("new file identity"),
+                Vec::new(),
+                true,
+                false,
+                display,
+            )
+        });
         file.executable = true;
         file.baseline = false;
         self.retained_file_count += usize::from(consumes_slot);
@@ -4450,6 +4515,28 @@ mod tests {
             ..AnalysisLimits::default()
         });
         assert_eq!(host.virtual_volume().capacity_bytes, capacity);
+    }
+
+    #[test]
+    fn virtual_file_identity_survives_moves_but_not_recreation() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"one").unwrap();
+        host.add_virtual_file(r"C:\b", b"two").unwrap();
+        let source = host.virtual_file_id(r"C:\a").unwrap();
+        let target = host.virtual_file_id(r"C:\b").unwrap();
+        assert_ne!(source, target);
+        host.add_virtual_file(r"C:\a", b"updated").unwrap();
+        assert_eq!(host.virtual_file_id(r"C:\a"), Some(source));
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert_eq!(host.virtual_file_id(r"C:\b"), Some(source));
+        assert_eq!(host.virtual_file_id(r"C:\a"), None);
+        host.add_virtual_file(r"C:\a", b"new").unwrap();
+        assert_ne!(host.virtual_file_id(r"C:\a"), Some(source));
+        assert_ne!(host.virtual_file_id(r"C:\a"), Some(target));
+        let recreated = host.virtual_file_id(r"C:\a").unwrap();
+        host.add_virtual_file(r"C:\c", b"new").unwrap();
+        assert!(host.finish_file_move(r"C:\a", r"C:\c", Engine::Runbox, 0));
+        assert_eq!(host.virtual_file_id(r"C:\c"), Some(recreated));
     }
 
     #[test]
