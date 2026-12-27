@@ -657,6 +657,11 @@ pub trait Host {
     }
 
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
+    /// Returns virtual volume information when the host exposes it.
+    fn virtual_volume(&self) -> Option<VirtualVolume> {
+        None
+    }
+
     /// Create a directory in the virtual filesystem.
     ///
     /// # Errors
@@ -2820,6 +2825,10 @@ impl Host for VirtualHost {
         } else {
             false
         }
+    }
+
+    fn virtual_volume(&self) -> Option<VirtualVolume> {
+        Some(VirtualHost::virtual_volume(self))
     }
 
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {

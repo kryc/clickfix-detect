@@ -129,6 +129,10 @@ impl Host for Runbox {
         self.host.list_files(prefix, engine, depth)
     }
 
+    fn virtual_volume(&self) -> Option<emulator_core::VirtualVolume> {
+        Some(self.host.virtual_volume())
+    }
+
     fn create_directory(
         &mut self,
         path: &str,

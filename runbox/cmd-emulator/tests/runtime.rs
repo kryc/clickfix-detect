@@ -200,6 +200,26 @@ fn dir_lists_virtual_files_and_directories() {
 }
 
 #[test]
+fn dir_reports_available_virtual_volume_capacity() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 1_000,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\test.txt", b"abc").unwrap();
+    let result = CmdEmulator::new()
+        .emulate(r"dir C:\", &mut host, 0)
+        .unwrap();
+    assert!(
+        result
+            .stdout
+            .iter()
+            .any(|line| line.contains("997 bytes free")),
+        "{:?}",
+        result.stdout
+    );
+}
+
+#[test]
 fn unknown_commands_return_windows_error_9009() {
     let mut host = host();
     let mut emulator = CmdEmulator::new();

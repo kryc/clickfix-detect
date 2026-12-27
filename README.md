@@ -64,6 +64,7 @@ of the retained-file analysis budget. `VirtualHost::virtual_volume` reports
 capacity and usage, including baseline files; deleted-file evidence does not
 consume volume space. Capacity is a `u64` even on WASM; the default is
 `u64::MAX`.
+The modeled cmd `dir` command reports the virtual volume's available space.
 An artefact's `truncated` field refers to its report preview, not its stored
 bytes. `Detector::analyze_with_mode_retaining_runbox` returns the report and
 the Runbox, allowing callers to query these bytes after analysis (including
