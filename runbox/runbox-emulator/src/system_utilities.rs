@@ -271,12 +271,19 @@ impl Runbox {
                     &response.body,
                     depth,
                 )?;
+                self.host.unsupported(
+                    Engine::Runbox,
+                    depth,
+                    "WMIC remote XSL was retrieved but not executed",
+                );
+            } else {
+                self.emit_utility_result(
+                    &[],
+                    &["WMIC: network response unavailable".into()],
+                    1,
+                    depth,
+                );
             }
-            self.host.unsupported(
-                Engine::Runbox,
-                depth,
-                "WMIC remote XSL was retrieved but not executed",
-            );
         } else {
             self.host
                 .unsupported(Engine::Runbox, depth, "unsupported WMIC invocation");
