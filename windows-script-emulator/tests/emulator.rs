@@ -1,5 +1,5 @@
 use emulator_core::{AnalysisLimits, Host, VirtualHost};
-use windows_script_emulator::{ScriptHost, ScriptLanguage, WindowsScriptEmulator};
+use windows_script_emulator::{ScriptError, ScriptHost, ScriptLanguage, WindowsScriptEmulator};
 
 fn host() -> VirtualHost {
     VirtualHost::new(AnalysisLimits::default())
@@ -128,4 +128,41 @@ fn hta_executes_mixed_languages() {
         )
         .unwrap();
     assert_eq!(result.stdout, ["safe hta"]);
+}
+
+#[test]
+fn jscript_hex_literals_evaluate_fully() {
+    let mut host = host();
+    let mut emulator = WindowsScriptEmulator::new();
+    let result = emulator
+        .emulate(
+            "WScript.Echo(0x10 + 0XfF);",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["271"]);
+}
+
+#[test]
+fn jscript_trailing_tokens_are_syntax_errors() {
+    let mut host = host();
+    let mut emulator = WindowsScriptEmulator::new();
+    let error = emulator
+        .emulate(
+            "var x = 1 2;",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&error, ScriptError::Syntax(message) if message.contains("unexpected token 2")),
+        "{error}"
+    );
 }

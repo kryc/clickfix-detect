@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- JScript hexadecimal literals are parsed completely, and expressions with
+  unexpected trailing tokens report a syntax error.
 - cmd redirection targets expand environment variables, delayed expansion,
   and batch arguments, including targets made of adjacent tokens.
 - cmd `call :label` resumes the caller's command chain and loop after the
