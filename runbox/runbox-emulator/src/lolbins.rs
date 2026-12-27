@@ -1,8 +1,9 @@
 use base64::Engine as _;
 use emulator_core::{
     normalize_path_for, ArtifactKind, CausalEntity, CausalRelation, Engine, EventKind, Host,
-    HostPlatform, NetworkIntent, ProcessIntent, TraceEvent,
+    HostPlatform, NetworkIntent, ProcessIntent, TraceEvent, VirtualFileAttributes,
 };
+use std::collections::BTreeSet;
 use windows_script_emulator::ScriptLanguage;
 
 use crate::artifacts::{first_url, urls};
@@ -532,7 +533,8 @@ impl Runbox {
             .with_data("arguments", intent.args.join(" ")),
         );
         let mut changes = Vec::new();
-        let mut paths = Vec::new();
+        let mut patterns = Vec::new();
+        let mut recursive = false;
         for argument in &intent.args {
             let bytes = argument.as_bytes();
             if matches!(bytes.first(), Some(b'+' | b'-')) {
@@ -548,42 +550,51 @@ impl Runbox {
                     return Ok(());
                 }
                 changes.push((bytes[1].to_ascii_lowercase(), bytes[0] == b'+'));
-            } else if argument.starts_with('/') || argument.contains(['*', '?']) {
+            } else if argument.eq_ignore_ascii_case("/s") {
+                recursive = true;
+            } else if argument.starts_with('/') {
                 self.emit_utility_result(
                     &[],
-                    &["Unsupported attrib option or pattern".into()],
+                    &["Unsupported attrib option".into()],
                     1,
                     intent.depth,
                 );
                 return Ok(());
             } else {
-                paths.push(resolve_process_path(&intent.current_directory, argument));
+                patterns.push(resolve_process_path(&intent.current_directory, argument));
             }
         }
-        if paths.is_empty() {
-            self.emit_utility_result(
-                &[],
-                &["attrib requires a file path".into()],
-                1,
-                intent.depth,
-            );
-            return Ok(());
+        if patterns.is_empty() {
+            patterns.push(resolve_process_path(&intent.current_directory, "*"));
         }
+        let mut paths = BTreeSet::new();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
+        for pattern in patterns {
+            let Some((directory, name)) = pattern.rsplit_once('\\') else {
+                stderr.push(format!("File not found - {pattern}"));
+                continue;
+            };
+            if directory.contains(['*', '?']) {
+                stderr.push(format!("Unsupported attrib directory pattern - {pattern}"));
+                continue;
+            }
+            let matches =
+                self.attrib_file_matches(&pattern, directory, name, recursive, intent.depth)?;
+            if matches.is_empty() {
+                stderr.push(format!("File not found - {pattern}"));
+            }
+            paths.extend(matches);
+        }
         for path in paths {
             let Some(mut attributes) = self.host.virtual_file_attributes(&path) else {
                 stderr.push(format!("File not found - {path}"));
                 continue;
             };
             if changes.is_empty() {
-                stdout.push(format!(
-                    "{}  {}  {}  {}  {}",
-                    if attributes.archive { 'A' } else { ' ' },
-                    if attributes.system { 'S' } else { ' ' },
-                    if attributes.hidden { 'H' } else { ' ' },
-                    if attributes.read_only { 'R' } else { ' ' },
-                    self.host.virtual_file_display_path(&path).unwrap_or(&path)
+                stdout.push(Self::format_attrib(
+                    attributes,
+                    self.host.virtual_file_display_path(&path).unwrap_or(&path),
                 ));
             } else {
                 for &(attribute, value) in &changes {
@@ -610,6 +621,51 @@ impl Runbox {
             intent.depth,
         );
         Ok(())
+    }
+
+    fn format_attrib(attributes: VirtualFileAttributes, path: &str) -> String {
+        format!(
+            "{}  {}  {}  {}  {path}",
+            if attributes.archive { 'A' } else { ' ' },
+            if attributes.system { 'S' } else { ' ' },
+            if attributes.hidden { 'H' } else { ' ' },
+            if attributes.read_only { 'R' } else { ' ' },
+        )
+    }
+
+    fn attrib_file_matches(
+        &mut self,
+        pattern: &str,
+        directory: &str,
+        name: &str,
+        recursive: bool,
+        depth: usize,
+    ) -> Result<Vec<String>, RunboxError> {
+        if !recursive && !name.contains(['*', '?']) {
+            return Ok(self
+                .host
+                .virtual_file_attributes(pattern)
+                .map(|_| vec![normalize_path_for(HostPlatform::Windows, pattern)])
+                .unwrap_or_default());
+        }
+        let directory = normalize_path_for(HostPlatform::Windows, directory);
+        let prefix = format!("{}\\", directory.trim_end_matches('\\'));
+        let mut matches = Vec::new();
+        for candidate in self.host.list_files(&directory, Engine::Runbox, depth) {
+            self.host
+                .consume_step(Engine::Runbox, depth, "enumerating attrib files")?;
+            let Some(relative) = candidate.strip_prefix(&prefix) else {
+                continue;
+            };
+            if !recursive && relative.contains('\\') {
+                continue;
+            }
+            let candidate_name = relative.rsplit('\\').next().unwrap_or(relative);
+            if wildcard_match(candidate_name, if name == "*.*" { "*" } else { name }) {
+                matches.push(candidate);
+            }
+        }
+        Ok(matches)
     }
 
     pub(crate) fn emulate_chcp(&mut self, intent: &ProcessIntent) {

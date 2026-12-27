@@ -1371,7 +1371,7 @@ fn attrib_updates_and_displays_virtual_file_attributes() {
             .read_only
     );
     let result = runbox
-        .process_request(request(&["+H", "/S", "a.txt"]))
+        .process_request(request(&["+H", "/D", "a.txt"]))
         .unwrap()
         .unwrap();
     assert_eq!(result.exit_code, 1);
@@ -1388,6 +1388,95 @@ fn attrib_updates_and_displays_virtual_file_attributes() {
         .unwrap();
     assert_eq!(result.exit_code, 1);
     assert!(!result.stderr.is_empty());
+}
+
+#[test]
+fn attrib_wildcards_and_recursion_respect_directory_boundaries() {
+    let mut runbox = Runbox::default();
+    for path in [
+        r"C:\work\a.txt",
+        r"C:\work\other.bin",
+        r"C:\work\child\b.TXT",
+        r"C:\work-new\wrong.txt",
+    ] {
+        runbox.host_mut().add_virtual_file(path, b"x").unwrap();
+    }
+    let request = |args: &[&str]| ProcessIntent {
+        program: "attrib.exe".into(),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
+        command_line: format!("attrib {}", args.join(" ")),
+        origin: "test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: r"C:\work".into(),
+        causes: Vec::new(),
+    };
+    let result = runbox
+        .process_request(request(&["+H", "*.txt"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(
+        runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\a.txt")
+            .unwrap()
+            .hidden
+    );
+    assert!(
+        !runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\child\b.txt")
+            .unwrap()
+            .hidden
+    );
+    let result = runbox
+        .process_request(request(&["+R", "*.txt", "/S"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(
+        runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\a.txt")
+            .unwrap()
+            .read_only
+    );
+    assert!(
+        runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\child\b.txt")
+            .unwrap()
+            .read_only
+    );
+    assert!(
+        !runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\other.bin")
+            .unwrap()
+            .read_only
+    );
+    assert!(
+        !runbox
+            .host()
+            .virtual_file_attributes(r"C:\work-new\wrong.txt")
+            .unwrap()
+            .read_only
+    );
+    let listing = runbox.process_request(request(&[])).unwrap().unwrap();
+    assert_eq!(listing.exit_code, 0);
+    assert_eq!(listing.stdout.len(), 2);
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\work\extensionless", b"x")
+        .unwrap();
+    let listing = runbox.process_request(request(&["*.*"])).unwrap().unwrap();
+    assert_eq!(listing.stdout.len(), 3);
+    let listing = runbox
+        .process_request(request(&["a.txt", "*.txt"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(listing.stdout.len(), 1);
 }
 
 #[test]
