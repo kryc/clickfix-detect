@@ -37,6 +37,11 @@ native signer verification (`cryptographically_valid`). Binary inspections now i
 GNU-property results. Function signatures and accepted input kinds are
 unchanged.
 
+Report maps such as `trace[].data` are converted to JavaScript `Map` objects
+by `serde-wasm-bindgen`, so `JSON.stringify` serializes them as `{}`. Convert
+them with `Object.fromEntries(map)` before JSON serialization. Plain-object
+output is planned for the next report schema version.
+
 The prefilter also returns `oversized` for inputs above the detector's 1 MiB
 limit. Full reports include the same prefilter decision and signal list.
 

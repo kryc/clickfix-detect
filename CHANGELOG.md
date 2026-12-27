@@ -55,6 +55,9 @@ move the relevant entries into a dated section.
 - Documentation now states report schema version 7 and describes
   `script_signatures`; the README crate table lists
   `script-signature-inspector`.
+- WASM analysis rejects oversized payloads before automatic kind inference
+  instead of lowercasing and scanning them first. The README documents that
+  report maps such as `trace[].data` are JavaScript `Map` objects.
 
 
 ### Changed
