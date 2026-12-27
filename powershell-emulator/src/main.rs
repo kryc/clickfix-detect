@@ -7,7 +7,7 @@ use powershell_emulator::{
 };
 use rustyline::{error::ReadlineError, DefaultEditor};
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, IsTerminal, Read};
+use std::io::{self, BufRead, IsTerminal};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -412,19 +412,13 @@ fn create_host(arguments: &Arguments) -> VirtualHost {
 }
 
 fn read_script(arguments: &Arguments) -> Result<String, io::Error> {
-    if let Some(path) = &arguments.file {
-        return std::fs::read_to_string(path);
-    }
-    if let Some(command) = &arguments.command {
-        return Ok(command.clone());
-    }
-    if let Some(script) = &arguments.script {
-        return Ok(script.clone());
-    }
-
-    let mut script = String::new();
-    io::stdin().read_to_string(&mut script)?;
-    Ok(script)
+    cli_support::read_source(
+        arguments.file.as_deref(),
+        arguments.command.as_deref(),
+        arguments.script.as_deref(),
+        io::stdin(),
+    )
+    .map(|(source, _)| source)
 }
 
 #[cfg(test)]

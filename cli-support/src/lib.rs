@@ -1,6 +1,33 @@
 //! Shared native command-line helpers.
 
+use std::io::{self, Read};
+use std::path::Path;
 use std::str::FromStr;
+
+/// Reads UTF-8 source from a file, command, positional argument, or input.
+///
+/// The returned label is the file path, `<stdin>`, or `None` for inline input.
+///
+/// # Errors
+///
+/// Returns file and input reading or UTF-8 decoding errors.
+pub fn read_source(
+    file: Option<&Path>,
+    command: Option<&str>,
+    positional: Option<&str>,
+    mut input: impl Read,
+) -> io::Result<(String, Option<String>)> {
+    if let Some(path) = file {
+        return std::fs::read_to_string(path)
+            .map(|source| (source, Some(path.to_string_lossy().into_owned())));
+    }
+    if let Some(source) = command.or(positional) {
+        return Ok((source.into(), None));
+    }
+    let mut source = String::new();
+    input.read_to_string(&mut source)?;
+    Ok((source, Some("<stdin>".into())))
+}
 
 /// A virtual environment override supplied as `NAME=VALUE`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +72,33 @@ impl FromStr for EnvironmentOverride {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_source_in_precedence_order_and_preserves_labels() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let (source, label) = read_source(
+            Some(&file),
+            Some("command"),
+            Some("positional"),
+            &b"stdin"[..],
+        )
+        .unwrap();
+        assert!(source.starts_with("[package]"));
+        assert_eq!(label.as_deref(), file.to_str());
+        assert_eq!(
+            read_source(None, Some("command"), Some("positional"), &b"stdin"[..]).unwrap(),
+            ("command".into(), None)
+        );
+        assert_eq!(
+            read_source(None, None, Some("positional"), &b"stdin"[..]).unwrap(),
+            ("positional".into(), None)
+        );
+        assert_eq!(
+            read_source(None, None, None, &b"stdin"[..]).unwrap(),
+            ("stdin".into(), Some("<stdin>".into()))
+        );
+        assert!(read_source(None, None, None, &[0xff][..]).is_err());
+    }
 
     #[test]
     fn preserves_values_and_shell_specific_name_handling() {

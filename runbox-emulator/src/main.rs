@@ -8,7 +8,7 @@ use powershell_emulator::{
 };
 use runbox_emulator::Runbox;
 use rustyline::{error::ReadlineError, DefaultEditor};
-use std::io::{self, BufRead, IsTerminal, Read};
+use std::io::{self, BufRead, IsTerminal};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -475,19 +475,12 @@ fn create_runbox(arguments: &Arguments) -> Runbox {
 }
 
 fn read_input(arguments: &Arguments) -> Result<(String, Option<String>), io::Error> {
-    if let Some(path) = &arguments.file {
-        return std::fs::read_to_string(path)
-            .map(|input| (input, Some(path.to_string_lossy().into_owned())));
-    }
-    if let Some(command) = &arguments.command {
-        return Ok((command.clone(), None));
-    }
-    if let Some(command) = &arguments.positional {
-        return Ok((command.clone(), None));
-    }
-    let mut input = String::new();
-    io::stdin().read_to_string(&mut input)?;
-    Ok((input, Some("<stdin>".into())))
+    cli_support::read_source(
+        arguments.file.as_deref(),
+        arguments.command.as_deref(),
+        arguments.positional.as_deref(),
+        io::stdin(),
+    )
 }
 
 fn matches_ignore_ascii_case(value: &str, candidates: &[&str]) -> bool {
