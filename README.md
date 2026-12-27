@@ -101,6 +101,13 @@ that bound is exceeded. When a recursive file move hits its traversal limit, the
 report is partial and source directories remain available. These flags are
 metadata only: they do not yet restrict operations or update automatically.
 Attribute-change trace events include the resulting flag values.
+`VirtualHost::event_log()` exposes a bounded ring of immutable event
+observations: read pages with an `EventCursor`, inspect `missed` for overwritten
+events, and resume with the returned cursor. It uses `max_trace_events` as its
+capacity and retains the most recent observations, independently of the report
+trace, which retains the earliest events. Observations reflect emission-time
+data; later network response details remain available in the report trace and
+network activity records.
 Virtual files also carry POSIX mode bits (default `0644`, or `0755` for
 predefined executables); execute bits control the modeled executable status.
 Other permission bits are not yet enforced. Modes follow file moves and are

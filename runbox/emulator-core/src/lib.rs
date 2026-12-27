@@ -11,6 +11,7 @@ use thiserror::Error;
 static NEXT_VIRTUAL_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
 
 pub mod content;
+pub mod event_log;
 pub mod evidence;
 mod network;
 pub mod pattern;
@@ -974,6 +975,7 @@ pub struct VirtualHost {
     platform: HostPlatform,
     limits: AnalysisLimits,
     trace: Vec<TraceEvent>,
+    event_log: event_log::EventLog,
     iocs: Vec<Ioc>,
     artifacts: Vec<Artifact>,
     evidence: evidence::EvidenceStore,
@@ -1098,6 +1100,7 @@ impl VirtualHost {
         );
         Self {
             platform,
+            event_log: event_log::EventLog::new(limits.max_trace_events),
             limits,
             trace: Vec::new(),
             iocs: Vec::new(),
@@ -2655,6 +2658,15 @@ impl VirtualHost {
         &self.trace
     }
 
+    /// Immutable observations retained in a bounded cursor-based ring.
+    ///
+    /// Unlike the report trace, observations are not updated with metadata
+    /// learned after emission. The ring keeps the most recent observations.
+    #[must_use]
+    pub fn event_log(&self) -> &event_log::EventLog {
+        &self.event_log
+    }
+
     /// Reads the complete retained bytes for an artifact ID.
     ///
     /// # Errors
@@ -3147,6 +3159,7 @@ impl VirtualHost {
 
     /// Append an event to the trace, returning its index when it was retained.
     fn emit_retained(&mut self, mut event: TraceEvent) -> Option<usize> {
+        self.event_log.push(event.clone());
         if self.trace.len() >= self.limits.max_trace_events {
             if self.retention_limits_reached.insert(RetentionLimit::Trace) {
                 self.limits_reached += 1;
@@ -5336,6 +5349,42 @@ mod tests {
     }
 
     #[test]
+    fn event_log_retains_recent_observations_without_changing_report_trace() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_trace_events: 2,
+            ..AnalysisLimits::default()
+        });
+        for message in ["one", "two", "three"] {
+            host.emit(TraceEvent::new(
+                0,
+                Engine::Runbox,
+                EventKind::Command,
+                message,
+            ));
+        }
+        let page = host
+            .event_log()
+            .read(event_log::EventCursor::default(), 10)
+            .unwrap();
+        assert_eq!(page.missed, 1);
+        assert_eq!(
+            page.events
+                .iter()
+                .map(|event| event.message.as_str())
+                .collect::<Vec<_>>(),
+            ["two", "three"]
+        );
+        assert_eq!(
+            host.trace_events()
+                .iter()
+                .map(|event| event.message.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert_eq!(host.snapshot().limits_reached, 1);
+    }
+
+    #[test]
     fn virtual_host_returns_cloned_registered_network_responses() {
         let mut host = VirtualHost::new(AnalysisLimits::default());
         let response = NetworkResponse {
@@ -5367,6 +5416,13 @@ mod tests {
             snapshot.trace[0].data["url"],
             "https://example.invalid/payload"
         );
+        assert_eq!(snapshot.trace[0].data["response_status"], "200");
+        let observations = host
+            .event_log()
+            .read(event_log::EventCursor::default(), 10)
+            .unwrap();
+        assert_eq!(observations.events.len(), 2);
+        assert!(!observations.events[0].data.contains_key("response_status"));
         assert_eq!(snapshot.iocs.len(), 2);
     }
 
