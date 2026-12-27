@@ -1707,6 +1707,44 @@ impl VirtualHost {
         }
     }
 
+    fn retained_file_bytes(&self) -> usize {
+        self.files
+            .values()
+            .filter(|file| !file.baseline)
+            .map(|file| file.bytes.len())
+            .sum()
+    }
+
+    /// Check that a baseline file's existing bytes fit the reportable budget
+    /// before it is promoted. Promotion never truncates baseline content; when
+    /// it does not fit, the operation is rejected and the file stays baseline.
+    fn reserve_baseline_promotion(
+        &mut self,
+        normalized: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<usize, HostError> {
+        let Some(baseline_len) = self
+            .files
+            .get(normalized)
+            .filter(|file| file.baseline)
+            .map(|file| file.bytes.len())
+        else {
+            return Ok(0);
+        };
+        if self.retained_file_bytes().saturating_add(baseline_len)
+            > self.limits.max_total_virtual_file_bytes
+        {
+            self.record_limit(
+                engine,
+                depth,
+                format!("baseline file {normalized} exceeds the remaining virtual file budget"),
+            );
+            return Err(HostError::FileLimit);
+        }
+        Ok(baseline_len)
+    }
+
     fn record_network_intent(&mut self, intent: NetworkIntent, access: &str) -> usize {
         self.add_ioc(Ioc {
             kind: IocKind::Url,
@@ -2004,14 +2042,14 @@ impl Host for VirtualHost {
             .get(&normalized)
             .filter(|file| !file.baseline)
             .map_or(0, |file| file.bytes.len());
-        let retained_file_bytes = self
-            .files
-            .values()
-            .filter(|file| !file.baseline)
-            .map(|file| file.bytes.len())
-            .sum::<usize>();
+        let retained_file_bytes = self.retained_file_bytes();
+        let promoted_len = if append {
+            self.reserve_baseline_promotion(&normalized, engine, depth)?
+        } else {
+            0
+        };
         let retained_without_target = if append {
-            retained_file_bytes
+            retained_file_bytes + promoted_len
         } else {
             retained_file_bytes.saturating_sub(existing_len)
         };
@@ -2253,6 +2291,7 @@ impl Host for VirtualHost {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
+        self.reserve_baseline_promotion(&normalized, engine, depth)?;
         let file = self.files.entry(normalized.clone()).or_insert(VirtualFile {
             bytes: Vec::new(),
             truncated: false,
@@ -2950,6 +2989,46 @@ mod tests {
         assert_eq!(activity.outcome, NetworkOutcome::Fixture);
         assert_eq!(activity.status, Some(200));
         assert_eq!(activity.response_bytes, Some(7));
+    }
+
+    #[test]
+    fn baseline_promotion_counts_existing_bytes_against_the_budget() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_total_virtual_file_bytes: 5,
+            ..AnalysisLimits::default()
+        });
+        let host_api: &mut dyn Host = &mut host;
+        assert!(matches!(
+            host_api.write_file("/etc/os-release", b"x", true, Engine::Bash, 0),
+            Err(HostError::FileLimit)
+        ));
+        assert!(matches!(
+            host_api.register_executable("/etc/os-release", Engine::Bash, 0),
+            Err(HostError::FileLimit)
+        ));
+        let snapshot = host.snapshot();
+        assert!(snapshot.virtual_files.is_empty());
+        assert!(snapshot.trace.iter().any(|event| {
+            event.kind == EventKind::LimitReached
+                && event
+                    .message
+                    .contains("exceeds the remaining virtual file budget")
+        }));
+
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        let original = host.snapshot();
+        let host_api: &mut dyn Host = &mut host;
+        let baseline = host_api
+            .read_file("/etc/os-release", Engine::Bash, 0)
+            .unwrap();
+        host_api
+            .write_file("/etc/os-release", b"x", true, Engine::Bash, 0)
+            .unwrap();
+        let snapshot = host.snapshot();
+        assert!(original.virtual_files.is_empty());
+        assert_eq!(snapshot.virtual_files.len(), 1);
+        assert_eq!(snapshot.virtual_files[0].size, baseline.len() + 1);
+        assert!(!snapshot.virtual_files[0].truncated);
     }
 
     #[test]
