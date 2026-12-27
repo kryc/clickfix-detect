@@ -109,6 +109,20 @@ impl WindowsScriptEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<ScriptResult, ScriptError> {
+        emulator_core::with_execution(host, |host| {
+            self.emulate_inner(source, language, host_kind, arguments, host, depth)
+        })
+    }
+
+    fn emulate_inner<S: AsRef<str>>(
+        &mut self,
+        source: &str,
+        language: ScriptLanguage,
+        host_kind: ScriptHost,
+        arguments: &[S],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<ScriptResult, ScriptError> {
         host.check_input_size(source.len(), engine(host_kind), depth)
             .map_err(|error| match error {
                 HostError::InputLimit { .. } => ScriptError::InputTooLarge,

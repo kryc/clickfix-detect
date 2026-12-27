@@ -176,6 +176,19 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<BashResult, BashError> {
+        emulator_core::with_execution(host, |host| {
+            self.emulate_with_args_inner(source, script_name, arguments, host, depth)
+        })
+    }
+
+    fn emulate_with_args_inner<S: AsRef<str>>(
+        &mut self,
+        source: &str,
+        script_name: &str,
+        arguments: &[S],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<BashResult, BashError> {
         host.check_input_size(source.len(), Engine::Bash, depth)
             .map_err(|error| match error {
                 HostError::InputLimit { .. } => BashError::InputTooLarge,

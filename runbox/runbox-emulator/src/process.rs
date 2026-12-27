@@ -38,6 +38,14 @@ impl Host for Runbox {
         self.host.limits()
     }
 
+    fn begin_execution(&mut self) {
+        self.host.begin_execution();
+    }
+
+    fn end_execution(&mut self) {
+        self.host.end_execution();
+    }
+
     fn check_analysis_limit(&self) -> Result<(), HostError> {
         self.host.check_analysis_limit()
     }
@@ -309,6 +317,26 @@ impl Host for Runbox {
         &mut self,
         intent: ProcessIntent,
     ) -> Result<Option<ProcessResult>, HostError> {
+        self.host.begin_execution();
+        let result = self.process_request_inner(intent);
+        self.host.end_execution();
+        result
+    }
+
+    fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str) {
+        self.host.unsupported(engine, depth, operation);
+    }
+
+    fn warning(&mut self, warning: String) {
+        self.host.warning(warning);
+    }
+}
+
+impl Runbox {
+    fn process_request_inner(
+        &mut self,
+        intent: ProcessIntent,
+    ) -> Result<Option<ProcessResult>, HostError> {
         self.host.record_process_request(&intent)?;
         let start = self.host.checkpoint();
         let (network_start, artifact_start) = (start.network_activities, start.artifacts);
@@ -325,6 +353,7 @@ impl Host for Runbox {
             ) if matches!(
                 error,
                 HostError::StepLimit
+                    | HostError::ExecutionStepLimit
                     | HostError::DepthLimit { .. }
                     | HostError::InputLimit { .. }
                     | HostError::ChildProcessLimit
@@ -383,13 +412,5 @@ impl Host for Runbox {
             return Err(error);
         }
         Ok(Some(result))
-    }
-
-    fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str) {
-        self.host.unsupported(engine, depth, operation);
-    }
-
-    fn warning(&mut self, warning: String) {
-        self.host.warning(warning);
     }
 }

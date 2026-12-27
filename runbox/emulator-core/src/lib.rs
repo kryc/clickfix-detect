@@ -35,6 +35,7 @@ pub use script_signature_inspector::{
 pub struct AnalysisLimits {
     pub max_input_bytes: usize,
     pub max_steps: usize,
+    pub max_execution_steps: Option<usize>,
     pub max_depth: usize,
     pub max_loop_iterations: usize,
     pub max_decode_passes: usize,
@@ -64,6 +65,7 @@ impl Default for AnalysisLimits {
         Self {
             max_input_bytes: 1024 * 1024,
             max_steps: 20_000,
+            max_execution_steps: None,
             max_depth: 12,
             max_loop_iterations: 1_000,
             max_decode_passes: 12,
@@ -693,6 +695,8 @@ pub struct HostCheckpoint {
 pub enum HostError {
     #[error("analysis step limit reached")]
     StepLimit,
+    #[error("execution step limit reached")]
+    ExecutionStepLimit,
     #[error("analysis depth {depth} exceeds limit {limit}")]
     DepthLimit { depth: usize, limit: usize },
     #[error("virtual file limit reached")]
@@ -715,6 +719,12 @@ pub enum HostError {
 
 pub trait Host {
     fn limits(&self) -> &AnalysisLimits;
+
+    /// Starts an execution scope, nesting within any existing scope.
+    fn begin_execution(&mut self) {}
+
+    /// Ends an execution scope started with [`Host::begin_execution`].
+    fn end_execution(&mut self) {}
 
     /// Checks the configured input size before parsing or emulation.
     ///
@@ -1037,6 +1047,21 @@ pub trait Host {
     fn warning(&mut self, warning: String);
 }
 
+/// Runs an operation within an execution scope, closing it on success or error.
+///
+/// # Errors
+///
+/// Returns any error from `operation`.
+pub fn with_execution<T, E>(
+    host: &mut dyn Host,
+    operation: impl FnOnce(&mut dyn Host) -> Result<T, E>,
+) -> Result<T, E> {
+    host.begin_execution();
+    let result = operation(host);
+    host.end_execution();
+    result
+}
+
 #[derive(Debug, Clone)]
 pub struct VirtualHost {
     platform: HostPlatform,
@@ -1077,6 +1102,8 @@ pub struct VirtualHost {
     process_intents: VecDeque<ProcessIntent>,
     warnings: Vec<String>,
     steps_used: usize,
+    execution_steps: usize,
+    execution_depth: usize,
     unsupported_operations: usize,
     limits_reached: usize,
     child_processes: usize,
@@ -1213,6 +1240,8 @@ impl VirtualHost {
             process_intents: VecDeque::new(),
             warnings: Vec::new(),
             steps_used: 0,
+            execution_steps: 0,
+            execution_depth: 0,
             unsupported_operations: 0,
             limits_reached: 0,
             child_processes: 0,
@@ -3330,6 +3359,17 @@ impl Host for VirtualHost {
         &self.limits
     }
 
+    fn begin_execution(&mut self) {
+        if self.execution_depth == 0 {
+            self.execution_steps = 0;
+        }
+        self.execution_depth = self.execution_depth.saturating_add(1);
+    }
+
+    fn end_execution(&mut self) {
+        self.execution_depth = self.execution_depth.saturating_sub(1);
+    }
+
     fn check_analysis_limit(&self) -> Result<(), HostError> {
         if self.evidence.is_exhausted() {
             Err(HostError::EvidenceLimit)
@@ -3370,7 +3410,23 @@ impl Host for VirtualHost {
             );
             return Err(HostError::StepLimit);
         }
+        if self.execution_depth > 0
+            && self
+                .limits
+                .max_execution_steps
+                .is_some_and(|limit| self.execution_steps >= limit)
+        {
+            self.record_limit(
+                engine,
+                depth,
+                format!("execution step limit reached while {operation}"),
+            );
+            return Err(HostError::ExecutionStepLimit);
+        }
         self.steps_used += 1;
+        if self.execution_depth > 0 {
+            self.execution_steps += 1;
+        }
         Ok(())
     }
 
@@ -5489,6 +5545,38 @@ mod tests {
                 .missed,
             1
         );
+    }
+
+    #[test]
+    fn execution_steps_reset_for_each_outer_scope_but_share_the_session_budget() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_steps: 3,
+            max_execution_steps: Some(2),
+            ..AnalysisLimits::default()
+        });
+        host.begin_execution();
+        host.consume_step(Engine::Runbox, 0, "test").unwrap();
+        host.begin_execution();
+        host.consume_step(Engine::Runbox, 0, "nested").unwrap();
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "nested"),
+            Err(HostError::ExecutionStepLimit)
+        ));
+        host.end_execution();
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "outer"),
+            Err(HostError::ExecutionStepLimit)
+        ));
+        host.end_execution();
+        host.begin_execution();
+        host.consume_step(Engine::Runbox, 0, "next execution")
+            .unwrap();
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "session"),
+            Err(HostError::StepLimit)
+        ));
+        host.end_execution();
+        assert_eq!(host.snapshot().steps_used, 3);
     }
 
     #[test]

@@ -156,6 +156,15 @@ impl CmdEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CmdResult, CmdError> {
+        emulator_core::with_execution(host, |host| self.emulate_inner(command, host, depth))
+    }
+
+    fn emulate_inner(
+        &mut self,
+        command: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<CmdResult, CmdError> {
         host.check_input_size(command.len(), Engine::Cmd, depth)
             .map_err(|error| match error {
                 HostError::InputLimit { .. } => CmdError::InputTooLarge,
@@ -204,6 +213,19 @@ impl CmdEmulator {
     ///
     /// Returns an error when an input, nesting, step, or loop resource limit is reached.
     pub fn emulate_batch_with_args<S: AsRef<str>>(
+        &mut self,
+        batch: &str,
+        file_name: &str,
+        args: &[S],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<CmdResult, CmdError> {
+        emulator_core::with_execution(host, |host| {
+            self.emulate_batch_with_args_inner(batch, file_name, args, host, depth)
+        })
+    }
+
+    fn emulate_batch_with_args_inner<S: AsRef<str>>(
         &mut self,
         batch: &str,
         file_name: &str,

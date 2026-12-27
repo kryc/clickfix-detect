@@ -120,6 +120,89 @@ fn oversized_child_input_propagates_as_an_analysis_limit() {
     assert!(runbox.host().snapshot().limits_reached > 0);
 }
 
+#[test]
+fn execution_budget_resets_between_submissions_and_counts_nested_work() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_steps: 20,
+        max_execution_steps: Some(2),
+        ..AnalysisLimits::default()
+    });
+    for _ in 0..2 {
+        assert!(runbox
+            .emulate(RunboxInput::LinuxShellScript("echo x".into()))
+            .is_ok());
+    }
+    assert!(matches!(
+        runbox.emulate(RunboxInput::LinuxShellScript("echo x; echo y".into())),
+        Err(crate::RunboxError::Bash(bash_emulator::BashError::Host(
+            emulator_core::HostError::ExecutionStepLimit
+        )))
+    ));
+    assert!(runbox
+        .emulate(RunboxInput::LinuxShellScript("echo x".into()))
+        .is_ok());
+}
+
+#[test]
+fn nested_child_shares_the_execution_budget_and_limit_propagates() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_execution_steps: Some(3),
+        ..AnalysisLimits::default()
+    });
+    let result = runbox.emulate(RunboxInput::LinuxShellScript("bash -c 'echo x'".into()));
+    assert!(matches!(
+        result,
+        Err(crate::RunboxError::Bash(bash_emulator::BashError::Host(
+            emulator_core::HostError::ExecutionStepLimit
+        )))
+    ));
+    assert!(runbox.host().snapshot().limits_reached > 0);
+    assert!(runbox
+        .emulate(RunboxInput::LinuxShellScript("echo x".into()))
+        .is_ok());
+}
+
+#[test]
+fn standalone_interpreters_apply_execution_limits() {
+    let limits = AnalysisLimits {
+        max_execution_steps: Some(0),
+        ..AnalysisLimits::default()
+    };
+    let mut host = emulator_core::VirtualHost::new(limits.clone());
+    assert!(matches!(
+        cmd_emulator::CmdEmulator::new().emulate("echo x", &mut host, 0),
+        Err(cmd_emulator::CmdError::Host(
+            emulator_core::HostError::ExecutionStepLimit
+        ))
+    ));
+    assert!(matches!(
+        powershell_emulator::PowerShellEmulator::new().emulate("echo x", &mut host, 0),
+        Err(powershell_emulator::PowerShellError::Host(
+            emulator_core::HostError::ExecutionStepLimit
+        ))
+    ));
+    assert!(matches!(
+        windows_script_emulator::WindowsScriptEmulator::new().emulate(
+            "1",
+            windows_script_emulator::ScriptLanguage::JScript,
+            windows_script_emulator::ScriptHost::WScript,
+            &[] as &[String],
+            &mut host,
+            0
+        ),
+        Err(windows_script_emulator::ScriptError::Host(
+            emulator_core::HostError::ExecutionStepLimit
+        ))
+    ));
+    let mut linux = emulator_core::VirtualHost::linux(limits);
+    assert!(matches!(
+        bash_emulator::BashEmulator::new().emulate("echo x", &mut linux, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::ExecutionStepLimit
+        ))
+    ));
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");
