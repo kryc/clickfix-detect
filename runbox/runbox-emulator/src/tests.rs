@@ -1313,6 +1313,41 @@ fn child_result(limits: AnalysisLimits, program: &str, args: &[&str]) -> Process
 }
 
 #[test]
+fn bash_children_start_in_the_callers_directory() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/work/data", b"from work\n")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/work/script.sh", b"cat data\n")
+        .unwrap();
+    let request = |program: &str, args: &[&str]| ProcessIntent {
+        program: program.into(),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
+        command_line: format!("{program} {}", args.join(" ")),
+        origin: "test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: "/tmp/work".into(),
+        causes: Vec::new(),
+    };
+    for (program, args) in [
+        ("bash", &["-c", "cat data"][..]),
+        ("bash", &["script.sh"][..]),
+        ("script.sh", &[][..]),
+    ] {
+        let result = runbox
+            .process_request(request(program, args))
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdout, ["from work"], "{program} {args:?}");
+        assert_eq!(result.exit_code, 0);
+    }
+}
+
+#[test]
 fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),

@@ -107,6 +107,12 @@ impl BashEmulator {
         &self.runtime.current_directory
     }
 
+    /// Sets the virtual starting directory without changing the host environment.
+    pub fn set_current_directory(&mut self, directory: &str) {
+        self.runtime.current_directory = self.runtime.resolve_path(directory);
+        self.runtime.initialized_from_host = true;
+    }
+
     #[must_use]
     pub fn last_status(&self) -> i32 {
         self.runtime.last_status

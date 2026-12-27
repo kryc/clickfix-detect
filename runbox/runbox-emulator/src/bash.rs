@@ -22,7 +22,13 @@ impl Runbox {
                 return Ok(());
             };
             let positional = arguments.get(index + 2..).unwrap_or_default();
-            return self.emulate_bash_with_args(script, shell, positional, depth);
+            return self.emulate_bash_with_args(
+                script,
+                shell,
+                positional,
+                &intent.current_directory,
+                depth,
+            );
         }
 
         let script_index = arguments
@@ -47,7 +53,13 @@ impl Runbox {
                 depth,
             );
             self.host.check_analysis_limit()?;
-            return self.emulate_bash_with_args(&script, path, &arguments[index + 1..], depth);
+            return self.emulate_bash_with_args(
+                &script,
+                path,
+                &arguments[index + 1..],
+                &intent.current_directory,
+                depth,
+            );
         }
 
         if !intent.stdin.is_empty() {
@@ -55,6 +67,7 @@ impl Runbox {
                 &intent.stdin.join("\n"),
                 shell,
                 &[] as &[String],
+                &intent.current_directory,
                 depth,
             );
         }
@@ -68,7 +81,7 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_bash(&mut self, script: &str, depth: usize) -> Result<(), RunboxError> {
-        self.emulate_bash_with_args(script, "bash", &[], depth)
+        self.emulate_bash_with_args(script, "bash", &[], "", depth)
     }
 
     pub(crate) fn emulate_bash_with_args(
@@ -76,9 +89,13 @@ impl Runbox {
         script: &str,
         script_name: &str,
         arguments: &[String],
+        current_directory: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
         let mut emulator = BashEmulator::new();
+        if !current_directory.is_empty() {
+            emulator.set_current_directory(current_directory);
+        }
         let result = emulator.emulate_with_args(script, script_name, arguments, self, depth)?;
         self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
         self.host.emit(
