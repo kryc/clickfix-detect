@@ -3245,7 +3245,6 @@ impl Host for VirtualHost {
         let source_key = self.normalize_path(source);
         let destination_key = self.normalize_path(destination);
         if source_key == destination_key {
-            self.write_file(destination, &bytes, false, engine, depth)?;
             return Ok(self.finish_file_move(source, destination, engine, depth));
         }
 
@@ -5078,6 +5077,27 @@ mod tests {
         );
         assert_eq!(host.virtual_file("/tmp/b"), Some(b"xy".as_slice()));
         assert!(host.deleted_files().is_empty());
+    }
+
+    #[test]
+    fn same_path_move_does_not_promote_or_rewrite_a_baseline_file() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_virtual_files: 0,
+            max_total_virtual_file_bytes: 0,
+            ..AnalysisLimits::default()
+        });
+        let original = host.virtual_file("/etc/os-release").unwrap().to_vec();
+        let original_volume = host.virtual_volume();
+        assert!(host
+            .move_file("/etc/os-release", "/etc/os-release", Engine::Runbox, 0)
+            .unwrap());
+        assert_eq!(
+            host.virtual_file("/etc/os-release"),
+            Some(original.as_slice())
+        );
+        assert_eq!(host.virtual_volume(), original_volume);
+        assert!(host.deleted_files().is_empty());
+        assert!(host.snapshot().virtual_files.is_empty());
     }
 
     #[test]
