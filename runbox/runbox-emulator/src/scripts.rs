@@ -91,6 +91,12 @@ impl Runbox {
                     depth + 1,
                 );
             }
+            self.emit_utility_result(
+                &[],
+                &["MSHTA: network response unavailable".into()],
+                1,
+                depth,
+            );
             return Ok(());
         }
 
