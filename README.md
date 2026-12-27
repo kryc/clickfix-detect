@@ -39,6 +39,9 @@ patterns within provider and property filters.
 `emulator_core::content` provides chunk-addressed compressed storage with
 bounded decompression caching and incremental content building. It is not yet
 integrated with virtual files or artefact retention.
+`emulator_core::evidence` adds a logical-byte budget to that store: the item
+that fills or exceeds the budget remains available in full, and callers must
+stop collecting when it is exhausted. This API is not yet wired into emulation.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.

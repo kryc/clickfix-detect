@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use thiserror::Error;
 
 pub mod content;
+pub mod evidence;
 mod network;
 pub mod pattern;
 pub mod windows;
