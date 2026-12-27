@@ -1706,13 +1706,15 @@ impl VirtualHost {
             return;
         };
         if matches!(self.platform, HostPlatform::MacOs | HostPlatform::Linux) {
-            let mut current = String::from("/");
+            let mut current = String::from(if parent.starts_with('/') { "/" } else { "" });
             for part in parent.split('/').filter(|part| !part.is_empty()) {
-                if current.len() > 1 {
+                if !current.is_empty() && !current.ends_with('/') {
                     current.push('/');
                 }
                 current.push_str(part);
-                self.directories.entry(current.clone()).or_insert(false);
+                if part != ".." {
+                    self.directories.entry(current.clone()).or_insert(false);
+                }
             }
             return;
         }
@@ -2633,7 +2635,11 @@ pub fn normalize_posix_path(path: &str) -> String {
         match part {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                if parts.last().is_some_and(|last| *last != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push(part);
+                }
             }
             _ => parts.push(part),
         }
@@ -2928,6 +2934,67 @@ mod tests {
             host.virtual_file("/etc/systemd/system/example.service"),
             Some(&b"[Service]\n"[..])
         );
+    }
+
+    #[test]
+    fn posix_normalization_preserves_unresolved_parents() {
+        for (input, expected) in [
+            ("../../a/../b", "../../b"),
+            ("a/../../b", "../b"),
+            ("/../../a", "/a"),
+            ("a/..", "."),
+            ("/a/..", "/"),
+        ] {
+            assert_eq!(normalize_posix_path(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn posix_relative_paths_round_trip_through_create_list_and_remove() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            let engine = Engine::Bash;
+
+            host.write_file("notes/./day/a.txt", b"one", false, engine, 0)
+                .unwrap();
+            host.create_directory("notes/new", engine, 0).unwrap();
+            assert!(host.directory_exists("notes"), "{platform:?}");
+            assert!(host.directory_exists("./notes/day"), "{platform:?}");
+            assert!(host.directory_exists("notes/new"), "{platform:?}");
+            assert!(!host.directory_exists("/notes"), "{platform:?}");
+            let directories = host.list_directories("notes/", engine, 0);
+            assert!(
+                ["notes/day", "notes/new"]
+                    .iter()
+                    .all(|expected| directories.iter().any(|path| path == expected)),
+                "{platform:?}: {directories:?}"
+            );
+            assert!(directories.iter().all(|path| !path.starts_with('/')));
+            assert_eq!(
+                host.list_files("notes/day/", engine, 0),
+                ["notes/day/a.txt"]
+            );
+
+            host.write_file("../shared/b.txt", b"two", false, engine, 0)
+                .unwrap();
+            assert_eq!(
+                host.list_files("../shared/", engine, 0),
+                ["../shared/b.txt"]
+            );
+            assert!(host.directory_exists("../shared"), "{platform:?}");
+            assert!(host.virtual_file("shared/b.txt").is_none(), "{platform:?}");
+            assert!(host.delete_directory("../shared", true, engine, 0));
+            assert!(host.list_files("../shared/", engine, 0).is_empty());
+
+            assert!(!host.delete_directory("notes", false, engine, 0));
+            assert!(
+                host.delete_directory("notes", true, engine, 0),
+                "{platform:?}"
+            );
+            assert!(host.list_files("notes/", engine, 0).is_empty());
+            assert!(host.list_directories("notes", engine, 0).is_empty());
+            assert!(!host.directory_exists("notes/day"));
+        }
     }
 
     #[test]
