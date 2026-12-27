@@ -91,6 +91,10 @@ unresolved leading `..` components are preserved during normalization.
 existing report paths retain their platform-specific normalization.
 `VirtualHost::virtual_file_id` exposes a host-local identity that survives
 moves and changes when a file is removed and recreated.
+`VirtualHost` can query and set Windows-style read-only, hidden, system, and
+archive attributes on files; the attributes follow file identity across moves
+and are retained in deleted and displaced file metadata. These flags are
+metadata only: they do not yet restrict operations or update automatically.
 `VirtualHost` also offers bounded read and write handles with independent
 positions that survive moves and deletion. Append handles write at the current
 end; sparse writes fill gaps with zero bytes. Open files replaced by a move are

@@ -222,6 +222,16 @@ pub struct VirtualFileSnapshot {
     pub script_signature_sha256: Option<String>,
 }
 
+/// Windows-style file attributes. These are currently metadata only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct VirtualFileAttributes {
+    pub read_only: bool,
+    pub hidden: bool,
+    pub system: bool,
+    pub archive: bool,
+}
+
 /// Metadata for a file retained after its removal from the virtual filesystem.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeletedFile {
@@ -230,6 +240,8 @@ pub struct DeletedFile {
     pub size: usize,
     pub sha256: String,
     pub executable: bool,
+    #[serde(default)]
+    pub attributes: VirtualFileAttributes,
 }
 
 /// Metadata for an open replacement target retained during a move.
@@ -240,6 +252,8 @@ pub struct DisplacedFile {
     pub size: usize,
     pub sha256: String,
     pub executable: bool,
+    #[serde(default)]
+    pub attributes: VirtualFileAttributes,
     /// False if the evidence budget stopped the move before replacement.
     #[serde(default = "default_true")]
     pub move_completed: bool,
@@ -449,6 +463,7 @@ struct VirtualFile {
     display_path: String,
     truncated: bool,
     executable: bool,
+    attributes: VirtualFileAttributes,
     baseline: bool,
     binary_inspection_sha256: Option<String>,
     script_signature_sha256: Option<String>,
@@ -464,6 +479,7 @@ impl Clone for VirtualFile {
             display_path: self.display_path.clone(),
             truncated: self.truncated,
             executable: self.executable,
+            attributes: self.attributes,
             baseline: self.baseline,
             binary_inspection_sha256: self.binary_inspection_sha256.clone(),
             script_signature_sha256: self.script_signature_sha256.clone(),
@@ -489,6 +505,7 @@ impl VirtualFile {
             display_path,
             truncated: false,
             executable,
+            attributes: VirtualFileAttributes::default(),
             baseline,
             binary_inspection_sha256: None,
             script_signature_sha256: None,
@@ -519,6 +536,7 @@ impl DisplacedFile {
             size: file.content.len(),
             sha256: file.sha256(),
             executable: file.executable,
+            attributes: file.attributes,
             move_completed: true,
         }
     }
@@ -1617,6 +1635,60 @@ impl VirtualHost {
         self.files
             .get(&self.normalize_path(path))
             .map(|file| file.id)
+    }
+
+    /// Returns metadata attributes for a live virtual file.
+    #[must_use]
+    pub fn virtual_file_attributes(&self, path: &str) -> Option<VirtualFileAttributes> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.attributes)
+    }
+
+    /// Sets metadata attributes without enforcing access restrictions.
+    ///
+    /// Returns false if the file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error if the baseline file cannot be promoted.
+    pub fn set_virtual_file_attributes(
+        &mut self,
+        path: &str,
+        attributes: VirtualFileAttributes,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        let normalized = self.normalize_path(path);
+        let Some(file) = self.files.get(&normalized) else {
+            return Ok(false);
+        };
+        if file.attributes == attributes {
+            return Ok(true);
+        }
+        let baseline = file.baseline;
+        if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+            self.record_limit(Engine::Runbox, 0, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        let promoted_len = self.reserve_baseline_promotion(&normalized, Engine::Runbox, 0)?;
+        let Some(file) = self.files.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        file.attributes = attributes;
+        file.baseline = false;
+        self.retained_file_count += usize::from(baseline);
+        self.retained_file_bytes += promoted_len;
+        self.emit(
+            TraceEvent::new(
+                0,
+                Engine::Runbox,
+                EventKind::FileWrite,
+                "set virtual file attributes",
+            )
+            .with_data("path", normalized)
+            .with_data("entry_type", "attributes"),
+        );
+        Ok(true)
     }
 
     /// Opens a read-only handle with its own position.
@@ -3202,6 +3274,7 @@ impl Host for VirtualHost {
                 size: file.content.len(),
                 sha256: file.sha256(),
                 executable: file.executable,
+                attributes: file.attributes,
             });
             if let Some(content_id) = content_id {
                 self.deleted_file_content.push(content_id);
@@ -3483,6 +3556,7 @@ impl Host for VirtualHost {
             if let Some(destination_file) = self.files.get_mut(&destination) {
                 destination_file.id = file.id;
                 destination_file.executable = file.executable;
+                destination_file.attributes = file.attributes;
             }
             self.volume_used_bytes -= file.content.len();
             if !file.baseline {
@@ -5561,6 +5635,94 @@ mod tests {
         host.add_virtual_file(r"C:\c", b"same").unwrap();
         assert!(host.finish_file_move(r"C:\c", r"C:\b", Engine::Runbox, 0));
         assert!(!host.is_executable(r"C:\b"));
+    }
+
+    #[test]
+    fn file_attributes_follow_identity_through_writes_moves_and_deletion() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let attributes = VirtualFileAttributes {
+            read_only: true,
+            hidden: true,
+            system: false,
+            archive: true,
+        };
+        assert!(!host
+            .set_virtual_file_attributes(r"C:\missing", attributes)
+            .unwrap());
+        host.add_virtual_file(r"C:\a", b"first").unwrap();
+        assert!(host
+            .set_virtual_file_attributes(r"C:\a", attributes)
+            .unwrap());
+        host.add_virtual_file(r"C:\a", b"same").unwrap();
+        assert_eq!(host.virtual_file_attributes(r"C:\a"), Some(attributes));
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        host.add_virtual_file(r"C:\c", b"same").unwrap();
+        assert!(host.finish_file_move(r"C:\b", r"C:\c", Engine::Runbox, 0));
+        assert_eq!(host.virtual_file_attributes(r"C:\c"), Some(attributes));
+        assert!(host.delete_file(r"C:\c", Engine::Runbox, 0));
+        assert_eq!(host.deleted_files()[0].attributes, attributes);
+        host.add_virtual_file(r"C:\c", b"new").unwrap();
+        assert_eq!(
+            host.virtual_file_attributes(r"C:\c"),
+            Some(VirtualFileAttributes::default())
+        );
+    }
+
+    #[test]
+    fn file_attribute_changes_respect_baseline_promotion_limits() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_virtual_files: 0,
+            ..AnalysisLimits::default()
+        });
+        let attributes = VirtualFileAttributes {
+            hidden: true,
+            ..VirtualFileAttributes::default()
+        };
+        assert!(host
+            .set_virtual_file_attributes("/etc/os-release", VirtualFileAttributes::default())
+            .unwrap());
+        assert!(matches!(
+            host.set_virtual_file_attributes("/etc/os-release", attributes),
+            Err(HostError::FileLimit)
+        ));
+        assert_eq!(
+            host.virtual_file_attributes("/etc/os-release"),
+            Some(VirtualFileAttributes::default())
+        );
+        assert!(host.snapshot().virtual_files.is_empty());
+
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_total_virtual_file_bytes: 0,
+            ..AnalysisLimits::default()
+        });
+        assert!(matches!(
+            host.set_virtual_file_attributes("/etc/os-release", attributes),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(
+            host.virtual_file_attributes("/etc/os-release"),
+            Some(VirtualFileAttributes::default())
+        );
+    }
+
+    #[test]
+    fn displaced_file_evidence_preserves_target_attributes() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let attributes = VirtualFileAttributes {
+            hidden: true,
+            ..VirtualFileAttributes::default()
+        };
+        host.add_virtual_file(r"C:\a", b"source").unwrap();
+        host.add_virtual_file(r"C:\b", b"target").unwrap();
+        host.set_virtual_file_attributes(r"C:\b", attributes)
+            .unwrap();
+        let _handle = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert_eq!(host.displaced_files()[0].attributes, attributes);
+        assert_eq!(
+            host.virtual_file_attributes(r"C:\b"),
+            Some(VirtualFileAttributes::default())
+        );
     }
 
     #[test]
