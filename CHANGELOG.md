@@ -63,6 +63,11 @@ move the relevant entries into a dated section.
   `powershell -File`, `bash <script>`, `wscript`/`cscript`, `mshta`) from the
   caller's virtual working directory, so `cd C:\Work & stage.cmd` runs
   `C:\Work\stage.cmd` instead of reporting it absent.
+- Runbox `xcopy` and `robocopy` directory copies only select files inside the
+  source directory, not siblings that share its name as a prefix (such as
+  `C:\Src-old` for `C:\Src`). Recursive copies (`/S`, `/E`, `/MIR`) keep each
+  file's relative path rather than flattening same-named files onto one
+  destination; non-recursive copies take only the top-level files.
 
 
 ### Changed

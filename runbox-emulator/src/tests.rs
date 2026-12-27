@@ -1351,6 +1351,45 @@ fn child_process_results_do_not_depend_on_tracing() {
 }
 
 #[test]
+fn copy_utilities_respect_directory_boundaries_and_relative_paths() {
+    let mut runbox = Runbox::default();
+    for (path, content) in [
+        (r"C:\Src\top.txt", "top"),
+        (r"C:\Src\a\same.txt", "one"),
+        (r"C:\Src\b\same.txt", "two"),
+        (r"C:\Src-old\leak.txt", "leak"),
+    ] {
+        runbox
+            .host_mut()
+            .write_file(path, content.as_bytes(), false, Engine::Runbox, 0)
+            .unwrap();
+    }
+
+    let result = runbox
+        .emulate(RunboxInput::RawCommand(
+            r#"cmd.exe /c "xcopy C:\Src C:\Deep /S /I & robocopy C:\Src C:\Flat""#.into(),
+        ))
+        .unwrap();
+
+    let files = result
+        .snapshot
+        .virtual_files
+        .iter()
+        .filter_map(|file| Some((file.path.as_str(), file.text.as_deref()?)))
+        .filter(|(path, _)| path.starts_with(r"c:\deep") || path.starts_with(r"c:\flat"))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        files,
+        BTreeMap::from([
+            (r"c:\deep\a\same.txt", "one"),
+            (r"c:\deep\b\same.txt", "two"),
+            (r"c:\deep\top.txt", "top"),
+            (r"c:\flat\top.txt", "top"),
+        ])
+    );
+}
+
+#[test]
 fn relative_script_launches_resolve_from_the_callers_directory() {
     let mut runbox = Runbox::default();
     for (path, content) in [
