@@ -38,6 +38,7 @@ pub struct AnalysisLimits {
     pub max_total_artifact_bytes: usize,
     pub max_total_evidence_bytes: usize,
     pub max_virtual_files: usize,
+    pub max_open_virtual_files: usize,
     pub max_total_virtual_file_bytes: usize,
     pub max_virtual_volume_bytes: u64,
     pub max_binary_inspections: usize,
@@ -63,6 +64,7 @@ impl Default for AnalysisLimits {
             max_total_artifact_bytes: 16 * 1024 * 1024,
             max_total_evidence_bytes: 16 * 1024 * 1024,
             max_virtual_files: 1_024,
+            max_open_virtual_files: 1_024,
             max_total_virtual_file_bytes: 16 * 1024 * 1024,
             max_virtual_volume_bytes: u64::MAX,
             max_binary_inspections: 64,
@@ -227,6 +229,16 @@ pub struct DeletedFile {
     pub executable: bool,
 }
 
+/// Metadata for an open file displaced by a move.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplacedFile {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub executable: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VirtualDirectorySnapshot {
     pub path: String,
@@ -242,6 +254,16 @@ pub struct VirtualVolume {
 /// Identity of a virtual file within one host, independent of its path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualFileId(u64);
+
+/// An open read handle, valid only within the host that created it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VirtualReadHandle(u64);
+
+#[derive(Debug, Clone)]
+struct ReadHandleState {
+    file_id: VirtualFileId,
+    position: usize,
+}
 
 impl VirtualVolume {
     #[must_use]
@@ -452,6 +474,18 @@ impl VirtualFile {
     }
 }
 
+impl DisplacedFile {
+    fn new(id: usize, path: &str, file: &VirtualFile) -> Self {
+        Self {
+            id,
+            path: path.into(),
+            size: file.content.len(),
+            sha256: file.sha256(),
+            executable: file.executable,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct VirtualDirectory {
     baseline: bool,
@@ -538,6 +572,8 @@ pub enum HostError {
     DepthLimit { depth: usize, limit: usize },
     #[error("virtual file limit reached")]
     FileLimit,
+    #[error("virtual file handle limit reached")]
+    FileHandleLimit,
     #[error("virtual disk full")]
     DiskFull,
     #[error("child process limit reached")]
@@ -782,11 +818,18 @@ pub struct VirtualHost {
     artifact_content: Vec<content::ContentId>,
     deleted_files: Vec<DeletedFile>,
     deleted_file_content: Vec<content::ContentId>,
+    displaced_files: Vec<DisplacedFile>,
+    displaced_file_content: Vec<content::ContentId>,
     binary_inspections: BTreeMap<String, BinaryInspectionRecord>,
     script_signatures: BTreeMap<String, ScriptSignatureRecord>,
     causal_edges: Vec<CausalEdge>,
     files: BTreeMap<String, VirtualFile>,
+    file_paths_by_id: BTreeMap<VirtualFileId, String>,
     next_file_id: u64,
+    open_read_handles: BTreeMap<VirtualReadHandle, ReadHandleState>,
+    open_read_counts: BTreeMap<VirtualFileId, usize>,
+    orphaned_file_content: BTreeMap<VirtualFileId, content::ContentId>,
+    next_read_handle_id: u64,
     live_chunks: content::LiveChunkPool,
     retained_file_count: usize,
     retained_file_bytes: usize,
@@ -878,6 +921,10 @@ impl VirtualHost {
         }
 
         let volume_used_bytes = files.values().map(|file| file.content.len()).sum();
+        let file_paths_by_id = files
+            .iter()
+            .map(|(path, file)| (file.id, path.clone()))
+            .collect();
         let evidence = evidence::EvidenceStore::new(
             limits.max_total_evidence_bytes,
             content::ContentStoreConfig::default(),
@@ -892,11 +939,18 @@ impl VirtualHost {
             artifact_content: Vec::new(),
             deleted_files: Vec::new(),
             deleted_file_content: Vec::new(),
+            displaced_files: Vec::new(),
+            displaced_file_content: Vec::new(),
             binary_inspections: BTreeMap::new(),
             script_signatures: BTreeMap::new(),
             causal_edges: Vec::new(),
             files,
+            file_paths_by_id,
             next_file_id,
+            open_read_handles: BTreeMap::new(),
+            open_read_counts: BTreeMap::new(),
+            orphaned_file_content: BTreeMap::new(),
+            next_read_handle_id: 1,
             live_chunks: content::LiveChunkPool::default(),
             retained_file_count: 0,
             retained_file_bytes: 0,
@@ -1520,6 +1574,96 @@ impl VirtualHost {
             .map(|file| file.id)
     }
 
+    /// Opens a read-only handle with its own position.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error if analysis stopped or too many handles are open.
+    pub fn open_virtual_file_read(
+        &mut self,
+        path: &str,
+    ) -> Result<Option<VirtualReadHandle>, HostError> {
+        self.check_analysis_limit()?;
+        let Some(file_id) = self.virtual_file_id(path) else {
+            return Ok(None);
+        };
+        let Some(next) = self
+            .next_read_handle_id
+            .checked_add(1)
+            .filter(|_| self.open_read_handles.len() < self.limits.max_open_virtual_files)
+        else {
+            self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
+            return Err(HostError::FileHandleLimit);
+        };
+        let handle = VirtualReadHandle(self.next_read_handle_id);
+        self.next_read_handle_id = next;
+        self.open_read_handles.insert(
+            handle,
+            ReadHandleState {
+                file_id,
+                position: 0,
+            },
+        );
+        *self.open_read_counts.entry(file_id).or_default() += 1;
+        Ok(Some(handle))
+    }
+
+    /// Reads from an open handle and advances it by the number of bytes read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn read_virtual_file_handle(
+        &mut self,
+        handle: VirtualReadHandle,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(state) = self.open_read_handles.get(&handle) else {
+            return Ok(None);
+        };
+        let bytes = if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+            self.files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?
+                .content
+                .read_range(state.position, length)?
+        } else if let Some(id) = self.orphaned_file_content.get(&state.file_id) {
+            self.evidence
+                .read_range(*id, state.position, length)?
+                .ok_or(content::ContentStoreError::InvalidChunk)?
+        } else {
+            return Err(content::ContentStoreError::InvalidChunk);
+        };
+        if let Some(state) = self.open_read_handles.get_mut(&handle) {
+            state.position = state.position.saturating_add(bytes.len());
+        }
+        Ok(Some(bytes))
+    }
+
+    /// Moves an open handle's position to an absolute byte offset.
+    pub fn seek_virtual_file_handle(&mut self, handle: VirtualReadHandle, offset: usize) -> bool {
+        let Some(state) = self.open_read_handles.get_mut(&handle) else {
+            return false;
+        };
+        state.position = offset;
+        true
+    }
+
+    /// Closes a handle and releases its reference to any unlinked file.
+    pub fn close_virtual_file_handle(&mut self, handle: VirtualReadHandle) -> bool {
+        let Some(state) = self.open_read_handles.remove(&handle) else {
+            return false;
+        };
+        if let Some(count) = self.open_read_counts.get_mut(&state.file_id) {
+            *count -= 1;
+            if *count == 0 {
+                self.open_read_counts.remove(&state.file_id);
+                self.orphaned_file_content.remove(&state.file_id);
+            }
+        }
+        true
+    }
+
     /// Reads a bounded range of a live virtual file without caching the
     /// complete decompressed file.
     ///
@@ -1936,6 +2080,50 @@ impl VirtualHost {
         let Some(content_id) = id
             .checked_sub(1)
             .and_then(|index| self.deleted_file_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read_range(*content_id, offset, length)
+    }
+
+    /// Returns metadata for retained files displaced while open.
+    #[must_use]
+    pub fn displaced_files(&self) -> &[DisplacedFile] {
+        &self.displaced_files
+    }
+
+    /// Reads the complete retained bytes of a displaced file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn displaced_file_content(
+        &self,
+        id: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.displaced_file_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read(*content_id)
+    }
+
+    /// Reads a byte range of retained displaced-file content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn displaced_file_content_range(
+        &self,
+        id: usize,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.displaced_file_content.get(index))
         else {
             return Ok(None);
         };
@@ -2567,6 +2755,9 @@ impl Host for VirtualHost {
                 display,
             )
         });
+        if let Some(id) = new_id {
+            self.file_paths_by_id.insert(id, normalized.clone());
+        }
         file.baseline = false;
         if !append {
             file.content = content::ContentBuilder::new(true);
@@ -2679,6 +2870,12 @@ impl Host for VirtualHost {
         };
         let removed_file = self.files.remove(&normalized);
         if let Some(file) = &removed_file {
+            self.file_paths_by_id.remove(&file.id);
+            if self.open_read_counts.contains_key(&file.id) {
+                if let Some(id) = content_id {
+                    self.orphaned_file_content.insert(file.id, id);
+                }
+            }
             self.volume_used_bytes -= file.content.len();
             if !file.baseline {
                 self.retained_file_count -= 1;
@@ -2740,6 +2937,16 @@ impl Host for VirtualHost {
         let source_file = &self.files[&source_key];
         let target_file = self.files.get(&destination_key);
         let target_len = target_file.map_or(0, |file| file.content.len());
+        let open_target = target_file
+            .filter(|file| self.open_read_counts.contains_key(&file.id))
+            .map(|file| {
+                (
+                    file.id,
+                    file.content
+                        .read()
+                        .expect("virtual file decompression failed"),
+                )
+            });
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
         let count = self.retained_file_count - source_count - target_count + 1;
@@ -2766,11 +2973,38 @@ impl Host for VirtualHost {
             );
             return Err(HostError::DiskFull);
         };
+        let orphan_target = if let Some((id, bytes)) = open_target {
+            let content_id = self
+                .evidence
+                .retain(&bytes)
+                .map_err(|_| HostError::EvidenceLimit)?;
+            if self.evidence.is_exhausted() {
+                self.record_evidence_limit(depth);
+                return Err(HostError::EvidenceLimit);
+            }
+            Some((id, content_id))
+        } else {
+            None
+        };
         let display = display_path_for(self.platform, destination);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
         let mut file = self.files.remove(&source_key).expect("source exists");
         let overwritten = self.files.remove(&destination_key);
+        self.file_paths_by_id.remove(&file.id);
+        if let Some(overwritten) = &overwritten {
+            self.file_paths_by_id.remove(&overwritten.id);
+        }
+        if let Some((id, content_id)) = orphan_target {
+            let displaced = DisplacedFile::new(
+                self.displaced_files.len() + 1,
+                &destination_key,
+                overwritten.as_ref().expect("displaced file exists"),
+            );
+            self.displaced_files.push(displaced);
+            self.displaced_file_content.push(content_id);
+            self.orphaned_file_content.insert(id, content_id);
+        }
         let prune_overwritten = overwritten
             .as_ref()
             .is_some_and(|file| file.content.has_shared_chunks());
@@ -2780,6 +3014,8 @@ impl Host for VirtualHost {
         file.binary_inspection_sha256 = None;
         file.script_signature_sha256 = None;
         let final_sha256 = file.sha256();
+        self.file_paths_by_id
+            .insert(file.id, destination_key.clone());
         let needs_inspection = probe_format(&file.prefix).is_some()
             || destination_key
                 .rsplit_once('.')
@@ -2871,7 +3107,35 @@ impl Host for VirtualHost {
             }
             return true;
         }
+        let destination_file = self.files.get(&destination).expect("destination exists");
+        let destination_id = destination_file.id;
+        if self.open_read_counts.contains_key(&destination_id) {
+            let displaced = DisplacedFile::new(
+                self.displaced_files.len() + 1,
+                &destination,
+                destination_file,
+            );
+            let bytes = destination_file
+                .content
+                .read()
+                .expect("virtual file decompression failed");
+            let Ok(content_id) = self.evidence.retain(&bytes) else {
+                self.record_evidence_limit(depth);
+                return false;
+            };
+            if self.evidence.is_exhausted() {
+                self.record_evidence_limit(depth);
+                return false;
+            }
+            self.displaced_files.push(displaced);
+            self.displaced_file_content.push(content_id);
+            self.orphaned_file_content
+                .insert(destination_id, content_id);
+        }
         if let Some(file) = self.files.remove(&source) {
+            self.file_paths_by_id.remove(&file.id);
+            self.file_paths_by_id.remove(&destination_id);
+            self.file_paths_by_id.insert(file.id, destination.clone());
             if let Some(destination_file) = self.files.get_mut(&destination) {
                 destination_file.id = file.id;
             }
@@ -3070,6 +3334,9 @@ impl Host for VirtualHost {
                 display,
             )
         });
+        if let Some(id) = new_id {
+            self.file_paths_by_id.insert(id, normalized.clone());
+        }
         file.executable = true;
         file.baseline = false;
         self.retained_file_count += usize::from(consumes_slot);
@@ -4040,6 +4307,10 @@ mod tests {
         fn check(host: &VirtualHost) {
             let retained: Vec<_> = host.files.values().filter(|file| !file.baseline).collect();
             assert_eq!(host.retained_file_count, retained.len());
+            assert_eq!(host.file_paths_by_id.len(), host.files.len());
+            for (path, file) in &host.files {
+                assert_eq!(host.file_paths_by_id.get(&file.id), Some(path));
+            }
             assert_eq!(
                 host.retained_file_bytes,
                 retained
@@ -4537,6 +4808,159 @@ mod tests {
         host.add_virtual_file(r"C:\c", b"new").unwrap();
         assert!(host.finish_file_move(r"C:\a", r"C:\c", Engine::Runbox, 0));
         assert_eq!(host.virtual_file_id(r"C:\c"), Some(recreated));
+    }
+
+    #[test]
+    fn read_handles_survive_moves_deletion_and_path_reuse() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"abcdef").unwrap();
+        let first = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let second = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        assert_eq!(
+            host.read_virtual_file_handle(first, 2).unwrap(),
+            Some(b"ab".to_vec())
+        );
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert_eq!(
+            host.read_virtual_file_handle(first, 2).unwrap(),
+            Some(b"cd".to_vec())
+        );
+        assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+        host.add_virtual_file(r"C:\b", b"replacement").unwrap();
+        assert_eq!(
+            host.read_virtual_file_handle(first, 9).unwrap(),
+            Some(b"ef".to_vec())
+        );
+        assert_eq!(
+            host.read_virtual_file_handle(second, 9).unwrap(),
+            Some(b"abcdef".to_vec())
+        );
+        assert!(host.seek_virtual_file_handle(first, 1));
+        assert_eq!(
+            host.read_virtual_file_handle(first, 2).unwrap(),
+            Some(b"bc".to_vec())
+        );
+        assert!(host.seek_virtual_file_handle(first, usize::MAX));
+        assert_eq!(
+            host.read_virtual_file_handle(first, 1).unwrap(),
+            Some(Vec::new())
+        );
+        assert!(host.close_virtual_file_handle(first));
+        assert!(!host.close_virtual_file_handle(first));
+        assert!(host.close_virtual_file_handle(second));
+        assert!(host.read_virtual_file_handle(first, 1).unwrap().is_none());
+    }
+
+    #[test]
+    fn cloned_hosts_keep_independent_handle_positions_and_content() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"abcdef").unwrap();
+        let handle = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        assert_eq!(
+            host.read_virtual_file_handle(handle, 2).unwrap(),
+            Some(b"ab".to_vec())
+        );
+        let mut cloned = host.clone();
+        host.add_virtual_file(r"C:\a", b"XYZ").unwrap();
+        assert_eq!(
+            host.read_virtual_file_handle(handle, 5).unwrap(),
+            Some(b"Z".to_vec())
+        );
+        assert_eq!(
+            cloned.read_virtual_file_handle(handle, 5).unwrap(),
+            Some(b"cdef".to_vec())
+        );
+    }
+
+    #[test]
+    fn read_handles_keep_replaced_destination_content() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"source").unwrap();
+        host.add_virtual_file(r"C:\b", b"target").unwrap();
+        let source = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let target = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert_eq!(
+            host.read_virtual_file_handle(source, 20).unwrap(),
+            Some(b"source".to_vec())
+        );
+        assert_eq!(
+            host.read_virtual_file_handle(target, 20).unwrap(),
+            Some(b"target".to_vec())
+        );
+        assert!(host.deleted_files().is_empty());
+        assert_eq!(host.virtual_volume().used_bytes, 6);
+        assert!(host.close_virtual_file_handle(target));
+        assert!(host.orphaned_file_content.is_empty());
+        assert_eq!(host.displaced_files()[0].path, r"c:\b");
+        assert_eq!(
+            host.displaced_file_content_range(1, 0, usize::MAX).unwrap(),
+            Some(b"target".to_vec())
+        );
+    }
+
+    #[test]
+    fn open_target_evidence_limit_stops_move_without_losing_files() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_evidence_bytes: 3,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", b"source").unwrap();
+        host.add_virtual_file(r"C:\b", b"old").unwrap();
+        let handle = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+        assert!(matches!(
+            host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0),
+            Err(HostError::EvidenceLimit)
+        ));
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"source".as_slice()));
+        assert_eq!(host.virtual_file(r"C:\b"), Some(b"old".as_slice()));
+        assert_eq!(
+            host.read_virtual_file_handle(handle, 8).unwrap(),
+            Some(b"old".to_vec())
+        );
+        assert!(host.snapshot().limits_reached > 0);
+    }
+
+    #[test]
+    fn legacy_finish_move_preserves_both_open_file_identities() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"same").unwrap();
+        host.add_virtual_file(r"C:\b", b"same").unwrap();
+        let source = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let target = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+        assert!(host.finish_file_move(r"C:\a", r"C:\b", Engine::Runbox, 0));
+        assert_eq!(
+            host.read_virtual_file_handle(source, 5).unwrap(),
+            Some(b"same".to_vec())
+        );
+        assert_eq!(
+            host.read_virtual_file_handle(target, 5).unwrap(),
+            Some(b"same".to_vec())
+        );
+        assert_eq!(host.displaced_files().len(), 1);
+    }
+
+    #[test]
+    fn read_handle_limit_and_exhausted_deletion_keep_evidence_queryable() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 1,
+            max_total_evidence_bytes: 3,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", b"abc").unwrap();
+        let handle = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        assert!(matches!(
+            host.open_virtual_file_read(r"C:\a"),
+            Err(HostError::FileHandleLimit)
+        ));
+        assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+        assert_eq!(host.virtual_volume().used_bytes, 0);
+        assert_eq!(
+            host.read_virtual_file_handle(handle, 5).unwrap(),
+            Some(b"abc".to_vec())
+        );
+        assert!(host.close_virtual_file_handle(handle));
+        assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"abc".to_vec()));
     }
 
     #[test]

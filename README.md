@@ -89,6 +89,11 @@ unresolved leading `..` components are preserved during normalization.
 existing report paths retain their platform-specific normalization.
 `VirtualHost::virtual_file_id` exposes a host-local identity that survives
 moves and changes when a file is removed and recreated.
+`VirtualHost` also offers bounded read-only handles with independent positions
+that survive moves and deletion. Open files replaced by a move are retained
+under the evidence budget and exposed through `displaced_files` and its
+content accessors, separately from deleted-file evidence. The open-handle
+limit is configured by `AnalysisLimits::max_open_virtual_files`.
 
 ## Safety model
 
