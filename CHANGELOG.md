@@ -23,6 +23,12 @@ move the relevant entries into a dated section.
   from their defining source when called later, instead of reading spans
   from the caller's source (which produced wrong output or panicked).
   Positional parameters and control flow are restored when a function fails.
+- Prose that only mentions tools (for example "discuss curl and bash") no
+  longer produces a critical `chain.download-execute` finding. The text-based
+  download/execution chain rules now require that the emulator invoked a known
+  download or execution command, unambiguous code syntax such as
+  `DownloadString`, or an analysis that ended early. Causal chain evidence is
+  unchanged.
 
 
 ### Changed
