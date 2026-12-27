@@ -35,6 +35,11 @@ move the relevant entries into a dated section.
   descendants, not files in sibling directories sharing a name prefix.
 - The Windows command-line splitter keeps empty quoted arguments: `tool one
   "" two ""` now yields five arguments instead of three.
+- Promoting a baseline virtual file (by appending to it or registering it as
+  executable) counts its existing bytes against the virtual file byte budget.
+  When they do not fit, the operation is rejected with a limit event and the
+  baseline content is left untouched rather than reported untruncated over
+  budget.
 
 
 ### Changed
