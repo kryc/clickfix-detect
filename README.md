@@ -559,6 +559,7 @@ BITS file counts distinguish unavailable transfers from successful empty files.
 BITS records HTTP error responses as failed transfers rather than downloaded files.
 Modeled `wget` reports server error statuses instead of writing error pages.
 `msiexec` also rejects HTTP error pages instead of treating them as packages.
+Remote MSBuild projects are not executed from HTTP error responses.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.
