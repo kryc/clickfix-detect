@@ -39,6 +39,7 @@ pub struct AnalysisLimits {
     pub max_total_evidence_bytes: usize,
     pub max_virtual_files: usize,
     pub max_total_virtual_file_bytes: usize,
+    pub max_virtual_volume_bytes: usize,
     pub max_binary_inspections: usize,
     pub max_binary_inspection_bytes: usize,
     pub max_script_signature_inspections: usize,
@@ -63,6 +64,7 @@ impl Default for AnalysisLimits {
             max_total_evidence_bytes: 16 * 1024 * 1024,
             max_virtual_files: 1_024,
             max_total_virtual_file_bytes: 16 * 1024 * 1024,
+            max_virtual_volume_bytes: usize::MAX,
             max_binary_inspections: 64,
             max_binary_inspection_bytes: 8 * 1024 * 1024,
             max_script_signature_inspections: 128,
@@ -228,6 +230,20 @@ pub struct DeletedFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VirtualDirectorySnapshot {
     pub path: String,
+}
+
+/// Logical capacity of the host's single virtual volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualVolume {
+    pub capacity_bytes: usize,
+    pub used_bytes: usize,
+}
+
+impl VirtualVolume {
+    #[must_use]
+    pub const fn available_bytes(self) -> usize {
+        self.capacity_bytes.saturating_sub(self.used_bytes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -740,6 +756,7 @@ pub struct VirtualHost {
     live_chunks: content::LiveChunkPool,
     retained_file_count: usize,
     retained_file_bytes: usize,
+    volume_used_bytes: usize,
     directories: BTreeMap<String, VirtualDirectory>,
     environment: BTreeMap<String, String>,
     registry: BTreeMap<String, String>,
@@ -821,6 +838,7 @@ impl VirtualHost {
             }
         }
 
+        let volume_used_bytes = files.values().map(|file| file.content.len()).sum();
         let evidence = evidence::EvidenceStore::new(
             limits.max_total_evidence_bytes,
             content::ContentStoreConfig::default(),
@@ -842,6 +860,7 @@ impl VirtualHost {
             live_chunks: content::LiveChunkPool::default(),
             retained_file_count: 0,
             retained_file_bytes: 0,
+            volume_used_bytes,
             directories,
             environment,
             registry: BTreeMap::new(),
@@ -1396,6 +1415,15 @@ impl VirtualHost {
     /// or [`HostError::DiskFull`] when the complete file exceeds a byte limit.
     pub fn add_virtual_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.write_file(path, bytes, false, Engine::Runbox, 0)
+    }
+
+    /// Returns logical disk usage, including baseline files.
+    #[must_use]
+    pub const fn virtual_volume(&self) -> VirtualVolume {
+        VirtualVolume {
+            capacity_bytes: self.limits.max_virtual_volume_bytes,
+            used_bytes: self.volume_used_bytes,
+        }
     }
 
     pub fn remove_virtual_file(&mut self, path: &str) -> bool {
@@ -2095,6 +2123,24 @@ impl VirtualHost {
         Ok(baseline_len)
     }
 
+    fn volume_after_write(
+        &mut self,
+        old_len: usize,
+        new_len: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<usize, HostError> {
+        let without_target = self.volume_used_bytes - old_len;
+        if let Some(used) = without_target.checked_add(new_len).filter(|&used| {
+            used <= self.limits.max_virtual_volume_bytes || used <= self.volume_used_bytes
+        }) {
+            Ok(used)
+        } else {
+            self.record_limit(engine, depth, "virtual volume capacity exceeded");
+            Err(HostError::DiskFull)
+        }
+    }
+
     fn record_network_intent(&mut self, intent: NetworkIntent, access: &str) -> usize {
         self.add_ioc(Ioc {
             kind: IocKind::Url,
@@ -2392,6 +2438,7 @@ impl Host for VirtualHost {
         id
     }
 
+    #[allow(clippy::too_many_lines)]
     fn write_file(
         &mut self,
         path: &str,
@@ -2434,6 +2481,8 @@ impl Host for VirtualHost {
             );
             return Err(HostError::DiskFull);
         };
+        let old_len = existing.map_or(0, |file| file.content.len());
+        let volume_used = self.volume_after_write(old_len, new_len, engine, depth)?;
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
@@ -2468,6 +2517,7 @@ impl Host for VirtualHost {
         }
         self.retained_file_count += usize::from(consumes_slot);
         self.retained_file_bytes = retained_without_target + new_len;
+        self.volume_used_bytes = volume_used;
         let binary_inspection_sha256 = inspection_bytes
             .as_deref()
             .and_then(|bytes| self.inspect_binary_bytes(&normalized, bytes, engine, depth));
@@ -2552,6 +2602,7 @@ impl Host for VirtualHost {
         };
         let removed_file = self.files.remove(&normalized);
         if let Some(file) = &removed_file {
+            self.volume_used_bytes -= file.content.len();
             if !file.baseline {
                 self.retained_file_count -= 1;
                 self.retained_file_bytes -= file.content.len();
@@ -2611,6 +2662,7 @@ impl Host for VirtualHost {
 
         let source_file = &self.files[&source_key];
         let target_file = self.files.get(&destination_key);
+        let target_len = target_file.map_or(0, |file| file.content.len());
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
         let count = self.retained_file_count - source_count - target_count + 1;
@@ -2658,6 +2710,7 @@ impl Host for VirtualHost {
         self.files.insert(destination_key.clone(), file);
         self.retained_file_count = count;
         self.retained_file_bytes = total_bytes;
+        self.volume_used_bytes -= target_len;
         if prune_overwritten {
             self.live_chunks.prune();
         }
@@ -2742,6 +2795,7 @@ impl Host for VirtualHost {
             return true;
         }
         if let Some(file) = self.files.remove(&source) {
+            self.volume_used_bytes -= file.content.len();
             if !file.baseline {
                 self.retained_file_count -= 1;
                 self.retained_file_bytes -= file.content.len();
@@ -3893,6 +3947,13 @@ mod tests {
                     .map(|file| file.content.len())
                     .sum::<usize>()
             );
+            assert_eq!(
+                host.virtual_volume().used_bytes,
+                host.files
+                    .values()
+                    .map(|file| file.content.len())
+                    .sum::<usize>()
+            );
             for file in host.files.values() {
                 assert_eq!(file.sha256(), sha256_hex(&file.content.read().unwrap()));
             }
@@ -4301,6 +4362,48 @@ mod tests {
         );
         assert_eq!(host.virtual_file("/tmp/b"), Some(b"xy".as_slice()));
         assert!(host.deleted_files().is_empty());
+    }
+
+    #[test]
+    fn virtual_volume_capacity_tracks_writes_moves_and_deletions() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_virtual_volume_bytes: 5,
+            ..AnalysisLimits::default()
+        });
+        assert_eq!(host.virtual_volume().used_bytes, 0);
+        host.add_virtual_file(r"C:\a", b"abc").unwrap();
+        host.add_virtual_file(r"C:\b", b"xy").unwrap();
+        assert_eq!(host.virtual_volume().available_bytes(), 0);
+        assert!(matches!(
+            host.write_file(r"C:\b", b"z", true, Engine::Runbox, 0),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(host.virtual_file(r"C:\b"), Some(b"xy".as_slice()));
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert_eq!(host.virtual_volume().used_bytes, 3);
+        assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+        assert_eq!(host.virtual_volume().used_bytes, 0);
+        assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"abc".to_vec()));
+    }
+
+    #[test]
+    fn virtual_volume_accounts_for_baseline_files() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_virtual_volume_bytes: 0,
+            ..AnalysisLimits::default()
+        });
+        let baseline_len = host.virtual_file("/etc/os-release").unwrap().len();
+        let initial_used = host.virtual_volume().used_bytes;
+        assert!(initial_used >= baseline_len);
+        assert!(matches!(
+            host.add_virtual_file("/tmp/a", b"x"),
+            Err(HostError::DiskFull)
+        ));
+        assert!(host.delete_file("/etc/os-release", Engine::Runbox, 0));
+        assert_eq!(
+            host.virtual_volume().used_bytes,
+            initial_used - baseline_len
+        );
     }
 
     #[test]
