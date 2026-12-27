@@ -228,7 +228,7 @@ impl Runbox {
                 origin: "runbox bitsadmin".into(),
                 depth,
             });
-            if let Some(response) = response {
+            if let Some(response) = response.filter(|response| response.status < 400) {
                 if let Some(destination) = arguments.last().filter(|value| {
                     !value.starts_with('/') && !value.to_ascii_lowercase().starts_with("http")
                 }) {
