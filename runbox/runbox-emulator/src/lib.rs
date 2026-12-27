@@ -140,12 +140,12 @@ impl Runbox {
     /// resource limit rejects an operation.
     pub fn emulate(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
         self.host.begin_execution();
-        let result = self.emulate_inner(input);
+        let result = self.emulate_entry(input);
         self.host.end_execution();
         result
     }
 
-    fn emulate_inner(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
+    fn emulate_entry(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
         let input_len = match &input {
             RunboxInput::RawCommand(input)
             | RunboxInput::PowerShellScript(input)
@@ -153,6 +153,47 @@ impl Runbox {
             | RunboxInput::LinuxShellScript(input) => input.len(),
         };
         self.host.check_input_size(input_len, Engine::Runbox, 0)?;
+        let entry = match &input {
+            RunboxInput::RawCommand(command) => {
+                let expanded =
+                    expand_environment_variables(command, &self.host.environment_entries());
+                split_windows_command_line(&expanded)
+                    .first()
+                    .map(|program| (program.clone(), expanded))
+            }
+            RunboxInput::PowerShellScript(_) => {
+                Some(("powershell".into(), "powershell <submitted script>".into()))
+            }
+            RunboxInput::BashScript(_) | RunboxInput::LinuxShellScript(_) => {
+                Some(("bash".into(), "bash <submitted script>".into()))
+            }
+        };
+        let Some((program, command_line)) = entry else {
+            return self.emulate_inner(input);
+        };
+        let id = self.host.register_entry_process(&program, &command_line)?;
+        let started = self.host.begin_process(id);
+        debug_assert!(started);
+        self.process_frames.push(ProcessResult::default());
+        let result = self.emulate_inner(input);
+        let frame = self.process_frames.pop().unwrap_or_default();
+        let exit_code = match &result {
+            Ok(_) => Some(frame.exit_code),
+            Err(
+                RunboxError::Host(_)
+                | RunboxError::Cmd(CmdError::Host(_))
+                | RunboxError::Bash(BashError::Host(_))
+                | RunboxError::PowerShell(PowerShellError::Host(_))
+                | RunboxError::WindowsScript(ScriptError::Host(_)),
+            ) => None,
+            Err(_) => Some(1),
+        };
+        let finished = self.host.finish_process(id, exit_code);
+        debug_assert!(finished);
+        result
+    }
+
+    fn emulate_inner(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
         match input {
             RunboxInput::RawCommand(command) => {
                 self.host.emit(

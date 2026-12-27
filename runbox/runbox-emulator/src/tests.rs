@@ -3469,3 +3469,66 @@ fn internal_command_dispatch_obeys_child_process_budget() {
         emulator_core::ProcessState::Interrupted
     );
 }
+#[test]
+fn top_level_command_and_script_have_process_records() {
+    let mut runbox = Runbox::default();
+    runbox
+        .emulate(RunboxInput::RawCommand("cmd.exe /c missing.exe".into()))
+        .unwrap();
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records[0].program, "cmd.exe");
+    assert_eq!(records[0].parent, None);
+    assert_eq!(records[0].state, emulator_core::ProcessState::Exited(1));
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(1));
+    runbox
+        .emulate(RunboxInput::PowerShellScript("Write-Output 'ok'".into()))
+        .unwrap();
+    let records = runbox.host().processes();
+    assert_eq!(records[2].program, "powershell");
+    assert_eq!(records[2].parent, None);
+    assert_eq!(records[2].state, emulator_core::ProcessState::Exited(0));
+}
+
+#[test]
+fn entry_processes_use_separate_bounded_record_budget() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_child_processes: 0,
+        max_process_records: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .emulate(RunboxInput::RawCommand("cmd.exe /c echo ok".into()))
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::RawCommand("cmd.exe /c echo again".into()));
+    assert!(matches!(
+        result,
+        Err(crate::RunboxError::Host(
+            emulator_core::HostError::ProcessRecordLimit
+        ))
+    ));
+    assert_eq!(runbox.host().processes().len(), 1);
+}
+
+#[test]
+fn nested_process_record_limit_stops_execution() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_process_records: 1,
+        ..AnalysisLimits::default()
+    });
+    let result = runbox.emulate(RunboxInput::RawCommand("cmd.exe /c missing.exe".into()));
+    assert!(
+        matches!(
+            result,
+            Err(crate::RunboxError::Cmd(cmd_emulator::CmdError::Host(
+                emulator_core::HostError::ProcessRecordLimit
+            )))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+}
