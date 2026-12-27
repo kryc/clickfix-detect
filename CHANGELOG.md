@@ -10,6 +10,7 @@ move the relevant entries into a dated section.
 ### Improved
 
 - Report modeled downloader failures when no network response is available.
+- Report a failed BITS transfer when its network response is unavailable.
 - Add pluggable virtual network responders with request details and explicit
   response, decline, and error handling.
 - Preserve ClickFix's explicit empty-response model for blocked download chains.
