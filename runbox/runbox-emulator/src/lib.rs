@@ -193,7 +193,7 @@ impl Runbox {
             .and_then(|()| self.host.check_analysis_limit().map_err(RunboxError::from));
         let frame = self.process_frames.pop().unwrap_or_default();
         let exit_code = match &result {
-            Ok(_) => Some(frame.exit_code),
+            Ok(()) => Some(frame.exit_code),
             Err(
                 RunboxError::Host(_)
                 | RunboxError::Cmd(CmdError::Host(_))
