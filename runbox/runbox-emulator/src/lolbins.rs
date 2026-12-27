@@ -163,6 +163,15 @@ impl Runbox {
             return Ok(());
         }
         if let Some(response) = response {
+            if program.starts_with("wget") && response.status >= 400 {
+                self.emit_utility_result(
+                    &[],
+                    &[format!("{program}: HTTP status {}", response.status)],
+                    8,
+                    depth,
+                );
+                return Ok(());
+            }
             if let Some(output) = output {
                 self.write_network_file(&output, &response.body, Engine::Runbox, depth)?;
             } else if let Some(pipe) = arguments.iter().position(|argument| argument == "|") {
