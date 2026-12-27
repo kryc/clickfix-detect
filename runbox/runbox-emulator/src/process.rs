@@ -183,6 +183,20 @@ impl Host for Runbox {
         self.host.directory_exists(path)
     }
 
+    fn directory_mode(&self, path: &str) -> Option<u16> {
+        self.host.directory_mode(path)
+    }
+
+    fn set_directory_mode(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host.set_directory_mode(path, mode, engine, depth)
+    }
+
     fn directory_attributes(
         &self,
         path: &str,

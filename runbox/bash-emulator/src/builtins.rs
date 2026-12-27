@@ -1055,7 +1055,7 @@ fn chmod(
     let mut errors = Vec::new();
     for path in &arguments[1..] {
         let path = emulator.runtime.resolve_path(path);
-        match emulator_core::permissions::apply_to_file(host, &path, mode, Engine::Bash, depth)? {
+        match emulator_core::permissions::apply_to_path(host, &path, mode, Engine::Bash, depth)? {
             emulator_core::permissions::ModeUpdate::Applied => {}
             emulator_core::permissions::ModeUpdate::Invalid => {
                 return Ok(failure(format!("chmod: invalid mode: {mode}")));
@@ -1064,8 +1064,8 @@ fn chmod(
                 errors.push(format!("chmod: file not found: {path}"));
             }
             emulator_core::permissions::ModeUpdate::Unsupported => {
-                host.unsupported(Engine::Bash, depth, "chmod file mode is unavailable");
-                errors.push(format!("chmod: unsupported file mode: {path}"));
+                host.unsupported(Engine::Bash, depth, "chmod mode is unavailable");
+                errors.push(format!("chmod: unsupported mode: {path}"));
             }
         }
     }

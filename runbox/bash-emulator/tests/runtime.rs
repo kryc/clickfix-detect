@@ -174,6 +174,23 @@ fn chmod_updates_numeric_and_symbolic_file_permissions() {
 }
 
 #[test]
+fn chmod_updates_directory_permissions() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let mut emulator = BashEmulator::new();
+    let result = emulator
+        .emulate("chmod 700 /tmp/dir", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o700));
+    let result = emulator
+        .emulate("chmod g+rx /tmp/dir", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o750));
+}
+
+#[test]
 fn arithmetic_for_loops_update_variables_and_honor_conditions() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();
