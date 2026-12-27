@@ -2873,3 +2873,25 @@ fn relative_script_launches_resolve_from_the_callers_directory() {
         .iter()
         .any(|event| event.message.contains("absent from the virtual filesystem")));
 }
+#[test]
+fn powershell_can_use_a_virtual_network_responder() {
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .set_network_responder(|request: &emulator_core::NetworkRequest| {
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.body, b"hello");
+            Ok(Some(emulator_core::NetworkResponse::text("virtual reply")))
+        });
+    let result = runbox.emulate(RunboxInput::PowerShellScript(
+        "$r = Invoke-WebRequest 'https://example.invalid/reply' -Method POST -Body 'hello'; Set-Content C:\\reply.txt $r.Content -NoNewline".into(),
+    )).unwrap();
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\reply.txt"),
+        Some(b"virtual reply".as_slice())
+    );
+    assert_eq!(
+        result.snapshot.network_activity[0].outcome,
+        emulator_core::NetworkOutcome::Responded
+    );
+}

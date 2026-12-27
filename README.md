@@ -601,7 +601,12 @@ cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- \
 
 Library callers can register deterministic virtual HTTP responses with
 `VirtualHost::register_network_response`; the emulator records the request and
-uses the supplied bytes without opening a network connection. Alternatively,
+uses the supplied bytes without opening a network connection. A
+`NetworkResponder` can instead inspect the complete request and return a
+response, decline it, or report an error. Exact fixtures take precedence;
+declined requests fall through to the configured network policy or default
+fixture, while responder errors stop fallback. Cloned hosts share the responder.
+Alternatively,
 callers can explicitly apply `NetworkPolicy::public_http()` to permit bounded
 public HTTP(S) requests.
 

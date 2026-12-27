@@ -2,6 +2,26 @@ use std::time::Duration;
 
 use crate::{NetworkRequest, NetworkResponse};
 
+/// Supplies virtual responses without requiring a real network connection.
+///
+/// Return `Ok(None)` to decline a request and continue to the configured
+/// network policy or default fixture. An error stops fallback for that request.
+pub trait NetworkResponder: Send + Sync {
+    /// # Errors
+    ///
+    /// Returns an error when the responder cannot handle the request.
+    fn respond(&self, request: &NetworkRequest) -> Result<Option<NetworkResponse>, String>;
+}
+
+impl<F> NetworkResponder for F
+where
+    F: Fn(&NetworkRequest) -> Result<Option<NetworkResponse>, String> + Send + Sync,
+{
+    fn respond(&self, request: &NetworkRequest) -> Result<Option<NetworkResponse>, String> {
+        self(request)
+    }
+}
+
 pub(crate) struct NetworkFetch {
     pub response: NetworkResponse,
     pub final_url: String,
