@@ -104,6 +104,17 @@ impl Host for Runbox {
         self.host.delete_file(path, engine, depth)
     }
 
+    fn finish_file_move(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> bool {
+        self.host
+            .finish_file_move(source, destination, engine, depth)
+    }
+
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {
         self.host.list_files(prefix, engine, depth)
     }

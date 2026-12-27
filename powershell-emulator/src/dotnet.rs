@@ -302,8 +302,14 @@ impl PowerShellEmulator {
                 if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
                     host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
                     if method == "move" {
-                        host.delete_file(&source, Engine::PowerShell, depth);
+                        let moved =
+                            host.finish_file_move(&source, &destination, Engine::PowerShell, depth);
                         host.check_analysis_limit()?;
+                        if !moved {
+                            return Err(PowerShellError::Evaluation(
+                                "virtual file move failed".into(),
+                            ));
+                        }
                     }
                 }
                 Value::Null

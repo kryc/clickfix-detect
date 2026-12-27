@@ -48,6 +48,9 @@ virtual-disk capacity. Artefacts and deleted files share the runtime-configurabl
 `max_total_evidence_bytes` logical-byte budget. The item that fills or exceeds
 it is retained in full, then emulation stops and ClickFix reports a partial
 analysis; a recursive deletion can consequently stop partway through.
+Moving or renaming a file does not create deleted-file evidence. Custom
+`Host` implementations must override `finish_file_move` to support moves
+between distinct paths; its default refuses them to avoid deleting aliases.
 An artefact's `truncated` field refers to its report preview, not its stored
 bytes. `Detector::analyze_with_mode_retaining_runbox` returns the report and
 the Runbox, allowing callers to query these bytes after analysis (including

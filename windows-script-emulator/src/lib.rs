@@ -78,6 +78,8 @@ pub enum ScriptError {
     InputTooLarge,
     #[error("script syntax error: {0}")]
     Syntax(String),
+    #[error("script runtime error: {0}")]
+    Runtime(String),
     #[error("script loop iteration limit {limit} reached")]
     LoopLimit { limit: usize },
 }
