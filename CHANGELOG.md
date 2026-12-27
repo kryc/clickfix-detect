@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Raise catchable errors for PowerShell WebClient download failures.
 - Report modeled downloader failures when no network response is available.
 - Report a failed BITS transfer when its network response is unavailable.
 - Add pluggable virtual network responders with request details and explicit
