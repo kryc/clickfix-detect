@@ -259,10 +259,37 @@ pub struct VirtualFileId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualReadHandle(u64);
 
+/// An open write handle, valid only within the host that created it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VirtualWriteHandle(u64);
+
 #[derive(Debug, Clone)]
 struct ReadHandleState {
     file_id: VirtualFileId,
     position: usize,
+}
+
+#[derive(Debug, Clone)]
+struct WriteHandleState {
+    file_id: VirtualFileId,
+    position: usize,
+    append: bool,
+}
+
+#[derive(Debug, Clone)]
+struct OrphanedFile {
+    content_id: content::ContentId,
+    path: String,
+    size: usize,
+}
+
+/// Metadata for a complete write to a file that has been unlinked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlinkedFileWrite {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
 }
 
 impl VirtualVolume {
@@ -580,6 +607,8 @@ pub enum HostError {
     ChildProcessLimit,
     #[error("evidence budget exhausted")]
     EvidenceLimit,
+    #[error(transparent)]
+    ContentStorage(#[from] content::ContentStoreError),
 }
 
 pub trait Host {
@@ -827,9 +856,13 @@ pub struct VirtualHost {
     file_paths_by_id: BTreeMap<VirtualFileId, String>,
     next_file_id: u64,
     open_read_handles: BTreeMap<VirtualReadHandle, ReadHandleState>,
-    open_read_counts: BTreeMap<VirtualFileId, usize>,
-    orphaned_file_content: BTreeMap<VirtualFileId, content::ContentId>,
+    open_write_handles: BTreeMap<VirtualWriteHandle, WriteHandleState>,
+    open_file_counts: BTreeMap<VirtualFileId, usize>,
+    orphaned_file_content: BTreeMap<VirtualFileId, OrphanedFile>,
     next_read_handle_id: u64,
+    next_write_handle_id: u64,
+    unlinked_file_writes: Vec<UnlinkedFileWrite>,
+    unlinked_file_write_content: Vec<content::ContentId>,
     live_chunks: content::LiveChunkPool,
     retained_file_count: usize,
     retained_file_bytes: usize,
@@ -869,6 +902,7 @@ impl VirtualHost {
     }
 
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn with_platform(limits: AnalysisLimits, platform: HostPlatform) -> Self {
         let environment = match platform {
             HostPlatform::Windows => Self::windows_11_environment(),
@@ -948,9 +982,13 @@ impl VirtualHost {
             file_paths_by_id,
             next_file_id,
             open_read_handles: BTreeMap::new(),
-            open_read_counts: BTreeMap::new(),
+            open_write_handles: BTreeMap::new(),
+            open_file_counts: BTreeMap::new(),
             orphaned_file_content: BTreeMap::new(),
             next_read_handle_id: 1,
+            next_write_handle_id: 1,
+            unlinked_file_writes: Vec::new(),
+            unlinked_file_write_content: Vec::new(),
             live_chunks: content::LiveChunkPool::default(),
             retained_file_count: 0,
             retained_file_bytes: 0,
@@ -1587,11 +1625,10 @@ impl VirtualHost {
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
-        let Some(next) = self
-            .next_read_handle_id
-            .checked_add(1)
-            .filter(|_| self.open_read_handles.len() < self.limits.max_open_virtual_files)
-        else {
+        let Some(next) = self.next_read_handle_id.checked_add(1).filter(|_| {
+            self.open_read_handles.len() + self.open_write_handles.len()
+                < self.limits.max_open_virtual_files
+        }) else {
             self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
             return Err(HostError::FileHandleLimit);
         };
@@ -1604,7 +1641,7 @@ impl VirtualHost {
                 position: 0,
             },
         );
-        *self.open_read_counts.entry(file_id).or_default() += 1;
+        *self.open_file_counts.entry(file_id).or_default() += 1;
         Ok(Some(handle))
     }
 
@@ -1627,9 +1664,9 @@ impl VirtualHost {
                 .ok_or(content::ContentStoreError::InvalidChunk)?
                 .content
                 .read_range(state.position, length)?
-        } else if let Some(id) = self.orphaned_file_content.get(&state.file_id) {
+        } else if let Some(orphan) = self.orphaned_file_content.get(&state.file_id) {
             self.evidence
-                .read_range(*id, state.position, length)?
+                .read_range(orphan.content_id, state.position, length)?
                 .ok_or(content::ContentStoreError::InvalidChunk)?
         } else {
             return Err(content::ContentStoreError::InvalidChunk);
@@ -1654,14 +1691,228 @@ impl VirtualHost {
         let Some(state) = self.open_read_handles.remove(&handle) else {
             return false;
         };
-        if let Some(count) = self.open_read_counts.get_mut(&state.file_id) {
+        self.release_open_file(state.file_id);
+        true
+    }
+
+    fn release_open_file(&mut self, file_id: VirtualFileId) {
+        if let Some(count) = self.open_file_counts.get_mut(&file_id) {
             *count -= 1;
             if *count == 0 {
-                self.open_read_counts.remove(&state.file_id);
-                self.orphaned_file_content.remove(&state.file_id);
+                self.open_file_counts.remove(&file_id);
+                self.orphaned_file_content.remove(&file_id);
             }
         }
+    }
+
+    /// Opens a write-only handle with an independent byte position.
+    ///
+    /// Append handles write at the current end of the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error if analysis stopped or too many handles are open.
+    pub fn open_virtual_file_write(
+        &mut self,
+        path: &str,
+        append: bool,
+    ) -> Result<Option<VirtualWriteHandle>, HostError> {
+        self.check_analysis_limit()?;
+        let Some(file_id) = self.virtual_file_id(path) else {
+            return Ok(None);
+        };
+        let Some(next) = self.next_write_handle_id.checked_add(1).filter(|_| {
+            self.open_read_handles.len() + self.open_write_handles.len()
+                < self.limits.max_open_virtual_files
+        }) else {
+            self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
+            return Err(HostError::FileHandleLimit);
+        };
+        let handle = VirtualWriteHandle(self.next_write_handle_id);
+        self.next_write_handle_id = next;
+        self.open_write_handles.insert(
+            handle,
+            WriteHandleState {
+                file_id,
+                position: 0,
+                append,
+            },
+        );
+        *self.open_file_counts.entry(file_id).or_default() += 1;
+        Ok(Some(handle))
+    }
+
+    /// Sets a write handle's absolute byte position.
+    pub fn seek_virtual_file_write_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        offset: usize,
+    ) -> bool {
+        let Some(state) = self.open_write_handles.get_mut(&handle) else {
+            return false;
+        };
+        state.position = offset;
         true
+    }
+
+    /// Closes a write handle.
+    pub fn close_virtual_file_write_handle(&mut self, handle: VirtualWriteHandle) -> bool {
+        let Some(state) = self.open_write_handles.remove(&handle) else {
+            return false;
+        };
+        self.release_open_file(state.file_id);
+        true
+    }
+
+    /// Writes at a handle's position, retaining writes to unlinked files as evidence.
+    ///
+    /// Returns false for an unknown handle. A write that fills the evidence
+    /// budget is retained in full before [`HostError::EvidenceLimit`] is returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns virtual storage, evidence, or allocation limit errors.
+    #[allow(clippy::too_many_lines)]
+    pub fn write_virtual_file_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        bytes: &[u8],
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        let Some(state) = self.open_write_handles.get(&handle).cloned() else {
+            return Ok(false);
+        };
+        if bytes.is_empty() {
+            return Ok(true);
+        }
+        let path = self.file_paths_by_id.get(&state.file_id).cloned();
+        if let Some(path) = &path {
+            let current_len = self
+                .files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?
+                .content
+                .len();
+            if state.append || state.position == current_len {
+                let Some(end) = current_len.checked_add(bytes.len()) else {
+                    self.record_limit(
+                        Engine::Runbox,
+                        0,
+                        "positioned write exceeds virtual file limit",
+                    );
+                    return Err(HostError::DiskFull);
+                };
+                self.write_file(path, bytes, true, Engine::Runbox, 0)?;
+                if let Some(state) = self.open_write_handles.get_mut(&handle) {
+                    state.position = end;
+                }
+                return Ok(true);
+            }
+        }
+        let (old_len, orphan_path) = if let Some(path) = &path {
+            let file = self
+                .files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            (file.content.len(), None)
+        } else {
+            let orphan = self
+                .orphaned_file_content
+                .get(&state.file_id)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            (orphan.size, Some(orphan.path.clone()))
+        };
+        let offset = if state.append {
+            old_len
+        } else {
+            state.position
+        };
+        let Some(end) = offset.checked_add(bytes.len()) else {
+            self.record_limit(
+                Engine::Runbox,
+                0,
+                "positioned write exceeds virtual file limit",
+            );
+            return Err(HostError::DiskFull);
+        };
+        let new_len = old_len.max(end);
+        if new_len > self.limits.max_artifact_bytes {
+            self.record_limit(
+                Engine::Runbox,
+                0,
+                "positioned write exceeds virtual file limit",
+            );
+            return Err(HostError::DiskFull);
+        }
+        if let Some(path) = &path {
+            let file = self
+                .files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            let retained_without_target =
+                self.retained_file_bytes - if file.baseline { 0 } else { old_len };
+            if new_len
+                > self
+                    .limits
+                    .max_total_virtual_file_bytes
+                    .saturating_sub(retained_without_target)
+            {
+                self.record_limit(
+                    Engine::Runbox,
+                    0,
+                    "positioned write exceeds virtual file budget",
+                );
+                return Err(HostError::DiskFull);
+            }
+            self.volume_after_write(old_len, new_len, Engine::Runbox, 0)?;
+        }
+        let mut current = if let Some(path) = &path {
+            self.files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?
+                .content
+                .read()?
+        } else {
+            let orphan = self
+                .orphaned_file_content
+                .get(&state.file_id)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            self.evidence
+                .read(orphan.content_id)?
+                .ok_or(content::ContentStoreError::InvalidChunk)?
+        };
+        current
+            .try_reserve(new_len - current.len())
+            .map_err(|_| content::ContentStoreError::Allocation)?;
+        current.resize(new_len, 0);
+        current[offset..end].copy_from_slice(bytes);
+        if let Some(path) = &path {
+            self.write_file(path, &current, false, Engine::Runbox, 0)?;
+        } else if let Some(path) = orphan_path {
+            let content_id = self
+                .evidence
+                .retain(&current)
+                .map_err(|_| HostError::EvidenceLimit)?;
+            self.unlinked_file_writes.push(UnlinkedFileWrite {
+                id: self.unlinked_file_writes.len() + 1,
+                path,
+                size: current.len(),
+                sha256: content_id.to_hex(),
+            });
+            self.unlinked_file_write_content.push(content_id);
+            if let Some(orphan) = self.orphaned_file_content.get_mut(&state.file_id) {
+                orphan.content_id = content_id;
+                orphan.size = new_len;
+            }
+        }
+        if let Some(state) = self.open_write_handles.get_mut(&handle) {
+            state.position = end;
+        }
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(0);
+            return Err(HostError::EvidenceLimit);
+        }
+        Ok(true)
     }
 
     /// Reads a bounded range of a live virtual file without caching the
@@ -2124,6 +2375,50 @@ impl VirtualHost {
         let Some(content_id) = id
             .checked_sub(1)
             .and_then(|index| self.displaced_file_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read_range(*content_id, offset, length)
+    }
+
+    /// Returns metadata for retained writes made after a file was unlinked.
+    #[must_use]
+    pub fn unlinked_file_writes(&self) -> &[UnlinkedFileWrite] {
+        &self.unlinked_file_writes
+    }
+
+    /// Reads the complete content of a retained unlinked-file write.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn unlinked_file_write_content(
+        &self,
+        id: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.unlinked_file_write_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read(*content_id)
+    }
+
+    /// Reads a range of a retained unlinked-file write.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn unlinked_file_write_content_range(
+        &self,
+        id: usize,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.unlinked_file_write_content.get(index))
         else {
             return Ok(None);
         };
@@ -2871,9 +3166,16 @@ impl Host for VirtualHost {
         let removed_file = self.files.remove(&normalized);
         if let Some(file) = &removed_file {
             self.file_paths_by_id.remove(&file.id);
-            if self.open_read_counts.contains_key(&file.id) {
+            if self.open_file_counts.contains_key(&file.id) {
                 if let Some(id) = content_id {
-                    self.orphaned_file_content.insert(file.id, id);
+                    self.orphaned_file_content.insert(
+                        file.id,
+                        OrphanedFile {
+                            content_id: id,
+                            path: normalized.clone(),
+                            size: file.content.len(),
+                        },
+                    );
                 }
             }
             self.volume_used_bytes -= file.content.len();
@@ -2938,7 +3240,7 @@ impl Host for VirtualHost {
         let target_file = self.files.get(&destination_key);
         let target_len = target_file.map_or(0, |file| file.content.len());
         let open_target = target_file
-            .filter(|file| self.open_read_counts.contains_key(&file.id))
+            .filter(|file| self.open_file_counts.contains_key(&file.id))
             .map(|file| {
                 (
                     file.id,
@@ -3003,7 +3305,18 @@ impl Host for VirtualHost {
             );
             self.displaced_files.push(displaced);
             self.displaced_file_content.push(content_id);
-            self.orphaned_file_content.insert(id, content_id);
+            self.orphaned_file_content.insert(
+                id,
+                OrphanedFile {
+                    content_id,
+                    path: destination_key.clone(),
+                    size: overwritten
+                        .as_ref()
+                        .expect("displaced file exists")
+                        .content
+                        .len(),
+                },
+            );
         }
         let prune_overwritten = overwritten
             .as_ref()
@@ -3109,7 +3422,7 @@ impl Host for VirtualHost {
         }
         let destination_file = self.files.get(&destination).expect("destination exists");
         let destination_id = destination_file.id;
-        if self.open_read_counts.contains_key(&destination_id) {
+        if self.open_file_counts.contains_key(&destination_id) {
             let displaced = DisplacedFile::new(
                 self.displaced_files.len() + 1,
                 &destination,
@@ -3129,8 +3442,14 @@ impl Host for VirtualHost {
             }
             self.displaced_files.push(displaced);
             self.displaced_file_content.push(content_id);
-            self.orphaned_file_content
-                .insert(destination_id, content_id);
+            self.orphaned_file_content.insert(
+                destination_id,
+                OrphanedFile {
+                    content_id,
+                    path: destination.clone(),
+                    size: bytes.len(),
+                },
+            );
         }
         if let Some(file) = self.files.remove(&source) {
             self.file_paths_by_id.remove(&file.id);
@@ -4870,6 +5189,166 @@ mod tests {
             cloned.read_virtual_file_handle(handle, 5).unwrap(),
             Some(b"cdef".to_vec())
         );
+    }
+
+    #[test]
+    fn write_handles_follow_moves_and_preserve_unlinked_writes() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"abcdef").unwrap();
+        let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let writer = host
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        assert!(host.seek_virtual_file_write_handle(writer, 2));
+        assert!(host.write_virtual_file_handle(writer, b"XY").unwrap());
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"abXYef".as_slice()));
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert!(host.write_virtual_file_handle(writer, b"!").unwrap());
+        assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+        assert!(host.write_virtual_file_handle(writer, b"?").unwrap());
+        assert_eq!(
+            host.read_virtual_file_handle(reader, 20).unwrap(),
+            Some(b"abXY!?".to_vec())
+        );
+        assert_eq!(host.virtual_volume().used_bytes, 0);
+        assert_eq!(
+            host.unlinked_file_write_content(1).unwrap(),
+            Some(b"abXY!?".to_vec())
+        );
+        assert!(host.close_virtual_file_write_handle(writer));
+        assert!(host.close_virtual_file_handle(reader));
+        assert_eq!(
+            host.unlinked_file_write_content(1).unwrap(),
+            Some(b"abXY!?".to_vec())
+        );
+    }
+
+    #[test]
+    fn write_handles_append_and_fill_sparse_gaps_without_extending_empty_writes() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"ab").unwrap();
+        let positioned = host
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        let append = host
+            .open_virtual_file_write(r"C:\a", true)
+            .unwrap()
+            .unwrap();
+        assert!(host.seek_virtual_file_write_handle(positioned, 5));
+        assert!(host.write_virtual_file_handle(positioned, b"").unwrap());
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"ab".as_slice()));
+        assert!(host.write_virtual_file_handle(positioned, b"x").unwrap());
+        assert!(host.seek_virtual_file_write_handle(append, 0));
+        assert!(host.write_virtual_file_handle(append, b"y").unwrap());
+        assert!(host.write_virtual_file_handle(positioned, b"z").unwrap());
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"ab\0\0\0xz".as_slice()));
+    }
+
+    #[test]
+    fn read_and_write_handles_share_the_limit() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 2,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", b"abc").unwrap();
+        let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let writer = host
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            host.open_virtual_file_write(r"C:\a", false),
+            Err(HostError::FileHandleLimit)
+        ));
+        assert!(matches!(
+            host.open_virtual_file_read(r"C:\a"),
+            Err(HostError::FileHandleLimit)
+        ));
+        assert!(host.close_virtual_file_handle(reader));
+        assert!(host.open_virtual_file_read(r"C:\a").unwrap().is_some());
+        assert!(host.close_virtual_file_write_handle(writer));
+    }
+
+    #[test]
+    fn failed_positioned_writes_do_not_modify_live_files_or_advance_handles() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_artifact_bytes: 4,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", b"abc").unwrap();
+        let writer = host
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        assert!(host.seek_virtual_file_write_handle(writer, 2));
+        assert!(matches!(
+            host.write_virtual_file_handle(writer, b"xyz"),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"abc".as_slice()));
+        assert!(host.write_virtual_file_handle(writer, b"x").unwrap());
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"abx".as_slice()));
+    }
+
+    #[test]
+    fn write_handle_to_displaced_file_does_not_change_replacement() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"source").unwrap();
+        host.add_virtual_file(r"C:\b", b"target").unwrap();
+        let writer = host
+            .open_virtual_file_write(r"C:\b", false)
+            .unwrap()
+            .unwrap();
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert!(host.write_virtual_file_handle(writer, b"T").unwrap());
+        assert_eq!(host.virtual_file(r"C:\b"), Some(b"source".as_slice()));
+        assert_eq!(
+            host.displaced_file_content(1).unwrap(),
+            Some(b"target".to_vec())
+        );
+        assert_eq!(
+            host.unlinked_file_write_content(1).unwrap(),
+            Some(b"Target".to_vec())
+        );
+        assert!(host.deleted_files().is_empty());
+    }
+
+    #[test]
+    fn unlinked_writes_retain_each_complete_version_at_evidence_limit() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_evidence_bytes: 8,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", b"abc").unwrap();
+        let writer = host
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+        host.add_virtual_file(r"C:\a", b"new").unwrap();
+        assert!(host.write_virtual_file_handle(writer, b"x").unwrap());
+        assert!(matches!(
+            host.write_virtual_file_handle(writer, b"y"),
+            Err(HostError::EvidenceLimit)
+        ));
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"new".as_slice()));
+        assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"abc".to_vec()));
+        assert_eq!(host.unlinked_file_writes().len(), 2);
+        assert_eq!(
+            host.unlinked_file_write_content(1).unwrap(),
+            Some(b"xbc".to_vec())
+        );
+        assert_eq!(
+            host.unlinked_file_write_content(2).unwrap(),
+            Some(b"xyc".to_vec())
+        );
+        assert_eq!(
+            host.unlinked_file_write_content_range(2, 1, 1).unwrap(),
+            Some(b"y".to_vec())
+        );
+        assert!(host.snapshot().limits_reached > 0);
     }
 
     #[test]

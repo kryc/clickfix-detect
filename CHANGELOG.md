@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add bounded virtual-file write handles with independent positions, sparse and
+  append writes, and complete queryable evidence for writes after unlinking.
 - Add bounded virtual-file read handles that survive moves and deletion,
   retaining open files displaced by moves as queryable evidence.
 - Honor the create flag when Windows Script opens a missing text file.
