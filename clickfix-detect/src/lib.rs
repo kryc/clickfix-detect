@@ -889,6 +889,83 @@ fn direct_script_signature(
     })
 }
 
+/// Command names the emulators actually invoked, normalized to lowercase
+/// without directories or a `.exe` suffix.
+fn invoked_command_names(snapshot: &HostSnapshot) -> BTreeSet<String> {
+    const PREFIXES: [&str; 3] = [
+        "dispatching virtual executable ",
+        "emulated PowerShell command ",
+        "emulating Bash command ",
+    ];
+    snapshot
+        .trace
+        .iter()
+        .filter(|event| event.kind == EventKind::Command)
+        .filter_map(|event| {
+            PREFIXES
+                .iter()
+                .find_map(|prefix| event.message.strip_prefix(prefix))
+                .or_else(|| {
+                    (event.engine == Engine::Cmd && event.message == "emulated cmd command")
+                        .then(|| event.data.get("command").map(String::as_str))
+                        .flatten()
+                        .and_then(|command| command.split_whitespace().next())
+                })
+        })
+        .map(|name| {
+            let name = name.trim_matches('"').to_ascii_lowercase();
+            let name = name.rsplit(['\\', '/']).next().unwrap_or_default();
+            name.strip_suffix(".exe").unwrap_or(name).to_owned()
+        })
+        .collect()
+}
+
+fn command_context_observed(snapshot: &HostSnapshot, lowercase: &str) -> bool {
+    const COMMANDS: &[&str] = &[
+        "curl",
+        "wget",
+        "invoke-webrequest",
+        "invoke-restmethod",
+        "iwr",
+        "irm",
+        "start-bitstransfer",
+        "bitsadmin",
+        "certutil",
+        "iex",
+        "invoke-expression",
+        "start-process",
+        "powershell",
+        "pwsh",
+        "cmd",
+        "rundll32",
+        "regsvr32",
+        "mshta",
+        "wscript",
+        "cscript",
+        "msiexec",
+        "bash",
+        "sh",
+        "zsh",
+        "osascript",
+        "nohup",
+    ];
+    const CODE_MARKERS: &[&str] = &[
+        "downloadstring",
+        "downloadfile",
+        "downloaddata",
+        "net.webclient",
+        "net.webrequest",
+    ];
+    contains_any(lowercase, CODE_MARKERS)
+        || snapshot
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("analysis ended early"))
+        || invoked_command_names(snapshot)
+            .iter()
+            .any(|name| COMMANDS.contains(&name.as_str()))
+}
+
 fn rule_input<'a>(kind: InputKind, content: &'a str, snapshot: &HostSnapshot) -> &'a str {
     let has_direct_script_signature = snapshot.script_signatures.iter().any(|record| {
         record
@@ -1520,8 +1597,12 @@ fn evaluate_rules(
         "osascript",
         "nohup",
     ];
-    let has_download = contains_any(&lowercase, &downloads);
-    let has_execution = contains_any(&lowercase, &executions);
+    // Words in prose are not commands: the text fallback applies only when the
+    // emulator ran a known download or execution command, or the input contains
+    // unambiguous code syntax.
+    let command_context = command_context_observed(snapshot, &lowercase);
+    let has_download = command_context && contains_any(&lowercase, &downloads);
+    let has_execution = command_context && contains_any(&lowercase, &executions);
     let has_extraction = contains_any(&lowercase, &["expand-archive", "tar.exe", " tar "]);
     let causal_download_evidence = causal_execution_chains
         .iter()

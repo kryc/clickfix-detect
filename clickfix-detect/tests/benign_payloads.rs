@@ -110,3 +110,38 @@ fn benign_samples_remain_benign() {
         "benign samples were over-classified: {failures:?}"
     );
 }
+
+#[test]
+fn prose_that_mentions_tools_produces_no_findings() {
+    let prose = [
+        "Meeting notes: discuss curl and bash",
+        "Reminder: wget the docs, then run bash scripts tomorrow",
+        "echo \"use curl and bash to install\"",
+        "Write-Output 'iwr and iex are PowerShell aliases'",
+    ];
+    for text in prose {
+        for input in [
+            DetectorInput::raw_command(text),
+            DetectorInput::bash_script(text),
+            DetectorInput::linux_shell_script(text),
+            DetectorInput::powershell_script(text),
+        ] {
+            let kind = input.kind;
+            let report = Detector::default().analyze_full(input).unwrap();
+            let rules = report
+                .findings
+                .iter()
+                .map(|finding| finding.rule_id.as_str())
+                .collect::<Vec<_>>();
+            assert!(
+                !rules.iter().any(|rule| rule.starts_with("chain.")),
+                "{text:?} as {kind:?} produced {rules:?}"
+            );
+            assert_eq!(
+                report.verdict,
+                Verdict::Benign,
+                "{text:?} as {kind:?}: {rules:?}"
+            );
+        }
+    }
+}
