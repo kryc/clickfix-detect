@@ -1,11 +1,11 @@
 use clap::{Parser, ValueEnum};
+use cli_support::MultilineAction as ReplAction;
 use clickfix_detect::{
     decode_text_bytes, render_human, AnalysisMode, AnalysisReport, Detector, DetectorInput,
     InputKind, SafeSourcePolicy, MAX_DETECTOR_INPUT_BYTES,
 };
 use emulator_core::{AnalysisLimits, NetworkPolicy};
-use rustyline::{error::ReadlineError, DefaultEditor};
-use std::io::{self, BufRead, IsTerminal, Read};
+use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -167,100 +167,43 @@ fn print_report(
 }
 
 fn run_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let detector = create_detector(arguments)?;
-    if io::stdin().is_terminal() {
-        run_terminal_interactive(arguments, &detector)
-    } else {
-        run_stream_interactive(arguments, &detector)
-    }
+    cli_support::run_multiline_session(&mut DetectSession {
+        arguments,
+        detector: create_detector(arguments)?,
+    })
 }
 
-fn run_terminal_interactive(
-    arguments: &Arguments,
-    detector: &Detector,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut editor = DefaultEditor::new()?;
-    let mut buffer = String::new();
-    loop {
-        let prompt = if buffer.is_empty() {
+struct DetectSession<'a> {
+    arguments: &'a Arguments,
+    detector: Detector,
+}
+
+impl cli_support::MultilineSession for DetectSession<'_> {
+    fn prompt(&self, buffer: &str) -> &'static str {
+        if buffer.is_empty() {
             "clickfix> "
         } else {
             "       > "
-        };
-        match editor.readline(prompt) {
-            Ok(line) => match accept_interactive_line(&line, &mut buffer) {
-                ReplAction::Continue => {}
-                ReplAction::Help => print_interactive_help(),
-                ReplAction::Exit => break,
-                ReplAction::Oversized => {
-                    eprintln!(
-                        "clickfix-detect: detector input exceeds the {MAX_DETECTOR_INPUT_BYTES} byte limit"
-                    );
-                    buffer.clear();
-                }
-                ReplAction::Evaluate => {
-                    let entry = buffer.trim_end().to_owned();
-                    if !entry.is_empty() {
-                        editor.add_history_entry(&entry)?;
-                    }
-                    evaluate_interactive(arguments, detector, &buffer);
-                    buffer.clear();
-                }
-            },
-            Err(ReadlineError::Interrupted) => buffer.clear(),
-            Err(ReadlineError::Eof) => {
-                if !buffer.trim().is_empty() {
-                    evaluate_interactive(arguments, detector, &buffer);
-                }
-                break;
-            }
-            Err(error) => return Err(error.into()),
         }
     }
-    Ok(())
-}
 
-fn run_stream_interactive(
-    arguments: &Arguments,
-    detector: &Detector,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
-    let mut buffer = String::new();
-    loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            if !buffer.trim().is_empty() {
-                evaluate_interactive(arguments, detector, &buffer);
-            }
-            break;
-        }
-        match accept_interactive_line(&line, &mut buffer) {
-            ReplAction::Continue => {}
-            ReplAction::Help => print_interactive_help(),
-            ReplAction::Exit => break,
-            ReplAction::Oversized => {
-                eprintln!(
-                    "clickfix-detect: detector input exceeds the {MAX_DETECTOR_INPUT_BYTES} byte limit"
-                );
-                buffer.clear();
-            }
-            ReplAction::Evaluate => {
-                evaluate_interactive(arguments, detector, &buffer);
-                buffer.clear();
-            }
-        }
+    fn accept_line(&self, line: &str, buffer: &mut String) -> ReplAction {
+        accept_interactive_line(line, buffer)
     }
-    Ok(())
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReplAction {
-    Continue,
-    Help,
-    Exit,
-    Oversized,
-    Evaluate,
+    fn help(&self) {
+        print_interactive_help();
+    }
+
+    fn rejected(&self) {
+        eprintln!(
+            "clickfix-detect: detector input exceeds the {MAX_DETECTOR_INPUT_BYTES} byte limit"
+        );
+    }
+
+    fn evaluate(&mut self, input: &str) {
+        evaluate_interactive(self.arguments, &self.detector, input);
+    }
 }
 
 fn accept_interactive_line(line: &str, buffer: &mut String) -> ReplAction {
@@ -273,7 +216,7 @@ fn accept_interactive_line(line: &str, buffer: &mut String) -> ReplAction {
         return ReplAction::Help;
     }
     if buffer.len().saturating_add(line.len()) > MAX_DETECTOR_INPUT_BYTES {
-        return ReplAction::Oversized;
+        return ReplAction::Rejected;
     }
     buffer.push_str(line);
     if !line.ends_with('\n') {
@@ -427,6 +370,7 @@ fn select_kind(kind: CliInputKind, content: &str, path: Option<&PathBuf>) -> Inp
 mod tests {
     use super::*;
     use rustyline::history::{History, SearchDirection};
+    use rustyline::DefaultEditor;
     use std::io::Cursor;
 
     #[test]

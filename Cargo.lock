@@ -343,6 +343,7 @@ dependencies = [
  "aho-corasick",
  "base64",
  "clap",
+ "cli-support",
  "criterion",
  "emulator-core",
  "runbox-emulator",
