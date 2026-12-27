@@ -2351,12 +2351,11 @@ impl Host for VirtualHost {
             return false;
         }
         let content_id = if let Some(file) = self.files.get(&normalized) {
-            match self.evidence.retain(&file.bytes) {
-                Ok(id) => Some(id),
-                Err(_) => {
-                    self.record_evidence_limit(depth);
-                    return false;
-                }
+            if let Ok(id) = self.evidence.retain(&file.bytes) {
+                Some(id)
+            } else {
+                self.record_evidence_limit(depth);
+                return false;
             }
         } else {
             None

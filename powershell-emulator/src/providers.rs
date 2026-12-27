@@ -20,6 +20,23 @@ pub(crate) enum ProviderDispatch {
     Handled(Option<Value>),
 }
 
+fn finish_move(
+    host: &mut dyn Host,
+    source: &str,
+    destination: &str,
+    depth: usize,
+) -> Result<(), PowerShellError> {
+    let moved = host.finish_file_move(source, destination, Engine::PowerShell, depth);
+    host.check_analysis_limit()?;
+    if moved {
+        Ok(())
+    } else {
+        Err(PowerShellError::Evaluation(
+            "virtual file move failed".into(),
+        ))
+    }
+}
+
 impl PowerShellEmulator {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn execute_provider_command(
@@ -968,6 +985,7 @@ impl PowerShellEmulator {
         )
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn copy_filesystem_item(
         &mut self,
         source: &str,
@@ -1000,18 +1018,7 @@ impl PowerShellEmulator {
                 };
             host.write_file(&destination_path, &bytes, false, Engine::PowerShell, depth)?;
             if move_item {
-                let moved = host.finish_file_move(
-                    &source.path,
-                    &destination_path,
-                    Engine::PowerShell,
-                    depth,
-                );
-                host.check_analysis_limit()?;
-                if !moved {
-                    return Err(PowerShellError::Evaluation(
-                        "virtual file move failed".into(),
-                    ));
-                }
+                finish_move(host, &source.path, &destination_path, depth)?;
             }
             return Ok(Some(Value::String(destination_path)));
         }
@@ -1086,13 +1093,7 @@ impl PowerShellEmulator {
                 let normalized = normalize_windows_path(&file);
                 let suffix = normalized.strip_prefix(&source_root).unwrap_or_default();
                 let target = format!("{destination_root}{suffix}");
-                let moved = host.finish_file_move(&file, &target, Engine::PowerShell, depth);
-                host.check_analysis_limit()?;
-                if !moved {
-                    return Err(PowerShellError::Evaluation(
-                        "virtual file move failed".into(),
-                    ));
-                }
+                finish_move(host, &file, &target, depth)?;
             }
             self.directories.retain(|directory, _| {
                 directory != &source_root && !directory.starts_with(&source_prefix)
