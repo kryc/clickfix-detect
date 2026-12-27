@@ -387,13 +387,19 @@ impl PowerShellEmulator {
                     origin: format!("PowerShell {command}"),
                     depth,
                 });
-                if response.is_none() {
+                if response
+                    .as_ref()
+                    .is_none_or(|response| response.status >= 400)
+                {
                     let name = if command == "invoke-restmethod" || command == "irm" {
                         "Invoke-RestMethod"
                     } else {
                         "Invoke-WebRequest"
                     };
-                    let message = format!("{name}: network response unavailable");
+                    let message = response.as_ref().map_or_else(
+                        || format!("{name}: network response unavailable"),
+                        |response| format!("{name}: HTTP status {}", response.status),
+                    );
                     let action =
                         named_or_positional(arguments, &["-erroraction", "-ea"], usize::MAX)
                             .unwrap_or("Continue")

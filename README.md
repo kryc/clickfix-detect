@@ -558,6 +558,7 @@ errors; asynchronous jobs retain their `TransientError` state.
 BITS file counts distinguish unavailable transfers from successful empty files.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
+PowerShell web cmdlets likewise report HTTP errors without writing output files.
 `regsvr32` also reports failure when a remote scriptlet is unavailable.
 Modeled PowerShell `WebClient` transfer methods and `WebRequest.GetResponse`
 raise catchable errors when their response is unavailable. The modeled
