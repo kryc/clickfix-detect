@@ -44,6 +44,9 @@ move the relevant entries into a dated section.
   one-line command piped through standard input or submitted interactively is
   classified the same as when passed as an argument. Hashes and spans still
   use the original input.
+- Human-readable reports print the "hashing and emulation skipped" prefilter
+  line only when analysis actually stopped at the prefilter, and list up to
+  ten warnings instead of reporting only counts.
 
 
 ### Changed

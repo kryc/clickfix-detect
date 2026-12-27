@@ -1207,7 +1207,7 @@ pub fn render_human(report: &AnalysisReport) -> String {
         report.artifacts.len(),
         report.virtual_files.len()
     ));
-    if report.prefilter.decision == PrefilterDecision::DefinitelyBenign {
+    if report.analysis_status == AnalysisStatus::PrefilterOnly {
         output.push_str("Prefilter: no known signals; hashing and emulation skipped\n");
     }
 
@@ -1285,7 +1285,22 @@ pub fn render_human(report: &AnalysisReport) -> String {
         }
     }
     render_analysis_gaps_human(&mut output, &report.confidence);
+    render_warnings_human(&mut output, &report.warnings);
     output
+}
+
+fn render_warnings_human(output: &mut String, warnings: &[String]) {
+    const SHOWN: usize = 10;
+    if warnings.is_empty() {
+        return;
+    }
+    output.push_str("\nWarnings\n");
+    for warning in warnings.iter().take(SHOWN) {
+        output.push_str(&format!("- {warning}\n"));
+    }
+    if warnings.len() > SHOWN {
+        output.push_str(&format!("- ... and {} more\n", warnings.len() - SHOWN));
+    }
 }
 
 fn render_analysis_gaps_human(output: &mut String, confidence: &Confidence) {
@@ -2637,6 +2652,27 @@ launchctl load "$HOME/Library/LaunchAgents/com.example.update.plist"
             Detector::infer_input_kind("cmd.exe /c echo one\ncmd.exe /c echo two\n"),
             InputKind::PowerShellScript
         );
+    }
+
+    #[test]
+    fn human_rendering_reflects_analysis_status_and_lists_warnings() {
+        let thorough = Detector::default()
+            .analyze_full(DetectorInput::raw_command("42"))
+            .unwrap();
+        assert_eq!(thorough.analysis_status, AnalysisStatus::Emulated);
+        assert!(!render_human(&thorough).contains("emulation skipped"));
+
+        let hot = Detector::default()
+            .analyze(DetectorInput::raw_command("42"))
+            .unwrap();
+        assert!(render_human(&hot).contains("emulation skipped"));
+
+        let mut report = thorough;
+        report.warnings = (0..12).map(|index| format!("warning {index}")).collect();
+        let rendered = render_human(&report);
+        assert!(rendered.contains("\nWarnings\n- warning 0\n"));
+        assert!(rendered.contains("- warning 9\n- ... and 2 more\n"));
+        assert!(!rendered.contains("warning 10"));
     }
 
     #[test]
