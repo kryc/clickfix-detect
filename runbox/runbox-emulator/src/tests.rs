@@ -3472,9 +3472,13 @@ fn internal_command_dispatch_obeys_child_process_budget() {
 #[test]
 fn top_level_command_and_script_have_process_records() {
     let mut runbox = Runbox::default();
-    runbox
+    let result = runbox
         .emulate(RunboxInput::RawCommand("cmd.exe /c missing.exe".into()))
         .unwrap();
+    assert_eq!(
+        result.snapshot.processes[0].state,
+        emulator_core::ProcessState::Exited(1)
+    );
     let records = runbox.host().processes();
     assert_eq!(records.len(), 2, "{records:?}");
     assert_eq!(records[0].program, "cmd.exe");
@@ -3531,4 +3535,27 @@ fn nested_process_record_limit_stops_execution() {
         runbox.host().processes()[0].state,
         emulator_core::ProcessState::Interrupted
     );
+}
+#[test]
+fn background_dispatch_failure_does_not_interrupt_completed_entry_process() {
+    let mut runbox = Runbox::default();
+    let too_deep = runbox.host().limits().max_depth + 1;
+    runbox
+        .process_intent(ProcessIntent {
+            program: "first.exe".into(),
+            args: Vec::new(),
+            command_line: "first.exe".into(),
+            origin: "test".into(),
+            depth: too_deep,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap();
+    assert!(runbox
+        .emulate(RunboxInput::RawCommand("cmd.exe /c echo ok".into()))
+        .is_err());
+    let records = runbox.host().processes();
+    assert_eq!(records[0].state, emulator_core::ProcessState::Interrupted);
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(0));
 }
