@@ -1371,7 +1371,7 @@ fn attrib_updates_and_displays_virtual_file_attributes() {
             .read_only
     );
     let result = runbox
-        .process_request(request(&["+H", "/D", "a.txt"]))
+        .process_request(request(&["+H", "/L", "a.txt"]))
         .unwrap()
         .unwrap();
     assert_eq!(result.exit_code, 1);
@@ -1477,6 +1477,90 @@ fn attrib_wildcards_and_recursion_respect_directory_boundaries() {
         .unwrap()
         .unwrap();
     assert_eq!(listing.stdout.len(), 1);
+}
+
+#[test]
+fn attrib_directory_option_changes_matching_directories_only_when_requested() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_directory(r"C:\work\folder\child")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_directory(r"C:\work-new\wrong")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\work\folder\note.txt", b"x")
+        .unwrap();
+    let request = |args: &[&str]| ProcessIntent {
+        program: "attrib.exe".into(),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
+        command_line: format!("attrib {}", args.join(" ")),
+        origin: "test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: r"C:\work".into(),
+        causes: Vec::new(),
+    };
+    let result = runbox
+        .process_request(request(&["+A", "*", "/S"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(
+        !runbox
+            .host()
+            .virtual_directory_attributes(r"C:\work\folder")
+            .unwrap()
+            .archive
+    );
+    let result = runbox
+        .process_request(request(&["+H", "*", "/S", "/D"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(
+        runbox
+            .host()
+            .virtual_directory_attributes(r"C:\work\folder")
+            .unwrap()
+            .hidden
+    );
+    assert!(
+        runbox
+            .host()
+            .virtual_directory_attributes(r"C:\work\folder\child")
+            .unwrap()
+            .hidden
+    );
+    assert!(
+        runbox
+            .host()
+            .virtual_file_attributes(r"C:\work\folder\note.txt")
+            .unwrap()
+            .hidden
+    );
+    assert!(
+        !runbox
+            .host()
+            .virtual_directory_attributes(r"C:\work-new\wrong")
+            .unwrap()
+            .hidden
+    );
+    let result = runbox
+        .process_request(request(&["-H", "folder", "/D"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(
+        !runbox
+            .host()
+            .virtual_directory_attributes(r"C:\work\folder")
+            .unwrap()
+            .hidden
+    );
 }
 
 #[test]
