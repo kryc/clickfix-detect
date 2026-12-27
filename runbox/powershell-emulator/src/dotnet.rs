@@ -957,6 +957,12 @@ impl PowerShellEmulator {
                 let response = response.ok_or_else(|| {
                     PowerShellError::Evaluation("WebRequest network response unavailable".into())
                 })?;
+                if response.status >= 400 {
+                    return Err(PowerShellError::Evaluation(format!(
+                        "WebRequest HTTP status {}",
+                        response.status
+                    )));
+                }
                 crate::builtins::network_response_value(response)
             }
             (Value::Object(type_name), "getstring")
