@@ -239,6 +239,41 @@ fn web_cmdlets_report_unavailable_responses_as_errors() {
 }
 
 #[test]
+fn web_cmdlets_report_http_error_statuses() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_network_responder(|_: &emulator_core::NetworkRequest| {
+        Ok(Some(NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        }))
+    });
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator
+        .emulate(
+            r"Invoke-WebRequest 'https://example.invalid/a' -OutFile 'C:\Temp\missing'; Write-Output 'after'",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert_eq!(
+        emulator.drain_stderr(),
+        ["Invoke-WebRequest: HTTP status 404"]
+    );
+    assert!(host.virtual_file(r"C:\Temp\missing").is_none());
+    emulator.drain_stdout();
+    let result = emulator
+        .emulate(
+            "try { Invoke-RestMethod 'https://example.invalid/b' -ErrorAction Stop } catch { Write-Output 'caught' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["caught"]);
+}
+
+#[test]
 fn bits_unavailable_response_reports_sync_error_and_preserves_async_job() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let mut emulator = PowerShellEmulator::new();
