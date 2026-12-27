@@ -29,6 +29,19 @@ fn webclient_unavailable_responses_raise_catchable_errors() {
 }
 
 #[test]
+fn webrequest_unavailable_response_raises_catchable_error() {
+    let (stdout, host) = emulate(
+        r"
+        $request = [Net.WebRequest]::Create('https://example.invalid/request')
+        try { $request.GetResponse(); Write-Output 'unexpected' }
+        catch { Write-Output 'request failed' }
+        ",
+    );
+    assert_eq!(stdout, ["request failed"]);
+    assert_eq!(host.snapshot().network_activity.len(), 1);
+}
+
+#[test]
 fn evaluates_arithmetic_strings_characters_and_ranges() {
     let (stdout, _) = emulate(
         r#"

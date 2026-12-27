@@ -910,10 +910,10 @@ impl PowerShellEmulator {
                     origin,
                     depth,
                 });
-                response.map_or_else(
-                    || Value::Object("BlockedNetworkResponse".into()),
-                    crate::builtins::network_response_value,
-                )
+                let response = response.ok_or_else(|| {
+                    PowerShellError::Evaluation("WebRequest network response unavailable".into())
+                })?;
+                crate::builtins::network_response_value(response)
             }
             (Value::Object(type_name), "getstring")
                 if type_name.to_ascii_lowercase().starts_with("encoding:") =>
