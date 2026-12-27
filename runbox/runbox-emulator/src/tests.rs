@@ -2900,3 +2900,53 @@ fn powershell_can_use_a_virtual_network_responder() {
         emulator_core::NetworkOutcome::Responded
     );
 }
+#[test]
+fn unavailable_network_responses_fail_modeled_downloaders() {
+    for max_trace_events in [0, 100] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_trace_events,
+            ..AnalysisLimits::default()
+        });
+        for (program, args) in [
+            (
+                "curl",
+                vec!["-o", r"C:\out.txt", "https://example.invalid/a"],
+            ),
+            ("wget", vec!["https://example.invalid/b"]),
+            ("finger", vec!["test@example.invalid"]),
+        ] {
+            let result = runbox
+                .process_request(ProcessIntent {
+                    program: program.into(),
+                    args: args.iter().map(|arg| (*arg).into()).collect(),
+                    command_line: format!("{program} {}", args.join(" ")),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: Vec::new(),
+                    current_directory: String::new(),
+                    causes: Vec::new(),
+                })
+                .unwrap()
+                .unwrap();
+            assert_ne!(result.exit_code, 0, "{program} reported success");
+            assert!(!result.stderr.is_empty(), "{program} omitted its error");
+        }
+        assert!(runbox.host().virtual_file(r"C:\out.txt").is_none());
+        let command = "curl https://example.invalid/a && echo should-not-run";
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), command.into()],
+                command_line: format!("cmd.exe /c {command}"),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: String::new(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_ne!(result.exit_code, 0);
+        assert!(result.stdout.is_empty());
+    }
+}

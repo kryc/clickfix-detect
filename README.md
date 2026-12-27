@@ -548,6 +548,8 @@ exact/default fixture is configured. Pass `--web-response` to configure a
 default synthetic response. ClickFix explicitly uses an empty synthetic
 response for blocked requests to explore possible download chains; its
 network activity still identifies those requests as blocked.
+Modeled `curl`, `wget`, and `finger` commands report a nonzero exit status
+when no network response is available.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console

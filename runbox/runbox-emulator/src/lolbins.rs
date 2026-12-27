@@ -37,21 +37,25 @@ impl Runbox {
             self.emit_utility_result(&[], &["FINGER: expected user@host".into()], 1, intent.depth);
             return;
         };
-        let response = self.host.network_request(NetworkIntent {
+        let Some(response) = self.host.network_request(NetworkIntent {
             method: "FINGER".into(),
             url: format!("finger://{host}/{user}"),
             origin: "runbox finger.exe".into(),
             depth: intent.depth,
-        });
-        let stdout = response
-            .map(|response| {
-                String::from_utf8_lossy(&response.body)
-                    .replace("\r\n", "\n")
-                    .lines()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        }) else {
+            self.emit_utility_result(
+                &[],
+                &["FINGER: network response unavailable".into()],
+                1,
+                intent.depth,
+            );
+            return;
+        };
+        let stdout = String::from_utf8_lossy(&response.body)
+            .replace("\r\n", "\n")
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         self.emit_utility_result(&stdout, &[], 0, intent.depth);
     }
 
@@ -148,6 +152,16 @@ impl Runbox {
             origin: format!("runbox {program}"),
             depth,
         });
+        if response.is_none() {
+            let exit_code = if program.starts_with("wget") { 4 } else { 7 };
+            self.emit_utility_result(
+                &[],
+                &[format!("{program}: network response unavailable")],
+                exit_code,
+                depth,
+            );
+            return Ok(());
+        }
         if let Some(response) = response {
             if let Some(output) = output {
                 self.write_network_file(&output, &response.body, Engine::Runbox, depth)?;
