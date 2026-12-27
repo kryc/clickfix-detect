@@ -1333,7 +1333,9 @@ fn evaluate_rules(
         .filter(|url| safe_sources.is_safe(url))
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
-    let causal_execution_chains = causal_execution_chains(snapshot);
+    let causal_adjacency = causal_adjacency(snapshot);
+    let causal_execution_chains =
+        causal_execution_chains(&causal_adjacency, snapshot.network_activity.len());
     let trusted_remote_msi =
         safely_sourced_network_process(snapshot, safe_sources, &["msiexec", "msiexec.exe"]);
     let trusted_remote_script_host = safely_sourced_network_process(
@@ -1764,7 +1766,8 @@ fn evaluate_rules(
         });
     }
 
-    let autorun_evidence = autorun_download_evidence(snapshot);
+    let autorun_evidence =
+        autorun_download_evidence(&causal_adjacency, snapshot.network_activity.len());
     if !autorun_evidence.is_empty() {
         findings.push(Finding {
             rule_id: "persistence.autorun-download".into(),
@@ -1786,7 +1789,7 @@ fn evaluate_rules(
         });
     }
 
-    let decode_execution_evidence = decode_write_execute_evidence(snapshot);
+    let decode_execution_evidence = decode_write_execute_evidence(snapshot, &causal_adjacency);
     if !decode_execution_evidence.is_empty() {
         findings.push(Finding {
             rule_id: "chain.decode-write-execute".into(),
@@ -1797,7 +1800,7 @@ fn evaluate_rules(
         });
     }
 
-    let execution_chain_evidence = download_write_execute_evidence(snapshot);
+    let execution_chain_evidence = download_write_execute_evidence(&causal_execution_chains);
     if !trusted_download_execution && !execution_chain_evidence.is_empty() {
         if let Some(finding) = findings.iter_mut().find(|finding| {
             matches!(
@@ -2081,21 +2084,30 @@ struct CausalExecutionPath {
     process: String,
 }
 
-fn causal_execution_chains(snapshot: &HostSnapshot) -> Vec<CausalExecutionPath> {
+type CausalAdjacency<'a> = BTreeMap<CausalEntity, Vec<&'a CausalEdge>>;
+
+fn causal_adjacency(snapshot: &HostSnapshot) -> CausalAdjacency<'_> {
+    let mut adjacency = CausalAdjacency::new();
+    for edge in &snapshot.causal_edges {
+        adjacency.entry(edge.from.clone()).or_default().push(edge);
+    }
+    adjacency
+}
+
+fn causal_execution_chains(
+    adjacency: &CausalAdjacency<'_>,
+    network_activity_count: usize,
+) -> Vec<CausalExecutionPath> {
     causal_execution_paths(
-        snapshot,
-        (1..=snapshot.network_activity.len()).map(|id| CausalEntity::NetworkActivity { id }),
+        adjacency,
+        (1..=network_activity_count).map(|id| CausalEntity::NetworkActivity { id }),
     )
 }
 
 fn causal_execution_paths(
-    snapshot: &HostSnapshot,
+    adjacency: &CausalAdjacency<'_>,
     starts: impl IntoIterator<Item = CausalEntity>,
 ) -> Vec<CausalExecutionPath> {
-    let mut adjacency = BTreeMap::<CausalEntity, Vec<&CausalEdge>>::new();
-    for edge in &snapshot.causal_edges {
-        adjacency.entry(edge.from.clone()).or_default().push(edge);
-    }
     let mut paths = Vec::new();
     for start in starts {
         let mut stack = vec![(
@@ -2195,9 +2207,9 @@ fn safely_sourced_network_process(
         })
 }
 
-fn download_write_execute_evidence(snapshot: &HostSnapshot) -> Vec<String> {
-    causal_execution_chains(snapshot)
-        .into_iter()
+fn download_write_execute_evidence(chains: &[CausalExecutionPath]) -> Vec<String> {
+    chains
+        .iter()
         .filter_map(|chain| {
             let files = chain
                 .entities
@@ -2219,9 +2231,12 @@ fn download_write_execute_evidence(snapshot: &HostSnapshot) -> Vec<String> {
         .collect()
 }
 
-fn decode_write_execute_evidence(snapshot: &HostSnapshot) -> Vec<String> {
+fn decode_write_execute_evidence(
+    snapshot: &HostSnapshot,
+    adjacency: &CausalAdjacency<'_>,
+) -> Vec<String> {
     causal_execution_paths(
-        snapshot,
+        adjacency,
         snapshot
             .artifacts
             .iter()
@@ -2234,13 +2249,12 @@ fn decode_write_execute_evidence(snapshot: &HostSnapshot) -> Vec<String> {
     .collect()
 }
 
-fn autorun_download_evidence(snapshot: &HostSnapshot) -> Vec<String> {
-    let mut adjacency = BTreeMap::<CausalEntity, Vec<&CausalEdge>>::new();
-    for edge in &snapshot.causal_edges {
-        adjacency.entry(edge.from.clone()).or_default().push(edge);
-    }
+fn autorun_download_evidence(
+    adjacency: &CausalAdjacency<'_>,
+    network_activity_count: usize,
+) -> Vec<String> {
     let mut evidence = BTreeSet::new();
-    for id in 1..=snapshot.network_activity.len() {
+    for id in 1..=network_activity_count {
         let start = CausalEntity::NetworkActivity { id };
         let mut stack = vec![(start.clone(), vec![start])];
         while let Some((node, path)) = stack.pop() {
@@ -2387,6 +2401,96 @@ fn assess_confidence(snapshot: &HostSnapshot) -> Confidence {
 mod tests {
     use super::*;
     use base64::Engine as _;
+
+    #[test]
+    fn causal_findings_preserve_evidence_for_large_graphs() {
+        use emulator_core::{ArtifactKind, Host, NetworkIntent, VirtualHost};
+
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        for id in 1..=128 {
+            host.network_intent(NetworkIntent {
+                method: "GET".into(),
+                url: format!(
+                    "https://{}/{id}",
+                    if id == 128 {
+                        "other.invalid"
+                    } else {
+                        "example.invalid"
+                    }
+                ),
+                origin: "test".into(),
+                depth: 0,
+            });
+            let artifact =
+                host.add_artifact(ArtifactKind::DecodedText, "test", "text/plain", b"x", 0);
+            let file = CausalEntity::VirtualFile {
+                path: format!(r"c:\users\test\start menu\programs\startup\{id}.bat"),
+            };
+            if id == 1 {
+                host.add_causal_edge(CausalEdge {
+                    from: file.clone(),
+                    to: CausalEntity::NetworkActivity { id },
+                    relation: CausalRelation::Derived,
+                    depth: 0,
+                });
+            }
+            for (from, to, relation) in [
+                (
+                    CausalEntity::NetworkActivity { id },
+                    file.clone(),
+                    CausalRelation::Written,
+                ),
+                (
+                    CausalEntity::Artifact { id: artifact },
+                    file.clone(),
+                    CausalRelation::Decoded,
+                ),
+                (
+                    file,
+                    CausalEntity::Process {
+                        command_line: format!("cmd /c {id}.bat"),
+                    },
+                    CausalRelation::Executed,
+                ),
+            ] {
+                host.add_causal_edge(CausalEdge {
+                    from,
+                    to,
+                    relation,
+                    depth: 0,
+                });
+            }
+        }
+        let snapshot = host.snapshot();
+        let mut policy = SafeSourcePolicy::empty();
+        policy.add_url_prefix("https://example.invalid/").unwrap();
+        let findings = evaluate_rules("", &snapshot, &policy);
+        for (rule, score, first) in [
+            (
+                "persistence.autorun-download",
+                55,
+                r"network content wrote autorun file c:\users\test\start menu\programs\startup\1.bat",
+            ),
+            (
+                "chain.decode-write-execute",
+                35,
+                "decoded artifact was executed by cmd /c 1.bat",
+            ),
+            (
+                "chain.download-write-execute",
+                45,
+                r"network activity produced c:\users\test\start menu\programs\startup\1.bat and executed cmd /c 1.bat",
+            ),
+        ] {
+            let finding = findings
+                .iter()
+                .find(|finding| finding.rule_id == rule)
+                .unwrap();
+            assert_eq!(finding.score, score);
+            assert_eq!(finding.evidence.len(), 10);
+            assert_eq!(finding.evidence[0], first);
+        }
+    }
 
     #[test]
     fn limited_script_signature_is_incomplete_not_invalid() {
