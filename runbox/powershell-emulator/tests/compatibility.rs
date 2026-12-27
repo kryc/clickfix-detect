@@ -10,6 +10,25 @@ fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
 }
 
 #[test]
+fn webclient_unavailable_responses_raise_catchable_errors() {
+    let script = r"
+        $client = CONSTRUCTOR
+        try { $client.DownloadString('https://example.invalid/string'); Write-Output 'unexpected' }
+        catch { Write-Output 'string failed' }
+        try { $client.DownloadData('https://example.invalid/data'); Write-Output 'unexpected' }
+        catch { Write-Output 'data failed' }
+        try { $client.DownloadFile('https://example.invalid/file', 'C:\Temp\file'); Write-Output 'unexpected' }
+        catch { Write-Output 'file failed' }
+        ";
+    for constructor in ["[Net.WebClient]::new()", "New-Object Net.WebClient"] {
+        let (stdout, host) = emulate(&script.replace("CONSTRUCTOR", constructor));
+        assert_eq!(stdout, ["string failed", "data failed", "file failed"]);
+        assert!(host.virtual_file(r"C:\Temp\file").is_none());
+        assert_eq!(host.snapshot().network_activity.len(), 3);
+    }
+}
+
+#[test]
 fn evaluates_arithmetic_strings_characters_and_ranges() {
     let (stdout, _) = emulate(
         r#"

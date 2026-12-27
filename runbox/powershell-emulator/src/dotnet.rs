@@ -715,7 +715,11 @@ impl PowerShellEmulator {
                     depth,
                 });
                 match (method.as_str(), response) {
-                    (_, None) => Value::Object("BlockedNetworkResponse".into()),
+                    (_, None) => {
+                        return Err(PowerShellError::Evaluation(
+                            "WebClient network response unavailable".into(),
+                        ));
+                    }
                     ("downloadstring", Some(response)) => {
                         Value::String(decode_utf8(&response.body))
                     }

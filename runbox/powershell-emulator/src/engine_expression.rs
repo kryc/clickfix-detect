@@ -774,10 +774,14 @@ impl PowerShellEmulator {
                     origin: "PowerShell WebClient.DownloadString".into(),
                     depth,
                 });
-                Ok(response.map_or_else(
-                    || Value::Object("BlockedNetworkResponse".into()),
-                    |response| Value::String(decode_utf8(&response.body)),
-                ))
+                response.map_or_else(
+                    || {
+                        Err(PowerShellError::Evaluation(
+                            "WebClient network response unavailable".into(),
+                        ))
+                    },
+                    |response| Ok(Value::String(decode_utf8(&response.body))),
+                )
             }
             (Value::Object(type_name), "downloaddata")
                 if type_name.to_ascii_lowercase().contains("webclient") =>
@@ -789,10 +793,14 @@ impl PowerShellEmulator {
                     origin: "PowerShell WebClient.DownloadData".into(),
                     depth,
                 });
-                Ok(response.map_or_else(
-                    || Value::Object("BlockedNetworkResponse".into()),
-                    |response| Value::Bytes(response.body),
-                ))
+                response.map_or_else(
+                    || {
+                        Err(PowerShellError::Evaluation(
+                            "WebClient network response unavailable".into(),
+                        ))
+                    },
+                    |response| Ok(Value::Bytes(response.body)),
+                )
             }
             (Value::Object(type_name), "downloadfile")
                 if type_name.to_ascii_lowercase().contains("webclient") =>
@@ -804,7 +812,10 @@ impl PowerShellEmulator {
                     origin: "PowerShell WebClient.DownloadFile".into(),
                     depth,
                 });
-                if let (Some(response), Some(path)) = (response, args.get(1)) {
+                let response = response.ok_or_else(|| {
+                    PowerShellError::Evaluation("WebClient network response unavailable".into())
+                })?;
+                if let Some(path) = args.get(1) {
                     host.write_file(
                         &path.as_string(),
                         &response.body,
@@ -812,12 +823,6 @@ impl PowerShellEmulator {
                         Engine::PowerShell,
                         depth,
                     )?;
-                } else {
-                    host.unsupported(
-                        Engine::PowerShell,
-                        depth,
-                        "network response is unavailable; DownloadFile destination was not created",
-                    );
                 }
                 Ok(Value::Null)
             }

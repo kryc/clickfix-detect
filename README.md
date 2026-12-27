@@ -550,6 +550,8 @@ response for blocked requests to explore possible download chains; its
 network activity still identifies those requests as blocked.
 Modeled `curl`, `wget`, `finger`, and BITS transfers report a nonzero exit
 status when no network response is available.
+Modeled PowerShell `WebClient` download methods raise catchable errors when
+their response is unavailable.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console
