@@ -17,7 +17,7 @@ fn command_flag_prints_echo_string_output() {
         String::from_utf8(output.stdout).unwrap(),
         "hello from the emulator\n"
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]
@@ -137,7 +137,7 @@ exit
 
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\n42\n");
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]
@@ -210,7 +210,7 @@ exit
 
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "1+3\n4\n");
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]
@@ -225,7 +225,7 @@ exit
     );
 
     assert!(output.status.success());
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [] as [u8; 0]);
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains(
         "writeoutput: The term 'writeoutput' is not recognized as a PowerShell command."
@@ -253,7 +253,7 @@ exit
     assert!(stdout.contains("Directory: c:\\users\\analysis\\demo"));
     assert!(stdout.lines().any(|line| line.ends_with(" child")));
     assert!(!stdout.contains("PSIsContainer="));
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]
@@ -291,7 +291,7 @@ exit
 
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "abc\nabc\ndef\n");
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
 #[test]

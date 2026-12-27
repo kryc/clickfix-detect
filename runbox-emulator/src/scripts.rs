@@ -333,7 +333,7 @@ impl Runbox {
                 depth + 1,
             )
         } else if extension == "hta" {
-            self.emulate_mshta(&[path.clone()], "", depth + 1)
+            self.emulate_mshta(std::slice::from_ref(path), "", depth + 1)
         } else {
             self.host.unsupported(
                 Engine::ShellAssociation,

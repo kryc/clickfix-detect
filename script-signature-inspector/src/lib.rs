@@ -1214,7 +1214,10 @@ mod tests {
         );
         assert!(timestamped.timestamp.present);
         assert_eq!(timestamped.timestamp.cryptographic_valid, Some(true));
-        assert!(!timestamped.timestamp.signers.is_empty());
+        assert_ne!(
+            timestamped.timestamp.signers,
+            [] as [model::ScriptSigner; 0]
+        );
         assert!(timestamped.timestamp.signing_time.is_some());
     }
 
@@ -1240,7 +1243,7 @@ mod tests {
             );
             assert_eq!(inspection.content_digest_valid, Some(true));
             assert_eq!(inspection.cryptographic_signature_valid, None);
-            assert!(!inspection.issues.is_empty());
+            assert_ne!(inspection.issues, [] as [std::string::String; 0]);
         }
 
         let small_signature = inspect(
@@ -1283,24 +1286,28 @@ mod tests {
             max_issues: 0,
             ..ScriptSignatureLimits::default()
         };
-        assert!(inspect(b"Write-Output safe", "txt", &limits)
-            .issues
-            .is_empty());
-        assert!(inspect(b"Write-Output safe", "ps1", &limits)
-            .issues
-            .is_empty());
+        assert_eq!(
+            inspect(b"Write-Output safe", "txt", &limits).issues,
+            [] as [std::string::String; 0]
+        );
+        assert_eq!(
+            inspect(b"Write-Output safe", "ps1", &limits).issues,
+            [] as [std::string::String; 0]
+        );
         let malformed =
             b"# SIG # Begin signature block\r\n# !!!!\r\n# SIG # End signature block\r\n";
-        assert!(inspect(
-            malformed,
-            "ps1",
-            &ScriptSignatureLimits {
-                max_issues: 0,
-                ..ScriptSignatureLimits::default()
-            }
-        )
-        .issues
-        .is_empty());
+        assert_eq!(
+            inspect(
+                malformed,
+                "ps1",
+                &ScriptSignatureLimits {
+                    max_issues: 0,
+                    ..ScriptSignatureLimits::default()
+                }
+            )
+            .issues,
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]

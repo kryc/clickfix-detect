@@ -644,7 +644,7 @@ mod tests {
             cursor = token.span.end;
         }
         assert_eq!(cursor, source.len());
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, Vec::new());
     }
 
     #[test]

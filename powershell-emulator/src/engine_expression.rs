@@ -681,13 +681,7 @@ impl PowerShellEmulator {
                     .read_file(&path, Engine::PowerShell, depth)
                     .map_or(Value::Null, Value::Bytes))
             }
-            ("io.file", "writealltext") => {
-                let path = args.first().map_or_else(String::new, Value::as_string);
-                let bytes = args.get(1).map_or_else(Vec::new, Value::as_bytes);
-                host.write_file(&path, &bytes, false, Engine::PowerShell, depth)?;
-                Ok(Value::Null)
-            }
-            ("io.file", "writeallbytes") => {
+            ("io.file", "writealltext" | "writeallbytes") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
                 let bytes = args.get(1).map_or_else(Vec::new, Value::as_bytes);
                 host.write_file(&path, &bytes, false, Engine::PowerShell, depth)?;

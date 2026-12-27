@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Kept workspace Clippy checks clean on newer Rust while preserving the
+  Rust 1.85 minimum supported version.
 - JScript arrays and objects preserve identity when mutated through aliases;
   cyclic values are reclaimed and emulator clones keep independent state.
 - Signature inspection and CLI regression coverage now includes a signed

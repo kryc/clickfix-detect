@@ -595,6 +595,9 @@ cargo run --release -p clickfix-detect --example perf_gate
 cargo bench -p clickfix-detect --bench hot_path
 ```
 
+The strict Clippy check is kept clean on the Rust 1.85.1 CI toolchain and
+newer Rust toolchains.
+
 Pushing a `v<workspace-version>` tag runs the release workflow, verifies the
 tag against Cargo metadata, tests the revision, and publishes Linux CLI and
 web-WASM archives with SHA-256 checksums.

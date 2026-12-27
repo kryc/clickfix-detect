@@ -266,10 +266,7 @@ impl CmdEmulator {
             },
             ..CommandOutput::default()
         };
-        loop {
-            let Some(context) = self.batch.as_ref() else {
-                break;
-            };
+        while let Some(context) = self.batch.as_ref() {
             if context.call_depth() < floor {
                 break;
             }

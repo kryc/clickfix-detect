@@ -159,7 +159,7 @@ fn unknown_commands_are_not_reinterpreted_as_expressions() {
         .emulate("$x=1;$y=3;WriteOutput $x+$y", &mut host, 0)
         .unwrap();
 
-    assert!(result.stdout.is_empty());
+    assert_eq!(result.stdout, [] as [std::string::String; 0]);
     assert!(host.snapshot().trace.iter().any(|event| {
         event.kind == EventKind::Unsupported
             && event.message == "unsupported PowerShell command: writeoutput"

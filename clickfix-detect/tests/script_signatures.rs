@@ -89,7 +89,10 @@ fn direct_input_inspection_shares_the_host_budget() {
         )))
         .unwrap();
 
-    assert!(report.script_signatures.is_empty());
+    assert_eq!(
+        report.script_signatures,
+        [] as [emulator_core::ScriptSignatureRecord; 0]
+    );
     assert!(report.trace.iter().any(|event| {
         event.kind == emulator_core::EventKind::LimitReached
             && event
