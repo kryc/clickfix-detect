@@ -1063,43 +1063,7 @@ pub(crate) fn looks_like_script(input: &str) -> bool {
         || lowercase.starts_with('$')
 }
 
-pub(crate) fn split_windows_command_line(input: &str) -> Vec<String> {
-    let mut arguments = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut backslashes = 0;
-    for character in input.chars() {
-        match character {
-            '\\' => backslashes += 1,
-            '"' => {
-                current.extend(std::iter::repeat_n('\\', backslashes / 2));
-                if backslashes % 2 == 0 {
-                    quoted = !quoted;
-                } else {
-                    current.push('"');
-                }
-                backslashes = 0;
-            }
-            character if character.is_whitespace() && !quoted => {
-                current.extend(std::iter::repeat_n('\\', backslashes));
-                backslashes = 0;
-                if !current.is_empty() {
-                    arguments.push(std::mem::take(&mut current));
-                }
-            }
-            character => {
-                current.extend(std::iter::repeat_n('\\', backslashes));
-                backslashes = 0;
-                current.push(character);
-            }
-        }
-    }
-    current.extend(std::iter::repeat_n('\\', backslashes));
-    if !current.is_empty() {
-        arguments.push(current);
-    }
-    arguments
-}
+pub(crate) use emulator_core::windows::split_windows_command_line;
 
 pub(crate) fn quote_argument(input: &str) -> String {
     if input.contains(char::is_whitespace) || input.contains('"') {

@@ -76,6 +76,8 @@ before hashing.
   range, format, regex, split, join, and replacement operators; variables,
   scopes, interpolation, arrays, maps, JSON, simple XML, functions, pipelines,
   `if`, `for`, `foreach`, `while`, `do`, `switch`, and error flow.
+- PowerShell process argument strings use the shared Windows splitter, which
+  preserves empty quoted arguments.
 - PowerShell transforms: standard and URL-safe Base64, hexadecimal,
   UTF-8/UTF-16/UTF-32, GZip/zlib, reversal, XOR, RC4, AES-CBC, and common
   hashes. Decoded data is retained as a provenance artifact.

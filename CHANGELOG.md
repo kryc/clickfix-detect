@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- PowerShell process argument strings preserve empty quoted arguments by
+  using the shared Windows command-line splitter.
 - Bash text tools read virtual file operands and report missing files; `head`
   and `tail` preserve exact bytes, including files without a final newline.
 - Bash redirected input advances across reads, and pipes and redirections
