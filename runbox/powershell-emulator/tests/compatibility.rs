@@ -78,6 +78,28 @@ fn webrequest_unavailable_response_raises_catchable_error() {
 }
 
 #[test]
+fn webrequest_http_error_status_raises_catchable_error() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.register_network_response(
+        "GET",
+        "https://example.invalid/missing",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        },
+    );
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "try { $r = [Net.WebRequest]::Create('https://example.invalid/missing'); $r.GetResponse(); Write-Output 'unexpected' } catch { Write-Output 'caught' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["caught"]);
+}
+
+#[test]
 fn httpclient_unavailable_responses_raise_catchable_errors() {
     let (stdout, host) = emulate(
         r"
