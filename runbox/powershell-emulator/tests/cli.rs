@@ -88,6 +88,27 @@ fn web_response_must_be_explicit_even_when_empty() {
 }
 
 #[test]
+fn cli_prints_nonterminating_errors_in_batch_and_interactive_modes() {
+    let batch = emulator_command()
+        .args(["-c", "Write-Error 'batch error'; Write-Output 'after'"])
+        .output()
+        .unwrap();
+    assert!(batch.status.success());
+    assert_eq!(String::from_utf8(batch.stdout).unwrap(), "after\n");
+    assert!(String::from_utf8(batch.stderr)
+        .unwrap()
+        .contains("batch error"));
+
+    let interactive =
+        run_interactive("Write-Error 'interactive error'\nWrite-Output 'after'\nexit\n");
+    assert!(interactive.status.success());
+    assert_eq!(String::from_utf8(interactive.stdout).unwrap(), "after\n");
+    assert!(String::from_utf8(interactive.stderr)
+        .unwrap()
+        .contains("interactive error"));
+}
+
+#[test]
 fn web_requests_are_still_reported_as_blocked() {
     let output = emulator_command()
         .args([

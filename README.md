@@ -560,6 +560,8 @@ script-level exception handling is not yet modeled.
 Runbox retains PowerShell child error output independently of trace retention.
 PowerShell web cmdlets report unavailable responses as non-terminating errors;
 `-ErrorAction Stop` makes them catchable.
+The PowerShell CLI prints non-terminating errors to stderr in batch and
+interactive modes.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console

@@ -81,7 +81,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let script = read_script(&arguments)?;
     let mut host = create_host(&arguments);
     let mut emulator = PowerShellEmulator::new();
-    let result = emulator.emulate(&script, &mut host, 0)?;
+    let result = emulator.emulate(&script, &mut host, 0);
+    for line in emulator.drain_stderr() {
+        eprintln!("{line}");
+    }
+    let result = result?;
 
     for line in result.stdout {
         println!("{line}");
@@ -172,6 +176,9 @@ fn evaluate_interactive(
 ) {
     let result = emulator.emulate(script, host, 0);
     let stdout = emulator.drain_stdout();
+    for line in emulator.drain_stderr() {
+        eprintln!("{line}");
+    }
     let formatted = result
         .as_ref()
         .ok()
