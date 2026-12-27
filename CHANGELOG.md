@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Start cmd child interpreters and associated batch scripts in the caller's directory.
 - Start Bash child interpreters and associated scripts in the caller's directory.
 - Add bounded nonblocking live event subscriptions with drop counts.
 - Add a bounded cursor-based event observation log with gap reporting.

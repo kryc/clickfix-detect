@@ -43,8 +43,8 @@ synchronous results when runbox has a model and remain deferred intents
 otherwise.
 Synchronous child dispatch propagates exhausted analysis budgets to the
 caller instead of treating them as an ordinary child exit failure.
-Bash child commands and scripts start in the caller's virtual directory;
-standalone embedders can set it with `BashEmulator::set_current_directory`.
+Bash and cmd child commands and scripts start in the caller's virtual directory;
+standalone embedders can set it with their `set_current_directory` methods.
 The common byte-oriented `*`/`?` shell matcher lives in
 `emulator_core::pattern`; Windows callers use ASCII-insensitive matching and
 POSIX callers use case-sensitive matching.

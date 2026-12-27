@@ -6,6 +6,19 @@ fn host() -> VirtualHost {
 }
 
 #[test]
+fn explicitly_set_starting_directory_is_used_for_paths_and_cd() {
+    let mut host = host();
+    host.add_virtual_file(r"D:\work\data", b"from work")
+        .unwrap();
+    let mut emulator = CmdEmulator::new();
+    emulator.set_current_directory(r"D:\work");
+    let result = emulator
+        .emulate("echo %CD% & type data", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, [r"D:\work", "from work"]);
+}
+
+#[test]
 fn environment_expansion_is_case_insensitive_and_deterministic() {
     let mut host = host();
     host.set_environment("Greeting", "hello");
