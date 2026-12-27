@@ -11,6 +11,7 @@ move the relevant entries into a dated section.
 
 - Add pluggable virtual network responders with request details and explicit
   response, decline, and error handling.
+- Preserve ClickFix's explicit empty-response model for blocked download chains.
 - Unconfigured web requests now fail rather than returning an empty synthetic
   response; callers can still opt into fixtures or real network access.
 - Add optional per-execution step budgets alongside cumulative session limits.
