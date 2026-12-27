@@ -45,12 +45,19 @@ pub fn classify_com_progid(program_id: &str) -> ComClass {
 pub fn split_windows_command_line(input: &str) -> Vec<String> {
     let mut arguments = Vec::new();
     let mut current = String::new();
+    // An argument exists once any character or quote is seen, so `""` is kept
+    // as an empty argument.
+    let mut present = false;
     let mut quoted = false;
     let mut backslashes = 0_usize;
     for character in input.chars() {
         match character {
-            '\\' => backslashes += 1,
+            '\\' => {
+                backslashes += 1;
+                present = true;
+            }
             '"' => {
+                present = true;
                 current.extend(std::iter::repeat_n('\\', backslashes / 2));
                 if backslashes % 2 == 0 {
                     quoted = !quoted;
@@ -62,19 +69,21 @@ pub fn split_windows_command_line(input: &str) -> Vec<String> {
             character if character.is_whitespace() && !quoted => {
                 current.extend(std::iter::repeat_n('\\', backslashes));
                 backslashes = 0;
-                if !current.is_empty() {
+                if present {
                     arguments.push(std::mem::take(&mut current));
+                    present = false;
                 }
             }
             character => {
                 current.extend(std::iter::repeat_n('\\', backslashes));
                 backslashes = 0;
                 current.push(character);
+                present = true;
             }
         }
     }
     current.extend(std::iter::repeat_n('\\', backslashes));
-    if !current.is_empty() {
+    if present {
         arguments.push(current);
     }
     arguments
@@ -103,6 +112,19 @@ pub fn process_intent_from_command_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splitter_keeps_empty_quoted_arguments_and_escapes() {
+        assert_eq!(
+            split_windows_command_line(r#"tool one "" two """#),
+            ["tool", "one", "", "two", ""]
+        );
+        assert_eq!(
+            split_windows_command_line(r#"a "b c" d\"e C:\dir\ "x y\\""#),
+            ["a", "b c", r#"d"e"#, r"C:\dir\", r"x y\"]
+        );
+        assert!(split_windows_command_line("   ").is_empty());
+    }
 
     #[test]
     fn classifies_common_com_aliases() {
