@@ -68,6 +68,9 @@ until that file changes or the host is dropped. Use
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.
+`VirtualHost::virtual_file_display_path` and
+`virtual_directory_display_path` expose preserved path spelling; lookup and
+existing report paths retain their platform-specific normalization.
 
 ## Safety model
 

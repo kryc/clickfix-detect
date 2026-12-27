@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve virtual file and directory path spelling independently of normalized
+  lookups, and expose it through `VirtualHost` display-path accessors.
 - Separate Runbox into its own in-repository Cargo workspace in preparation
   for extraction.
 - Store live virtual files in compressed content-addressed chunks, with
