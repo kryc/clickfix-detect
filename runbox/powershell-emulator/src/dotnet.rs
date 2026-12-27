@@ -299,18 +299,16 @@ impl PowerShellEmulator {
             ("io.file", "copy" | "move") => {
                 let source = args.first().map_or_else(String::new, Value::as_string);
                 let destination = args.get(1).map_or_else(String::new, Value::as_string);
-                if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
-                    host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
-                    if method == "move" {
-                        let moved =
-                            host.finish_file_move(&source, &destination, Engine::PowerShell, depth);
-                        host.check_analysis_limit()?;
-                        if !moved {
-                            return Err(PowerShellError::Evaluation(
-                                "virtual file move failed".into(),
-                            ));
-                        }
+                if method == "move" {
+                    if host.read_file(&source, Engine::PowerShell, depth).is_some()
+                        && !host.move_file(&source, &destination, Engine::PowerShell, depth)?
+                    {
+                        return Err(PowerShellError::Evaluation(
+                            "virtual file move failed".into(),
+                        ));
                     }
+                } else if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
+                    host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
                 }
                 Value::Null
             }

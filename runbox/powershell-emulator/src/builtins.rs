@@ -393,12 +393,8 @@ impl PowerShellEmulator {
                 } else {
                     format!("{parent}\\{new_name}")
                 };
-                if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
-                    host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
-                    let moved =
-                        host.finish_file_move(&source, &destination, Engine::PowerShell, depth);
-                    host.check_analysis_limit()?;
-                    if !moved {
+                if host.read_file(&source, Engine::PowerShell, depth).is_some() {
+                    if !host.move_file(&source, &destination, Engine::PowerShell, depth)? {
                         return Err(PowerShellError::Evaluation(
                             "virtual file rename failed".into(),
                         ));

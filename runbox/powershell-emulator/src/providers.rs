@@ -26,8 +26,7 @@ fn finish_move(
     destination: &str,
     depth: usize,
 ) -> Result<(), PowerShellError> {
-    let moved = host.finish_file_move(source, destination, Engine::PowerShell, depth);
-    host.check_analysis_limit()?;
+    let moved = host.move_file(source, destination, Engine::PowerShell, depth)?;
     if moved {
         Ok(())
     } else {
@@ -1016,9 +1015,10 @@ impl PowerShellEmulator {
                 } else {
                     destination.path
                 };
-            host.write_file(&destination_path, &bytes, false, Engine::PowerShell, depth)?;
             if move_item {
                 finish_move(host, &source.path, &destination_path, depth)?;
+            } else {
+                host.write_file(&destination_path, &bytes, false, Engine::PowerShell, depth)?;
             }
             return Ok(Some(Value::String(destination_path)));
         }
@@ -1084,17 +1084,13 @@ impl PowerShellEmulator {
             let normalized = normalize_windows_path(file);
             let suffix = normalized.strip_prefix(&source_root).unwrap_or_default();
             let target = format!("{destination_root}{suffix}");
-            if let Some(bytes) = host.read_file(file, Engine::PowerShell, depth) {
+            if move_item {
+                finish_move(host, file, &target, depth)?;
+            } else if let Some(bytes) = host.read_file(file, Engine::PowerShell, depth) {
                 host.write_file(&target, &bytes, false, Engine::PowerShell, depth)?;
             }
         }
         if move_item {
-            for file in files {
-                let normalized = normalize_windows_path(&file);
-                let suffix = normalized.strip_prefix(&source_root).unwrap_or_default();
-                let target = format!("{destination_root}{suffix}");
-                finish_move(host, &file, &target, depth)?;
-            }
             self.directories.retain(|directory, _| {
                 directory != &source_root && !directory.starts_with(&source_prefix)
             });

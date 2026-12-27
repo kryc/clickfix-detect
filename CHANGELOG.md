@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move virtual files without requiring additional file slots or disk capacity,
+  retaining complete contents and executable metadata.
 - Preserve virtual file and directory path spelling independently of normalized
   lookups, and expose it through `VirtualHost` display-path accessors.
 - Separate Runbox into its own in-repository Cargo workspace in preparation
