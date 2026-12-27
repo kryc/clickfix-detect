@@ -111,6 +111,31 @@ fn inspection_limits_produce_partial_reports() {
 }
 
 #[test]
+fn elf_truncation_counts_the_entries_that_collection_reports() {
+    let limits = BinaryInspectionLimits {
+        max_imports: 1,
+        ..BinaryInspectionLimits::default()
+    };
+    let inspection = inspect(&dynamic_elf64_importing_system(), &limits).unwrap();
+    assert_eq!(inspection.imports.len(), 1);
+    assert_eq!(inspection.imports[0].symbol, "system");
+    assert!(inspection.warnings.is_empty(), "{:?}", inspection.warnings);
+    assert_eq!(inspection.status, InspectionStatus::Complete);
+
+    let limits = BinaryInspectionLimits {
+        max_sections: 0,
+        ..BinaryInspectionLimits::default()
+    };
+    let inspection = inspect(&minimal_elf64(), &limits).unwrap();
+    assert!(inspection.sections.is_empty());
+    assert!(inspection
+        .warnings
+        .iter()
+        .any(|warning| warning == "ELF section list truncated"));
+    assert_eq!(inspection.status, InspectionStatus::Partial);
+}
+
+#[test]
 fn elf_nobits_sections_have_no_file_bytes_and_header_table_is_not_overlay() {
     let bytes = relocatable_elf64_with_bss();
     let inspection = inspect(&bytes, &BinaryInspectionLimits::default()).unwrap();
@@ -167,6 +192,62 @@ fn relocatable_elf64_with_bss() -> Vec<u8> {
     put_u64(&mut bytes, strtab + 24, names as u64);
     put_u64(&mut bytes, strtab + 32, SHSTRTAB.len() as u64);
     put_u64(&mut bytes, strtab + 48, 1);
+    bytes
+}
+
+/// ELF64 shared object whose dynamic symbol table holds the mandatory null
+/// symbol plus one undefined `system` import.
+fn dynamic_elf64_importing_system() -> Vec<u8> {
+    const DYNSTR: &[u8] = b"\0system\0";
+    let (dynstr, dynsym, hash, dynamic) = (176, 184, 232, 256);
+    let mut bytes = vec![0_u8; dynamic + 6 * 16];
+    bytes[0..4].copy_from_slice(b"\x7fELF");
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    put_u16(&mut bytes, 16, 3);
+    put_u16(&mut bytes, 18, 62);
+    put_u32(&mut bytes, 20, 1);
+    put_u64(&mut bytes, 32, 64);
+    put_u16(&mut bytes, 52, 64);
+    put_u16(&mut bytes, 54, 56);
+    put_u16(&mut bytes, 56, 2);
+    put_u16(&mut bytes, 58, 64);
+
+    let size = bytes.len() as u64;
+    for (header, (kind, offset, length)) in [(1, 0, size), (2, dynamic as u64, 96)]
+        .into_iter()
+        .enumerate()
+    {
+        let at = 64 + header * 56;
+        put_u32(&mut bytes, at, kind);
+        put_u32(&mut bytes, at + 4, 4);
+        put_u64(&mut bytes, at + 8, offset);
+        put_u64(&mut bytes, at + 16, offset);
+        put_u64(&mut bytes, at + 24, offset);
+        put_u64(&mut bytes, at + 32, length);
+        put_u64(&mut bytes, at + 40, length);
+        put_u64(&mut bytes, at + 48, 8);
+    }
+
+    bytes[dynstr..dynstr + DYNSTR.len()].copy_from_slice(DYNSTR);
+    put_u32(&mut bytes, dynsym + 24, 1);
+    bytes[dynsym + 28] = 0x12;
+    for (index, value) in [1_u32, 2, 1, 0, 0].into_iter().enumerate() {
+        put_u32(&mut bytes, hash + index * 4, value);
+    }
+    let entries = [
+        (4, hash),
+        (5, dynstr),
+        (6, dynsym),
+        (10, DYNSTR.len()),
+        (11, 24),
+        (0, 0),
+    ];
+    for (index, (tag, value)) in entries.into_iter().enumerate() {
+        put_u64(&mut bytes, dynamic + index * 16, tag);
+        put_u64(&mut bytes, dynamic + index * 16 + 8, value as u64);
+    }
     bytes
 }
 
