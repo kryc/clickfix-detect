@@ -5,7 +5,7 @@ use emulator_core::{
 };
 
 use crate::command_line::quote_argument;
-use crate::{Runbox, RunboxError};
+use crate::{BashError, CmdError, PowerShellError, Runbox, RunboxError, ScriptError};
 
 impl Runbox {
     pub(crate) fn queue_process(
@@ -217,10 +217,27 @@ impl Host for Runbox {
         self.process_frames.push(ProcessResult::default());
         let dispatched = self.dispatch_process(&intent);
         let mut result = self.process_frames.pop().unwrap_or_default();
-        if let Err(error) = dispatched {
-            result.exit_code = 1;
-            result.stderr.push(error.to_string());
-        }
+        let fatal_error = match dispatched {
+            Err(
+                RunboxError::Host(error)
+                | RunboxError::Cmd(CmdError::Host(error))
+                | RunboxError::Bash(BashError::Host(error))
+                | RunboxError::PowerShell(PowerShellError::Host(error))
+                | RunboxError::WindowsScript(ScriptError::Host(error)),
+            ) if matches!(
+                error,
+                HostError::StepLimit | HostError::DepthLimit { .. } | HostError::ChildProcessLimit
+            ) =>
+            {
+                Some(error)
+            }
+            Err(error) => {
+                result.exit_code = 1;
+                result.stderr.push(error.to_string());
+                None
+            }
+            Ok(()) => None,
+        };
         let end = self.host.checkpoint();
         let (network_end, artifact_end) = (end.network_activities, end.artifacts);
         let process = CausalEntity::Process {
@@ -253,6 +270,9 @@ impl Host for Runbox {
         );
         result.causes.sort();
         result.causes.dedup();
+        if let Some(error) = fatal_error {
+            return Err(error);
+        }
         Ok(Some(result))
     }
 

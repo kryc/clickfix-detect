@@ -25,6 +25,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Propagate exhausted analysis limits from synchronous Runbox child processes.
 - Avoid exponential backtracking in shared cmd, Bash and Runbox wildcard matching.
 - Reject virtual-file writes that exceed byte limits without truncating or
   replacing stored content; report `HostError::DiskFull` instead.
