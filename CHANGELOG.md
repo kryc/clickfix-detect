@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Represent virtual-volume capacity as `u64`, including on WASM.
 - Add a configurable single virtual-volume capacity and report logical usage,
   including baseline files and excluding deleted-file evidence.
 - Reject recursive PowerShell directory moves into the source subtree.
