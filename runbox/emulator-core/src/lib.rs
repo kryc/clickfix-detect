@@ -232,7 +232,7 @@ pub struct DeletedFile {
     pub executable: bool,
 }
 
-/// Metadata for an open file displaced by a move.
+/// Metadata for an open replacement target retained during a move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplacedFile {
     pub id: usize,
@@ -240,6 +240,13 @@ pub struct DisplacedFile {
     pub size: usize,
     pub sha256: String,
     pub executable: bool,
+    /// False if the evidence budget stopped the move before replacement.
+    #[serde(default = "default_true")]
+    pub move_completed: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -512,6 +519,7 @@ impl DisplacedFile {
             size: file.content.len(),
             sha256: file.sha256(),
             executable: file.executable,
+            move_completed: true,
         }
     }
 }
@@ -3286,6 +3294,16 @@ impl Host for VirtualHost {
                 .retain(&bytes)
                 .map_err(|_| HostError::EvidenceLimit)?;
             if self.evidence.is_exhausted() {
+                let mut retained = DisplacedFile::new(
+                    self.displaced_files.len() + 1,
+                    &destination_key,
+                    self.files
+                        .get(&destination_key)
+                        .expect("open target exists"),
+                );
+                retained.move_completed = false;
+                self.displaced_files.push(retained);
+                self.displaced_file_content.push(content_id);
                 self.record_evidence_limit(depth);
                 return Err(HostError::EvidenceLimit);
             }
@@ -3428,7 +3446,7 @@ impl Host for VirtualHost {
         let destination_file = self.files.get(&destination).expect("destination exists");
         let destination_id = destination_file.id;
         if self.open_file_counts.contains_key(&destination_id) {
-            let displaced = DisplacedFile::new(
+            let mut displaced = DisplacedFile::new(
                 self.displaced_files.len() + 1,
                 &destination,
                 destination_file,
@@ -3442,6 +3460,9 @@ impl Host for VirtualHost {
                 return false;
             };
             if self.evidence.is_exhausted() {
+                displaced.move_completed = false;
+                self.displaced_files.push(displaced);
+                self.displaced_file_content.push(content_id);
                 self.record_evidence_limit(depth);
                 return false;
             }
@@ -5430,6 +5451,7 @@ mod tests {
         assert!(host.close_virtual_file_handle(target));
         assert!(host.orphaned_file_content.is_empty());
         assert_eq!(host.displaced_files()[0].path, r"c:\b");
+        assert!(host.displaced_files()[0].move_completed);
         assert_eq!(
             host.displaced_file_content_range(1, 0, usize::MAX).unwrap(),
             Some(b"target".to_vec())
@@ -5455,7 +5477,36 @@ mod tests {
             host.read_virtual_file_handle(handle, 8).unwrap(),
             Some(b"old".to_vec())
         );
+        assert_eq!(host.displaced_files().len(), 1);
+        assert!(!host.displaced_files()[0].move_completed);
+        assert_eq!(
+            host.displaced_file_content(1).unwrap(),
+            Some(b"old".to_vec())
+        );
         assert!(host.snapshot().limits_reached > 0);
+    }
+
+    #[test]
+    fn legacy_move_retains_triggering_target_evidence_when_budget_fills() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_evidence_bytes: 3,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", b"old").unwrap();
+        host.add_virtual_file(r"C:\b", b"old").unwrap();
+        let handle = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+        assert!(!host.finish_file_move(r"C:\a", r"C:\b", Engine::Runbox, 0));
+        assert!(!host.displaced_files()[0].move_completed);
+        assert_eq!(
+            host.displaced_file_content(1).unwrap(),
+            Some(b"old".to_vec())
+        );
+        assert_eq!(
+            host.read_virtual_file_handle(handle, 3).unwrap(),
+            Some(b"old".to_vec())
+        );
+        assert_eq!(host.virtual_file(r"C:\a"), Some(b"old".as_slice()));
+        assert_eq!(host.virtual_file(r"C:\b"), Some(b"old".as_slice()));
     }
 
     #[test]

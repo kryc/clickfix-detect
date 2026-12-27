@@ -93,7 +93,9 @@ moves and changes when a file is removed and recreated.
 positions that survive moves and deletion. Append handles write at the current
 end; sparse writes fill gaps with zero bytes. Open files replaced by a move are
 retained under the evidence budget and exposed through `displaced_files` and
-its content accessors, separately from deleted-file evidence. Complete versions
+its content accessors, separately from deleted-file evidence. If retention
+fills the budget before replacement, the target remains live and the evidence
+record has `move_completed = false`. Complete versions
 written through an unlinked handle are retained under the same evidence budget
 and exposed through `unlinked_file_writes` and its content accessors. The
 open-handle limit is configured by `AnalysisLimits::max_open_virtual_files`
