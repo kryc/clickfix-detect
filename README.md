@@ -601,6 +601,8 @@ The strict Clippy check is kept clean on the Rust 1.85.1 CI toolchain and
 newer Rust toolchains.
 Rust source files use LF line endings; signed script fixtures retain their
 original bytes.
+The performance gate includes repeated virtual-file appends; binary and script
+signature inspections still run on each applicable write.
 
 Pushing a `v<workspace-version>` tag runs the release workflow, verifies the
 tag against Cargo metadata, tests the revision, and publishes Linux CLI and

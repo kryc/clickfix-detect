@@ -1,5 +1,5 @@
 use clickfix_detect::{Detector, DetectorInput};
-use emulator_core::{AnalysisLimits, Engine, Host, ProcessIntent};
+use emulator_core::{AnalysisLimits, Engine, Host, ProcessIntent, VirtualHost};
 use runbox_emulator::Runbox;
 use std::time::{Duration, Instant};
 
@@ -11,6 +11,9 @@ const THOROUGH_LIMIT: Duration = Duration::from_secs(15);
 const CHILD_ITERATIONS: usize = 1_000;
 const CHILD_FILE_BYTES: usize = 1024 * 1024;
 const CHILD_LIMIT: Duration = Duration::from_secs(2);
+const APPEND_ITERATIONS: usize = 1_024;
+const APPEND_CHUNK_BYTES: usize = 256;
+const APPEND_LIMIT: Duration = Duration::from_secs(1);
 
 fn main() {
     let detector = Detector::default();
@@ -31,12 +34,14 @@ fn main() {
     }
     let thorough_elapsed = thorough_started.elapsed();
     let child_elapsed = child_dispatch_elapsed();
+    let append_elapsed = file_append_elapsed();
 
     println!(
-        "{{\"hot_iterations\":{HOT_ITERATIONS},\"hot_ms\":{},\"thorough_iterations\":{THOROUGH_ITERATIONS},\"thorough_ms\":{},\"child_iterations\":{CHILD_ITERATIONS},\"child_ms\":{}}}",
+        "{{\"hot_iterations\":{HOT_ITERATIONS},\"hot_ms\":{},\"thorough_iterations\":{THOROUGH_ITERATIONS},\"thorough_ms\":{},\"child_iterations\":{CHILD_ITERATIONS},\"child_ms\":{},\"append_iterations\":{APPEND_ITERATIONS},\"append_ms\":{}}}",
         hot_elapsed.as_millis(),
         thorough_elapsed.as_millis(),
-        child_elapsed.as_millis()
+        child_elapsed.as_millis(),
+        append_elapsed.as_millis()
     );
     assert!(
         hot_elapsed <= HOT_LIMIT,
@@ -50,6 +55,32 @@ fn main() {
         child_elapsed <= CHILD_LIMIT,
         "child dispatch regression: {child_elapsed:?} exceeds {CHILD_LIMIT:?}"
     );
+    assert!(
+        append_elapsed <= APPEND_LIMIT,
+        "file append regression: {append_elapsed:?} exceeds {APPEND_LIMIT:?}"
+    );
+}
+
+fn file_append_elapsed() -> Duration {
+    let size = APPEND_ITERATIONS * APPEND_CHUNK_BYTES;
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: size,
+        max_total_virtual_file_bytes: size,
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    let chunk = [b'a'; APPEND_CHUNK_BYTES];
+    let started = Instant::now();
+    for _ in 0..APPEND_ITERATIONS {
+        host.write_file(r"C:\Temp\append.txt", &chunk, true, Engine::Cmd, 0)
+            .expect("append fits the configured budget");
+    }
+    let elapsed = started.elapsed();
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\append.txt"),
+        Some(vec![b'a'; size].as_slice())
+    );
+    elapsed
 }
 
 fn child_dispatch_elapsed() -> Duration {

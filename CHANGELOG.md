@@ -7,6 +7,11 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+### Improved
+
+- Account for virtual-file sizes and SHA-256 incrementally, avoiding repeated
+  whole-file work on ordinary appends while retaining per-write inspections.
+
 ### Fixed
 
 - Reject virtual-file writes that exceed byte limits without truncating or
