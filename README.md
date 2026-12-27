@@ -509,6 +509,9 @@ Script-signature status `limited` means a configured inspection limit stopped
 verification. Completed checks are retained, while unperformed checks remain
 unknown and lower analysis confidence.
 
+Signature tests include a non-ASCII UTF-8 script signed with an ephemeral
+self-signed test certificate; the signing key is not retained.
+
 `Detector::analyze` preserves hot-path behavior. `Detector::analyze_full`
 always attempts emulation, while `Detector::analyze_with_mode` accepts an
 explicit `AnalysisMode`.

@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Signature inspection and CLI regression coverage now includes a signed
+  non-ASCII UTF-8 fixture and checks its original byte offsets.
 - Script-signature inspection reports exhausted budgets as `limited` rather
   than declaring an unverified signature invalid; completed failures remain
   invalid and unperformed checks remain unknown.

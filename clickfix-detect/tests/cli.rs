@@ -227,6 +227,7 @@ fn signed_script_files_are_inspected_as_original_bytes() {
     for name in [
         "valid-ascii.ps1",
         "valid-utf8.ps1",
+        "valid-nonascii.ps1",
         "valid-utf8bom.ps1",
         "valid-utf16le.ps1",
         "valid-timestamped.ps1",
