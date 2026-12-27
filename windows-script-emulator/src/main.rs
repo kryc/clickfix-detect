@@ -4,7 +4,7 @@ use clap::Parser;
 use cli_support::EnvironmentOverride;
 use emulator_core::{AnalysisLimits, Host, HostSnapshot, NetworkPolicy, VirtualHost};
 use rustyline::{error::ReadlineError, DefaultEditor};
-use std::io::{self, IsTerminal, Read};
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use windows_script_emulator::{ScriptHost, ScriptLanguage, ScriptResult, WindowsScriptEmulator};
 
@@ -173,18 +173,13 @@ fn create_host(arguments: &Arguments) -> VirtualHost {
 }
 
 fn read_input(arguments: &Arguments) -> Result<String, io::Error> {
-    if let Some(path) = &arguments.file {
-        return std::fs::read_to_string(path);
-    }
-    if let Some(command) = &arguments.command {
-        return Ok(command.clone());
-    }
-    if let Some(command) = &arguments.positional {
-        return Ok(command.clone());
-    }
-    let mut source = String::new();
-    io::stdin().read_to_string(&mut source)?;
-    Ok(source)
+    cli_support::read_source(
+        arguments.file.as_deref(),
+        arguments.command.as_deref(),
+        arguments.positional.as_deref(),
+        io::stdin(),
+    )
+    .map(|(source, _)| source)
 }
 
 fn print_result(result: &ScriptResult) {

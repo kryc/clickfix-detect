@@ -3,7 +3,7 @@ use clap::{Parser, ValueEnum};
 use cli_support::EnvironmentOverride;
 use emulator_core::{AnalysisLimits, Host, HostPlatform, HostSnapshot, VirtualHost};
 use rustyline::{error::ReadlineError, DefaultEditor};
-use std::io::{self, BufRead, IsTerminal, Read};
+use std::io::{self, BufRead, IsTerminal};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -200,19 +200,13 @@ fn create_host(arguments: &Arguments) -> VirtualHost {
 }
 
 fn read_input(arguments: &Arguments) -> Result<(String, String), io::Error> {
-    if let Some(path) = &arguments.file {
-        return std::fs::read_to_string(path)
-            .map(|source| (source, path.to_string_lossy().into_owned()));
-    }
-    if let Some(command) = &arguments.command {
-        return Ok((command.clone(), "bash".into()));
-    }
-    if let Some(source) = &arguments.positional {
-        return Ok((source.clone(), "bash".into()));
-    }
-    let mut source = String::new();
-    io::stdin().read_to_string(&mut source)?;
-    Ok((source, "<stdin>".into()))
+    cli_support::read_source(
+        arguments.file.as_deref(),
+        arguments.command.as_deref(),
+        arguments.positional.as_deref(),
+        io::stdin(),
+    )
+    .map(|(source, label)| (source, label.unwrap_or_else(|| "bash".into())))
 }
 
 fn print_result(result: &bash_emulator::BashResult) {

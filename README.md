@@ -10,7 +10,7 @@ an explicit bounded public-HTTP(S) opt-in.
 | Package | Purpose |
 | --- | --- |
 | `script-signature-inspector` | Bounded Authenticode signature-block inspection for PowerShell and other signable scripts |
-| `cli-support` | Private shared native CLI helpers |
+| `cli-support` | Private shared native CLI helpers for environment overrides and source input |
 | `binary-inspector` | Bounded structural inspection for untrusted PE, ELF, thin Mach-O, and universal Mach-O bytes |
 | `emulator-core` | Shared trace events, evidence, artifacts, limits, host traits, and the in-memory virtual host |
 | `cmd-emulator` | Standalone, tokenized and AST-driven `cmd.exe`/batch emulation with virtual files and typed process intents |
