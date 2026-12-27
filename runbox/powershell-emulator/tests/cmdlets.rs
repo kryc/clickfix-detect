@@ -178,6 +178,43 @@ fn web_sessions_preserve_synthetic_cookies() {
 }
 
 #[test]
+fn bits_http_error_does_not_transfer_an_error_page() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.register_network_response(
+        "GET",
+        "https://example.invalid/missing",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        },
+    );
+    let result = emulator
+        .emulate(
+            r"
+            $job = Start-BitsTransfer -Source 'https://example.invalid/missing' -Destination 'C:\Temp\missing' -Asynchronous
+            Write-Output $job.JobState
+            Write-Output $job.FilesTransferred
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["Error", "0"]);
+    assert!(host.virtual_file(r"C:\Temp\missing").is_none());
+    emulator.drain_stdout();
+    let result = emulator
+        .emulate(
+            "try { Start-BitsTransfer -Source 'https://example.invalid/missing' -ErrorAction Stop } catch { Write-Output 'caught' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["caught"]);
+}
+
+#[test]
 fn bits_file_count_distinguishes_unavailable_and_empty_responses() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

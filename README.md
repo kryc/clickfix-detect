@@ -556,6 +556,7 @@ unavailable package instead of a successful result.
 Synchronous PowerShell `Start-BitsTransfer` reports unavailable responses as
 errors; asynchronous jobs retain their `TransientError` state.
 BITS file counts distinguish unavailable transfers from successful empty files.
+BITS records HTTP error responses as failed transfers rather than downloaded files.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.
