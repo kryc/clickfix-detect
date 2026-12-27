@@ -9,6 +9,9 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Script-signature inspection reports exhausted budgets as `limited` rather
+  than declaring an unverified signature invalid; completed failures remain
+  invalid and unperformed checks remain unknown.
 - PowerShell process argument strings preserve empty quoted arguments by
   using the shared Windows command-line splitter.
 - Bash text tools read virtual file operands and report missing files; `head`

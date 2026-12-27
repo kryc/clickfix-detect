@@ -1161,6 +1161,15 @@ fn authenticode_status(
             },
             "None",
         ),
+        ScriptSignatureStatus::Limited => (
+            "UnknownError",
+            if inspection.issues.is_empty() {
+                "Authenticode verification stopped at a configured inspection limit.".into()
+            } else {
+                inspection.issues.join("; ")
+            },
+            "Authenticode",
+        ),
         ScriptSignatureStatus::Parsed => (
             "UnknownError",
             "The Authenticode signature was parsed but not fully validated.".into(),

@@ -1980,6 +1980,7 @@ fn add_script_signature_findings(findings: &mut Vec<Finding>, snapshot: &HostSna
                 record.inspection.status,
                 ScriptSignatureStatus::Parsed
                     | ScriptSignatureStatus::IntegrityValid
+                    | ScriptSignatureStatus::Limited
                     | ScriptSignatureStatus::Unsupported
             )
         })
@@ -2339,6 +2340,7 @@ fn assess_confidence(snapshot: &HostSnapshot) -> Confidence {
                 record.inspection.status,
                 ScriptSignatureStatus::Parsed
                     | ScriptSignatureStatus::IntegrityValid
+                    | ScriptSignatureStatus::Limited
                     | ScriptSignatureStatus::Unsupported
             )
         })
@@ -2364,6 +2366,33 @@ fn assess_confidence(snapshot: &HostSnapshot) -> Confidence {
 mod tests {
     use super::*;
     use base64::Engine as _;
+
+    #[test]
+    fn limited_script_signature_is_incomplete_not_invalid() {
+        let mut host = emulator_core::VirtualHost::new(AnalysisLimits {
+            max_script_signature_bytes: 16,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(
+            r"C:\Temp\signed.ps1",
+            include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1"),
+        )
+        .unwrap();
+        let snapshot = host.snapshot();
+        assert_eq!(
+            snapshot.script_signatures[0].inspection.status,
+            ScriptSignatureStatus::Limited
+        );
+
+        let mut findings = Vec::new();
+        add_script_signature_findings(&mut findings, &snapshot);
+        let rules = findings
+            .iter()
+            .map(|finding| finding.rule_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(rules, ["powershell.signature-validation-incomplete"]);
+        assert!(assess_confidence(&snapshot).score < 100);
+    }
 
     #[test]
     fn benign_output_only_script_stays_benign() {

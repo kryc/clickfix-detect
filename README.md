@@ -505,6 +505,10 @@ standard input. Browser clipboard integrations can call
 `clickfix_wasm::prefilter_payload` and invoke full analysis only for a
 `candidate` decision.
 
+Script-signature status `limited` means a configured inspection limit stopped
+verification. Completed checks are retained, while unperformed checks remain
+unknown and lower analysis confidence.
+
 `Detector::analyze` preserves hot-path behavior. `Detector::analyze_full`
 always attempts emulation, while `Detector::analyze_with_mode` accepts an
 explicit `AnalysisMode`.
