@@ -135,6 +135,55 @@ impl Value {
     }
 }
 
+/// Canonical lowercase form of a type reference such as `[System.Int32]`,
+/// `Type:string` (a type literal value) or `string[]`. Integer and floating
+/// point aliases collapse to the names reported by [`Value::type_name`].
+pub(crate) fn normalize_type_name(name: &str) -> String {
+    let name = name.trim();
+    let name = name.strip_prefix("Type:").unwrap_or(name).trim();
+    let name = name
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(name)
+        .trim()
+        .to_ascii_lowercase();
+    if let Some(element) = name.strip_suffix("[]") {
+        return format!("{}[]", normalize_type_name(element));
+    }
+    let name = name.strip_prefix("system.").unwrap_or(&name);
+    match name {
+        "int" | "int32" | "int64" | "long" => "int64",
+        "double" | "float" | "single" | "decimal" => "double",
+        "bool" | "boolean" => "bool",
+        "hashtable" | "collections.hashtable" => "hashtable",
+        other => other,
+    }
+    .into()
+}
+
+/// Whether `value` is an instance of the normalized type `type_name`. Arrays
+/// carry no element type, so `T[]` matches when every element is a `T`.
+pub(crate) fn value_is_type(value: &Value, type_name: &str) -> bool {
+    match (type_name, value) {
+        (_, Value::Null) => false,
+        ("object", _) | ("array" | "object[]", Value::Array(_)) | ("array", Value::Bytes(_)) => {
+            true
+        }
+        ("type" | "runtimetype", Value::Object(name)) => name.starts_with("Type:"),
+        (_, Value::Map(values)) if type_name != "hashtable" => values
+            .get("__type")
+            .is_some_and(|name| normalize_type_name(&name.as_string()) == type_name),
+        _ => match type_name.strip_suffix("[]") {
+            Some(element) => match value {
+                Value::Bytes(_) => element == "byte",
+                Value::Array(values) => values.iter().all(|value| value_is_type(value, element)),
+                _ => false,
+            },
+            None => value.type_name() == type_name,
+        },
+    }
+}
+
 fn parse_integer(value: &str) -> Option<i64> {
     let value = value.trim().replace('_', "");
     if let Some(hex) = value

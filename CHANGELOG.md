@@ -78,6 +78,10 @@ move the relevant entries into a dated section.
 - PowerShell `-and` and `-or` short-circuit: the right operand is no longer
   evaluated when the left operand decides the result, so
   `$false -and $(throw 'x')` returns `False` instead of aborting.
+- PowerShell `-is` and `-isnot` recognize type literals, so
+  `'hello' -is [string]` and `3 -is [int]` are `True`. Type names are
+  normalized once (brackets, `System.` prefix, aliases and `T[]` arrays)
+  and shared by both operators.
 
 
 ### Changed
