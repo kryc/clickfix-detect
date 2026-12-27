@@ -260,6 +260,111 @@ value="one two"; set -- pre${value}" tail"; echo "$#"; echo "$1|$2"
 }
 
 #[test]
+fn input_streams_advance_reads_and_keep_bytes_faithful() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.write_file(
+        "/tmp/binary",
+        &[0, 255, b'\n', 1, b'\r'],
+        false,
+        emulator_core::Engine::Bash,
+        0,
+    )
+    .unwrap();
+    let mut emulator = BashEmulator::new();
+    let result = emulator
+        .emulate(
+            r#"
+printf 'one\ntwo\n' > /tmp/lines
+{ read first; read second; } < /tmp/lines
+echo "$first,$second"
+while read line; do echo "loop:$line"; done < /tmp/lines
+{ read skipped; cat; } < /tmp/lines
+touch /tmp/empty; read nothing < /tmp/empty; echo "eof:$?"
+printf last > /tmp/partial; read partial < /tmp/partial; echo "partial:$?:$partial"
+printf hello > /tmp/count
+wc -c < /tmp/count
+printf hello | wc -c
+echo hello | wc -c
+printf a; printf 'b\n'
+cat < /tmp/binary > /tmp/redirected
+cat /tmp/binary | cat > /tmp/piped
+{ cat; } < /tmp/binary > /tmp/grouped
+echo hi | base64
+printf hello | tee /tmp/teed > /dev/null
+"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "one,two",
+            "loop:one",
+            "loop:two",
+            "two",
+            "eof:1",
+            "partial:1:last",
+            "5",
+            "5",
+            "6",
+            "ab",
+            "aGkK",
+        ]
+    );
+    assert_eq!(host.virtual_file("/tmp/count"), Some(&b"hello"[..]));
+    assert_eq!(host.virtual_file("/tmp/teed"), Some(&b"hello"[..]));
+    assert_eq!(host.virtual_file("/tmp/partial"), Some(&b"last"[..]));
+    for path in ["/tmp/redirected", "/tmp/piped", "/tmp/grouped"] {
+        assert_eq!(
+            host.virtual_file(path),
+            Some(&[0, 255, b'\n', 1, b'\r'][..]),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn failed_redirected_commands_restore_stdin() {
+    for source in [
+        "{ while true; do echo loop; done; } < /tmp/lines",
+        "fail() { while true; do echo loop; done; }; fail < /tmp/lines",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_loop_iterations: 2,
+            ..AnalysisLimits::default()
+        });
+        host.write_file(
+            "/tmp/lines",
+            b"leaked\n",
+            false,
+            emulator_core::Engine::Bash,
+            0,
+        )
+        .unwrap();
+        let mut emulator = BashEmulator::new();
+        assert!(emulator.emulate(source, &mut host, 0).is_err());
+        let result = emulator
+            .emulate("read word; echo \"$?:$word\"", &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["1:"], "{source}");
+    }
+}
+
+#[test]
+fn subshell_reads_advance_inherited_input() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate(
+            "printf 'one\\ntwo\\n' > /tmp/lines; { ( read first ); read second; echo \"$second\"; } < /tmp/lines",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["two"]);
+}
+
+#[test]
 fn output_process_substitution_consumes_virtual_output() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();

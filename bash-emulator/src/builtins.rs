@@ -1,4 +1,5 @@
 use crate::runtime::FlowControl;
+use crate::stream::InputStream;
 use crate::{BashEmulator, BashError, CommandOutput};
 use base64::Engine as _;
 use emulator_core::{
@@ -59,13 +60,13 @@ pub(crate) fn execute(
             };
             test(emulator, arguments, host, depth)
         }
-        "read" => read(emulator, arguments, input),
+        "read" => read(emulator, arguments),
         "mkdir" => mkdir(emulator, arguments, host, depth)?,
         "rmdir" => rmdir(emulator, arguments, host, depth),
         "rm" => rm(emulator, arguments, host, depth),
         "touch" => touch(emulator, arguments, host, depth)?,
-        "cat" => cat(emulator, arguments, input, input_causes, host, depth),
-        "base64" => base64_command(emulator, arguments, input, input_causes, host, depth),
+        "cat" => cat(emulator, arguments, raw_input, input_causes, host, depth),
+        "base64" => base64_command(emulator, arguments, raw_input, input_causes, host, depth),
         "gzip" | "gunzip" => gzip_command(
             emulator,
             name,
@@ -85,8 +86,8 @@ pub(crate) fn execute(
         "tail" => tail(arguments, input),
         "sort" => sort(input),
         "uniq" => uniq(input),
-        "wc" => wc(arguments, input),
-        "tee" => tee(emulator, arguments, input, input_causes, host, depth)?,
+        "wc" => wc(arguments, raw_input.unwrap_or_default()),
+        "tee" => tee(emulator, arguments, raw_input, input_causes, host, depth)?,
         "env" => env(emulator, arguments, host, depth)?,
         "local" | "declare" | "typeset" | "readonly" => {
             assign_shell_variables(emulator, arguments, host, depth)
@@ -122,6 +123,11 @@ pub(crate) fn execute(
         "umask" => line("0022"),
         _ => return Ok(None),
     };
+    if consumes_stdin(name, arguments) {
+        if let Some(stdin) = emulator.stdin.as_mut() {
+            stdin.consume_all();
+        }
+    }
     let mut output = output;
     if output.causes.is_empty()
         && matches!(
@@ -132,6 +138,17 @@ pub(crate) fn execute(
         output.causes = input_causes.to_vec();
     }
     Ok(Some(output))
+}
+
+/// Whether a builtin reads its standard input to the end.
+fn consumes_stdin(name: &str, arguments: &[String]) -> bool {
+    match name {
+        "grep" | "head" | "tail" | "sort" | "uniq" | "wc" | "tee" => true,
+        "cat" | "base64" | "gzip" | "gunzip" => {
+            arguments.iter().all(|argument| argument.starts_with('-'))
+        }
+        _ => false,
+    }
 }
 
 fn success() -> CommandOutput {
@@ -177,10 +194,14 @@ fn echo(arguments: &[String]) -> CommandOutput {
     if escapes {
         value = interpret_escapes(&value);
     }
-    if newline || !value.is_empty() {
+    if newline {
         line(value)
     } else {
-        success()
+        CommandOutput {
+            stdout: crate::bytes_to_lines(value.as_bytes()),
+            raw_stdout: Some(value.into_bytes()),
+            ..CommandOutput::default()
+        }
     }
 }
 
@@ -222,6 +243,7 @@ fn printf(arguments: &[String]) -> CommandOutput {
     }
     CommandOutput {
         stdout: output.split_terminator('\n').map(str::to_owned).collect(),
+        raw_stdout: Some(output.into_bytes()),
         ..CommandOutput::default()
     }
 }
@@ -453,12 +475,12 @@ fn numeric(value: &str) -> i64 {
     value.parse().unwrap_or(0)
 }
 
-fn read(emulator: &mut BashEmulator, arguments: &[String], input: &[String]) -> CommandOutput {
+fn read(emulator: &mut BashEmulator, arguments: &[String]) -> CommandOutput {
     let names = arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
         .collect::<Vec<_>>();
-    let Some(line) = input.first() else {
+    let Some((line, terminated)) = emulator.stdin.as_mut().and_then(InputStream::read_line) else {
         return status(1);
     };
     let values = line.split_whitespace().collect::<Vec<_>>();
@@ -470,7 +492,7 @@ fn read(emulator: &mut BashEmulator, arguments: &[String], input: &[String]) -> 
         };
         emulator.runtime.variables.insert((*name).clone(), value);
     }
-    success()
+    status(i32::from(!terminated))
 }
 
 fn mkdir(
@@ -575,7 +597,7 @@ fn touch(
 fn cat(
     emulator: &BashEmulator,
     arguments: &[String],
-    input: &[String],
+    raw_input: Option<&[u8]>,
     input_causes: &[CausalEntity],
     host: &mut dyn Host,
     depth: usize,
@@ -585,8 +607,10 @@ fn cat(
         .filter(|argument| !argument.starts_with('-'))
         .collect::<Vec<_>>();
     if paths.is_empty() {
+        let bytes = raw_input.unwrap_or_default().to_vec();
         return CommandOutput {
-            stdout: input.to_vec(),
+            stdout: crate::bytes_to_lines(&bytes),
+            raw_stdout: Some(bytes),
             causes: input_causes.to_vec(),
             ..CommandOutput::default()
         };
@@ -618,7 +642,7 @@ fn cat(
 fn base64_command(
     emulator: &BashEmulator,
     arguments: &[String],
-    input: &[String],
+    raw_input: Option<&[u8]>,
     input_causes: &[CausalEntity],
     host: &mut dyn Host,
     depth: usize,
@@ -634,7 +658,7 @@ fn base64_command(
         };
         bytes
     } else {
-        input.join("\n").into_bytes()
+        raw_input.unwrap_or_default().to_vec()
     };
     if !decode {
         return line(base64::engine::general_purpose::STANDARD.encode(bytes));
@@ -1087,20 +1111,18 @@ fn uniq(input: &[String]) -> CommandOutput {
     }
 }
 
-fn wc(arguments: &[String], input: &[String]) -> CommandOutput {
-    let words = input
-        .iter()
-        .map(|line| line.split_whitespace().count())
-        .sum::<usize>();
-    let bytes = input.iter().map(|line| line.len() + 1).sum::<usize>();
+fn wc(arguments: &[String], input: &[u8]) -> CommandOutput {
+    let lines = input.split(|byte| *byte == b'\n').count() - 1;
+    let words = String::from_utf8_lossy(input).split_whitespace().count();
+    let bytes = input.len();
     let value = if arguments.iter().any(|argument| argument == "-l") {
-        input.len()
+        lines
     } else if arguments.iter().any(|argument| argument == "-w") {
         words
     } else if arguments.iter().any(|argument| argument == "-c") {
         bytes
     } else {
-        return line(format!("{} {words} {bytes}", input.len()));
+        return line(format!("{lines} {words} {bytes}"));
     };
     line(value.to_string())
 }
@@ -1108,17 +1130,13 @@ fn wc(arguments: &[String], input: &[String]) -> CommandOutput {
 fn tee(
     emulator: &BashEmulator,
     arguments: &[String],
-    input: &[String],
+    raw_input: Option<&[u8]>,
     input_causes: &[CausalEntity],
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
     let append = arguments.iter().any(|argument| argument == "-a");
-    let bytes = if input.is_empty() {
-        Vec::new()
-    } else {
-        format!("{}\n", input.join("\n")).into_bytes()
-    };
+    let bytes = raw_input.unwrap_or_default().to_vec();
     for path in arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
@@ -1134,7 +1152,8 @@ fn tee(
         )?;
     }
     Ok(CommandOutput {
-        stdout: input.to_vec(),
+        stdout: crate::bytes_to_lines(&bytes),
+        raw_stdout: Some(bytes),
         causes: input_causes.to_vec(),
         ..CommandOutput::default()
     })

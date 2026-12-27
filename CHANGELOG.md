@@ -9,6 +9,9 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Bash redirected input advances across reads, and pipes and redirections
+  preserve byte content and final-newline fidelity. Input redirections are
+  restored after errors.
 - Bash assignments preserve quoted spaces, and IFS field splitting applies
   to unquoted expansions rather than literal word fragments.
 - POSIX virtual file paths preserve unresolved parent components and create
