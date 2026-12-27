@@ -62,7 +62,8 @@ Moving or renaming a file does not create deleted-file evidence. Custom
 `Host` implementations must override `move_file` to support moves between
 distinct paths; its default refuses them to avoid modifying aliases. The
 virtual host moves files without needing spare file slots or disk capacity;
-recursive directory moves can stop partway through if a later move fails.
+same-path moves do not rewrite or promote the file. Recursive directory moves
+can stop partway through if a later move fails.
 PowerShell rejects moving a directory into itself or one of its descendants.
 The host currently models one volume for all virtual paths. Its logical
 capacity is set by `AnalysisLimits::max_virtual_volume_bytes`, independently
