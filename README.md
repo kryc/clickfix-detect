@@ -108,9 +108,9 @@ retained in deleted and displaced file evidence.
 Directories carry independent POSIX mode metadata, defaulting to `0755`; it is
 not yet enforced.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
-symbolic `rwxst` clauses; omitted classes apply to all (umask is not modeled).
-Conditional `X`, mode-copy clauses, options, and directory modes are not
-supported. Missing files and unsupported operations return errors; custom
+symbolic `rwxst` clauses on files and directories; omitted classes apply to
+all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are
+not supported. Missing paths and unsupported operations return errors; custom
 `Host` implementations must implement the optional mode methods to support
 `chmod`, which otherwise reports the operation as unsupported.
 Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards,

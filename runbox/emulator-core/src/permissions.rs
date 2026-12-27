@@ -10,6 +10,37 @@ pub enum ModeUpdate {
     Unsupported,
 }
 
+/// Applies a mode to a file or directory through a host's optional permission APIs.
+///
+/// # Errors
+///
+/// Returns host resource-limit errors.
+pub fn apply_to_path(
+    host: &mut dyn Host,
+    path: &str,
+    specification: &str,
+    engine: Engine,
+    depth: usize,
+) -> Result<ModeUpdate, HostError> {
+    if host.file_mode(path).is_some() || !host.directory_exists(path) {
+        return apply_to_file(host, path, specification, engine, depth);
+    }
+    if apply_mode(0, specification).is_none() {
+        return Ok(ModeUpdate::Invalid);
+    }
+    let Some(current) = host.directory_mode(path) else {
+        return Ok(ModeUpdate::Unsupported);
+    };
+    let Some(mode) = apply_mode(current, specification) else {
+        return Ok(ModeUpdate::Invalid);
+    };
+    Ok(if host.set_directory_mode(path, mode, engine, depth)? {
+        ModeUpdate::Applied
+    } else {
+        ModeUpdate::Unsupported
+    })
+}
+
 /// Applies a mode to a file through a host's optional permission API.
 ///
 /// # Errors

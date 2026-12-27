@@ -510,7 +510,7 @@ impl Runbox {
         let mut errors = Vec::new();
         for path in &intent.args[1..] {
             let path = resolve_linux_path(&current_directory, path);
-            match emulator_core::permissions::apply_to_file(
+            match emulator_core::permissions::apply_to_path(
                 &mut self.host,
                 &path,
                 mode,
@@ -526,12 +526,9 @@ impl Runbox {
                     errors.push(format!("chmod: file not found: {path}"));
                 }
                 emulator_core::permissions::ModeUpdate::Unsupported => {
-                    self.host.unsupported(
-                        Engine::Bash,
-                        intent.depth,
-                        "chmod file mode is unavailable",
-                    );
-                    errors.push(format!("chmod: unsupported file mode: {path}"));
+                    self.host
+                        .unsupported(Engine::Bash, intent.depth, "chmod mode is unavailable");
+                    errors.push(format!("chmod: unsupported mode: {path}"));
                 }
             }
         }

@@ -1376,6 +1376,52 @@ fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
 }
 
 #[test]
+fn posix_chmod_updates_directory_modes_on_both_platforms() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox.host_mut().add_virtual_directory("/tmp/dir").unwrap();
+        let intent = ProcessIntent {
+            program: "chmod".into(),
+            args: vec!["700".into(), "dir".into()],
+            command_line: "chmod 700 dir".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        assert_eq!(
+            runbox.process_request(intent).unwrap().unwrap().exit_code,
+            0
+        );
+        assert_eq!(
+            runbox.host().virtual_directory_mode("/tmp/dir"),
+            Some(0o700)
+        );
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "chmod g+rx /tmp/dir".into()],
+            command_line: "bash -c 'chmod g+rx /tmp/dir'".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        assert_eq!(
+            runbox.process_request(intent).unwrap().unwrap().exit_code,
+            0
+        );
+        assert_eq!(
+            runbox.host().virtual_directory_mode("/tmp/dir"),
+            Some(0o750)
+        );
+    }
+}
+
+#[test]
 fn attrib_updates_and_displays_virtual_file_attributes() {
     let mut runbox = Runbox::default();
     runbox
