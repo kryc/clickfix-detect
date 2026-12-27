@@ -357,16 +357,18 @@ impl Runbox {
         } else {
             self.host.read_file(&package, Engine::Runbox, depth)
         };
-        if let Some(bytes) = bytes {
-            self.host.add_artifact(
-                ArtifactKind::Binary,
-                "installer.msi",
-                "application/x-msi",
-                &bytes,
-                depth,
-            );
-            self.host.check_analysis_limit()?;
-        }
+        let Some(bytes) = bytes else {
+            self.emit_utility_result(&[], &["MSIEXEC: package unavailable".into()], 1619, depth);
+            return Ok(());
+        };
+        self.host.add_artifact(
+            ArtifactKind::Binary,
+            "installer.msi",
+            "application/x-msi",
+            &bytes,
+            depth,
+        );
+        self.host.check_analysis_limit()?;
         self.host.unsupported(
             Engine::Runbox,
             depth,

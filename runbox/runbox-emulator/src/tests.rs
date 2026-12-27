@@ -3053,3 +3053,23 @@ fn remote_wmic_reports_unavailable_stylesheet_without_claiming_retrieval() {
         .iter()
         .any(|event| event.message.contains("was retrieved")));
 }
+#[test]
+fn remote_msiexec_reports_unavailable_package() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "msiexec.exe".into(),
+            args: vec!["/i".into(), "https://example.invalid/a.msi".into()],
+            command_line: "msiexec.exe /i https://example.invalid/a.msi".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(!result.stderr.is_empty());
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+}
