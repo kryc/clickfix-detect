@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add bounded nonblocking live event subscriptions with drop counts.
 - Add a bounded cursor-based event observation log with gap reporting.
 - Preserve POSIX modes in PowerShell file copies and recursive directory copies
   and moves.

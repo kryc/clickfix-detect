@@ -107,7 +107,11 @@ events, and resume with the returned cursor. It uses `max_trace_events` as its
 capacity and retains the most recent observations, independently of the report
 trace, which retains the earliest events. Observations reflect emission-time
 data; later network response details remain available in the report trace and
-network activity records.
+network activity records. `event_log_mut().subscribe(capacity)` creates an
+optional nonblocking live subscription; a full queue drops observations and
+the subscription reports their count. Subscriber count and queue size are
+bounded by `max_event_subscribers` and `max_event_subscriber_queue`; dropping
+the subscription releases its slot. Cloned hosts do not inherit subscriptions.
 Virtual files also carry POSIX mode bits (default `0644`, or `0755` for
 predefined executables); execute bits control the modeled executable status.
 Other permission bits are not yet enforced. Modes follow file moves and are
