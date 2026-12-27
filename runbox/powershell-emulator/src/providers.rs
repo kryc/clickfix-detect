@@ -1103,7 +1103,7 @@ impl PowerShellEmulator {
                 .map(|directory| normalize_windows_path(&directory)),
         );
         directories.insert(source_root.clone());
-        if directories.len() > limit {
+        if directories.len() > host.limits().max_loop_iterations {
             host.record_resource_limit(
                 Engine::PowerShell,
                 depth,
