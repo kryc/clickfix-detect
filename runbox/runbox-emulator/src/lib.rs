@@ -278,7 +278,35 @@ impl Runbox {
             current_directory: String::new(),
             causes: Vec::new(),
         };
-        self.dispatch_process(&intent)
+        if depth == 0 {
+            self.dispatch_process(&intent)
+        } else {
+            self.dispatch_child_process(&intent)
+        }
+    }
+
+    fn dispatch_child_process(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
+        let id = self.host.register_process_request(intent)?;
+        let started = self.host.begin_process(id);
+        debug_assert!(started);
+        self.process_frames.push(ProcessResult::default());
+        let dispatched = self.dispatch_process(intent);
+        let result = self.process_frames.pop().unwrap_or_default();
+        let exit_code = match &dispatched {
+            Ok(()) => Some(result.exit_code),
+            Err(
+                RunboxError::Host(_)
+                | RunboxError::Cmd(CmdError::Host(_))
+                | RunboxError::Bash(BashError::Host(_))
+                | RunboxError::PowerShell(PowerShellError::Host(_))
+                | RunboxError::WindowsScript(ScriptError::Host(_)),
+            ) => None,
+            Err(_) => Some(1),
+        };
+        let finished = self.host.finish_process(id, exit_code);
+        debug_assert!(finished);
+        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
+        dispatched
     }
 
     #[allow(clippy::too_many_lines)]
