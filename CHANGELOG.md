@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add a bounded cursor-based event observation log with gap reporting.
 - Preserve POSIX modes in PowerShell file copies and recursive directory copies
   and moves.
 - Support POSIX `chmod` on virtual directories.
