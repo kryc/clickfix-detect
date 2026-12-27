@@ -242,3 +242,28 @@ fn gzip_builtin_preserves_binary_input_and_emits_decoded_text() {
         .iter()
         .any(|event| event.kind == EventKind::Decode && event.message.contains("GZip")));
 }
+
+#[test]
+fn functions_run_from_their_defining_source_in_later_submissions() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator
+        .emulate("greet() { echo \"hello $1\"; }", &mut host, 0)
+        .unwrap();
+    let result = emulator
+        .emulate("set -- outer; greet world; echo \"$1\"", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["hello world", "outer"]);
+
+    host.write_file(
+        "/tmp/lib.sh",
+        b"   \n   \nshout() { echo \"loud $1\"; }\n",
+        false,
+        emulator_core::Engine::Bash,
+        0,
+    )
+    .unwrap();
+    emulator.emulate(". /tmp/lib.sh", &mut host, 0).unwrap();
+    let result = emulator.emulate("shout again", &mut host, 0).unwrap();
+    assert_eq!(result.stdout, ["loud again"]);
+}

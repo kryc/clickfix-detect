@@ -12,7 +12,7 @@ use emulator_core::{
     ProcessResult, TraceEvent,
 };
 use parser::ParsedDocument;
-use runtime::{FlowControl, Runtime};
+use runtime::{BashFunction, FlowControl, Runtime};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -476,7 +476,13 @@ impl BashEmulator {
                 aggregate
             }
             Command::Function { name, body } => {
-                self.runtime.functions.insert(name.clone(), *body.clone());
+                self.runtime.functions.insert(
+                    name.clone(),
+                    BashFunction {
+                        document: document.clone(),
+                        body: *body.clone(),
+                    },
+                );
                 CommandOutput::default()
             }
             Command::Arithmetic { expression } => CommandOutput {
@@ -636,7 +642,16 @@ impl BashEmulator {
                 let previous = std::mem::replace(&mut self.runtime.positional, arguments.to_vec());
                 let saved_flow = self.runtime.flow.clone();
                 self.runtime.flow = FlowControl::None;
-                let mut output = self.execute_command(document, &function, host, depth + 1)?;
+                let mut output =
+                    match self.execute_command(&function.document, &function.body, host, depth + 1)
+                    {
+                        Ok(output) => output,
+                        Err(error) => {
+                            self.runtime.positional = previous;
+                            self.runtime.flow = saved_flow;
+                            return Err(error);
+                        }
+                    };
                 match self.runtime.flow {
                     FlowControl::Return(code) => {
                         output.code = code;
