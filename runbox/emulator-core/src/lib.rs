@@ -43,6 +43,7 @@ pub struct AnalysisLimits {
     pub max_loop_iterations: usize,
     pub max_decode_passes: usize,
     pub max_child_processes: usize,
+    pub max_process_records: usize,
     pub max_artifact_bytes: usize,
     pub max_artifacts: usize,
     pub max_total_artifact_bytes: usize,
@@ -73,6 +74,7 @@ impl Default for AnalysisLimits {
             max_loop_iterations: 1_000,
             max_decode_passes: 12,
             max_child_processes: 64,
+            max_process_records: 4_096,
             max_artifact_bytes: 4 * 1024 * 1024,
             max_artifacts: 256,
             max_total_artifact_bytes: 16 * 1024 * 1024,
@@ -715,6 +717,8 @@ pub enum HostError {
     DiskFull,
     #[error("child process limit reached")]
     ChildProcessLimit,
+    #[error("process record limit reached")]
+    ProcessRecordLimit,
     #[error("evidence budget exhausted")]
     EvidenceLimit,
     #[error(transparent)]
@@ -1781,19 +1785,8 @@ impl VirtualHost {
             self.record_limit(Engine::Runbox, intent.depth, "child process limit reached");
             return Err(HostError::ChildProcessLimit);
         }
+        let id = self.create_process_record(&intent.program, &intent.command_line, intent.depth)?;
         self.child_processes += 1;
-        let id = ProcessId(
-            u64::try_from(self.processes.len())
-                .unwrap_or(u64::MAX)
-                .saturating_add(1),
-        );
-        self.processes.push(ProcessRecord {
-            id,
-            parent: self.active_processes.last().copied(),
-            program: intent.program.clone(),
-            command_line: intent.command_line.clone(),
-            state: ProcessState::Queued,
-        });
         self.add_ioc(Ioc {
             kind: IocKind::Command,
             value: intent.command_line.clone(),
@@ -1826,6 +1819,44 @@ impl VirtualHost {
             .with_data("command_line", &intent.command_line)
             .with_data("origin", &intent.origin),
         );
+        Ok(id)
+    }
+
+    /// Record a top-level process without consuming the child-process budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::ProcessRecordLimit`] when the process record budget is exhausted.
+    pub fn register_entry_process(
+        &mut self,
+        program: &str,
+        command_line: &str,
+    ) -> Result<ProcessId, HostError> {
+        self.create_process_record(program, command_line, 0)
+    }
+
+    fn create_process_record(
+        &mut self,
+        program: &str,
+        command_line: &str,
+        depth: usize,
+    ) -> Result<ProcessId, HostError> {
+        if self.processes.len() >= self.limits.max_process_records {
+            self.record_limit(Engine::Runbox, depth, "process record limit reached");
+            return Err(HostError::ProcessRecordLimit);
+        }
+        let id = ProcessId(
+            u64::try_from(self.processes.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        );
+        self.processes.push(ProcessRecord {
+            id,
+            parent: self.active_processes.last().copied(),
+            program: program.into(),
+            command_line: command_line.into(),
+            state: ProcessState::Queued,
+        });
         Ok(id)
     }
 
