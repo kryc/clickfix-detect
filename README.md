@@ -48,6 +48,9 @@ virtual directory; standalone embedders can set it with their
 `set_current_directory` methods.
 PowerShell propagates its current location through command, process, and
 modeled COM launch paths.
+`RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;
+`Runbox::from_profile` accepts a profile with runtime limit overrides. Profiles
+are serializable and accept partial `limits` overrides when deserialized.
 The common byte-oriented `*`/`?` shell matcher lives in
 `emulator_core::pattern`; Windows callers use ASCII-insensitive matching and
 POSIX callers use case-sensitive matching.

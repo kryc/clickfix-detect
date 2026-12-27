@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use windows_script_emulator::ScriptError;
 
+pub use emulator_core::RunboxProfile;
+
 use command_line::{
     basename, expand_environment_variables, has_script_extension, limited,
     split_windows_command_line,
@@ -70,6 +72,14 @@ impl Default for Runbox {
 }
 
 impl Runbox {
+    #[must_use]
+    pub fn from_profile(profile: RunboxProfile) -> Self {
+        Self {
+            host: VirtualHost::from_profile(profile),
+            process_frames: Vec::new(),
+        }
+    }
+
     #[must_use]
     pub fn new(limits: AnalysisLimits) -> Self {
         Self {

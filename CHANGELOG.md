@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add serde-compatible Runbox platform profiles with limit overrides.
 - Propagate PowerShell's current location through modeled process launches.
 - Start PowerShell child interpreters and associated scripts in the caller's directory.
 - Start cmd child interpreters and associated batch scripts in the caller's directory.

@@ -9,7 +9,35 @@ use flate2::{write::GzEncoder, Compression};
 use powershell_emulator::PowerShellEmulator;
 use std::io::Write;
 
-use crate::{Runbox, RunboxInput};
+use crate::{Runbox, RunboxInput, RunboxProfile};
+
+#[test]
+fn profiles_select_platform_and_deserialize_limit_overrides() {
+    let profile: RunboxProfile = serde_json::from_str(
+        r#"{"platform":"linux","limits":{"max_steps":12,"max_virtual_volume_bytes":4096}}"#,
+    )
+    .unwrap();
+    let runbox = Runbox::from_profile(profile);
+    assert_eq!(runbox.host().platform(), emulator_core::HostPlatform::Linux);
+    assert_eq!(runbox.host().limits().max_steps, 12);
+    assert_eq!(runbox.host().virtual_volume().capacity_bytes, 4096);
+    assert_eq!(
+        runbox.host().limits().max_depth,
+        AnalysisLimits::default().max_depth
+    );
+    assert_eq!(
+        Runbox::from_profile(RunboxProfile::macos())
+            .host()
+            .platform(),
+        emulator_core::HostPlatform::MacOs
+    );
+    assert_eq!(
+        Runbox::from_profile(RunboxProfile::windows())
+            .host()
+            .platform(),
+        emulator_core::HostPlatform::Windows
+    );
+}
 
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
