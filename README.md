@@ -557,6 +557,7 @@ Synchronous PowerShell `Start-BitsTransfer` reports unavailable responses as
 errors; asynchronous jobs retain their `TransientError` state.
 BITS file counts distinguish unavailable transfers from successful empty files.
 BITS records HTTP error responses as failed transfers rather than downloaded files.
+The same applies to modeled `bitsadmin` transfers.
 Modeled `wget` reports server error statuses instead of writing error pages.
 `msiexec` also rejects HTTP error pages instead of treating them as packages.
 Remote MSBuild projects are not executed from HTTP error responses.

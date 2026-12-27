@@ -3188,3 +3188,38 @@ fn remote_msbuild_rejects_http_error_page() {
     assert_ne!(result.exit_code, 0);
     assert!(runbox.host().snapshot().artifacts.is_empty());
 }
+#[test]
+fn bitsadmin_rejects_http_error_page() {
+    let mut runbox = Runbox::default();
+    runbox.host_mut().register_network_response(
+        "GET",
+        "https://example.invalid/missing",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        },
+    );
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bitsadmin.exe".into(),
+            args: vec![
+                "/transfer".into(),
+                "job".into(),
+                "https://example.invalid/missing".into(),
+                "C:\\Temp\\missing".into(),
+            ],
+            command_line:
+                "bitsadmin.exe /transfer job https://example.invalid/missing C:\\Temp\\missing"
+                    .into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(runbox.host().virtual_file(r"C:\Temp\missing").is_none());
+}
