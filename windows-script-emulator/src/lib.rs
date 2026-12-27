@@ -125,14 +125,14 @@ impl WindowsScriptEmulator {
             .with_data("tokens", tokenization.tokens.len().to_string())
             .with_data("language", format!("{language:?}")),
         );
-        for diagnostic in tokenization.diagnostics {
-            self.runtime.diagnostic(diagnostic.message);
-        }
         let arguments = arguments
             .iter()
             .map(|argument| argument.as_ref().to_owned())
             .collect::<Vec<_>>();
         self.runtime.prepare(language, host_kind, &arguments);
+        for diagnostic in tokenization.diagnostics {
+            self.runtime.diagnostic(diagnostic.message);
+        }
         if host_kind == ScriptHost::Mshta {
             html::execute_hta(source, language, &mut self.runtime, host, depth)?;
         } else if host_kind == ScriptHost::Scriptlet {

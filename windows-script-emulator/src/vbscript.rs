@@ -107,7 +107,11 @@ fn execute_range(
                 Value::Object(values) => values.into_values().collect(),
                 _ => Vec::new(),
             };
-            for value in values.into_iter().take(host.limits().max_loop_iterations) {
+            let loop_limit = host.limits().max_loop_iterations;
+            for (iteration, value) in values.into_iter().enumerate() {
+                if iteration == loop_limit {
+                    return Err(ScriptError::LoopLimit { limit: loop_limit });
+                }
                 runtime.set_variable(name, value, host, depth);
                 match execute_range(lines, index + 1, block_end, runtime, host, depth)? {
                     Flow::Continue => {}
@@ -150,10 +154,12 @@ fn execute_range(
                 1.0
             };
             let block_end = find_terminator(lines, index + 1, end, "next")?;
+            let loop_limit = host.limits().max_loop_iterations;
             let mut iterations = 0;
-            while iterations < host.limits().max_loop_iterations
-                && ((step >= 0.0 && value <= limit) || (step < 0.0 && value >= limit))
-            {
+            while (step >= 0.0 && value <= limit) || (step < 0.0 && value >= limit) {
+                if iterations == loop_limit {
+                    return Err(ScriptError::LoopLimit { limit: loop_limit });
+                }
                 runtime.set_variable(name.trim(), Value::Number(value), host, depth);
                 match execute_range(lines, index + 1, block_end, runtime, host, depth)? {
                     Flow::Continue => {}

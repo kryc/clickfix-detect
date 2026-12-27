@@ -196,9 +196,7 @@ impl Parser<'_> {
                 flow => return Ok(flow),
             }
         }
-        Err(ScriptError::LoopLimit {
-            limit: self.host.limits().max_loop_iterations,
-        })
+        self.finish_limited_loop(&condition)
     }
 
     fn parse_for(&mut self) -> Result<Flow, ScriptError> {
@@ -224,14 +222,17 @@ impl Parser<'_> {
                 Value::Object(values) => values.keys().cloned().map(Value::String).collect(),
                 _ => Vec::new(),
             };
-            for value in values
-                .into_iter()
-                .take(self.host.limits().max_loop_iterations)
-            {
+            let limit = self.host.limits().max_loop_iterations;
+            for (iteration, value) in values.into_iter().enumerate() {
+                if iteration == limit {
+                    return Err(ScriptError::LoopLimit { limit });
+                }
                 self.runtime
                     .set_variable(name, value, self.host, self.depth);
-                if execute(&body, self.runtime, self.host, self.depth)? == Flow::Break {
-                    break;
+                match execute(&body, self.runtime, self.host, self.depth)? {
+                    Flow::Continue => {}
+                    Flow::Break => break,
+                    flow => return Ok(flow),
                 }
             }
             return Ok(Flow::Continue);
@@ -273,9 +274,23 @@ impl Parser<'_> {
             }
             execute(increment, self.runtime, self.host, self.depth)?;
         }
-        Err(ScriptError::LoopLimit {
-            limit: self.host.limits().max_loop_iterations,
-        })
+        self.finish_limited_loop(condition)
+    }
+
+    /// Completes a loop that ran `max_loop_iterations` times: it finished exactly at
+    /// the limit if its condition is now false, otherwise execution is incomplete.
+    fn finish_limited_loop(&mut self, condition: &str) -> Result<Flow, ScriptError> {
+        if self
+            .runtime
+            .evaluate(condition, ScriptLanguage::JScript, self.host, self.depth)?
+            .truthy()
+        {
+            Err(ScriptError::LoopLimit {
+                limit: self.host.limits().max_loop_iterations,
+            })
+        } else {
+            Ok(Flow::Continue)
+        }
     }
 
     fn take_body(&mut self) -> Result<String, ScriptError> {

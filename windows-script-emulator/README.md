@@ -29,6 +29,10 @@ and analysis depth. Variables persist within the emulator instance. The
 interpreter is intentionally tolerant and analysis-oriented rather than a
 browser or Windows Script Host compatibility layer.
 
+Tokenizer diagnostics are included in successful results. Loops may complete
+at the configured iteration limit; attempting another iteration returns
+`ScriptError::LoopLimit`.
+
 When the supplied host implements synchronous `process_request`, modeled
 `WScript.Shell.Exec` objects expose `Status`, `ExitCode`, `StdOut.ReadAll`,
 `StdOut.ReadLine`, `StdErr`, and `AtEndOfStream`. `Run` honors its
