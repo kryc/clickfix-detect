@@ -217,3 +217,55 @@ fn linux_bash_kind_runs_on_the_linux_emulation_path() {
         .iter()
         .any(|file| { file["path"] == "/tmp/result.txt" && file["text"] == "safe\n" }));
 }
+
+#[test]
+fn signed_script_files_are_inspected_as_original_bytes() {
+    let fixtures = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../script-signature-inspector/tests/fixtures"
+    );
+    for name in [
+        "valid-ascii.ps1",
+        "valid-utf8.ps1",
+        "valid-utf8bom.ps1",
+        "valid-utf16le.ps1",
+        "valid-timestamped.ps1",
+    ] {
+        let path = format!("{fixtures}/{name}");
+        let bytes = std::fs::read(&path).unwrap();
+        for stdin in [false, true] {
+            let mut command = detector_command();
+            command.args(["--kind", "powershell", "--format", "json"]);
+            if !stdin {
+                command.args(["--file", &path]);
+            }
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            if stdin {
+                input.write_all(&bytes).unwrap();
+            }
+            drop(input);
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success(), "{name}: {output:?}");
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let signature = &report["script_signatures"][0];
+            assert_eq!(
+                signature["inspection"]["status"], "cryptographically_valid",
+                "{name} stdin={stdin}"
+            );
+            assert_eq!(signature["inspection"]["content_digest_valid"], true);
+            assert_eq!(report["input"]["size"], bytes.len());
+            assert_eq!(
+                report["input"]["sha256"],
+                emulator_core::sha256_hex(&bytes),
+                "{name} stdin={stdin}"
+            );
+            assert_eq!(signature["sha256"], report["input"]["sha256"]);
+        }
+    }
+}

@@ -1,4 +1,6 @@
-use clickfix_detect::{Detector, DetectorInput, Verdict, REPORT_SCHEMA_VERSION};
+use clickfix_detect::{
+    Detector, DetectorError, DetectorInput, InputKind, Verdict, REPORT_SCHEMA_VERSION,
+};
 use emulator_core::ScriptSignatureStatus;
 
 #[test]
@@ -47,4 +49,30 @@ fn tampered_powershell_signature_is_scored_without_hiding_behavior() {
         .any(|finding| finding.rule_id == "powershell.signature-invalid"));
     assert!(report.risk.score >= 20);
     assert_eq!(report.verdict, Verdict::Suspicious);
+}
+
+#[test]
+fn byte_input_keeps_original_encoding_for_signature_and_hash() {
+    let bytes = include_bytes!("../../script-signature-inspector/tests/fixtures/valid-utf16le.ps1");
+    let input = DetectorInput::from_bytes(InputKind::PowerShellScript, bytes.to_vec()).unwrap();
+    assert!(!input.content.starts_with('\u{feff}'));
+    let report = Detector::default().analyze(input).unwrap();
+
+    assert_eq!(
+        report.script_signatures[0].inspection.status,
+        ScriptSignatureStatus::CryptographicallyValid
+    );
+    assert_eq!(report.input.size, bytes.len());
+    assert_eq!(
+        report.input.sha256.as_deref(),
+        Some(emulator_core::sha256_hex(bytes).as_str())
+    );
+}
+
+#[test]
+fn byte_input_rejects_invalid_text() {
+    assert!(matches!(
+        DetectorInput::from_bytes(InputKind::RawCommand, vec![0xff, 0xfe, b'A']),
+        Err(DetectorError::InvalidEncoding(_))
+    ));
 }

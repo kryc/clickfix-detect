@@ -1,7 +1,7 @@
 use clap::{Parser, ValueEnum};
 use clickfix_detect::{
-    render_human, AnalysisMode, AnalysisReport, Detector, DetectorInput, InputKind,
-    SafeSourcePolicy, MAX_DETECTOR_INPUT_BYTES,
+    decode_text_bytes, render_human, AnalysisMode, AnalysisReport, Detector, DetectorInput,
+    InputKind, SafeSourcePolicy, MAX_DETECTOR_INPUT_BYTES,
 };
 use emulator_core::{AnalysisLimits, NetworkPolicy};
 use rustyline::{error::ReadlineError, DefaultEditor};
@@ -108,11 +108,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return run_interactive(&arguments);
     }
 
-    let (content, path) = read_input(&arguments)?;
-    let kind = select_kind(arguments.kind, &content, path.as_ref());
+    let (input, path) = read_input(&arguments)?;
+    let kind = select_kind(arguments.kind, &input.content, path.as_ref());
     let detector = create_detector(&arguments)?;
     let report = detector.analyze_with_mode(
-        DetectorInput { kind, content },
+        DetectorInput {
+            kind,
+            content: input.content,
+            original_bytes: input.bytes,
+        },
         arguments.analysis_mode.into(),
     )?;
     print_report(&report, arguments.format, false)?;
@@ -328,6 +332,7 @@ fn evaluate_interactive(arguments: &Arguments, detector: &Detector, content: &st
         DetectorInput {
             kind,
             content: content.to_owned(),
+            original_bytes: None,
         },
         arguments.analysis_mode.into(),
     ) {
@@ -353,18 +358,29 @@ fn matches_ignore_ascii_case(value: &str, candidates: &[&str]) -> bool {
         .any(|candidate| value.eq_ignore_ascii_case(candidate))
 }
 
-fn read_input(arguments: &Arguments) -> Result<(String, Option<PathBuf>), io::Error> {
+fn read_input(arguments: &Arguments) -> Result<(DecodedInput, Option<PathBuf>), io::Error> {
     if let Some(path) = &arguments.file {
         let file = std::fs::File::open(path)?;
-        return read_bounded_text(file).map(|content| (content, Some(path.clone())));
+        return read_bounded_text(file).map(|input| (input, Some(path.clone())));
     }
     if let Some(input) = &arguments.input {
-        return Ok((input.clone(), None));
+        return Ok((
+            DecodedInput {
+                content: input.clone(),
+                bytes: None,
+            },
+            None,
+        ));
     }
     read_bounded_text(io::stdin().lock()).map(|input| (input, None))
 }
 
-fn read_bounded_text(reader: impl Read) -> Result<String, io::Error> {
+struct DecodedInput {
+    content: String,
+    bytes: Option<Vec<u8>>,
+}
+
+fn read_bounded_text(reader: impl Read) -> Result<DecodedInput, io::Error> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_DETECTOR_INPUT_BYTES.saturating_add(1) as u64)
@@ -375,35 +391,12 @@ fn read_bounded_text(reader: impl Read) -> Result<String, io::Error> {
             format!("detector input exceeds the {MAX_DETECTOR_INPUT_BYTES} byte limit"),
         ));
     }
-    decode_text(bytes)
-}
-
-fn decode_text(bytes: Vec<u8>) -> Result<String, io::Error> {
-    if let Some(bytes) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-        return String::from_utf8(bytes.to_vec())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
-    }
-    if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        return decode_utf16(bytes, u16::from_le_bytes);
-    }
-    if let Some(bytes) = bytes.strip_prefix(&[0xfe, 0xff]) {
-        return decode_utf16(bytes, u16::from_be_bytes);
-    }
-    String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
-fn decode_utf16(bytes: &[u8], decode: fn([u8; 2]) -> u16) -> Result<String, io::Error> {
-    if bytes.len() % 2 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "UTF-16 input has an incomplete code unit",
-        ));
-    }
-    let units = bytes
-        .chunks_exact(2)
-        .map(|chunk| decode([chunk[0], chunk[1]]))
-        .collect::<Vec<_>>();
-    String::from_utf16(&units).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    let content = decode_text_bytes(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(DecodedInput {
+        content,
+        bytes: Some(bytes),
+    })
 }
 
 fn select_kind(kind: CliInputKind, content: &str, path: Option<&PathBuf>) -> InputKind {
@@ -466,17 +459,23 @@ mod tests {
     #[test]
     fn bounded_reader_decodes_utf8_and_utf16_boms() {
         assert_eq!(
-            read_bounded_text(Cursor::new(b"\xef\xbb\xbfWrite-Output safe")).unwrap(),
+            read_bounded_text(Cursor::new(b"\xef\xbb\xbfWrite-Output safe"))
+                .unwrap()
+                .content,
             "Write-Output safe"
         );
         let utf16le = [0xff, 0xfe, b'O', 0, b'K', 0];
-        assert_eq!(read_bounded_text(Cursor::new(utf16le)).unwrap(), "OK");
+        let decoded = read_bounded_text(Cursor::new(utf16le)).unwrap();
+        assert_eq!(decoded.content, "OK");
+        assert_eq!(decoded.bytes.as_deref(), Some(&utf16le[..]));
     }
 
     #[test]
     fn bounded_reader_rejects_oversized_input() {
         let input = vec![b'A'; MAX_DETECTOR_INPUT_BYTES + 1];
-        let error = read_bounded_text(Cursor::new(input)).unwrap_err();
+        let Err(error) = read_bounded_text(Cursor::new(input)) else {
+            panic!("oversized input was accepted");
+        };
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("exceeds"));
