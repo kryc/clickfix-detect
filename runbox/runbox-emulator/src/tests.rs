@@ -1656,6 +1656,29 @@ fn moving_a_file_does_not_consume_deleted_file_evidence_budget() {
 }
 
 #[test]
+fn moving_a_file_does_not_require_spare_virtual_disk_capacity() {
+    let limits = AnalysisLimits {
+        max_virtual_files: 1,
+        max_total_virtual_file_bytes: 3,
+        ..AnalysisLimits::default()
+    };
+    let mut runbox = Runbox::new_linux(limits);
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/a", b"abc")
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::LinuxShellScript("mv /tmp/a /tmp/b".into()));
+
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/b"),
+        Some(b"abc".as_slice())
+    );
+    assert!(runbox.host().virtual_file("/tmp/a").is_none());
+    assert!(runbox.host().deleted_files().is_empty());
+}
+
+#[test]
 fn windows_moves_do_not_consume_deleted_file_evidence_budget() {
     let cases = [
         (r"cmd.exe /c move C:\a.txt C:\b.txt", r"C:\b.txt"),
@@ -1668,6 +1691,8 @@ fn windows_moves_do_not_consume_deleted_file_evidence_budget() {
     for (command, destination) in cases {
         let mut runbox = Runbox::new(AnalysisLimits {
             max_total_evidence_bytes: 1,
+            max_virtual_files: 1,
+            max_total_virtual_file_bytes: 3,
             ..AnalysisLimits::default()
         });
         runbox
@@ -1695,6 +1720,8 @@ fn windows_moves_do_not_consume_deleted_file_evidence_budget() {
     ] {
         let mut runbox = Runbox::new(AnalysisLimits {
             max_total_evidence_bytes: 1,
+            max_virtual_files: 1,
+            max_total_virtual_file_bytes: 3,
             ..AnalysisLimits::default()
         });
         runbox
@@ -1720,6 +1747,8 @@ fn windows_moves_do_not_consume_deleted_file_evidence_budget() {
 fn moving_a_directory_does_not_consume_deleted_file_evidence_budget() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_total_evidence_bytes: 1,
+        max_virtual_files: 1,
+        max_total_virtual_file_bytes: 3,
         ..AnalysisLimits::default()
     });
     runbox
@@ -1739,19 +1768,53 @@ fn moving_a_directory_does_not_consume_deleted_file_evidence_budget() {
 }
 
 #[test]
+fn recursive_move_works_with_a_full_virtual_disk() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_virtual_files: 2,
+        max_total_virtual_file_bytes: 6,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\a", b"abc")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\sub\b", b"xyz")
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::PowerShellScript(
+        r"Move-Item 'C:\src' 'C:\dest' -Recurse".into(),
+    ));
+    assert!(result.is_ok(), "{result:?}");
+    assert!(runbox.host().virtual_file(r"C:\src\a").is_none());
+    assert!(runbox.host().virtual_file(r"C:\src\sub\b").is_none());
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\dest\a"),
+        Some(b"abc".as_slice())
+    );
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\dest\sub\b"),
+        Some(b"xyz".as_slice())
+    );
+}
+
+#[test]
 fn windows_script_move_does_not_consume_deleted_file_evidence_budget() {
+    let script = br#"var fso = new ActiveXObject("Scripting.FileSystemObject"); fso.MoveFile("C:\\a.txt", "C:\\b.txt");"#;
     let mut runbox = Runbox::new(AnalysisLimits {
         max_total_evidence_bytes: 1,
+        max_virtual_files: 2,
+        max_total_virtual_file_bytes: script.len() + 3,
         ..AnalysisLimits::default()
     });
     runbox
         .host_mut()
         .add_virtual_file(r"C:\a.txt", b"abc")
         .unwrap();
-    runbox.host_mut().add_virtual_file(
-        r"C:\test.js",
-        br#"var fso = new ActiveXObject("Scripting.FileSystemObject"); fso.MoveFile("C:\\a.txt", "C:\\b.txt");"#,
-    ).unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\test.js", script)
+        .unwrap();
     let result = runbox.emulate(RunboxInput::RawCommand(r"wscript.exe C:\test.js".into()));
     assert!(result.is_ok(), "{result:?}");
     assert!(runbox.host().virtual_file(r"C:\a.txt").is_none());

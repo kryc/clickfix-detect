@@ -604,6 +604,23 @@ pub trait Host {
     ) -> Option<ScriptSignatureInspection>;
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool;
 
+    /// Moves a virtual file, returning false if the source cannot be moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource-limit errors. The default refuses distinct paths;
+    /// hosts must override this method to support moves safely.
+    fn move_file(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        Ok(source == destination && self.read_file(source, engine, depth).is_some())
+    }
+
     /// Remove a source after its complete contents have been copied to a
     /// destination as part of a move. Hosts must override this to identify
     /// distinct files safely; the default refuses moves between different paths.
@@ -2573,6 +2590,120 @@ impl Host for VirtualHost {
         removed
     }
 
+    #[allow(clippy::too_many_lines)]
+    fn move_file(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        let Some(bytes) = self.read_file(source, engine, depth) else {
+            return Ok(false);
+        };
+        let source_key = self.normalize_path(source);
+        let destination_key = self.normalize_path(destination);
+        if source_key == destination_key {
+            self.write_file(destination, &bytes, false, engine, depth)?;
+            return Ok(self.finish_file_move(source, destination, engine, depth));
+        }
+
+        let source_file = &self.files[&source_key];
+        let target_file = self.files.get(&destination_key);
+        let source_count = usize::from(!source_file.baseline);
+        let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
+        let count = self.retained_file_count - source_count - target_count + 1;
+        if count > self.limits.max_virtual_files {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        let retained_without_files = self.retained_file_bytes
+            - if source_file.baseline { 0 } else { bytes.len() }
+            - target_file
+                .filter(|file| !file.baseline)
+                .map_or(0, |file| file.content.len());
+        let Some(total_bytes) = retained_without_files
+            .checked_add(bytes.len())
+            .filter(|total| {
+                bytes.len() <= self.limits.max_artifact_bytes
+                    && *total <= self.limits.max_total_virtual_file_bytes
+            })
+        else {
+            self.record_limit(
+                engine,
+                depth,
+                format!("virtual file {destination_key} exceeds the remaining virtual file budget"),
+            );
+            return Err(HostError::DiskFull);
+        };
+        let display = display_path_for(self.platform, destination);
+        self.ensure_parent_directories(&display);
+        let display = self.display_path(&display);
+        let mut file = self.files.remove(&source_key).expect("source exists");
+        let overwritten = self.files.remove(&destination_key);
+        let prune_overwritten = overwritten
+            .as_ref()
+            .is_some_and(|file| file.content.has_shared_chunks());
+        drop(overwritten);
+        file.baseline = false;
+        file.display_path = display;
+        file.binary_inspection_sha256 = None;
+        file.script_signature_sha256 = None;
+        let final_sha256 = file.sha256();
+        let needs_inspection = probe_format(&file.prefix).is_some()
+            || destination_key
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| script_extension_supported(extension));
+        self.files.insert(destination_key.clone(), file);
+        self.retained_file_count = count;
+        self.retained_file_bytes = total_bytes;
+        if prune_overwritten {
+            self.live_chunks.prune();
+        }
+        let binary_inspection_sha256 = needs_inspection
+            .then(|| self.inspect_binary_bytes(&destination_key, &bytes, engine, depth))
+            .flatten();
+        let script_signature_sha256 = needs_inspection
+            .then(|| self.inspect_script_signature_bytes(&destination_key, &bytes, engine, depth))
+            .flatten();
+        if let Some(file) = self.files.get_mut(&destination_key) {
+            file.binary_inspection_sha256 =
+                binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
+            file.script_signature_sha256 =
+                script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
+        }
+        self.add_ioc(Ioc {
+            kind: IocKind::FilePath,
+            value: destination_key.clone(),
+            source: format!("{engine:?} file write"),
+            depth,
+        });
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                format!("wrote virtual file {destination_key}"),
+            )
+            .with_data("path", &destination_key)
+            .with_data("bytes", bytes.len().to_string())
+            .with_data("append", "false")
+            .with_data("sha256", final_sha256),
+        );
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileDelete,
+                format!("moved virtual file {source_key}"),
+            )
+            .with_data("found", "true")
+            .with_data("destination", destination_key),
+        );
+        Ok(true)
+    }
+
     fn finish_file_move(
         &mut self,
         source: &str,
@@ -4127,6 +4258,49 @@ mod tests {
             host.read_file(r"c:\temp\drop.txt", Engine::PowerShell, 0),
             Some(b"payload".to_vec())
         );
+    }
+
+    #[test]
+    fn moves_replace_without_spare_capacity_and_keep_source_metadata() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_virtual_files: 2,
+            max_total_virtual_file_bytes: 5,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", b"abc").unwrap();
+        host.add_virtual_file(r"C:\b", b"xy").unwrap();
+        host.register_executable(r"C:\a", Engine::Runbox, 0)
+            .unwrap();
+        assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+        assert!(host.virtual_file(r"C:\a").is_none());
+        assert_eq!(host.virtual_file(r"C:\b"), Some(b"abc".as_slice()));
+        assert!(host.is_executable(r"C:\b"));
+        assert!(host.deleted_files().is_empty());
+        host.add_virtual_file(r"C:\c", b"xy").unwrap();
+        assert!(host.move_file(r"C:\b", r"c:\B", Engine::Runbox, 0).unwrap());
+        assert_eq!(host.virtual_file_display_path(r"C:\b"), Some(r"C:\B"));
+        assert_eq!(host.virtual_file(r"C:\b"), Some(b"abc".as_slice()));
+    }
+
+    #[test]
+    fn failed_move_of_baseline_file_preserves_source_and_destination() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_virtual_files: 1,
+            max_total_virtual_file_bytes: 3,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/b", b"xy").unwrap();
+        let source = host.virtual_file("/etc/os-release").unwrap().to_vec();
+        assert!(matches!(
+            host.move_file("/etc/os-release", "/tmp/b", Engine::Runbox, 0),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(
+            host.virtual_file("/etc/os-release"),
+            Some(source.as_slice())
+        );
+        assert_eq!(host.virtual_file("/tmp/b"), Some(b"xy".as_slice()));
+        assert!(host.deleted_files().is_empty());
     }
 
     #[test]

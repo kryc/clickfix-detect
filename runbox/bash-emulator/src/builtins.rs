@@ -1019,23 +1019,25 @@ fn move_file(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
-    let result = copy(emulator, arguments, host, depth)?;
-    if result.code == 0 {
-        let paths = arguments
-            .iter()
-            .filter(|argument| !argument.starts_with('-'))
-            .collect::<Vec<_>>();
-        if let [source, target] = paths.as_slice() {
-            let source = emulator.runtime.resolve_path(source);
-            let target = emulator.runtime.resolve_path(target);
-            let moved = host.finish_file_move(&source, &target, Engine::Bash, depth);
-            host.check_analysis_limit()?;
-            if !moved {
-                return Ok(failure(format!("mv: unable to move {source}")));
-            }
-        }
+    let paths = arguments
+        .iter()
+        .filter(|argument| !argument.starts_with('-'))
+        .collect::<Vec<_>>();
+    let [source, target] = paths.as_slice() else {
+        return Ok(failure("mv: expected source and destination"));
+    };
+    let source = emulator.runtime.resolve_path(source);
+    let target = emulator.runtime.resolve_path(target);
+    if !host.move_file(&source, &target, Engine::Bash, depth)? {
+        return Ok(failure(format!("mv: unable to move {source}")));
     }
-    Ok(result)
+    host.add_causal_edge(emulator_core::CausalEdge {
+        from: CausalEntity::VirtualFile { path: source },
+        to: CausalEntity::VirtualFile { path: target },
+        relation: CausalRelation::Copied,
+        depth,
+    });
+    Ok(success())
 }
 
 fn chmod(

@@ -355,10 +355,7 @@ fn call_fso(
         }
         "movefile" => {
             let destination = argument(arguments, 1).string();
-            copy_virtual(host, &path, &destination, runtime, depth)?;
-            let moved = host.finish_file_move(&path, &destination, runtime.engine(), depth);
-            host.check_analysis_limit()?;
-            if !moved {
+            if !host.move_file(&path, &destination, runtime.engine(), depth)? {
                 return Err(ScriptError::Runtime("virtual file move failed".into()));
             }
             Ok(Value::Undefined)

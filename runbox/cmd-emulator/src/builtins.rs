@@ -546,24 +546,18 @@ fn move_files(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, CmdError> {
-    let result = copy(emulator, rest, host, depth)?;
-    if result.code == 0 {
-        let words = split_words(rest)
-            .into_iter()
-            .filter(|word| !word.starts_with('/'))
-            .collect::<Vec<_>>();
-        if words.len() >= 2 {
-            let (source, target) = copy_paths(emulator, &words[0], &words[1]);
-            let moved = host.finish_file_move(&source, &target, Engine::Cmd, depth);
-            host.check_analysis_limit()?;
-            if !moved {
-                return Ok(failure("The file could not be moved."));
-            }
-        }
-        Ok(output("        1 file(s) moved."))
-    } else {
-        Ok(result)
+    let words = split_words(rest)
+        .into_iter()
+        .filter(|word| !word.starts_with('/'))
+        .collect::<Vec<_>>();
+    if words.len() < 2 {
+        return Ok(failure("The syntax of the command is incorrect."));
     }
+    let (source, target) = copy_paths(emulator, &words[0], &words[1]);
+    if !host.move_file(&source, &target, Engine::Cmd, depth)? {
+        return Ok(failure("The file could not be moved."));
+    }
+    Ok(output("        1 file(s) moved."))
 }
 
 /// Files inside `directory` (a normalized path), excluding siblings that only
@@ -654,13 +648,7 @@ fn rename(
         let parent = source.rsplit_once('\\').map_or("", |(parent, _)| parent);
         format!(r"{parent}\{}", words[1])
     };
-    let Some(bytes) = host.read_file(&source, Engine::Cmd, depth) else {
-        return Ok(failure("The system cannot find the file specified."));
-    };
-    host.write_file(&target, &bytes, false, Engine::Cmd, depth)?;
-    let moved = host.finish_file_move(&source, &target, Engine::Cmd, depth);
-    host.check_analysis_limit()?;
-    if !moved {
+    if !host.move_file(&source, &target, Engine::Cmd, depth)? {
         return Ok(failure("The file could not be renamed."));
     }
     Ok(success())
