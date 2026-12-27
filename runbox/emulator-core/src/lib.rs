@@ -232,6 +232,9 @@ pub struct VirtualFileAttributes {
     pub archive: bool,
 }
 
+/// Windows-style directory attributes, recorded without access enforcement.
+pub type VirtualDirectoryAttributes = VirtualFileAttributes;
+
 /// Metadata for a file retained after its removal from the virtual filesystem.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeletedFile {
@@ -546,6 +549,7 @@ impl DisplacedFile {
 struct VirtualDirectory {
     baseline: bool,
     display_path: String,
+    attributes: VirtualDirectoryAttributes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -954,6 +958,7 @@ impl VirtualHost {
                     VirtualDirectory {
                         baseline: true,
                         display_path: display_path_for(platform, path),
+                        attributes: VirtualDirectoryAttributes::default(),
                     },
                 )
             })
@@ -2063,6 +2068,68 @@ impl VirtualHost {
             .map(|directory| directory.display_path.as_str())
     }
 
+    /// Returns metadata attributes for a live virtual directory.
+    #[must_use]
+    pub fn virtual_directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.attributes)
+    }
+
+    /// Sets directory attributes without enforcing access restrictions.
+    ///
+    /// Returns false if the directory does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error if analysis has stopped.
+    pub fn set_virtual_directory_attributes(
+        &mut self,
+        path: &str,
+        attributes: VirtualDirectoryAttributes,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_directory_attributes_from(path, attributes, Engine::Runbox, 0)
+    }
+
+    /// Sets directory attributes and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error if analysis has stopped.
+    pub fn set_virtual_directory_attributes_from(
+        &mut self,
+        path: &str,
+        attributes: VirtualDirectoryAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        let normalized = self.normalize_path(path);
+        let Some(directory) = self.directories.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        if directory.attributes == attributes {
+            return Ok(true);
+        }
+        directory.attributes = attributes;
+        directory.baseline = false;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual directory attributes",
+            )
+            .with_data("path", normalized)
+            .with_data("entry_type", "directory_attributes")
+            .with_data("read_only", attributes.read_only.to_string())
+            .with_data("hidden", attributes.hidden.to_string())
+            .with_data("system", attributes.system.to_string())
+            .with_data("archive", attributes.archive.to_string()),
+        );
+        Ok(true)
+    }
+
     #[must_use]
     pub fn virtual_executable_paths(&self) -> Vec<String> {
         self.files
@@ -2688,6 +2755,7 @@ impl VirtualHost {
             .or_insert_with(|| VirtualDirectory {
                 baseline: false,
                 display_path: current.clone(),
+                attributes: VirtualDirectoryAttributes::default(),
             });
         current.clone_from(&directory.display_path);
     }
@@ -3648,6 +3716,7 @@ impl Host for VirtualHost {
             .or_insert(VirtualDirectory {
                 baseline: false,
                 display_path: display,
+                attributes: VirtualDirectoryAttributes::default(),
             });
         self.emit(
             TraceEvent::new(
@@ -5768,6 +5837,37 @@ mod tests {
         assert_eq!(event.data.get("hidden").map(String::as_str), Some("false"));
         assert_eq!(event.data.get("system").map(String::as_str), Some("true"));
         assert_eq!(event.data.get("archive").map(String::as_str), Some("false"));
+    }
+
+    #[test]
+    fn directory_attributes_are_independent_and_reset_after_recreation() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_directory(r"C:\Parent\Child").unwrap();
+        let attributes = VirtualDirectoryAttributes {
+            hidden: true,
+            system: true,
+            ..VirtualDirectoryAttributes::default()
+        };
+        assert!(!host
+            .set_virtual_directory_attributes(r"C:\missing", attributes)
+            .unwrap());
+        assert!(host
+            .set_virtual_directory_attributes(r"c:\PARENT\CHILD", attributes)
+            .unwrap());
+        assert_eq!(
+            host.virtual_directory_attributes(r"C:\Parent\Child"),
+            Some(attributes)
+        );
+        assert_eq!(
+            host.virtual_directory_attributes(r"C:\Parent"),
+            Some(VirtualDirectoryAttributes::default())
+        );
+        assert!(host.remove_virtual_directory(r"C:\Parent\Child", false));
+        host.add_virtual_directory(r"C:\Parent\Child").unwrap();
+        assert_eq!(
+            host.virtual_directory_attributes(r"C:\Parent\Child"),
+            Some(VirtualDirectoryAttributes::default())
+        );
     }
 
     #[test]
