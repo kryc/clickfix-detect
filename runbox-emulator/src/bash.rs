@@ -46,6 +46,7 @@ impl Runbox {
                 script.as_bytes(),
                 depth,
             );
+            self.host.check_analysis_limit()?;
             return self.emulate_bash_with_args(&script, path, &arguments[index + 1..], depth);
         }
 

@@ -9,7 +9,11 @@ use crate::tokenizer::{is_double_quote, is_single_quote};
 use std::collections::HashSet;
 
 impl PowerShellEmulator {
-    pub(crate) fn decode_layers(value: Value, host: &mut dyn Host, depth: usize) -> Value {
+    pub(crate) fn decode_layers(
+        value: Value,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Value, PowerShellError> {
         let original = value.clone();
         let mut candidate = value;
         let max_passes = host.limits().max_decode_passes;
@@ -22,7 +26,7 @@ impl PowerShellEmulator {
             let Some((label, bytes)) = decode_candidate(&text) else {
                 break;
             };
-            Self::record_decode(label, &bytes, host, depth);
+            Self::record_decode(label, &bytes, host, depth)?;
             host.emit(
                 TraceEvent::new(
                     depth,
@@ -35,10 +39,15 @@ impl PowerShellEmulator {
             );
             candidate = bytes_to_value(&bytes);
         }
-        original
+        Ok(original)
     }
 
-    pub(crate) fn record_decode(label: &str, bytes: &[u8], host: &mut dyn Host, depth: usize) {
+    pub(crate) fn record_decode(
+        label: &str,
+        bytes: &[u8],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(), PowerShellError> {
         host.emit(
             TraceEvent::new(
                 depth,
@@ -61,6 +70,8 @@ impl PowerShellEmulator {
             ArtifactKind::Binary
         };
         host.add_artifact(kind, &format!("decoded-{label}"), media_type, bytes, depth);
+        host.check_analysis_limit()?;
+        Ok(())
     }
 
     pub(crate) fn parse_string(

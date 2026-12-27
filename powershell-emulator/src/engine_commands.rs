@@ -265,6 +265,7 @@ impl PowerShellEmulator {
                     script.as_bytes(),
                     depth,
                 );
+                host.check_analysis_limit()?;
                 host.emit(
                     TraceEvent::new(
                         depth,

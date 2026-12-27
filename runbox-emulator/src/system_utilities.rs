@@ -270,7 +270,7 @@ impl Runbox {
                     "application/xml",
                     &response.body,
                     depth,
-                );
+                )?;
             }
             self.host.unsupported(
                 Engine::Runbox,
@@ -325,7 +325,11 @@ impl Runbox {
         self.emit_utility_result(&[], &[], 0, depth);
     }
 
-    pub(crate) fn emulate_msiexec(&mut self, arguments: &[String], depth: usize) {
+    pub(crate) fn emulate_msiexec(
+        &mut self,
+        arguments: &[String],
+        depth: usize,
+    ) -> Result<(), RunboxError> {
         let package = switch_value(arguments, &["/i", "/package"])
             .or_else(|| {
                 arguments
@@ -354,6 +358,7 @@ impl Runbox {
                 &bytes,
                 depth,
             );
+            self.host.check_analysis_limit()?;
         }
         self.host.unsupported(
             Engine::Runbox,
@@ -361,6 +366,7 @@ impl Runbox {
             &format!("MSI installation was blocked: {}", arguments.join(" ")),
         );
         self.emit_utility_result(&[], &[], 0, depth);
+        Ok(())
     }
 }
 

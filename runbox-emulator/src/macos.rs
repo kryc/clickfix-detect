@@ -20,7 +20,7 @@ impl Runbox {
             "launchctl" => self.emulate_launchctl(intent),
             "open" => self.emulate_open(intent),
             "chmod" => self.emulate_posix_chmod(intent)?,
-            "base64" => self.emulate_posix_base64(intent),
+            "base64" => self.emulate_posix_base64(intent)?,
             "sudo" | "nohup" | "setsid" | "timeout" => {
                 self.emulate_posix_wrapper(program, intent)?;
             }
@@ -57,6 +57,7 @@ impl Runbox {
                 script.as_bytes(),
                 intent.depth,
             );
+            self.host.check_analysis_limit()?;
             self.record_urls(&script, "osascript", intent.depth);
             for captures in DO_SHELL_SCRIPT_RE.captures_iter(&script) {
                 let command = captures.get(1).map_or("", |capture| capture.as_str());

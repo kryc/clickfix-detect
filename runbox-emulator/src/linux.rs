@@ -23,16 +23,16 @@ impl Runbox {
             "sudo" | "nohup" | "setsid" | "timeout" | "chroot" => {
                 self.emulate_posix_wrapper(program, intent)?;
             }
-            "systemctl" => self.emulate_systemctl(intent),
+            "systemctl" => self.emulate_systemctl(intent)?,
             "service" | "update-rc.d" | "chkconfig" => self.emulate_linux_service(program, intent),
-            "crontab" | "at" => self.emulate_linux_scheduler(program, intent),
+            "crontab" | "at" => self.emulate_linux_scheduler(program, intent)?,
             "apt" | "apt-get" | "dpkg" | "yum" | "dnf" | "rpm" | "snap" => {
                 self.emulate_linux_package_manager(program, intent);
             }
             "python" | "python3" | "perl" | "ruby" => {
                 self.emulate_linux_interpreter(program, intent)?;
             }
-            "base64" => self.emulate_posix_base64(intent),
+            "base64" => self.emulate_posix_base64(intent)?,
             "uname" | "whoami" | "id" | "hostname" | "hostnamectl" => {
                 self.emulate_linux_identity(program, intent);
             }
@@ -127,7 +127,7 @@ impl Runbox {
         self.dispatch_process(&nested)
     }
 
-    fn emulate_systemctl(&mut self, intent: &ProcessIntent) {
+    fn emulate_systemctl(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         let action = intent
             .args
             .iter()
@@ -166,10 +166,12 @@ impl Runbox {
                         &bytes,
                         intent.depth,
                     );
+                    self.host.check_analysis_limit()?;
                 }
             }
         }
         self.emit_linux_output(&[], &[], 0, intent.depth);
+        Ok(())
     }
 
     fn emulate_linux_service(&mut self, program: &str, intent: &ProcessIntent) {
@@ -186,7 +188,11 @@ impl Runbox {
         self.emit_linux_output(&[], &[], 0, intent.depth);
     }
 
-    fn emulate_linux_scheduler(&mut self, program: &str, intent: &ProcessIntent) {
+    fn emulate_linux_scheduler(
+        &mut self,
+        program: &str,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
         let content = if program == "crontab" {
             intent
                 .args
@@ -215,6 +221,7 @@ impl Runbox {
                 &content,
                 intent.depth,
             );
+            self.host.check_analysis_limit()?;
             self.record_urls(&String::from_utf8_lossy(&content), program, intent.depth);
         }
         self.host.emit(
@@ -228,6 +235,7 @@ impl Runbox {
             .with_data("persistence_kind", "linux_cron"),
         );
         self.emit_linux_output(&[], &[], 0, intent.depth);
+        Ok(())
     }
 
     fn emulate_linux_package_manager(&mut self, program: &str, intent: &ProcessIntent) {
@@ -273,6 +281,7 @@ impl Runbox {
                 script.as_bytes(),
                 intent.depth,
             );
+            self.host.check_analysis_limit()?;
             self.record_urls(&script, &format!("{program} inline script"), intent.depth);
             for captures in SCRIPT_SHELL_RE.captures_iter(&script) {
                 let command = captures.get(1).map_or("", |capture| capture.as_str());
@@ -301,7 +310,10 @@ impl Runbox {
         Ok(())
     }
 
-    pub(crate) fn emulate_posix_base64(&mut self, intent: &ProcessIntent) {
+    pub(crate) fn emulate_posix_base64(
+        &mut self,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
         let decode = intent
             .args
             .iter()
@@ -338,6 +350,7 @@ impl Runbox {
                         &decoded,
                         intent.depth,
                     );
+                    self.host.check_analysis_limit()?;
                     self.host.emit(
                         TraceEvent::new(
                             intent.depth,
@@ -368,6 +381,7 @@ impl Runbox {
                 intent.depth,
             );
         }
+        Ok(())
     }
 
     fn emulate_linux_identity(&mut self, program: &str, intent: &ProcessIntent) {

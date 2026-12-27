@@ -2588,6 +2588,27 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_evidence_budget_produces_a_partial_report() {
+        let detector = Detector::new(AnalysisLimits {
+            max_total_evidence_bytes: 5,
+            ..AnalysisLimits::default()
+        });
+        let report = detector
+            .analyze_full(DetectorInput::powershell_script(
+                "[Convert]::FromBase64String('aGVsbG8=')",
+            ))
+            .unwrap();
+
+        assert_eq!(report.analysis_status, AnalysisStatus::Partial);
+        assert_eq!(report.artifacts.len(), 1);
+        assert_eq!(report.artifacts[0].size, 5);
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("evidence budget")));
+    }
+
+    #[test]
     fn encoded_network_chain_is_malicious_and_explainable() {
         let script = "$x='SW52b2tlLVdlYlJlcXVlc3QgJ2h0dHBzOi8vZXhhbXBsZS5pbnZhbGlkL3BheWxvYWQn'; iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($x)))";
         let report = Detector::default()

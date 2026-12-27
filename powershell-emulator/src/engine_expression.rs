@@ -625,7 +625,7 @@ impl PowerShellEmulator {
                 let input = args.first().map_or_else(String::new, Value::as_string);
                 match decode_base64(&input) {
                     Ok(bytes) => {
-                        Self::record_decode("base64", &bytes, host, depth);
+                        Self::record_decode("base64", &bytes, host, depth)?;
                         Ok(Value::Bytes(bytes))
                     }
                     Err(error) => Err(PowerShellError::Evaluation(format!(
@@ -638,7 +638,7 @@ impl PowerShellEmulator {
                 let bytes = hex_decode(&input).ok_or_else(|| {
                     PowerShellError::Evaluation("invalid hexadecimal input".into())
                 })?;
-                Self::record_decode("hex", &bytes, host, depth);
+                Self::record_decode("hex", &bytes, host, depth)?;
                 Ok(Value::Bytes(bytes))
             }
             ("text.encoding" | "text.encoding.utf8", "utf8.getstring" | "getstring")

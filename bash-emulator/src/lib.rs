@@ -708,6 +708,7 @@ impl BashEmulator {
             self.stdin = previous_input;
         }
         let mut output = result?;
+        host.check_analysis_limit()?;
         self.apply_output_redirections(document, &command.redirections, &mut output, host, depth)?;
         self.flush_output_process_substitutions(&mut output, host, depth)?;
         for line in &output.stdout {
