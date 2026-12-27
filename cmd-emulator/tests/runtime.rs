@@ -257,3 +257,19 @@ fn del_and_rmdir_select_only_matching_virtual_entries() {
         );
     }
 }
+
+#[test]
+fn redirect_targets_are_expanded() {
+    let mut host = host();
+    let mut emulator = CmdEmulator::new().with_delayed_expansion(true);
+    let result = emulator
+        .emulate_batch_with_args(
+            "set F=note.txt\nset D=out\nmkdir out\necho hi>%F%\ntype note.txt\necho delayed>>!F!\necho %1>%D%\\%1.txt\ntype note.txt\ntype out\\param.txt",
+            "demo.cmd",
+            &["param"],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["hi", "hi", "delayed", "param"]);
+}

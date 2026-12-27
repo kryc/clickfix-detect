@@ -663,7 +663,7 @@ impl CmdEmulator {
     }
 
     fn apply_ast_redirections(
-        &self,
+        &mut self,
         output: &mut CommandOutput,
         document: &ParsedDocument,
         redirections: &[ast::Redirection],
@@ -676,7 +676,10 @@ impl CmdEmulator {
                 stream: redirection.stream,
                 target: redirection
                     .target
-                    .map(|target| unquote_and_unescape(document.text(target)))
+                    .map(|target| {
+                        let expanded = self.expand(document.text(target), host);
+                        unquote_and_unescape(&expanded)
+                    })
                     .unwrap_or_default(),
                 append: redirection.append,
                 merge_to: redirection.merge_to,
