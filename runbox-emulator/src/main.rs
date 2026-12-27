@@ -1,6 +1,6 @@
 use clap::{Parser, ValueEnum};
 use cmd_emulator::{CmdEmulator, CmdResult};
-use emulator_core::{AnalysisLimits, Host, HostSnapshot, NetworkPolicy};
+use emulator_core::{AnalysisLimits, Host, NetworkPolicy, TraceEvent};
 use powershell_emulator::{
     tokenizer::{tokenize, Delimiter, TokenKind},
     PowerShellEmulator,
@@ -146,7 +146,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if arguments.trace {
-        print_trace(&runbox.host().snapshot(), 0);
+        print_trace(runbox.host().trace_events(), 0);
     }
     Ok(())
 }
@@ -352,11 +352,11 @@ fn evaluate_powershell_interactive(
     if let Err(error) = execute_powershell(emulator, runbox, script) {
         eprintln!("runbox-emulator: {error}");
     }
-    let snapshot = runbox.host().snapshot();
+    let events = runbox.host().trace_events();
     if trace {
-        print_trace(&snapshot, *trace_index);
+        print_trace(events, *trace_index);
     }
-    *trace_index = snapshot.trace.len();
+    *trace_index = events.len();
 }
 
 fn evaluate_interactive(
@@ -370,11 +370,11 @@ fn evaluate_interactive(
         Ok(result) => print_cmd_result(&result),
         Err(error) => eprintln!("runbox-emulator: {error}"),
     }
-    let snapshot = runbox.host().snapshot();
+    let events = runbox.host().trace_events();
     if trace {
-        print_trace(&snapshot, *trace_index);
+        print_trace(events, *trace_index);
     }
-    *trace_index = snapshot.trace.len();
+    *trace_index = events.len();
 }
 
 fn execute_powershell(
@@ -422,8 +422,8 @@ fn print_cmd_result(result: &CmdResult) {
     }
 }
 
-fn print_trace(snapshot: &HostSnapshot, start: usize) {
-    for event in snapshot.trace.iter().skip(start) {
+fn print_trace(events: &[TraceEvent], start: usize) {
+    for event in events.iter().skip(start) {
         eprintln!(
             "[{:04}] {:?}/{:?}: {}",
             event.sequence, event.engine, event.kind, event.message

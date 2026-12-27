@@ -421,6 +421,15 @@ pub struct HostSnapshot {
     pub steps_used: usize,
 }
 
+/// Evidence counts at a point in time. Comparing two checkpoints identifies
+/// what an operation added without materializing a full [`HostSnapshot`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostCheckpoint {
+    pub trace_events: usize,
+    pub network_activities: usize,
+    pub artifacts: usize,
+}
+
 #[derive(Debug, Error)]
 pub enum HostError {
     #[error("analysis step limit reached")]
@@ -1564,6 +1573,21 @@ impl VirtualHost {
         self.registry
             .get(&path.to_ascii_lowercase())
             .map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn checkpoint(&self) -> HostCheckpoint {
+        HostCheckpoint {
+            trace_events: self.trace.len(),
+            network_activities: self.network_activity.len(),
+            artifacts: self.artifacts.len(),
+        }
+    }
+
+    /// Retained trace events, borrowed without copying other evidence.
+    #[must_use]
+    pub fn trace_events(&self) -> &[TraceEvent] {
+        &self.trace
     }
 
     #[must_use]
