@@ -1,5 +1,7 @@
 use cmd_emulator::CmdEmulator;
-use emulator_core::{ArtifactKind, Engine, EventKind, Host, NetworkIntent, TraceEvent};
+use emulator_core::{
+    ArtifactKind, Engine, EventKind, Host, NetworkIntent, ProcessIntent, TraceEvent,
+};
 use regex::Regex;
 use std::sync::LazyLock;
 use windows_script_emulator::{ScriptError, ScriptHost, ScriptLanguage, WindowsScriptEmulator};
@@ -30,6 +32,7 @@ impl Runbox {
     pub(crate) fn emulate_mshta(
         &mut self,
         arguments: &[String],
+        current_directory: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
         self.host
@@ -91,7 +94,7 @@ impl Runbox {
             return Ok(());
         }
 
-        let path = target.trim_matches('"');
+        let path = &self.resolve_launch_path(current_directory, &target);
         if let Some(bytes) = self.host.read_file(path, Engine::Mshta, depth) {
             let document = String::from_utf8_lossy(&bytes);
             self.emulate_windows_script(
@@ -115,9 +118,9 @@ impl Runbox {
     pub(crate) fn emulate_wscript(
         &mut self,
         program: &str,
-        arguments: &[String],
-        depth: usize,
+        intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        let (arguments, depth) = (&intent.args, intent.depth);
         self.host
             .consume_step(Engine::Wscript, depth, "emulating WSH")?;
         let Some((path_index, path)) = arguments
@@ -129,6 +132,7 @@ impl Runbox {
                 .unsupported(Engine::Wscript, depth, "WSH script path was not supplied");
             return Ok(());
         };
+        let path = &self.resolve_launch_path(&intent.current_directory, path);
         let Some(bytes) = self.host.read_file(path, Engine::Wscript, depth) else {
             self.host.unsupported(
                 Engine::Wscript,
@@ -283,20 +287,17 @@ impl Runbox {
 
     pub(crate) fn emulate_shell_association(
         &mut self,
-        path: &str,
-        arguments: &[String],
-        depth: usize,
+        intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        let (arguments, depth) = (&intent.args, intent.depth);
+        let path = &self.resolve_launch_path(&intent.current_directory, &intent.program);
         self.host.consume_step(
             Engine::ShellAssociation,
             depth,
             "resolving shell association",
         )?;
         let extension = extension(path);
-        let Some(bytes) =
-            self.host
-                .read_file(path.trim_matches('"'), Engine::ShellAssociation, depth)
-        else {
+        let Some(bytes) = self.host.read_file(path, Engine::ShellAssociation, depth) else {
             self.host.unsupported(
                 Engine::ShellAssociation,
                 depth,
@@ -308,16 +309,11 @@ impl Runbox {
         if extension == "ps1" {
             self.emulate_powershell(&content, depth + 1)
         } else if matches!(extension.as_str(), "sh" | "command") {
-            self.emulate_bash_with_args(&content, path.trim_matches('"'), arguments, depth + 1)
+            self.emulate_bash_with_args(&content, path, arguments, depth + 1)
         } else if matches!(extension.as_str(), "cmd" | "bat") {
             let mut emulator = CmdEmulator::new();
-            let result = emulator.emulate_batch_with_args(
-                &content,
-                path.trim_matches('"'),
-                arguments,
-                self,
-                depth + 1,
-            )?;
+            let result =
+                emulator.emulate_batch_with_args(&content, path, arguments, self, depth + 1)?;
             self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
             Ok(())
         } else if extension == "js" {
@@ -337,7 +333,7 @@ impl Runbox {
                 depth + 1,
             )
         } else if extension == "hta" {
-            self.emulate_mshta(&[path.into()], depth + 1)
+            self.emulate_mshta(&[path.clone()], "", depth + 1)
         } else {
             self.host.unsupported(
                 Engine::ShellAssociation,

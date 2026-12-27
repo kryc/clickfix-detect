@@ -58,6 +58,11 @@ move the relevant entries into a dated section.
 - WASM analysis rejects oversized payloads before automatic kind inference
   instead of lowercasing and scanning them first. The README documents that
   report maps such as `trace[].data` are JavaScript `Map` objects.
+- Runbox resolves relative script paths launched through interpreters and
+  file associations (`.cmd`/`.bat`/`.ps1`/`.sh`/`.js`/`.vbs`/`.hta`,
+  `powershell -File`, `bash <script>`, `wscript`/`cscript`, `mshta`) from the
+  caller's virtual working directory, so `cd C:\Work & stage.cmd` runs
+  `C:\Work\stage.cmd` instead of reporting it absent.
 
 
 ### Changed

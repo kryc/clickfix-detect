@@ -275,15 +275,15 @@ impl Runbox {
 
         match program.as_str() {
             "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe" => {
-                self.dispatch_powershell_arguments(&intent.args, intent.depth)
+                self.dispatch_powershell_arguments(intent)
             }
             "cmd" | "cmd.exe" => self.emulate_cmd(&intent.args, intent.depth),
-            "bash" | "sh" | "zsh" => {
-                self.dispatch_bash_arguments(&program, &intent.args, &intent.stdin, intent.depth)
+            "bash" | "sh" | "zsh" => self.dispatch_bash_arguments(&program, intent),
+            "mshta" | "mshta.exe" => {
+                self.emulate_mshta(&intent.args, &intent.current_directory, intent.depth)
             }
-            "mshta" | "mshta.exe" => self.emulate_mshta(&intent.args, intent.depth),
             "wscript" | "wscript.exe" | "cscript" | "cscript.exe" => {
-                self.emulate_wscript(&program, &intent.args, intent.depth)
+                self.emulate_wscript(&program, intent)
             }
             "rundll32" | "rundll32.exe" => self.emulate_rundll32(&intent.args, intent.depth),
             "regsvr32" | "regsvr32.exe" => self.emulate_regsvr32(&intent.args, intent.depth),
@@ -338,9 +338,7 @@ impl Runbox {
                 self.emulate_msiexec(&intent.args, intent.depth);
                 Ok(())
             }
-            _ if has_script_extension(&intent.program) => {
-                self.emulate_shell_association(&intent.program, &intent.args, intent.depth)
-            }
+            _ if has_script_extension(&intent.program) => self.emulate_shell_association(intent),
             _ => {
                 self.record_urls(
                     &intent.command_line,
@@ -399,6 +397,36 @@ impl Runbox {
             ),
         );
         true
+    }
+
+    /// Resolve a script path named by a launched process against the caller's
+    /// virtual working directory. Absolute paths and launches without a
+    /// directory are returned unchanged.
+    pub(crate) fn resolve_launch_path(&self, current_directory: &str, path: &str) -> String {
+        let path = path.trim_matches('"');
+        if current_directory.is_empty() || is_absolute_path(path) {
+            return path.into();
+        }
+        let separator = match self.host.platform() {
+            HostPlatform::Windows => '\\',
+            HostPlatform::MacOs | HostPlatform::Linux => '/',
+        };
+        let mut parts = current_directory
+            .trim_end_matches(['/', '\\'])
+            .split(['/', '\\'])
+            .collect::<Vec<_>>();
+        for part in path.split(['/', '\\']) {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    if parts.len() > 1 {
+                        parts.pop();
+                    }
+                }
+                _ => parts.push(part),
+            }
+        }
+        parts.join(&separator.to_string())
     }
 
     fn virtual_program_path(&self, intent: &ProcessIntent) -> Option<String> {
