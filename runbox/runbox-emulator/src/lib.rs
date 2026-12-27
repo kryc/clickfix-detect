@@ -212,8 +212,26 @@ impl Runbox {
     }
 
     fn drain_process_intents(&mut self) -> Result<(), RunboxError> {
-        while let Some(intent) = self.host.pop_process_intent() {
-            if let Err(error) = self.dispatch_process(&intent) {
+        while let Some((id, intent)) = self.host.pop_scheduled_process() {
+            let started = self.host.begin_process(id);
+            debug_assert!(started);
+            self.process_frames.push(ProcessResult::default());
+            let dispatched = self.dispatch_process(&intent);
+            let result = self.process_frames.pop().unwrap_or_default();
+            let exit_code = match &dispatched {
+                Ok(()) => Some(result.exit_code),
+                Err(
+                    RunboxError::Host(_)
+                    | RunboxError::Cmd(CmdError::Host(_))
+                    | RunboxError::Bash(BashError::Host(_))
+                    | RunboxError::PowerShell(PowerShellError::Host(_))
+                    | RunboxError::WindowsScript(ScriptError::Host(_)),
+                ) => None,
+                Err(_) => Some(1),
+            };
+            let finished = self.host.finish_process(id, exit_code);
+            debug_assert!(finished);
+            if let Err(error) = dispatched {
                 match error {
                     RunboxError::Host(error)
                     | RunboxError::Cmd(CmdError::Host(error))

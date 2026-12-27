@@ -17,6 +17,7 @@ pub mod evidence;
 mod network;
 pub mod pattern;
 pub mod permissions;
+pub mod process;
 pub mod windows;
 
 pub use binary_inspector::{
@@ -24,6 +25,7 @@ pub use binary_inspector::{
     BinaryIndicatorKind, BinaryKind, BinarySection, InspectionStatus,
 };
 pub use network::{NetworkPolicy, NetworkResponder};
+pub use process::{ProcessId, ProcessRecord, ProcessState};
 pub use script_signature_inspector::{
     extension_supported as script_signature_extension_supported,
     inspect as inspect_script_signature, ScriptEncoding, ScriptSignatureInspection,
@@ -1111,7 +1113,9 @@ pub struct VirtualHost {
     default_network_response: Option<NetworkResponse>,
     network_policy: NetworkPolicy,
     network_activity: Vec<NetworkActivity>,
-    process_intents: VecDeque<ProcessIntent>,
+    process_intents: VecDeque<(ProcessId, ProcessIntent)>,
+    processes: Vec<ProcessRecord>,
+    active_processes: Vec<ProcessId>,
     warnings: Vec<String>,
     steps_used: usize,
     execution_steps: usize,
@@ -1251,6 +1255,8 @@ impl VirtualHost {
             network_policy: NetworkPolicy::default(),
             network_activity: Vec::new(),
             process_intents: VecDeque::new(),
+            processes: Vec::new(),
+            active_processes: Vec::new(),
             warnings: Vec::new(),
             steps_used: 0,
             execution_steps: 0,
@@ -1684,12 +1690,67 @@ impl VirtualHost {
         ]
     }
 
+    /// Remove queued intents for external handling and mark them as handed off.
     pub fn take_process_intents(&mut self) -> Vec<ProcessIntent> {
-        self.process_intents.drain(..).collect()
+        let intents = self.process_intents.drain(..).collect::<Vec<_>>();
+        for (id, _) in &intents {
+            if let Some(record) = self.process_record_mut(*id) {
+                record.state = ProcessState::HandedOff;
+            }
+        }
+        intents.into_iter().map(|(_, intent)| intent).collect()
     }
 
+    /// Remove one queued intent for external handling and mark it as handed off.
     pub fn pop_process_intent(&mut self) -> Option<ProcessIntent> {
+        let (id, intent) = self.process_intents.pop_front()?;
+        if let Some(record) = self.process_record_mut(id) {
+            record.state = ProcessState::HandedOff;
+        }
+        Some(intent)
+    }
+
+    #[must_use]
+    /// Return session-local records for registered process requests.
+    pub fn processes(&self) -> &[ProcessRecord] {
+        &self.processes
+    }
+
+    /// Remove a queued intent and its identifier for managed execution.
+    pub fn pop_scheduled_process(&mut self) -> Option<(ProcessId, ProcessIntent)> {
         self.process_intents.pop_front()
+    }
+
+    fn process_record_mut(&mut self, id: ProcessId) -> Option<&mut ProcessRecord> {
+        usize::try_from(id.0.checked_sub(1)?)
+            .ok()
+            .and_then(|index| self.processes.get_mut(index))
+    }
+
+    /// Enter a queued process; returns false for an unknown or nonqueued ID.
+    pub fn begin_process(&mut self, id: ProcessId) -> bool {
+        let Some(record) = self.process_record_mut(id) else {
+            return false;
+        };
+        if record.state != ProcessState::Queued {
+            return false;
+        }
+        record.state = ProcessState::Running;
+        self.active_processes.push(id);
+        true
+    }
+
+    /// Finish the innermost active process; `None` denotes interruption.
+    pub fn finish_process(&mut self, id: ProcessId, exit_code: Option<i32>) -> bool {
+        if self.active_processes.last() != Some(&id) {
+            return false;
+        }
+        self.active_processes.pop();
+        if let Some(record) = self.process_record_mut(id) {
+            record.state = exit_code.map_or(ProcessState::Interrupted, ProcessState::Exited);
+            return true;
+        }
+        false
     }
 
     /// Records a synchronous child-process request without adding it to the
@@ -1700,11 +1761,39 @@ impl VirtualHost {
     /// Returns [`HostError::ChildProcessLimit`] when the configured child
     /// process budget has been exhausted.
     pub fn record_process_request(&mut self, intent: &ProcessIntent) -> Result<(), HostError> {
+        let id = self.register_process_request(intent)?;
+        if let Some(record) = self.process_record_mut(id) {
+            record.state = ProcessState::HandedOff;
+        }
+        Ok(())
+    }
+
+    /// Record a process launch and return its session-local identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::ChildProcessLimit`] when the process budget is exhausted.
+    pub fn register_process_request(
+        &mut self,
+        intent: &ProcessIntent,
+    ) -> Result<ProcessId, HostError> {
         if self.child_processes >= self.limits.max_child_processes {
             self.record_limit(Engine::Runbox, intent.depth, "child process limit reached");
             return Err(HostError::ChildProcessLimit);
         }
         self.child_processes += 1;
+        let id = ProcessId(
+            u64::try_from(self.processes.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        );
+        self.processes.push(ProcessRecord {
+            id,
+            parent: self.active_processes.last().copied(),
+            program: intent.program.clone(),
+            command_line: intent.command_line.clone(),
+            state: ProcessState::Queued,
+        });
         self.add_ioc(Ioc {
             kind: IocKind::Command,
             value: intent.command_line.clone(),
@@ -1737,7 +1826,7 @@ impl VirtualHost {
             .with_data("command_line", &intent.command_line)
             .with_data("origin", &intent.origin),
         );
-        Ok(())
+        Ok(id)
     }
 
     pub fn register_network_response(
@@ -4585,8 +4674,8 @@ impl Host for VirtualHost {
     }
 
     fn process_intent(&mut self, intent: ProcessIntent) -> Result<(), HostError> {
-        self.record_process_request(&intent)?;
-        self.process_intents.push_back(intent);
+        let id = self.register_process_request(&intent)?;
+        self.process_intents.push_back((id, intent));
         Ok(())
     }
 

@@ -123,8 +123,18 @@ impl Runbox {
             current_directory: intent.current_directory.clone(),
             causes: intent.causes.clone(),
         };
-        self.host.record_process_request(&nested)?;
-        self.dispatch_process(&nested)
+        let id = self.host.register_process_request(&nested)?;
+        let started = self.host.begin_process(id);
+        debug_assert!(started);
+        self.process_frames
+            .push(emulator_core::ProcessResult::default());
+        let dispatched = self.dispatch_process(&nested);
+        let result = self.process_frames.pop().unwrap_or_default();
+        let exit_code = dispatched.as_ref().ok().map(|()| result.exit_code);
+        let finished = self.host.finish_process(id, exit_code);
+        debug_assert!(finished);
+        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
+        dispatched
     }
 
     fn emulate_systemctl(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {

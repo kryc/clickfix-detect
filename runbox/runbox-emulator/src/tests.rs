@@ -3317,7 +3317,95 @@ fn draining_stops_on_resource_failure_without_discarding_queued_processes() {
         .unwrap();
     runbox.process_intent(request("second.exe", 0)).unwrap();
     assert!(runbox.drain_pending_processes().is_err());
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Queued
+    );
     let pending = runbox.host_mut().take_process_intents();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].program, "second.exe");
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::HandedOff
+    );
+}
+
+#[test]
+fn process_records_preserve_distinct_synchronous_child_identities() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "missing.exe & missing.exe".into()],
+            command_line: "cmd.exe /c missing.exe & missing.exe".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 3);
+    assert_ne!(records[1].id, records[2].id);
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[2].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(1));
+    assert_eq!(records[2].state, emulator_core::ProcessState::Exited(1));
+}
+
+#[test]
+fn interrupted_synchronous_request_does_not_parent_later_requests() {
+    let mut runbox = Runbox::default();
+    let intent = |depth| ProcessIntent {
+        program: "cmd.exe".into(),
+        args: vec!["/c".into(), "echo ok".into()],
+        command_line: "cmd.exe /c echo ok".into(),
+        origin: "test".into(),
+        depth,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    };
+    let too_deep = runbox.host().limits().max_depth + 1;
+    assert!(runbox.process_request(intent(too_deep)).is_err());
+    assert!(runbox.process_request(intent(0)).is_ok());
+    let records = runbox.host().processes();
+    assert_eq!(records[0].state, emulator_core::ProcessState::Interrupted);
+    assert_eq!(records[1].parent, None);
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(0));
+}
+#[test]
+fn process_records_track_queued_child_and_lifecycle() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "start \"title\" cmd.exe /c echo child".into()],
+            command_line: "cmd.exe /c start \"title\" cmd.exe /c echo child".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].state, emulator_core::ProcessState::Exited(0));
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Queued);
+    runbox.drain_pending_processes().unwrap();
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Exited(0)
+    );
 }
