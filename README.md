@@ -550,7 +550,8 @@ response for blocked requests to explore possible download chains; its
 network activity still identifies those requests as blocked.
 Modeled `curl`, `wget`, `finger`, and BITS transfers report a nonzero exit
 status when no network response is available. Remote `mshta` documents also
-report a failure when they cannot be retrieved.
+report a failure when they cannot be retrieved; WMIC does not claim that a
+remote stylesheet was retrieved when its request failed.
 Modeled PowerShell `WebClient` transfer methods and `WebRequest.GetResponse`
 raise catchable errors when their response is unavailable. The modeled
 `HttpClient` methods also report these errors immediately; asynchronous tasks

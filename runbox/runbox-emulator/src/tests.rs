@@ -3023,3 +3023,33 @@ fn remote_mshta_reports_unavailable_document() {
     assert!(!result.stderr.is_empty());
     assert!(runbox.host().snapshot().artifacts.is_empty());
 }
+#[test]
+fn remote_wmic_reports_unavailable_stylesheet_without_claiming_retrieval() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "wmic.exe".into(),
+            args: vec![
+                "os".into(),
+                "get".into(),
+                "name".into(),
+                "/format:https://example.invalid/a.xsl".into(),
+            ],
+            command_line: "wmic.exe os get name /format:https://example.invalid/a.xsl".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(!result.stderr.is_empty());
+    assert!(!runbox
+        .host()
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.message.contains("was retrieved")));
+}
