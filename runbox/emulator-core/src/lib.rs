@@ -657,6 +657,11 @@ pub trait Host {
     }
 
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
+    /// Returns the logical size of a live file when metadata is available.
+    fn virtual_file_size(&self, _path: &str) -> Option<usize> {
+        None
+    }
+
     /// Returns virtual volume information when the host exposes it.
     fn virtual_volume(&self) -> Option<VirtualVolume> {
         None
@@ -2829,6 +2834,12 @@ impl Host for VirtualHost {
 
     fn virtual_volume(&self) -> Option<VirtualVolume> {
         Some(VirtualHost::virtual_volume(self))
+    }
+
+    fn virtual_file_size(&self, path: &str) -> Option<usize> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.content.len())
     }
 
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {

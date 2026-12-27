@@ -27,6 +27,8 @@ workspace has its own lockfile.
 
 The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
+Windows Script text-file streams keep per-stream read/write positions; their
+current path-based model does not yet retain handles across file moves.
 
 Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches
 to `powershell-emulator`, `cmd-emulator`, `bash-emulator`, and
