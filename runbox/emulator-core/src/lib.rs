@@ -1701,7 +1701,11 @@ impl VirtualHost {
                 "set virtual file attributes",
             )
             .with_data("path", normalized)
-            .with_data("entry_type", "attributes"),
+            .with_data("entry_type", "attributes")
+            .with_data("read_only", attributes.read_only.to_string())
+            .with_data("hidden", attributes.hidden.to_string())
+            .with_data("system", attributes.system.to_string())
+            .with_data("archive", attributes.archive.to_string()),
         );
         Ok(true)
     }
@@ -5738,6 +5742,32 @@ mod tests {
             host.virtual_file_attributes(r"C:\b"),
             Some(VirtualFileAttributes::default())
         );
+    }
+
+    #[test]
+    fn attribute_change_trace_records_each_resulting_flag_and_origin() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"data").unwrap();
+        let attributes = VirtualFileAttributes {
+            read_only: true,
+            hidden: false,
+            system: true,
+            archive: false,
+        };
+        assert!(host
+            .set_virtual_file_attributes_from(r"C:\a", attributes, Engine::Cmd, 7)
+            .unwrap());
+        let snapshot = host.snapshot();
+        let event = snapshot.trace.last().unwrap();
+        assert_eq!(event.engine, Engine::Cmd);
+        assert_eq!(event.depth, 7);
+        assert_eq!(
+            event.data.get("read_only").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(event.data.get("hidden").map(String::as_str), Some("false"));
+        assert_eq!(event.data.get("system").map(String::as_str), Some("true"));
+        assert_eq!(event.data.get("archive").map(String::as_str), Some("false"));
     }
 
     #[test]
