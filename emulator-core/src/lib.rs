@@ -610,8 +610,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns [`HostError::ChildProcessLimit`] when the configured child
-    /// process budget has been exhausted.
+    /// Returns host resource-limit errors when a request or its synchronous
+    /// execution exhausts an analysis budget.
     fn process_request(
         &mut self,
         intent: ProcessIntent,

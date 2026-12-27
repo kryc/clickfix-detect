@@ -1312,6 +1312,47 @@ fn child_result(limits: AnalysisLimits, program: &str, args: &[&str]) -> Process
         .unwrap()
 }
 
+#[test]
+fn synchronous_child_propagates_host_limits() {
+    for max_steps in [0, 1] {
+        let limits = AnalysisLimits {
+            max_steps,
+            ..AnalysisLimits::default()
+        };
+        let mut runbox = Runbox::new(limits);
+        let result = runbox.process_request(ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "echo hi".into()],
+            command_line: "cmd.exe /c echo hi".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        });
+
+        assert!(
+            matches!(result, Err(emulator_core::HostError::StepLimit)),
+            "{result:?}"
+        );
+        assert!(runbox.process_frames.is_empty());
+    }
+}
+
+#[test]
+fn synchronous_child_keeps_disk_full_as_a_process_failure() {
+    let result = child_result(
+        AnalysisLimits {
+            max_total_virtual_file_bytes: 1,
+            ..AnalysisLimits::default()
+        },
+        "cmd.exe",
+        &["/c", r"echo hello>C:\Temp\out.txt"],
+    );
+    assert_eq!(result.exit_code, 1);
+    assert!(result.stderr.iter().any(|line| line.contains("disk full")));
+}
+
 /// Program, arguments, expected stdout, expected stderr, expected exit code.
 type ChildCase<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], i32);
 
