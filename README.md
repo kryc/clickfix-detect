@@ -557,6 +557,7 @@ are not modeled. PowerShell HTTP COM objects pass headers and bodies to
 responders, and `Send` raises a catchable error when no response is available.
 Windows Script HTTP COM `Send` stops execution on an unavailable response;
 script-level exception handling is not yet modeled.
+Runbox retains PowerShell child error output independently of trace retention.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console

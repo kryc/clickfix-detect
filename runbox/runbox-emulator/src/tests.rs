@@ -2978,3 +2978,28 @@ fn bitsadmin_reports_failure_when_a_transfer_has_no_response() {
     assert!(!result.stderr.is_empty());
     assert!(runbox.host().virtual_file(r"C:\file").is_none());
 }
+#[test]
+fn powershell_child_preserves_error_stream_without_trace() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "powershell.exe".into(),
+            args: vec![
+                "-Command".into(),
+                "Write-Error 'failure'; Write-Output 'after'".into(),
+            ],
+            command_line: "powershell.exe -Command Write-Error failure".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert_eq!(result.stderr, ["failure"]);
+}
