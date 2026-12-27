@@ -20,6 +20,7 @@ pub(crate) struct BitsJob {
     state: String,
     bytes_total: usize,
     bytes_transferred: usize,
+    file_transferred: bool,
     error_description: String,
 }
 
@@ -54,7 +55,7 @@ impl BitsJob {
                 ("FilesTotal".into(), Value::Number(1)),
                 (
                     "FilesTransferred".into(),
-                    Value::Number(i64::from(self.bytes_transferred == self.bytes_total)),
+                    Value::Number(i64::from(self.file_transferred)),
                 ),
                 ("Source".into(), Value::String(self.source.clone())),
                 (
@@ -119,6 +120,7 @@ impl PowerShellEmulator {
                     state: "Connecting".into(),
                     bytes_total: 0,
                     bytes_transferred: 0,
+                    file_transferred: false,
                     error_description: String::new(),
                 };
                 let response = host.network_request(NetworkIntent {
@@ -130,6 +132,7 @@ impl PowerShellEmulator {
                 let legacy_result = if let Some(response) = response {
                     job.bytes_total = response.body.len();
                     job.bytes_transferred = response.body.len();
+                    job.file_transferred = true;
                     job.state = "Transferred".into();
                     if destination.is_empty() {
                         Value::Bytes(response.body)
@@ -232,9 +235,7 @@ impl PowerShellEmulator {
                         }
                         "resume-bitstransfer" => {
                             if let Some(job) = self.bits_jobs.get_mut(&id) {
-                                job.state = if job.bytes_total > 0
-                                    && job.bytes_transferred == job.bytes_total
-                                {
+                                job.state = if job.file_transferred {
                                     "Transferred"
                                 } else {
                                     "Queued"

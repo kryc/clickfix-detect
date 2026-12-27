@@ -178,6 +178,37 @@ fn web_sessions_preserve_synthetic_cookies() {
 }
 
 #[test]
+fn bits_file_count_distinguishes_unavailable_and_empty_responses() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.register_network_response(
+        "GET",
+        "https://example.invalid/empty",
+        NetworkResponse::text(""),
+    );
+    let result = emulator
+        .emulate(
+            r#"
+            $failed = Start-BitsTransfer -Source 'https://example.invalid/missing' -Asynchronous
+            $empty = Start-BitsTransfer -Source 'https://example.invalid/empty' -Asynchronous
+            Write-Output "$($failed.JobState):$($failed.FilesTransferred)"
+            Write-Output "$($empty.JobState):$($empty.FilesTransferred)"
+            Suspend-BitsTransfer -BitsJob $empty
+            Resume-BitsTransfer -BitsJob $empty
+            $resumed = Get-BitsTransfer -Name $empty.DisplayName
+            Write-Output "$($resumed.JobState):$($resumed.FilesTransferred)"
+            "#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["TransientError:0", "Transferred:1", "Transferred:1"]
+    );
+}
+
+#[test]
 fn powershell_51_web_aliases_and_bits_jobs_are_modeled() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
