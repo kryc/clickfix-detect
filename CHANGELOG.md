@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Normalize Rust source files to LF without changing signed script fixtures.
 - Kept workspace Clippy checks clean on newer Rust while preserving the
   Rust 1.85 minimum supported version.
 - JScript arrays and objects preserve identity when mutated through aliases;
