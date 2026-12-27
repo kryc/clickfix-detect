@@ -1152,6 +1152,11 @@ fn headless_conhost_dispatches_the_nested_clickfix_chain() {
     )
     .unwrap();
     let mut runbox = Runbox::default();
+    runbox.host_mut().register_network_response(
+        "GET",
+        "https://example.invalid/payload.zip",
+        NetworkResponse::text(""),
+    );
 
     let result = runbox.emulate(RunboxInput::RawCommand(command)).unwrap();
 
