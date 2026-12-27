@@ -62,7 +62,8 @@ The host currently models one volume for all virtual paths. Its logical
 capacity is set by `AnalysisLimits::max_virtual_volume_bytes`, independently
 of the retained-file analysis budget. `VirtualHost::virtual_volume` reports
 capacity and usage, including baseline files; deleted-file evidence does not
-consume volume space. The default capacity is `usize::MAX`.
+consume volume space. Capacity is a `u64` even on WASM; the default is
+`u64::MAX`.
 An artefact's `truncated` field refers to its report preview, not its stored
 bytes. `Detector::analyze_with_mode_retaining_runbox` returns the report and
 the Runbox, allowing callers to query these bytes after analysis (including

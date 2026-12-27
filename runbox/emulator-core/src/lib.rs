@@ -39,7 +39,7 @@ pub struct AnalysisLimits {
     pub max_total_evidence_bytes: usize,
     pub max_virtual_files: usize,
     pub max_total_virtual_file_bytes: usize,
-    pub max_virtual_volume_bytes: usize,
+    pub max_virtual_volume_bytes: u64,
     pub max_binary_inspections: usize,
     pub max_binary_inspection_bytes: usize,
     pub max_script_signature_inspections: usize,
@@ -64,7 +64,7 @@ impl Default for AnalysisLimits {
             max_total_evidence_bytes: 16 * 1024 * 1024,
             max_virtual_files: 1_024,
             max_total_virtual_file_bytes: 16 * 1024 * 1024,
-            max_virtual_volume_bytes: usize::MAX,
+            max_virtual_volume_bytes: u64::MAX,
             max_binary_inspections: 64,
             max_binary_inspection_bytes: 8 * 1024 * 1024,
             max_script_signature_inspections: 128,
@@ -235,13 +235,13 @@ pub struct VirtualDirectorySnapshot {
 /// Logical capacity of the host's single virtual volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VirtualVolume {
-    pub capacity_bytes: usize,
-    pub used_bytes: usize,
+    pub capacity_bytes: u64,
+    pub used_bytes: u64,
 }
 
 impl VirtualVolume {
     #[must_use]
-    pub const fn available_bytes(self) -> usize {
+    pub const fn available_bytes(self) -> u64 {
         self.capacity_bytes.saturating_sub(self.used_bytes)
     }
 }
@@ -1419,10 +1419,10 @@ impl VirtualHost {
 
     /// Returns logical disk usage, including baseline files.
     #[must_use]
-    pub const fn virtual_volume(&self) -> VirtualVolume {
+    pub fn virtual_volume(&self) -> VirtualVolume {
         VirtualVolume {
             capacity_bytes: self.limits.max_virtual_volume_bytes,
-            used_bytes: self.volume_used_bytes,
+            used_bytes: u64::try_from(self.volume_used_bytes).unwrap_or(u64::MAX),
         }
     }
 
@@ -2132,7 +2132,8 @@ impl VirtualHost {
     ) -> Result<usize, HostError> {
         let without_target = self.volume_used_bytes - old_len;
         if let Some(used) = without_target.checked_add(new_len).filter(|&used| {
-            used <= self.limits.max_virtual_volume_bytes || used <= self.volume_used_bytes
+            u64::try_from(used).unwrap_or(u64::MAX) <= self.limits.max_virtual_volume_bytes
+                || used <= self.volume_used_bytes
         }) {
             Ok(used)
         } else {
@@ -3951,8 +3952,8 @@ mod tests {
                 host.virtual_volume().used_bytes,
                 host.files
                     .values()
-                    .map(|file| file.content.len())
-                    .sum::<usize>()
+                    .map(|file| u64::try_from(file.content.len()).unwrap())
+                    .sum::<u64>()
             );
             for file in host.files.values() {
                 assert_eq!(file.sha256(), sha256_hex(&file.content.read().unwrap()));
@@ -4392,7 +4393,8 @@ mod tests {
             max_virtual_volume_bytes: 0,
             ..AnalysisLimits::default()
         });
-        let baseline_len = host.virtual_file("/etc/os-release").unwrap().len();
+        let baseline_len =
+            u64::try_from(host.virtual_file("/etc/os-release").unwrap().len()).unwrap();
         let initial_used = host.virtual_volume().used_bytes;
         assert!(initial_used >= baseline_len);
         assert!(matches!(
@@ -4404,6 +4406,16 @@ mod tests {
             host.virtual_volume().used_bytes,
             initial_used - baseline_len
         );
+    }
+
+    #[test]
+    fn virtual_volume_accepts_capacities_larger_than_wasm_address_space() {
+        let capacity = 8 * 1024 * 1024 * 1024_u64;
+        let host = VirtualHost::new(AnalysisLimits {
+            max_virtual_volume_bytes: capacity,
+            ..AnalysisLimits::default()
+        });
+        assert_eq!(host.virtual_volume().capacity_bytes, capacity);
     }
 
     #[test]
