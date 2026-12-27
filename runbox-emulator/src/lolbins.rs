@@ -1,7 +1,7 @@
 use base64::Engine as _;
 use emulator_core::{
-    ArtifactKind, CausalEntity, CausalRelation, Engine, EventKind, Host, NetworkIntent,
-    ProcessIntent, TraceEvent,
+    normalize_path_for, ArtifactKind, CausalEntity, CausalRelation, Engine, EventKind, Host,
+    HostPlatform, NetworkIntent, ProcessIntent, TraceEvent,
 };
 use windows_script_emulator::ScriptLanguage;
 
@@ -441,8 +441,8 @@ impl Runbox {
         };
         let source = resolve_process_path(&intent.current_directory, source);
         let destination = resolve_process_path(&intent.current_directory, destination);
-        let mut copied = 0_usize;
-        if let Some(bytes) = self.host.read_file(&source, Engine::Runbox, intent.depth) {
+        let copied = if let Some(bytes) = self.host.read_file(&source, Engine::Runbox, intent.depth)
+        {
             let target = if destination.ends_with('\\') {
                 format!(
                     "{}{}",
@@ -454,22 +454,10 @@ impl Runbox {
             };
             self.host
                 .write_file(&target, &bytes, false, Engine::Runbox, intent.depth)?;
-            copied = 1;
+            1
         } else {
-            for file in self.host.list_files(&source, Engine::Runbox, intent.depth) {
-                if let Some(bytes) = self.host.read_file(&file, Engine::Runbox, intent.depth) {
-                    let name = file.rsplit('\\').next().unwrap_or("file.bin");
-                    self.host.write_file(
-                        &format!("{}\\{name}", destination.trim_end_matches('\\')),
-                        &bytes,
-                        false,
-                        Engine::Runbox,
-                        intent.depth,
-                    )?;
-                    copied += 1;
-                }
-            }
-        }
+            self.copy_directory_files(&source, &destination, intent)?
+        };
         let exit_code = if program.starts_with("robocopy") {
             i32::from(copied > 0)
         } else {
@@ -482,6 +470,55 @@ impl Runbox {
             intent.depth,
         );
         Ok(())
+    }
+
+    fn copy_directory_files(
+        &mut self,
+        source: &str,
+        destination: &str,
+        intent: &ProcessIntent,
+    ) -> Result<usize, RunboxError> {
+        let recursive = intent.args.iter().any(|argument| {
+            ["/s", "/e", "/mir"]
+                .iter()
+                .any(|flag| argument.eq_ignore_ascii_case(flag))
+        });
+        let platform = self.host.platform();
+        let separator = if matches!(platform, HostPlatform::Windows) {
+            '\\'
+        } else {
+            '/'
+        };
+        let directory = normalize_path_for(platform, source);
+        let directory = directory.trim_end_matches(separator);
+        let children = format!("{directory}{separator}");
+        let mut copied = 0;
+        for file in self
+            .host
+            .list_files(directory, Engine::Runbox, intent.depth)
+        {
+            let Some(relative) = file.strip_prefix(&children) else {
+                continue;
+            };
+            if !recursive && relative.contains(separator) {
+                continue;
+            }
+            if let Some(bytes) = self.host.read_file(&file, Engine::Runbox, intent.depth) {
+                self.host.write_file(
+                    &format!(
+                        "{}\\{}",
+                        destination.trim_end_matches('\\'),
+                        relative.replace('/', "\\")
+                    ),
+                    &bytes,
+                    false,
+                    Engine::Runbox,
+                    intent.depth,
+                )?;
+                copied += 1;
+            }
+        }
+        Ok(copied)
     }
 
     pub(crate) fn emulate_attrib(&mut self, intent: &ProcessIntent) {
