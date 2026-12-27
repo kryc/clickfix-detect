@@ -52,6 +52,8 @@ pub struct AnalysisLimits {
     pub max_script_signature_bytes: usize,
     pub max_causal_edges: usize,
     pub max_trace_events: usize,
+    pub max_event_subscribers: usize,
+    pub max_event_subscriber_queue: usize,
     pub max_iocs: usize,
     pub max_warnings: usize,
 }
@@ -78,6 +80,8 @@ impl Default for AnalysisLimits {
             max_script_signature_bytes: 8 * 1024 * 1024,
             max_causal_edges: 4_096,
             max_trace_events: 50_000,
+            max_event_subscribers: 16,
+            max_event_subscriber_queue: 1_024,
             max_iocs: 4_096,
             max_warnings: 1_024,
         }
@@ -1100,7 +1104,11 @@ impl VirtualHost {
         );
         Self {
             platform,
-            event_log: event_log::EventLog::new(limits.max_trace_events),
+            event_log: event_log::EventLog::with_subscriber_limits(
+                limits.max_trace_events,
+                limits.max_event_subscribers,
+                limits.max_event_subscriber_queue,
+            ),
             limits,
             trace: Vec::new(),
             iocs: Vec::new(),
@@ -2665,6 +2673,11 @@ impl VirtualHost {
     #[must_use]
     pub fn event_log(&self) -> &event_log::EventLog {
         &self.event_log
+    }
+
+    /// Mutable access for subscribing to future event observations.
+    pub fn event_log_mut(&mut self) -> &mut event_log::EventLog {
+        &mut self.event_log
     }
 
     /// Reads the complete retained bytes for an artifact ID.
@@ -5382,6 +5395,32 @@ mod tests {
             ["one", "two"]
         );
         assert_eq!(host.snapshot().limits_reached, 1);
+    }
+
+    #[test]
+    fn host_subscribers_receive_observations_even_when_retention_is_disabled() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_trace_events: 0,
+            max_event_subscribers: 1,
+            max_event_subscriber_queue: 1,
+            ..AnalysisLimits::default()
+        });
+        let subscriber = host.event_log_mut().subscribe(1).unwrap();
+        host.emit(TraceEvent::new(
+            0,
+            Engine::Runbox,
+            EventKind::Command,
+            "one",
+        ));
+        assert_eq!(subscriber.try_recv().unwrap().message, "one");
+        assert!(host.trace_events().is_empty());
+        assert_eq!(
+            host.event_log()
+                .read(event_log::EventCursor::default(), 10)
+                .unwrap()
+                .missed,
+            1
+        );
     }
 
     #[test]
