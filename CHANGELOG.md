@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Bash text tools read virtual file operands and report missing files; `head`
+  and `tail` preserve exact bytes, including files without a final newline.
 - Bash redirected input advances across reads, and pipes and redirections
   preserve byte content and final-newline fidelity. Input redirections are
   restored after errors.

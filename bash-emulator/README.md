@@ -25,7 +25,8 @@ Supported language surfaces include:
   including byte-preserving pipes, binary-safe Base64 and GZip decode
   pipelines, and advancing input cursors for `read`;
 - common builtins and virtual filesystem operations, including deterministic
-  `ls`, `ls -a`/`-A`, `ls -l`, and explicit file or directory arguments.
+  `ls`, `ls -a`/`-A`, `ls -l`, and file operands for `head`, `tail`, `grep`,
+  `sort`, `uniq`, and `wc`.
 
 ```console
 cargo run -p bash-emulator -- -c 'name=world; echo "hello $name"'

@@ -81,12 +81,14 @@ pub(crate) fn execute(
         "cp" => copy(emulator, arguments, host, depth)?,
         "mv" => move_file(emulator, arguments, host, depth)?,
         "chmod" => chmod(emulator, arguments, host, depth)?,
-        "grep" => grep(arguments, input),
-        "head" => head(arguments, input),
-        "tail" => tail(arguments, input),
-        "sort" => sort(input),
-        "uniq" => uniq(input),
-        "wc" => wc(arguments, raw_input.unwrap_or_default()),
+        "grep" | "head" | "tail" | "sort" | "uniq" | "wc" => {
+            let stdin = Stdin {
+                lines: input,
+                raw: raw_input,
+                causes: input_causes,
+            };
+            text_tool(emulator, name, arguments, &stdin, host, depth)?
+        }
         "tee" => tee(emulator, arguments, raw_input, input_causes, host, depth)?,
         "env" => env(emulator, arguments, host, depth)?,
         "local" | "declare" | "typeset" | "readonly" => {
@@ -129,12 +131,7 @@ pub(crate) fn execute(
         }
     }
     let mut output = output;
-    if output.causes.is_empty()
-        && matches!(
-            name,
-            "grep" | "head" | "tail" | "sort" | "uniq" | "wc" | "tee"
-        )
-    {
+    if output.causes.is_empty() && name == "tee" {
         output.causes = input_causes.to_vec();
     }
     Ok(Some(output))
@@ -143,7 +140,20 @@ pub(crate) fn execute(
 /// Whether a builtin reads its standard input to the end.
 fn consumes_stdin(name: &str, arguments: &[String]) -> bool {
     match name {
-        "grep" | "head" | "tail" | "sort" | "uniq" | "wc" | "tee" => true,
+        "grep" | "head" | "tail" | "sort" | "uniq" | "wc" => {
+            let mut paths = text_operands(name, arguments);
+            if name == "grep" {
+                if paths.is_empty() {
+                    return false;
+                }
+                paths.remove(0);
+            }
+            if name == "uniq" {
+                paths.truncate(1);
+            }
+            paths.is_empty() || paths.iter().any(|path| path.as_str() == "-")
+        }
+        "tee" => true,
         "cat" | "base64" | "gzip" | "gunzip" => {
             arguments.iter().all(|argument| argument.starts_with('-'))
         }
@@ -1025,55 +1035,272 @@ fn chmod(
     Ok(success())
 }
 
-fn grep(arguments: &[String], input: &[String]) -> CommandOutput {
+/// Standard input as seen by a text tool.
+struct Stdin<'a> {
+    lines: &'a [String],
+    raw: Option<&'a [u8]>,
+    causes: &'a [CausalEntity],
+}
+
+/// Content read from one operand of a text tool.
+struct Source {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+impl Source {
+    fn lines(&self) -> Vec<String> {
+        String::from_utf8_lossy(&self.bytes)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// Operands (non-option arguments) of a command. Options listed in
+/// `with_value` consume the following argument; `-` is an operand.
+fn operands<'a>(arguments: &'a [String], with_value: &[&str]) -> Vec<&'a String> {
+    let mut result = Vec::new();
+    let mut arguments = arguments.iter();
+    let mut options = true;
+    while let Some(argument) = arguments.next() {
+        if options && argument == "--" {
+            options = false;
+        } else if options && argument.starts_with('-') && argument != "-" {
+            if with_value.contains(&argument.as_str()) {
+                arguments.next();
+            }
+        } else {
+            result.push(argument);
+        }
+    }
+    result
+}
+
+fn text_operands<'a>(name: &str, arguments: &'a [String]) -> Vec<&'a String> {
+    let with_value: &[&str] = match name {
+        "head" | "tail" => &["-n", "-c"],
+        "grep" => &["-m", "-A", "-B", "-C"],
+        _ => &[],
+    };
+    operands(arguments, with_value)
+}
+
+/// Read file operands (or stdin for `-` or no operands), reporting missing
+/// files on stderr and marking the output as failed.
+fn read_sources(
+    emulator: &BashEmulator,
+    command: &str,
+    operands: &[&String],
+    stdin: &Stdin<'_>,
+    output: &mut CommandOutput,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Vec<Source> {
+    let stdin_bytes = || {
+        stdin.raw.map_or_else(
+            || {
+                if stdin.lines.is_empty() {
+                    Vec::new()
+                } else {
+                    format!("{}\n", stdin.lines.join("\n")).into_bytes()
+                }
+            },
+            <[u8]>::to_vec,
+        )
+    };
+    if operands.is_empty() {
+        output.causes.extend_from_slice(stdin.causes);
+        return vec![Source {
+            name: "-".into(),
+            bytes: stdin_bytes(),
+        }];
+    }
+    let mut sources = Vec::new();
+    let mut read_stdin = false;
+    for operand in operands {
+        if *operand == "-" {
+            output.causes.extend_from_slice(stdin.causes);
+            sources.push(Source {
+                name: "-".into(),
+                bytes: if read_stdin {
+                    Vec::new()
+                } else {
+                    stdin_bytes()
+                },
+            });
+            read_stdin = true;
+            continue;
+        }
+        let path = emulator.runtime.resolve_path(operand);
+        if let Some(bytes) = host.read_file(&path, Engine::Bash, depth) {
+            output.causes.push(CausalEntity::VirtualFile { path });
+            sources.push(Source {
+                name: (*operand).clone(),
+                bytes,
+            });
+        } else {
+            let reason = if host.directory_exists(&path) {
+                "Is a directory"
+            } else {
+                "No such file or directory"
+            };
+            output
+                .stderr
+                .push(format!("{command}: {operand}: {reason}"));
+            output.code = 1;
+        }
+    }
+    output.causes.sort();
+    output.causes.dedup();
+    sources
+}
+
+fn text_tool(
+    emulator: &BashEmulator,
+    name: &str,
+    arguments: &[String],
+    stdin: &Stdin<'_>,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, BashError> {
+    let mut output = CommandOutput::default();
+    let mut operands = text_operands(name, arguments);
+    let pattern = if name == "grep" {
+        if operands.is_empty() {
+            return Ok(failure("grep: missing pattern"));
+        }
+        Some(operands.remove(0))
+    } else {
+        None
+    };
+    let uniq_output = (name == "uniq" && operands.len() > 1).then(|| operands.split_off(1));
+    let sources = read_sources(emulator, name, &operands, stdin, &mut output, host, depth);
+    match name {
+        "grep" => grep(
+            arguments,
+            pattern.map_or("", String::as_str),
+            operands.len() > 1,
+            &sources,
+            &mut output,
+        ),
+        "head" | "tail" => head_tail(name, arguments, &sources, &mut output),
+        "sort" => {
+            let mut lines = sources.iter().flat_map(Source::lines).collect::<Vec<_>>();
+            lines.sort();
+            output.stdout = lines;
+        }
+        "uniq" => {
+            let mut lines = sources.iter().flat_map(Source::lines).collect::<Vec<_>>();
+            lines.dedup();
+            if let Some(target) = uniq_output.as_deref().and_then(<[_]>::first) {
+                let bytes = if lines.is_empty() {
+                    Vec::new()
+                } else {
+                    format!("{}\n", lines.join("\n")).into_bytes()
+                };
+                let path = emulator.runtime.resolve_path(target);
+                host.write_file(&path, &bytes, false, Engine::Bash, depth)?;
+            } else {
+                output.stdout = lines;
+            }
+        }
+        _ => wc(arguments, &sources, &mut output),
+    }
+    Ok(output)
+}
+
+fn grep(
+    arguments: &[String],
+    pattern: &str,
+    prefix: bool,
+    sources: &[Source],
+    output: &mut CommandOutput,
+) {
     let ignore_case = arguments.iter().any(|argument| argument == "-i");
     let invert = arguments.iter().any(|argument| argument == "-v");
-    let Some(pattern) = arguments.iter().find(|argument| !argument.starts_with('-')) else {
-        return failure("grep: missing pattern");
-    };
     let needle = if ignore_case {
         pattern.to_ascii_lowercase()
     } else {
-        pattern.clone()
+        pattern.to_owned()
     };
-    let stdout = input
-        .iter()
-        .filter(|line| {
+    let mut matched = false;
+    for source in sources {
+        for line in source.lines() {
             let haystack = if ignore_case {
                 line.to_ascii_lowercase()
             } else {
-                (*line).clone()
+                line.clone()
             };
-            haystack.contains(&needle) != invert
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let code = i32::from(stdout.is_empty());
-    CommandOutput {
-        stdout,
-        code,
-        ..CommandOutput::default()
+            if haystack.contains(&needle) == invert {
+                continue;
+            }
+            matched = true;
+            output.stdout.push(if !prefix {
+                line
+            } else if source.name == "-" {
+                format!("(standard input):{line}")
+            } else {
+                format!("{}:{line}", source.name)
+            });
+        }
     }
+    output.code = if output.code != 0 {
+        2
+    } else {
+        i32::from(!matched)
+    };
 }
 
-fn head(arguments: &[String], input: &[String]) -> CommandOutput {
+fn head_tail(name: &str, arguments: &[String], sources: &[Source], output: &mut CommandOutput) {
     let count = line_count(arguments, 10);
-    CommandOutput {
-        stdout: input.iter().take(count).cloned().collect(),
-        ..CommandOutput::default()
+    let byte_count = arguments
+        .windows(2)
+        .find(|pair| pair[0] == "-c")
+        .and_then(|pair| pair[1].parse::<usize>().ok());
+    let headers = sources.len() > 1;
+    let mut bytes = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        if headers {
+            if index > 0 {
+                bytes.push(b'\n');
+            }
+            let label = if source.name == "-" {
+                "standard input"
+            } else {
+                &source.name
+            };
+            bytes.extend_from_slice(format!("==> {label} <==\n").as_bytes());
+        }
+        if let Some(count) = byte_count {
+            let start = if name == "tail" {
+                source.bytes.len().saturating_sub(count)
+            } else {
+                0
+            };
+            let end = if name == "head" {
+                source.bytes.len().min(count)
+            } else {
+                source.bytes.len()
+            };
+            bytes.extend_from_slice(&source.bytes[start..end]);
+        } else {
+            let lines = source
+                .bytes
+                .split_inclusive(|byte| *byte == b'\n')
+                .collect::<Vec<_>>();
+            let skip = if name == "tail" {
+                lines.len().saturating_sub(count)
+            } else {
+                0
+            };
+            for line in lines.into_iter().skip(skip).take(count) {
+                bytes.extend_from_slice(line);
+            }
+        }
     }
-}
-
-fn tail(arguments: &[String], input: &[String]) -> CommandOutput {
-    let count = line_count(arguments, 10);
-    CommandOutput {
-        stdout: input
-            .iter()
-            .skip(input.len().saturating_sub(count))
-            .cloned()
-            .collect(),
-        ..CommandOutput::default()
-    }
+    output.stdout = crate::bytes_to_lines(&bytes);
+    output.raw_stdout = Some(bytes);
 }
 
 fn line_count(arguments: &[String], default: usize) -> usize {
@@ -1089,42 +1316,43 @@ fn line_count(arguments: &[String], default: usize) -> usize {
         .unwrap_or(default)
 }
 
-fn sort(input: &[String]) -> CommandOutput {
-    let mut stdout = input.to_vec();
-    stdout.sort();
-    CommandOutput {
-        stdout,
-        ..CommandOutput::default()
-    }
-}
-
-fn uniq(input: &[String]) -> CommandOutput {
-    let mut stdout = Vec::new();
-    for line in input {
-        if stdout.last() != Some(line) {
-            stdout.push(line.clone());
+fn wc(arguments: &[String], sources: &[Source], output: &mut CommandOutput) {
+    let selected = ["-l", "-w", "-c"]
+        .into_iter()
+        .find(|flag| arguments.iter().any(|argument| argument == flag));
+    let named = sources.iter().any(|source| source.name != "-");
+    let mut totals = [0_usize; 3];
+    let format = |counts: [usize; 3], name: &str| {
+        let value = match selected {
+            Some("-l") => counts[0].to_string(),
+            Some("-w") => counts[1].to_string(),
+            Some(_) => counts[2].to_string(),
+            None => format!("{} {} {}", counts[0], counts[1], counts[2]),
+        };
+        if named {
+            format!("{value} {name}")
+        } else {
+            value
         }
-    }
-    CommandOutput {
-        stdout,
-        ..CommandOutput::default()
-    }
-}
-
-fn wc(arguments: &[String], input: &[u8]) -> CommandOutput {
-    let lines = input.split(|byte| *byte == b'\n').count() - 1;
-    let words = String::from_utf8_lossy(input).split_whitespace().count();
-    let bytes = input.len();
-    let value = if arguments.iter().any(|argument| argument == "-l") {
-        lines
-    } else if arguments.iter().any(|argument| argument == "-w") {
-        words
-    } else if arguments.iter().any(|argument| argument == "-c") {
-        bytes
-    } else {
-        return line(format!("{lines} {words} {bytes}"));
     };
-    line(value.to_string())
+    let mut stdout = Vec::new();
+    for source in sources {
+        let counts = [
+            source.bytes.split(|byte| *byte == b'\n').count() - 1,
+            String::from_utf8_lossy(&source.bytes)
+                .split_whitespace()
+                .count(),
+            source.bytes.len(),
+        ];
+        for (total, count) in totals.iter_mut().zip(counts) {
+            *total += count;
+        }
+        stdout.push(format(counts, &source.name));
+    }
+    if sources.len() > 1 {
+        stdout.push(format(totals, "total"));
+    }
+    output.stdout = stdout;
 }
 
 fn tee(
