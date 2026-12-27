@@ -309,7 +309,13 @@ impl Runbox {
         if extension == "ps1" {
             self.emulate_powershell(&content, depth + 1)
         } else if matches!(extension.as_str(), "sh" | "command") {
-            self.emulate_bash_with_args(&content, path, arguments, depth + 1)
+            self.emulate_bash_with_args(
+                &content,
+                path,
+                arguments,
+                &intent.current_directory,
+                depth + 1,
+            )
         } else if matches!(extension.as_str(), "cmd" | "bat") {
             let mut emulator = CmdEmulator::new();
             let result =

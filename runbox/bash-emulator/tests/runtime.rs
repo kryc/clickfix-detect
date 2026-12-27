@@ -4,6 +4,17 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn explicitly_set_starting_directory_is_not_overridden_by_host_pwd() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/tmp/work");
+    let first = emulator.emulate("pwd", &mut host, 0).unwrap();
+    let second = emulator.emulate("pwd", &mut host, 0).unwrap();
+    assert_eq!(first.stdout, ["/tmp/work"]);
+    assert_eq!(second.stdout, ["/tmp/work"]);
+}
+
+#[test]
 fn functions_loops_conditionals_and_redirection_work_together() {
     let mut host = VirtualHost::macos(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();
