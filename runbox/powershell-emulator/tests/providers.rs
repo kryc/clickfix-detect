@@ -633,7 +633,7 @@ fn process_launch_apis_include_the_current_directory() {
     run(
         &mut emulator,
         &mut host,
-        r#"Start-Process cmd.exe -ArgumentList '/c echo test'"#,
+        r"Start-Process cmd.exe -ArgumentList '/c echo test'",
     );
     run(
         &mut emulator,
