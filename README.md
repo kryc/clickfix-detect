@@ -553,6 +553,7 @@ status when no network response is available. Remote `mshta` documents also
 report a failure when they cannot be retrieved; WMIC does not claim that a
 remote stylesheet was retrieved when its request failed. `msiexec` reports an
 unavailable package instead of a successful result.
+WMIC also reports HTTP error statuses instead of treating error pages as stylesheets.
 Synchronous PowerShell `Start-BitsTransfer` reports unavailable responses as
 errors; asynchronous jobs retain their `TransientError` state.
 BITS file counts distinguish unavailable transfers from successful empty files.
