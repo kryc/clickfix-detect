@@ -9,6 +9,9 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- POSIX virtual file paths preserve unresolved parent components and create
+  relative parent directories consistently, so relative create, list, and
+  remove operations use the same paths.
 - Windows Script tokenizer diagnostics survive runtime preparation, and
   JScript and VBScript loops consistently report attempts to exceed their
   iteration limit without rejecting loops that finish exactly at the limit.

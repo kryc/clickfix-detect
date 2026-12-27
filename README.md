@@ -31,6 +31,9 @@ package uses the contracts in `emulator-core`; external commands return typed
 synchronous results when runbox has a model and remain deferred intents
 otherwise.
 
+On Linux and macOS virtual hosts, relative file paths remain relative and
+unresolved leading `..` components are preserved during normalization.
+
 ## Safety model
 
 The emulator is hermetic by construction:
