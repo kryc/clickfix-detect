@@ -103,8 +103,8 @@ fn execute_range(
             )?;
             let block_end = find_terminator(lines, index + 1, end, "next")?;
             let values = match collection {
-                Value::Array(values) => values,
-                Value::Object(values) => values.into_values().collect(),
+                Value::Array(values) => values.lock().unwrap().clone(),
+                Value::Object(values) => values.lock().unwrap().values().cloned().collect(),
                 _ => Vec::new(),
             };
             let loop_limit = host.limits().max_loop_iterations;

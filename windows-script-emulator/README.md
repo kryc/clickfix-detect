@@ -29,6 +29,9 @@ and analysis depth. Variables persist within the emulator instance. The
 interpreter is intentionally tolerant and analysis-oriented rather than a
 browser or Windows Script Host compatibility layer.
 
+JScript arrays and objects retain identity through aliases, including across
+submissions. Cloning an emulator creates an independent copy of its state.
+
 Tokenizer diagnostics are included in successful results. Loops may complete
 at the configured iteration limit; attempting another iteration returns
 `ScriptError::LoopLimit`.

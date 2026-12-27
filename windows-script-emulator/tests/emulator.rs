@@ -302,3 +302,99 @@ fn zero_loop_limit_allows_empty_loops_and_rejects_nonempty_loops() {
         }
     }
 }
+#[test]
+fn jscript_arrays_and_objects_share_identity_through_aliases() {
+    let mut host = host();
+    let mut emulator = WindowsScriptEmulator::new();
+    let result = emulator
+        .emulate(
+            r#"
+var a = [1, 2];
+var b = a;
+var n = b.push(3);
+WScript.Echo(a.length, n, a.join("-"));
+var r = a.reverse();
+WScript.Echo(a.join("-"), r.join("-"));
+r[3] = 0;
+WScript.Echo(b.join("-"));
+var o = {k: 1};
+var p = o;
+p.k = 2;
+p["z"] = [a];
+WScript.Echo(o.k, o.z[0].length);
+a.push(a);
+WScript.Echo(b.length, a + "");
+"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["3 3 1-2-3", "3-2-1 3-2-1", "3-2-1-0", "2 4", "5 3,2,1,0,"]
+    );
+}
+
+#[test]
+fn cloned_emulators_have_independent_cyclic_objects() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<WindowsScriptEmulator>();
+
+    let mut host = host();
+    let mut original = WindowsScriptEmulator::new();
+    original
+        .emulate(
+            "var a = [1]; var b = a; var o = {}; a.push(o); o.back = a;",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let mut cloned = original.clone();
+    original
+        .emulate(
+            "a.push(3);",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    drop(original);
+    let result = cloned
+        .emulate(
+            "b.push(4); WScript.Echo(a.length, o.back.length, a[2]);",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["3 3 4"]);
+}
+
+#[test]
+fn cyclic_array_conversion_and_stream_write_terminate() {
+    let mut host = host();
+    let mut emulator = WindowsScriptEmulator::new();
+    let result = emulator
+        .emulate(
+            r#"var a = []; a.push(a); WScript.Echo(a.join(",")); WScript.Echo(a.item(a));
+               var s = new ActiveXObject("ADODB.Stream"); s.Open(); s.Write(a);
+               a.length = a; WScript.Echo(a.length);"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["", "", "0"]);
+}
