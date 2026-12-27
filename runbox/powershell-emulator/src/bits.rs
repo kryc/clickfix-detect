@@ -1,6 +1,8 @@
 use crate::parser::ParsedSource;
 use crate::syntax::{find_switch, named_or_positional};
-use crate::{Engine, Host, NetworkIntent, PowerShellEmulator, PowerShellError, Value};
+use crate::{
+    Engine, EventKind, Host, NetworkIntent, PowerShellEmulator, PowerShellError, TraceEvent, Value,
+};
 use std::collections::BTreeMap;
 
 pub(crate) enum BitsDispatch {
@@ -143,11 +145,41 @@ impl PowerShellEmulator {
                     }
                 } else {
                     job.state = "TransientError".into();
-                    job.error_description = "Network access is blocked by the virtual host".into();
-                    Value::Object("BlockedNetworkResponse".into())
+                    job.error_description = "Network response unavailable".into();
+                    Value::Null
                 };
+                let failed = job.state == "TransientError";
                 let job_value = job.value();
                 self.bits_jobs.insert(id, job);
+                if failed && find_switch(arguments, "-asynchronous").is_none() {
+                    let message = "Start-BitsTransfer: network response unavailable".to_string();
+                    let action =
+                        named_or_positional(arguments, &["-erroraction", "-ea"], usize::MAX)
+                            .unwrap_or("Continue")
+                            .trim_matches(['\'', '"']);
+                    if action.eq_ignore_ascii_case("stop") {
+                        return Err(PowerShellError::Evaluation(message));
+                    }
+                    self.variables.insert("?".into(), Value::Bool(false));
+                    if !action.eq_ignore_ascii_case("ignore") {
+                        let errors = self
+                            .variables
+                            .entry("error".into())
+                            .or_insert_with(|| Value::Array(Vec::new()));
+                        if let Value::Array(errors) = errors {
+                            errors.insert(0, Value::String(message.clone()));
+                        }
+                    }
+                    if !action.eq_ignore_ascii_case("silentlycontinue")
+                        && !action.eq_ignore_ascii_case("ignore")
+                    {
+                        self.error_output.push(message.clone());
+                        host.emit(
+                            TraceEvent::new(depth, Engine::PowerShell, EventKind::Output, message)
+                                .with_data("stream", "stderr"),
+                        );
+                    }
+                }
                 Ok(BitsDispatch::Handled(Some(
                     if find_switch(arguments, "-asynchronous").is_some() {
                         job_value

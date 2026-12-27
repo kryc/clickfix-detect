@@ -181,6 +181,34 @@ fn web_cmdlets_report_unavailable_responses_as_errors() {
 }
 
 #[test]
+fn bits_unavailable_response_reports_sync_error_and_preserves_async_job() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator.emulate(
+        "Start-BitsTransfer -Source 'https://example.invalid/a' -Destination 'C:\\Temp\\a'; Write-Output 'after'",
+        &mut host, 0,
+    ).unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert_eq!(
+        emulator.drain_stderr(),
+        ["Start-BitsTransfer: network response unavailable"]
+    );
+    emulator.drain_stdout();
+    let result = emulator.emulate(
+        "try { Start-BitsTransfer -Source 'https://example.invalid/b' -ErrorAction Stop; Write-Output 'unexpected' } catch { Write-Output 'caught' }",
+        &mut host, 0,
+    ).unwrap();
+    assert_eq!(result.stdout, ["caught"]);
+    emulator.drain_stdout();
+    let result = emulator.emulate(
+        "$job = Start-BitsTransfer -Source 'https://example.invalid/c' -Asynchronous; Write-Output $job.JobState",
+        &mut host, 0,
+    ).unwrap();
+    assert_eq!(result.stdout, ["TransientError"]);
+    assert!(emulator.drain_stderr().is_empty());
+}
+
+#[test]
 fn evaluates_arithmetic_strings_characters_and_ranges() {
     let (stdout, _) = emulate(
         r#"
