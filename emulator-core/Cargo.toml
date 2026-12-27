@@ -9,6 +9,7 @@ rust-version.workspace = true
 binary-inspector = { path = "../binary-inspector" }
 script-signature-inspector = { path = "../script-signature-inspector" }
 hex.workspace = true
+lz4_flex.workspace = true
 serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

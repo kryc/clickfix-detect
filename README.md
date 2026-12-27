@@ -36,6 +36,9 @@ The common byte-oriented `*`/`?` shell matcher lives in
 POSIX callers use case-sensitive matching.
 PowerShell retains its separate regex-based wildcard rules and reuses compiled
 patterns within provider and property filters.
+`emulator_core::content` provides chunk-addressed compressed storage with
+bounded decompression caching. It is not yet integrated with virtual files or
+artefact retention.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.

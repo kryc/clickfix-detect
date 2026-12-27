@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add content-addressed, LZ4-compressed chunk storage groundwork; virtual file
+  and artefact integration is still pending.
 - Share multiline CLI session handling while preserving input limits.
 - Share single-line interactive session handling across emulator CLIs.
 - Share emulator CLI source input handling without changing ClickFix byte input.
