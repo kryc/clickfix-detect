@@ -3099,3 +3099,36 @@ fn remote_regsvr32_reports_unavailable_scriptlet() {
     assert_ne!(result.exit_code, 0);
     assert!(!result.stderr.is_empty());
 }
+#[test]
+fn wget_reports_http_error_without_writing_error_page() {
+    let mut runbox = Runbox::default();
+    runbox.host_mut().register_network_response(
+        "GET",
+        "https://example.invalid/missing",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        },
+    );
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "wget.exe".into(),
+            args: vec![
+                "https://example.invalid/missing".into(),
+                "-O".into(),
+                "C:\\Temp\\missing".into(),
+            ],
+            command_line: "wget.exe https://example.invalid/missing -O C:\\Temp\\missing".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 8);
+    assert!(!result.stderr.is_empty());
+    assert!(runbox.host().virtual_file(r"C:\Temp\missing").is_none());
+}
