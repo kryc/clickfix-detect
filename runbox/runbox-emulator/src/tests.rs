@@ -3132,3 +3132,31 @@ fn wget_reports_http_error_without_writing_error_page() {
     assert!(!result.stderr.is_empty());
     assert!(runbox.host().virtual_file(r"C:\Temp\missing").is_none());
 }
+#[test]
+fn remote_msiexec_does_not_install_http_error_page() {
+    let mut runbox = Runbox::default();
+    runbox.host_mut().register_network_response(
+        "GET",
+        "https://example.invalid/a.msi",
+        NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        },
+    );
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "msiexec.exe".into(),
+            args: vec!["/i".into(), "https://example.invalid/a.msi".into()],
+            command_line: "msiexec.exe /i https://example.invalid/a.msi".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 1619);
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+}

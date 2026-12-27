@@ -353,6 +353,7 @@ impl Runbox {
                     origin: "msiexec remote package".into(),
                     depth,
                 })
+                .filter(|response| response.status < 400)
                 .map(|response| response.body)
         } else {
             self.host.read_file(&package, Engine::Runbox, depth)
