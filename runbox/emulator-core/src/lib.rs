@@ -567,6 +567,7 @@ struct VirtualDirectory {
     baseline: bool,
     display_path: String,
     attributes: VirtualDirectoryAttributes,
+    posix_mode: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -864,6 +865,26 @@ pub trait Host {
         None
     }
 
+    /// Returns POSIX directory mode bits if the host supports them.
+    fn directory_mode(&self, _path: &str) -> Option<u16> {
+        None
+    }
+
+    /// Sets POSIX directory mode bits when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit or invalid-mode error.
+    fn set_directory_mode(
+        &mut self,
+        _path: &str,
+        _mode: u16,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
     /// Sets directory attributes when supported by the host.
     ///
     /// # Errors
@@ -1038,6 +1059,7 @@ impl VirtualHost {
                         baseline: true,
                         display_path: display_path_for(platform, path),
                         attributes: VirtualDirectoryAttributes::default(),
+                        posix_mode: 0o755,
                     },
                 )
             })
@@ -2227,6 +2249,62 @@ impl VirtualHost {
             .map(|directory| directory.attributes)
     }
 
+    /// Returns the POSIX mode of a live directory.
+    #[must_use]
+    pub fn virtual_directory_mode(&self, path: &str) -> Option<u16> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.posix_mode)
+    }
+
+    /// Sets directory mode metadata without enforcing access restrictions.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_directory_mode(&mut self, path: &str, mode: u16) -> Result<bool, HostError> {
+        self.set_virtual_directory_mode_from(path, mode, Engine::Runbox, 0)
+    }
+
+    /// Sets directory mode metadata and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_directory_mode_from(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if mode > 0o7777 {
+            return Err(HostError::InvalidFileMode);
+        }
+        let normalized = self.normalize_path(path);
+        let Some(directory) = self.directories.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        if directory.posix_mode == mode {
+            return Ok(true);
+        }
+        directory.posix_mode = mode;
+        directory.baseline = false;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual directory mode",
+            )
+            .with_data("path", normalized)
+            .with_data("entry_type", "directory_mode")
+            .with_data("mode", format!("{mode:04o}")),
+        );
+        Ok(true)
+    }
+
     /// Sets directory attributes without enforcing access restrictions.
     ///
     /// Returns false if the directory does not exist.
@@ -2907,6 +2985,7 @@ impl VirtualHost {
                 baseline: false,
                 display_path: current.clone(),
                 attributes: VirtualDirectoryAttributes::default(),
+                posix_mode: 0o755,
             });
         current.clone_from(&directory.display_path);
     }
@@ -3898,6 +3977,7 @@ impl Host for VirtualHost {
                 baseline: false,
                 display_path: display,
                 attributes: VirtualDirectoryAttributes::default(),
+                posix_mode: 0o755,
             });
         self.emit(
             TraceEvent::new(
@@ -3918,6 +3998,20 @@ impl Host for VirtualHost {
 
     fn directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
         self.virtual_directory_attributes(path)
+    }
+
+    fn directory_mode(&self, path: &str) -> Option<u16> {
+        self.virtual_directory_mode(path)
+    }
+
+    fn set_directory_mode(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_directory_mode_from(path, mode, engine, depth)
     }
 
     fn set_directory_attributes(
@@ -6063,6 +6157,48 @@ mod tests {
         assert_eq!(
             host.virtual_directory_attributes(r"C:\Parent\Child"),
             Some(VirtualDirectoryAttributes::default())
+        );
+    }
+
+    #[test]
+    fn directory_modes_are_independent_and_reset_after_recreation() {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_directory("/tmp/parent/child").unwrap();
+        assert_eq!(host.virtual_directory_mode("/tmp/parent"), Some(0o755));
+        assert_eq!(
+            host.virtual_directory_mode("/tmp/parent/child"),
+            Some(0o755)
+        );
+        assert!(!host
+            .set_virtual_directory_mode("/tmp/missing", 0o700)
+            .unwrap());
+        assert!(host
+            .set_virtual_directory_mode_from("/tmp/parent/child", 0o1750, Engine::Bash, 3)
+            .unwrap());
+        assert_eq!(host.virtual_directory_mode("/tmp/parent"), Some(0o755));
+        assert_eq!(
+            host.virtual_directory_mode("/tmp/parent/child"),
+            Some(0o1750)
+        );
+        let cloned = host.clone();
+        assert_eq!(
+            cloned.virtual_directory_mode("/tmp/parent/child"),
+            Some(0o1750)
+        );
+        let snapshot = host.snapshot();
+        let event = snapshot.trace.last().unwrap();
+        assert_eq!(event.engine, Engine::Bash);
+        assert_eq!(event.depth, 3);
+        assert_eq!(event.data.get("mode").map(String::as_str), Some("1750"));
+        assert!(matches!(
+            host.set_virtual_directory_mode("/tmp/parent/child", 0o10000),
+            Err(HostError::InvalidFileMode)
+        ));
+        assert!(host.remove_virtual_directory("/tmp/parent/child", false));
+        host.add_virtual_directory("/tmp/parent/child").unwrap();
+        assert_eq!(
+            host.virtual_directory_mode("/tmp/parent/child"),
+            Some(0o755)
         );
     }
 
