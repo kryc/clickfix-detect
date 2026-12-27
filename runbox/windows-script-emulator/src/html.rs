@@ -53,12 +53,15 @@ fn execute_markup_scripts(
             .and_then(|captures| captures.get(1))
             .map(|value| value.as_str())
         {
-            if let Some(response) = host.network_request(NetworkIntent {
-                method: "GET".into(),
-                url: url.into(),
-                origin: "Windows script markup src".into(),
-                depth,
-            }) {
+            if let Some(response) = host
+                .network_request(NetworkIntent {
+                    method: "GET".into(),
+                    url: url.into(),
+                    origin: "Windows script markup src".into(),
+                    depth,
+                })
+                .filter(|response| response.status < 400)
+            {
                 let body = String::from_utf8_lossy(&response.body);
                 execute_source(&body, language, runtime, host, depth + 1)?;
             }
@@ -87,7 +90,33 @@ fn language_from_attribute(value: &str, default: ScriptLanguage) -> ScriptLangua
 #[cfg(test)]
 mod tests {
     use super::*;
-    use emulator_core::{AnalysisLimits, VirtualHost};
+    use emulator_core::{AnalysisLimits, NetworkResponse, VirtualHost};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn external_http_error_is_not_executed_and_later_scripts_continue() {
+        let mut runtime = Runtime::default();
+        runtime.prepare(ScriptLanguage::JScript, crate::ScriptHost::Mshta, &[]);
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.register_network_response(
+            "GET",
+            "https://example.invalid/missing.js",
+            NetworkResponse {
+                status: 404,
+                headers: BTreeMap::new(),
+                body: b"var result = 'unexpected';".to_vec(),
+            },
+        );
+        execute_hta(
+            r#"<script>var result = "";</script><script src="https://example.invalid/missing.js"></script><script>result = result + "after";</script>"#,
+            ScriptLanguage::JScript,
+            &mut runtime,
+            &mut host,
+            0,
+        )
+        .unwrap();
+        assert_eq!(runtime.get_variable("result").string(), "after");
+    }
 
     #[test]
     fn executes_mixed_script_blocks_in_order() {
