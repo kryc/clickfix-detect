@@ -129,7 +129,20 @@ impl PowerShellEmulator {
                     origin: "PowerShell Start-BitsTransfer".into(),
                     depth,
                 });
-                let legacy_result = if let Some(response) = response {
+                let legacy_result = if let Some(response) = response.filter(|response| {
+                    if response.status >= 400 {
+                        job.state = if response.status >= 500 {
+                            "TransientError"
+                        } else {
+                            "Error"
+                        }
+                        .into();
+                        job.error_description = format!("HTTP status {}", response.status);
+                        false
+                    } else {
+                        true
+                    }
+                }) {
                     job.bytes_total = response.body.len();
                     job.bytes_transferred = response.body.len();
                     job.file_transferred = true;
@@ -147,15 +160,17 @@ impl PowerShellEmulator {
                         Value::String(destination)
                     }
                 } else {
-                    job.state = "TransientError".into();
-                    job.error_description = "Network response unavailable".into();
+                    if job.error_description.is_empty() {
+                        job.state = "TransientError".into();
+                        job.error_description = "network response unavailable".into();
+                    }
                     Value::Null
                 };
-                let failed = job.state == "TransientError";
+                let error = job.error_description.clone();
                 let job_value = job.value();
                 self.bits_jobs.insert(id, job);
-                if failed && find_switch(arguments, "-asynchronous").is_none() {
-                    let message = "Start-BitsTransfer: network response unavailable".to_string();
+                if !error.is_empty() && find_switch(arguments, "-asynchronous").is_none() {
+                    let message = format!("Start-BitsTransfer: {error}");
                     let action =
                         named_or_positional(arguments, &["-erroraction", "-ea"], usize::MAX)
                             .unwrap_or("Continue")
