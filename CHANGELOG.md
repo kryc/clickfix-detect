@@ -13,6 +13,7 @@ move the relevant entries into a dated section.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
 - Preserve PowerShell child error output even when tracing is disabled.
 - Report unavailable PowerShell web cmdlet responses on the error stream.
+- Print PowerShell CLI non-terminating errors in batch and interactive modes.
 - Raise catchable errors for PowerShell WebClient download failures.
 - Raise catchable errors when PowerShell WebRequest responses are unavailable.
 - Raise catchable errors when modeled PowerShell HttpClient responses are unavailable.
