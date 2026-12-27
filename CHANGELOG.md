@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Unconfigured web requests now fail rather than returning an empty synthetic
+  response; callers can still opt into fixtures or real network access.
 - Add optional per-execution step budgets alongside cumulative session limits.
 - Honor configurable detector input limits before prefiltering and byte decoding.
 - Make Runbox and interpreter input limits configurable per profile.

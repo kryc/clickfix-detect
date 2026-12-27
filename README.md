@@ -543,8 +543,9 @@ host timestamps. `ls -Name` continues to print names only.
 
 Pass `--trace` to print the emulation trace to stderr.
 
-Web requests do not access the network by default. They return an empty
-synthetic text response unless an exact/default fixture is configured.
+Web requests fail without accessing the network by default, unless an
+exact/default fixture is configured. Pass `--web-response` to configure a
+default synthetic response.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console

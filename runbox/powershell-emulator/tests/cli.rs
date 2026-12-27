@@ -73,6 +73,21 @@ fn blocked_web_requests_return_the_configured_fixed_text() {
 }
 
 #[test]
+fn web_response_must_be_explicit_even_when_empty() {
+    let script = "$result = Invoke-WebRequest 'https://example.invalid/test' -OutFile C:\\Temp\\response; Test-Path C:\\Temp\\response";
+    let blocked = emulator_command().args(["-c", script]).output().unwrap();
+    let fixture = emulator_command()
+        .args(["--web-response", "", "-c", script])
+        .output()
+        .unwrap();
+
+    assert!(blocked.status.success());
+    assert!(fixture.status.success());
+    assert_eq!(String::from_utf8(blocked.stdout).unwrap(), "False\n");
+    assert_eq!(String::from_utf8(fixture.stdout).unwrap(), "True\n");
+}
+
+#[test]
 fn web_requests_are_still_reported_as_blocked() {
     let output = emulator_command()
         .args([

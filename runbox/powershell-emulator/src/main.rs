@@ -40,8 +40,8 @@ struct Arguments {
     max_depth: usize,
 
     /// Fixed text returned by every blocked web request without an exact fixture.
-    #[arg(long, value_name = "TEXT", default_value = "")]
-    web_response: String,
+    #[arg(long, value_name = "TEXT")]
+    web_response: Option<String>,
 
     /// Allow real outbound public HTTP(S) requests with SSRF and size limits.
     #[arg(long)]
@@ -332,7 +332,9 @@ fn create_host(arguments: &Arguments) -> VirtualHost {
         ..AnalysisLimits::default()
     };
     let mut host = VirtualHost::new(limits);
-    host.set_default_network_response_text(arguments.web_response.clone());
+    if let Some(response) = &arguments.web_response {
+        host.set_default_network_response_text(response);
+    }
     if arguments.allow_network {
         host.set_network_policy(NetworkPolicy::public_http());
     }
