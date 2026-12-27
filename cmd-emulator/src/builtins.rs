@@ -282,7 +282,7 @@ fn rmdir(
     for path in paths {
         let resolved = emulator.runtime.resolve_path(path);
         let normalized = emulator_core::normalize_windows_path(&resolved);
-        let files = host.list_files(&resolved, Engine::Cmd, depth);
+        let files = directory_files(host, &normalized, true, depth);
         let mut children = emulator
             .runtime
             .directories
@@ -570,8 +570,28 @@ fn move_files(
     }
 }
 
+/// Files inside `directory` (a normalized path), excluding siblings that only
+/// share a name prefix. Non-recursive selection returns direct children only.
+fn directory_files(
+    host: &mut dyn Host,
+    directory: &str,
+    recursive: bool,
+    depth: usize,
+) -> Vec<String> {
+    let prefix = format!("{}\\", directory.trim_end_matches('\\'));
+    host.list_files(&prefix, Engine::Cmd, depth)
+        .into_iter()
+        .filter(|file| {
+            file.strip_prefix(&prefix)
+                .is_some_and(|relative| recursive || !relative.contains('\\'))
+        })
+        .collect()
+}
+
 fn delete(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize) -> CommandOutput {
-    let words = split_words(rest)
+    let words = split_words(rest);
+    let recursive = words.iter().any(|word| word.eq_ignore_ascii_case("/s"));
+    let words = words
         .into_iter()
         .filter(|word| !word.starts_with('/'))
         .collect::<Vec<_>>();
@@ -581,9 +601,19 @@ fn delete(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize)
     let mut missing = false;
     for word in words {
         let path = emulator.runtime.resolve_path(&word);
-        if word.contains('*') {
-            let prefix = path.split('*').next().unwrap_or_default();
-            let files = host.list_files(prefix, Engine::Cmd, depth);
+        if word.contains(['*', '?']) {
+            let normalized = emulator_core::normalize_windows_path(&path);
+            let (directory, pattern) = normalized
+                .rsplit_once('\\')
+                .unwrap_or((".", normalized.as_str()));
+            let files = directory_files(host, directory, recursive, depth)
+                .into_iter()
+                .filter(|file| {
+                    file.rsplit('\\')
+                        .next()
+                        .is_some_and(|name| wildcard_match(name, pattern))
+                })
+                .collect::<Vec<_>>();
             if files.is_empty() {
                 missing = true;
             }

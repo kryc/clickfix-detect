@@ -1,5 +1,5 @@
 use cmd_emulator::CmdEmulator;
-use emulator_core::{AnalysisLimits, EventKind, Host, VirtualHost};
+use emulator_core::{AnalysisLimits, Engine, EventKind, Host, VirtualHost};
 
 fn host() -> VirtualHost {
     VirtualHost::new(AnalysisLimits::default())
@@ -208,4 +208,52 @@ fn unknown_commands_return_windows_error_9009() {
 
     assert_eq!(result.exit_code, 9009);
     assert!(result.stderr[0].contains("'ls' is not recognized"));
+}
+
+#[test]
+fn del_and_rmdir_select_only_matching_virtual_entries() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for path in [
+        r"C:\Temp\a.txt",
+        r"C:\Temp\note.dat",
+        r"C:\Temp\a.txt.bak",
+        r"C:\Temp\sub\b.txt",
+        r"C:\Temp\notes\x.txt",
+        r"C:\Temp\notes-new\y.txt",
+    ] {
+        host.write_file(path, b"data", false, Engine::Cmd, 0)
+            .unwrap();
+    }
+    let mut emulator = CmdEmulator::new();
+    emulator
+        .emulate(
+            r"del C:\Temp\*.txt & rmdir /s /q C:\Temp\notes",
+            &mut host,
+            0,
+        )
+        .unwrap();
+
+    let remaining = host
+        .snapshot()
+        .virtual_files
+        .iter()
+        .map(|file| file.path.clone())
+        .collect::<Vec<_>>();
+    for kept in [
+        r"c:\temp\note.dat",
+        r"c:\temp\a.txt.bak",
+        r"c:\temp\sub\b.txt",
+        r"c:\temp\notes-new\y.txt",
+    ] {
+        assert!(
+            remaining.iter().any(|path| path == kept),
+            "{kept} missing: {remaining:?}"
+        );
+    }
+    for removed in [r"c:\temp\a.txt", r"c:\temp\notes\x.txt"] {
+        assert!(
+            !remaining.iter().any(|path| path == removed),
+            "{removed} kept: {remaining:?}"
+        );
+    }
 }

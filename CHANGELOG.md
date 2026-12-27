@@ -29,6 +29,10 @@ move the relevant entries into a dated section.
   download or execution command, unambiguous code syntax such as
   `DownloadString`, or an analysis that ended early. Causal chain evidence is
   unchanged.
+- cmd `del` with wildcards deletes only direct children (or descendants with
+  `/s`) whose names match the whole pattern, including `?`; `del *.txt` no
+  longer removes `note.dat`. `rmdir /s` removes only the directory's own
+  descendants, not files in sibling directories sharing a name prefix.
 
 
 ### Changed
