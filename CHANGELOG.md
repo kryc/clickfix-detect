@@ -56,6 +56,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Include resulting flag values in virtual-file attribute change events.
 - Do not describe attribute queries as metadata changes in the trace.
 - Apply supported `attrib` changes to virtual files instead of treating them as a no-op.
 - Preserve the source executable status during legacy virtual-file moves.

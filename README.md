@@ -95,6 +95,7 @@ moves and changes when a file is removed and recreated.
 archive attributes on files; the attributes follow file identity across moves
 and are retained in deleted and displaced file metadata. These flags are
 metadata only: they do not yet restrict operations or update automatically.
+Attribute-change trace events include the resulting flag values.
 Runbox models `attrib` queries and `+`/`-` changes for files, including filename
 wildcards and `/S` recursion. Directory attributes (`/D`) and wildcard directory
 components are not yet supported. Attribute queries are recorded as
