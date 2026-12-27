@@ -144,6 +144,9 @@ pub(crate) fn call(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, ScriptError> {
+    if let Some(ComObject::ProcessStream { lines, cursor }) = runtime.com_objects.get_mut(id) {
+        return Ok(call_process_stream(member, lines, cursor));
+    }
     let Some(object) = runtime.com_objects.get(id).cloned() else {
         return Ok(Value::Undefined);
     };
@@ -169,9 +172,7 @@ pub(crate) fn call(
             call_shell_application(runtime, member, arguments, host, depth)
         }
         ComObject::Process { .. } => Ok(Value::Undefined),
-        ComObject::ProcessStream { lines, cursor } => {
-            call_process_stream(runtime, id, member, lines, cursor)
-        }
+        ComObject::ProcessStream { .. } => unreachable!("process streams are handled above"),
         ComObject::Shortcut {
             path,
             target,
@@ -290,32 +291,24 @@ fn create_process_object(runtime: &mut Runtime, result: Option<ProcessResult>) -
     Value::Com(runtime.com_objects.len() - 1)
 }
 
-fn call_process_stream(
-    runtime: &mut Runtime,
-    id: usize,
-    member: &str,
-    lines: Vec<String>,
-    mut cursor: usize,
-) -> Result<Value, ScriptError> {
-    let value = match member {
+fn call_process_stream(member: &str, lines: &[String], cursor: &mut usize) -> Value {
+    match member {
         "readall" => {
-            let remaining = lines[cursor.min(lines.len())..].join("\r\n");
-            cursor = lines.len();
+            let remaining = lines[(*cursor).min(lines.len())..].join("\r\n");
+            *cursor = lines.len();
             Value::String(remaining)
         }
         "readline" => {
-            let line = lines.get(cursor).cloned().unwrap_or_default();
-            cursor = cursor.saturating_add(1).min(lines.len());
+            let line = lines.get(*cursor).cloned().unwrap_or_default();
+            *cursor = cursor.saturating_add(1).min(lines.len());
             Value::String(line)
         }
         "skipline" => {
-            cursor = cursor.saturating_add(1).min(lines.len());
+            *cursor = cursor.saturating_add(1).min(lines.len());
             Value::Undefined
         }
         _ => Value::Undefined,
-    };
-    runtime.com_objects[id] = ComObject::ProcessStream { lines, cursor };
-    Ok(value)
+    }
 }
 
 fn call_fso(
@@ -574,4 +567,40 @@ fn replace_ascii_case_insensitive(source: &str, needle: &str, replacement: &str)
     }
     output.push_str(remaining);
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn process_stream_sequential_reads_keep_cursor_and_output() {
+        let mut runtime = Runtime::default();
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let lines: Vec<_> = (0..2_048)
+            .map(|index| format!("{index:04}-{}", "x".repeat(128)))
+            .collect();
+        runtime.com_objects.push(ComObject::ProcessStream {
+            lines: lines.clone(),
+            cursor: 0,
+        });
+        for expected in lines.iter().take(2_045) {
+            assert_eq!(
+                call(&mut runtime, 0, "readline", &[], &mut host, 0).unwrap(),
+                Value::String(expected.clone())
+            );
+        }
+        assert_eq!(get(&runtime, 0, "atendofstream"), Value::Bool(false));
+        call(&mut runtime, 0, "skipline", &[], &mut host, 0).unwrap();
+        assert_eq!(
+            call(&mut runtime, 0, "readall", &[], &mut host, 0).unwrap(),
+            Value::String(lines[2_046..].join("\r\n"))
+        );
+        assert_eq!(get(&runtime, 0, "atendofstream"), Value::Bool(true));
+        assert_eq!(
+            call(&mut runtime, 0, "readline", &[], &mut host, 0).unwrap(),
+            Value::String(String::new())
+        );
+    }
 }

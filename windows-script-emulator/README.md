@@ -41,3 +41,5 @@ When the supplied host implements synchronous `process_request`, modeled
 `StdOut.ReadLine`, `StdErr`, and `AtEndOfStream`. `Run` honors its
 `bWaitOnReturn` argument and returns the modeled child exit code. Hosts without
 synchronous execution retain the process as a deferred typed intent.
+Stream reads advance their own cursor without copying the complete output on
+each `ReadLine`.
