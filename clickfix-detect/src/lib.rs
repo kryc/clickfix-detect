@@ -465,7 +465,20 @@ impl DetectorInput {
     /// Returns an error when the bytes exceed the input limit or are not valid
     /// text in a supported encoding.
     pub fn from_bytes(kind: InputKind, bytes: Vec<u8>) -> Result<Self, DetectorError> {
-        if bytes.len() > MAX_DETECTOR_INPUT_BYTES {
+        Self::from_bytes_with_limit(kind, bytes, MAX_DETECTOR_INPUT_BYTES)
+    }
+
+    /// Builds a byte-oriented input using an explicit byte limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the bytes exceed `limit` or have an invalid encoding.
+    pub fn from_bytes_with_limit(
+        kind: InputKind,
+        bytes: Vec<u8>,
+        limit: usize,
+    ) -> Result<Self, DetectorError> {
+        if bytes.len() > limit {
             return Err(DetectorError::InputTooLarge);
         }
         let content = decode_text_bytes(&bytes)?;
@@ -544,7 +557,7 @@ pub fn decode_text_bytes(bytes: &[u8]) -> Result<String, DetectorError> {
 pub enum DetectorError {
     #[error(transparent)]
     Runbox(#[from] RunboxError),
-    #[error("detector input exceeds the {MAX_DETECTOR_INPUT_BYTES} byte limit")]
+    #[error("detector input exceeds the configured byte limit")]
     InputTooLarge,
     #[error("detector input is not valid text: {0}")]
     InvalidEncoding(String),
@@ -610,7 +623,12 @@ impl Detector {
 
     #[must_use]
     pub fn prefilter(content: &str) -> PrefilterResult {
-        if content.len() > MAX_DETECTOR_INPUT_BYTES {
+        Self::prefilter_with_limit(content, MAX_DETECTOR_INPUT_BYTES)
+    }
+
+    #[must_use]
+    pub fn prefilter_with_limit(content: &str, limit: usize) -> PrefilterResult {
+        if content.len() > limit {
             return PrefilterResult {
                 decision: PrefilterDecision::Oversized,
                 input_bytes: content.len(),
@@ -731,13 +749,13 @@ impl Detector {
             content,
             original_bytes,
         } = input;
-        let prefilter = Self::prefilter(&content);
         let source_bytes = original_bytes.as_deref().unwrap_or(content.as_bytes());
-        if prefilter.decision == PrefilterDecision::Oversized
-            || source_bytes.len() > MAX_DETECTOR_INPUT_BYTES
+        if content.len() > self.limits.max_input_bytes
+            || source_bytes.len() > self.limits.max_input_bytes
         {
             return Err(DetectorError::InputTooLarge);
         }
+        let prefilter = Self::prefilter_with_limit(&content, self.limits.max_input_bytes);
         let input_kind = input_kind_name(kind);
         let direct_signature_candidate = has_signature_block_markers(kind, &content);
         if mode == AnalysisMode::HotPath
@@ -3086,6 +3104,51 @@ systemctl enable --now /etc/systemd/system/example.service
         );
         assert!(matches!(
             Detector::default().analyze(DetectorInput::raw_command(input)),
+            Err(DetectorError::InputTooLarge)
+        ));
+    }
+
+    #[test]
+    fn detector_input_limit_is_configurable_before_prefiltering() {
+        let small = Detector::new(AnalysisLimits {
+            max_input_bytes: 4,
+            ..AnalysisLimits::default()
+        });
+        assert!(matches!(
+            small.analyze(DetectorInput::raw_command("benign")),
+            Err(DetectorError::InputTooLarge)
+        ));
+        let large_input = "A".repeat(MAX_DETECTOR_INPUT_BYTES + 1);
+        let large = Detector::new(AnalysisLimits {
+            max_input_bytes: large_input.len(),
+            ..AnalysisLimits::default()
+        });
+        assert!(large
+            .analyze(DetectorInput::raw_command(&large_input))
+            .is_ok());
+        assert!(
+            DetectorInput::from_bytes(InputKind::RawCommand, large_input.as_bytes().to_vec())
+                .is_err()
+        );
+        let input = DetectorInput::from_bytes_with_limit(
+            InputKind::RawCommand,
+            large_input.into_bytes(),
+            MAX_DETECTOR_INPUT_BYTES + 1,
+        )
+        .unwrap();
+        assert!(large.analyze(input).is_ok());
+        let input = DetectorInput::from_bytes_with_limit(
+            InputKind::RawCommand,
+            vec![0xff, 0xfe, 0x00, 0x08, 0x00, 0x08, 0x00, 0x08],
+            8,
+        )
+        .unwrap();
+        let detector = Detector::new(AnalysisLimits {
+            max_input_bytes: 8,
+            ..AnalysisLimits::default()
+        });
+        assert!(matches!(
+            detector.analyze(input),
             Err(DetectorError::InputTooLarge)
         ));
     }
