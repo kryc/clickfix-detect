@@ -1799,6 +1799,39 @@ fn recursive_move_works_with_a_full_virtual_disk() {
 }
 
 #[test]
+fn recursive_move_into_its_own_subtree_preserves_existing_files() {
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\a", b"first")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\sub\src\a", b"second")
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::PowerShellScript(
+        r"Move-Item 'C:\src' 'C:\src\sub' -Recurse".into(),
+    ));
+    assert!(result.is_err());
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\src\a"),
+        Some(b"first".as_slice())
+    );
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\src\sub\src\a"),
+        Some(b"second".as_slice())
+    );
+    let result = runbox.emulate(RunboxInput::PowerShellScript(
+        r"Move-Item 'C:\src' 'C:\src-other' -Recurse".into(),
+    ));
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\src-other\a"),
+        Some(b"first".as_slice())
+    );
+}
+
+#[test]
 fn windows_script_move_does_not_consume_deleted_file_evidence_budget() {
     let script = br#"var fso = new ActiveXObject("Scripting.FileSystemObject"); fso.MoveFile("C:\\a.txt", "C:\\b.txt");"#;
     let mut runbox = Runbox::new(AnalysisLimits {

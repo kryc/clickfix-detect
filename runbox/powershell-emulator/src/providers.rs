@@ -1054,6 +1054,15 @@ impl PowerShellEmulator {
         } else {
             normalize_windows_path(&destination.path)
         };
+        let normalized_destination = normalize_windows_path(&destination_root);
+        if move_item
+            && (normalized_destination == source_root
+                || normalized_destination.starts_with(&source_prefix))
+        {
+            return Err(PowerShellError::Evaluation(
+                "cannot move a directory into itself".into(),
+            ));
+        }
         let limit = virtual_traversal_limit(host);
         if all_files.len() > limit {
             host.emit(
