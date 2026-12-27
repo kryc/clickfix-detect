@@ -366,6 +366,7 @@ struct VirtualFile {
     content: content::ContentBuilder,
     borrowed_bytes: std::sync::OnceLock<Vec<u8>>,
     prefix: Vec<u8>,
+    display_path: String,
     truncated: bool,
     executable: bool,
     baseline: bool,
@@ -379,6 +380,7 @@ impl Clone for VirtualFile {
             content: self.content.clone(),
             borrowed_bytes: std::sync::OnceLock::new(),
             prefix: self.prefix.clone(),
+            display_path: self.display_path.clone(),
             truncated: self.truncated,
             executable: self.executable,
             baseline: self.baseline,
@@ -389,13 +391,14 @@ impl Clone for VirtualFile {
 }
 
 impl VirtualFile {
-    fn new(bytes: Vec<u8>, executable: bool, baseline: bool) -> Self {
+    fn new(bytes: Vec<u8>, executable: bool, baseline: bool, display_path: String) -> Self {
         let mut content = content::ContentBuilder::new(true);
         content.append(&bytes);
         Self {
             content,
             borrowed_bytes: std::sync::OnceLock::new(),
             prefix: bytes.into_iter().take(4).collect(),
+            display_path,
             truncated: false,
             executable,
             baseline,
@@ -418,6 +421,12 @@ impl VirtualFile {
             .get()
             .expect("virtual file bytes initialized"))
     }
+}
+
+#[derive(Debug, Clone)]
+struct VirtualDirectory {
+    baseline: bool,
+    display_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -714,7 +723,7 @@ pub struct VirtualHost {
     live_chunks: content::LiveChunkPool,
     retained_file_count: usize,
     retained_file_bytes: usize,
-    directories: BTreeMap<String, bool>,
+    directories: BTreeMap<String, VirtualDirectory>,
     environment: BTreeMap<String, String>,
     registry: BTreeMap<String, String>,
     network_responses: BTreeMap<(String, String), NetworkResponse>,
@@ -767,14 +776,22 @@ impl VirtualHost {
         };
         let directories = directory_paths
             .into_iter()
-            .map(|path| (normalize_path_for(platform, path), true))
+            .map(|path| {
+                (
+                    normalize_path_for(platform, path),
+                    VirtualDirectory {
+                        baseline: true,
+                        display_path: display_path_for(platform, path),
+                    },
+                )
+            })
             .collect();
         let mut files: BTreeMap<String, VirtualFile> = executable_paths
             .into_iter()
             .map(|path| {
                 (
                     normalize_path_for(platform, path),
-                    VirtualFile::new(Vec::new(), true, true),
+                    VirtualFile::new(Vec::new(), true, true, display_path_for(platform, path)),
                 )
             })
             .collect();
@@ -782,7 +799,7 @@ impl VirtualHost {
             for (path, bytes) in Self::linux_baseline_files() {
                 files.insert(
                     normalize_posix_path(path),
-                    VirtualFile::new(bytes.as_bytes().to_vec(), false, true),
+                    VirtualFile::new(bytes.as_bytes().to_vec(), false, true, path.into()),
                 );
             }
         }
@@ -1433,9 +1450,25 @@ impl VirtualHost {
         self.files.keys().cloned().collect()
     }
 
+    /// Returns the case-preserving path spelling of a live virtual file.
+    #[must_use]
+    pub fn virtual_file_display_path(&self, path: &str) -> Option<&str> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.display_path.as_str())
+    }
+
     #[must_use]
     pub fn virtual_directory_paths(&self) -> Vec<String> {
         self.directories.keys().cloned().collect()
+    }
+
+    /// Returns the case-preserving path spelling of a virtual directory.
+    #[must_use]
+    pub fn virtual_directory_display_path(&self, path: &str) -> Option<&str> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.display_path.as_str())
     }
 
     #[must_use]
@@ -1844,7 +1877,7 @@ impl VirtualHost {
         let virtual_directories = self
             .directories
             .iter()
-            .filter(|(_, baseline)| !**baseline)
+            .filter(|(_, directory)| !directory.baseline)
             .map(|(path, _)| VirtualDirectorySnapshot { path: path.clone() })
             .collect();
 
@@ -1944,6 +1977,41 @@ impl VirtualHost {
         self.files.contains_key(&normalized).then_some(normalized)
     }
 
+    fn display_path(&self, path: &str) -> String {
+        let display = display_path_for(self.platform, path);
+        let separator = self.path_separator();
+        let Some((parent, name)) = display.rsplit_once(separator) else {
+            return display;
+        };
+        let parent = if parent.is_empty() {
+            separator.to_string()
+        } else if self.platform == HostPlatform::Windows && parent.ends_with(':') {
+            format!("{parent}{separator}")
+        } else {
+            parent.to_owned()
+        };
+        self.directories
+            .get(&self.normalize_path(&parent))
+            .map_or(display.clone(), |directory| {
+                format!(
+                    "{}{separator}{name}",
+                    directory.display_path.trim_end_matches(separator)
+                )
+            })
+    }
+
+    fn remember_parent_directory(&mut self, current: &mut String) {
+        let key = self.normalize_path(current);
+        let directory = self
+            .directories
+            .entry(key)
+            .or_insert_with(|| VirtualDirectory {
+                baseline: false,
+                display_path: current.clone(),
+            });
+        current.clone_from(&directory.display_path);
+    }
+
     fn ensure_parent_directories(&mut self, path: &str) {
         let separator = self.path_separator();
         let Some((parent, _)) = path.rsplit_once(separator) else {
@@ -1957,7 +2025,7 @@ impl VirtualHost {
                 }
                 current.push_str(part);
                 if part != ".." {
-                    self.directories.entry(current.clone()).or_insert(false);
+                    self.remember_parent_directory(&mut current);
                 }
             }
             return;
@@ -1967,12 +2035,15 @@ impl VirtualHost {
             if index == 0 {
                 current.push_str(part);
                 current.push('\\');
+                if let Some(root) = self.directories.get(&self.normalize_path(&current)) {
+                    current.clone_from(&root.display_path);
+                }
             } else if !part.is_empty() {
                 if !current.ends_with('\\') {
                     current.push('\\');
                 }
                 current.push_str(part);
-                self.directories.entry(current.clone()).or_insert(false);
+                self.remember_parent_directory(&mut current);
             }
         }
     }
@@ -2346,11 +2417,13 @@ impl Host for VirtualHost {
             );
             return Err(HostError::DiskFull);
         };
-        self.ensure_parent_directories(&normalized);
+        let display = display_path_for(self.platform, path);
+        self.ensure_parent_directories(&display);
+        let display = self.display_path(&display);
         let file = self
             .files
             .entry(normalized.clone())
-            .or_insert_with(|| VirtualFile::new(Vec::new(), false, false));
+            .or_insert_with(|| VirtualFile::new(Vec::new(), false, false, display));
         file.baseline = false;
         if !append {
             file.content = content::ContentBuilder::new(true);
@@ -2511,6 +2584,7 @@ impl Host for VirtualHost {
             self.record_evidence_limit(depth);
             return false;
         }
+        let destination_display = self.display_path(destination);
         let source = self.normalize_path(source);
         let destination = self.normalize_path(destination);
         let same_bytes = self
@@ -2531,6 +2605,9 @@ impl Host for VirtualHost {
             return false;
         }
         if source == destination {
+            if let Some(file) = self.files.get_mut(&source) {
+                file.display_path = destination_display;
+            }
             return true;
         }
         if let Some(file) = self.files.remove(&source) {
@@ -2586,8 +2663,15 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
-        self.ensure_parent_directories(&normalized);
-        self.directories.entry(normalized.clone()).or_insert(false);
+        let display = display_path_for(self.platform, path);
+        self.ensure_parent_directories(&display);
+        let display = self.display_path(&display);
+        self.directories
+            .entry(normalized.clone())
+            .or_insert(VirtualDirectory {
+                baseline: false,
+                display_path: display,
+            });
         self.emit(
             TraceEvent::new(
                 depth,
@@ -2688,7 +2772,9 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
-        self.ensure_parent_directories(&normalized);
+        let display = display_path_for(self.platform, path);
+        self.ensure_parent_directories(&display);
+        let display = self.display_path(&display);
         let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
         if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
@@ -2698,7 +2784,7 @@ impl Host for VirtualHost {
         let file = self
             .files
             .entry(normalized.clone())
-            .or_insert_with(|| VirtualFile::new(Vec::new(), true, false));
+            .or_insert_with(|| VirtualFile::new(Vec::new(), true, false, display));
         file.executable = true;
         file.baseline = false;
         self.retained_file_count += usize::from(consumes_slot);
@@ -3037,11 +3123,22 @@ pub fn normalize_posix_path(path: &str) -> String {
 
 #[must_use]
 pub fn normalize_windows_path(path: &str) -> String {
+    display_windows_path(path).to_ascii_lowercase()
+}
+
+fn display_path_for(platform: HostPlatform, path: &str) -> String {
+    match platform {
+        HostPlatform::Windows => display_windows_path(path),
+        HostPlatform::MacOs | HostPlatform::Linux => normalize_posix_path(path),
+    }
+}
+
+fn display_windows_path(path: &str) -> String {
     let mut normalized = path.trim().trim_matches('"').replace('/', "\\");
     while normalized.contains("\\\\") {
         normalized = normalized.replace("\\\\", "\\");
     }
-    normalized.to_ascii_lowercase()
+    normalized
 }
 
 #[must_use]
@@ -4030,6 +4127,60 @@ mod tests {
             host.read_file(r"c:\temp\drop.txt", Engine::PowerShell, 0),
             Some(b"payload".to_vec())
         );
+    }
+
+    #[test]
+    fn windows_paths_preserve_creation_case_and_parent_spelling() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_directory(r"C:\MiXeD\Sub").unwrap();
+        host.add_virtual_file(r"c:\mixed\sUB\Notes.TXT", b"first")
+            .unwrap();
+        host.add_virtual_file(r"C:\MIXED\sub\notes.txt", b"second")
+            .unwrap();
+
+        assert_eq!(
+            host.virtual_directory_display_path(r"c:\MIXED\SUB"),
+            Some(r"C:\MiXeD\Sub")
+        );
+        assert_eq!(
+            host.virtual_file_display_path(r"C:\mixed\sub\NOTES.txt"),
+            Some(r"C:\MiXeD\Sub\Notes.TXT")
+        );
+        assert_eq!(
+            host.virtual_file(r"c:\MIXED\sub\notes.TXT"),
+            Some(b"second".as_slice())
+        );
+        assert!(host.finish_file_move(
+            r"c:\mixed\sub\notes.txt",
+            r"C:\MIXED\SUB\NOTES.txt",
+            Engine::Runbox,
+            0,
+        ));
+        assert_eq!(
+            host.virtual_file_display_path(r"c:\mixed\sub\notes.txt"),
+            Some(r"C:\MiXeD\Sub\NOTES.txt")
+        );
+        assert!(host.deleted_files().is_empty());
+    }
+
+    #[test]
+    fn posix_paths_remain_case_sensitive_and_preserve_relative_parents() {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("../Work/Note", b"one").unwrap();
+        host.add_virtual_file("../work/note", b"two").unwrap();
+        assert_eq!(
+            host.virtual_directory_display_path("../Work"),
+            Some("../Work")
+        );
+        assert_eq!(
+            host.virtual_file_display_path("../Work/Note"),
+            Some("../Work/Note")
+        );
+        assert_eq!(
+            host.virtual_file_display_path("../work/note"),
+            Some("../work/note")
+        );
+        assert_eq!(host.virtual_file_display_path("../WORK/note"), None);
     }
 
     #[test]
