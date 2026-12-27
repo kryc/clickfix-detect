@@ -53,6 +53,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Preserve the source executable status during legacy virtual-file moves.
 - Avoid rewriting or promoting baseline files for same-path virtual moves.
 - Expose complete replacement-target evidence when the evidence budget stops a move.
 - Prevent virtual-file handles from addressing files in unrelated hosts.
