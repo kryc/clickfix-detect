@@ -7,7 +7,7 @@ use emulator_core::ScriptSignatureStatus;
 fn direct_signed_powershell_input_exposes_signature_metadata() {
     let report = Detector::default()
         .analyze(DetectorInput::powershell_script(include_str!(
-            "../../script-signature-inspector/tests/fixtures/valid-ascii.ps1"
+            "../../runbox/script-signature-inspector/tests/fixtures/valid-ascii.ps1"
         )))
         .unwrap();
 
@@ -34,7 +34,7 @@ fn direct_signed_powershell_input_exposes_signature_metadata() {
 fn tampered_powershell_signature_is_scored_without_hiding_behavior() {
     let report = Detector::default()
         .analyze(DetectorInput::powershell_script(include_str!(
-            "../../script-signature-inspector/tests/fixtures/tampered.ps1"
+            "../../runbox/script-signature-inspector/tests/fixtures/tampered.ps1"
         )))
         .unwrap();
 
@@ -53,7 +53,8 @@ fn tampered_powershell_signature_is_scored_without_hiding_behavior() {
 
 #[test]
 fn byte_input_keeps_original_encoding_for_signature_and_hash() {
-    let bytes = include_bytes!("../../script-signature-inspector/tests/fixtures/valid-utf16le.ps1");
+    let bytes =
+        include_bytes!("../../runbox/script-signature-inspector/tests/fixtures/valid-utf16le.ps1");
     let input = DetectorInput::from_bytes(InputKind::PowerShellScript, bytes.to_vec()).unwrap();
     assert!(!input.content.starts_with('\u{feff}'));
     let report = Detector::default().analyze(input).unwrap();
@@ -85,7 +86,7 @@ fn direct_input_inspection_shares_the_host_budget() {
     };
     let report = Detector::new(limits)
         .analyze_full(DetectorInput::powershell_script(include_str!(
-            "../../script-signature-inspector/tests/fixtures/valid-ascii.ps1"
+            "../../runbox/script-signature-inspector/tests/fixtures/valid-ascii.ps1"
         )))
         .unwrap();
 

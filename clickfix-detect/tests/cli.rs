@@ -242,7 +242,7 @@ fn linux_bash_kind_runs_on_the_linux_emulation_path() {
 fn signed_script_files_are_inspected_as_original_bytes() {
     let fixtures = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../script-signature-inspector/tests/fixtures"
+        "/../runbox/script-signature-inspector/tests/fixtures"
     );
     for name in [
         "valid-ascii.ps1",

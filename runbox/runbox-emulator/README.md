@@ -5,6 +5,8 @@ over one shared virtual host. Its native binary provides a persistent Windows
 cmd or PowerShell prompt where external commands are synchronously dispatched
 through Runbox.
 
+Run commands from the `runbox/` workspace root.
+
 ```console
 cargo run -p runbox-emulator
 C:\Users\analysis> set SHARED=from-cmd

@@ -1,4 +1,5 @@
 /target/
+/runbox/target/
 **/fuzz/target/
 **/fuzz/artifacts/
 

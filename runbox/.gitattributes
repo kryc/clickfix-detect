@@ -1,0 +1,4 @@
+*.rs text eol=lf
+
+script-signature-inspector/tests/fixtures/*.ps1 -text
+script-signature-inspector/tests/fixtures/*.ps1xml -text

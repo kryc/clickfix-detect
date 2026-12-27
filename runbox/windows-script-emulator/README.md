@@ -8,6 +8,8 @@ virtual. Network requests become typed `emulator-core` host activity and are
 blocked by default; `--allow-network` explicitly enables bounded public
 HTTP(S) retrieval.
 
+Run commands from the `runbox/` workspace root.
+
 ```console
 cargo run -p windows-script-emulator -- -c 'WScript.Echo(String.fromCharCode(79,75))'
 cargo run -p windows-script-emulator -- --language vbscript -c 'WScript.Echo Chr(79) & Chr(75)'

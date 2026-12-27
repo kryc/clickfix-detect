@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate Runbox into its own in-repository Cargo workspace in preparation
+  for extraction.
 - Store live virtual files in compressed content-addressed chunks, with
   incremental appends and bounded ranged reads.
 - Retain deleted virtual files as compressed, queryable evidence under the
