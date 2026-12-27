@@ -76,3 +76,24 @@ fn byte_input_rejects_invalid_text() {
         Err(DetectorError::InvalidEncoding(_))
     ));
 }
+
+#[test]
+fn direct_input_inspection_shares_the_host_budget() {
+    let limits = emulator_core::AnalysisLimits {
+        max_script_signature_inspections: 0,
+        ..emulator_core::AnalysisLimits::default()
+    };
+    let report = Detector::new(limits)
+        .analyze_full(DetectorInput::powershell_script(include_str!(
+            "../../script-signature-inspector/tests/fixtures/valid-ascii.ps1"
+        )))
+        .unwrap();
+
+    assert!(report.script_signatures.is_empty());
+    assert!(report.trace.iter().any(|event| {
+        event.kind == emulator_core::EventKind::LimitReached
+            && event
+                .message
+                .contains("script signature inspection count limit")
+    }));
+}
