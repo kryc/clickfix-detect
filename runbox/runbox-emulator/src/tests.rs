@@ -3559,3 +3559,36 @@ fn background_dispatch_failure_does_not_interrupt_completed_entry_process() {
     assert_eq!(records[0].state, emulator_core::ProcessState::Interrupted);
     assert_eq!(records[1].state, emulator_core::ProcessState::Exited(0));
 }
+#[test]
+fn queued_processes_can_be_dispatched_one_at_a_time_in_fifo_order() {
+    let mut runbox = Runbox::default();
+    for program in ["first.exe", "second.exe"] {
+        runbox
+            .process_intent(ProcessIntent {
+                program: program.into(),
+                args: Vec::new(),
+                command_line: program.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: String::new(),
+                causes: Vec::new(),
+            })
+            .unwrap();
+    }
+    assert!(runbox.run_next_process().unwrap());
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Exited(1)
+    );
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Queued
+    );
+    assert!(runbox.run_next_process().unwrap());
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Exited(1)
+    );
+    assert!(!runbox.run_next_process().unwrap());
+}
