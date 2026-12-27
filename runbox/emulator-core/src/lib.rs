@@ -682,6 +682,8 @@ pub struct HostSnapshot {
     pub causal_edges: Vec<CausalEdge>,
     #[serde(default)]
     pub network_activity: Vec<NetworkActivity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<ProcessRecord>,
     pub warnings: Vec<String>,
     pub unsupported_operations: usize,
     pub limits_reached: usize,
@@ -3137,6 +3139,7 @@ impl VirtualHost {
             script_signatures: self.script_signatures.values().cloned().collect(),
             causal_edges: self.causal_edges.clone(),
             network_activity: self.network_activity.clone(),
+            processes: self.processes.clone(),
             warnings: self.warnings.clone(),
             unsupported_operations: self.unsupported_operations,
             limits_reached: self.limits_reached,

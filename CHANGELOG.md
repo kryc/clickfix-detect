@@ -32,6 +32,7 @@ move the relevant entries into a dated section.
 - Track requested child process identities, parent relationships, and lifecycle states.
 - Track internally dispatched child commands and apply the child-process budget.
 - Record top-level processes with an independently configurable record limit.
+- Include process records in Runbox host snapshots.
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
 - Preserve Windows Script CLI traces when execution fails.

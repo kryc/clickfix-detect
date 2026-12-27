@@ -169,13 +169,16 @@ impl Runbox {
             }
         };
         let Some((program, command_line)) = entry else {
-            return self.emulate_inner(input);
+            self.emulate_inner(input)?;
+            return self.finish_submission();
         };
         let id = self.host.register_entry_process(&program, &command_line)?;
         let started = self.host.begin_process(id);
         debug_assert!(started);
         self.process_frames.push(ProcessResult::default());
-        let result = self.emulate_inner(input);
+        let result = self
+            .emulate_inner(input)
+            .and_then(|()| self.host.check_analysis_limit().map_err(RunboxError::from));
         let frame = self.process_frames.pop().unwrap_or_default();
         let exit_code = match &result {
             Ok(_) => Some(frame.exit_code),
@@ -190,10 +193,11 @@ impl Runbox {
         };
         let finished = self.host.finish_process(id, exit_code);
         debug_assert!(finished);
-        result
+        result?;
+        self.finish_submission()
     }
 
-    fn emulate_inner(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
+    fn emulate_inner(&mut self, input: RunboxInput) -> Result<(), RunboxError> {
         match input {
             RunboxInput::RawCommand(command) => {
                 self.host.emit(
@@ -244,6 +248,10 @@ impl Runbox {
                 self.emulate_bash(&script, 0)?;
             }
         }
+        Ok(())
+    }
+
+    fn finish_submission(&mut self) -> Result<RunboxResult, RunboxError> {
         self.host.check_analysis_limit()?;
         self.drain_process_intents()?;
         self.host.check_analysis_limit()?;
