@@ -58,6 +58,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Bound PowerShell directory traversal by the loop limit, not the file-count limit.
 - Preserve virtual-file attributes in PowerShell copies.
 - Preserve empty directories and their attributes in recursive PowerShell copies
   and moves, including directories created outside PowerShell.

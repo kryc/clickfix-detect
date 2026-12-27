@@ -95,7 +95,9 @@ moves and changes when a file is removed and recreated.
 archive attributes on files and directories; file attributes follow identity
 across moves and are retained in deleted and displaced file metadata.
 PowerShell recursive directory copies and moves retain directory attributes and
-empty directories; PowerShell file copies retain file attributes. These flags are
+empty directories; PowerShell file copies retain file attributes. Directory
+traversal is bounded by the loop-iteration limit and stops before copying if
+that bound is exceeded. These flags are
 metadata only: they do not yet restrict operations or update automatically.
 Attribute-change trace events include the resulting flag values.
 Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards,
