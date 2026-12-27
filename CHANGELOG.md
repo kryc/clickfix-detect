@@ -30,6 +30,7 @@ move the relevant entries into a dated section.
 - Distinguish bitsadmin HTTP errors from unavailable network responses.
 - Preserve undispatched child processes when dispatch stops on a resource limit.
 - Track requested child process identities, parent relationships, and lifecycle states.
+- Track internally dispatched child commands and apply the child-process budget.
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
 - Preserve Windows Script CLI traces when execution fails.

@@ -3409,3 +3409,63 @@ fn process_records_track_queued_child_and_lifecycle() {
         emulator_core::ProcessState::Exited(0)
     );
 }
+#[test]
+fn internal_command_dispatch_creates_child_process_records() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "wmic.exe".into(),
+            args: vec![
+                "process".into(),
+                "call".into(),
+                "create".into(),
+                "cmd.exe /c echo child".into(),
+            ],
+            command_line: "wmic.exe process call create cmd.exe /c echo child".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert!(result.stdout.iter().any(|line| line == "child"));
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].program, "cmd.exe");
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(0));
+}
+
+#[test]
+fn internal_command_dispatch_obeys_child_process_budget() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_child_processes: 1,
+        ..AnalysisLimits::default()
+    });
+    let result = runbox.process_request(ProcessIntent {
+        program: "wmic.exe".into(),
+        args: vec![
+            "process".into(),
+            "call".into(),
+            "create".into(),
+            "cmd.exe /c echo child".into(),
+        ],
+        command_line: "wmic.exe process call create cmd.exe /c echo child".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    });
+    assert!(matches!(
+        result,
+        Err(emulator_core::HostError::ChildProcessLimit)
+    ));
+    assert_eq!(runbox.host().processes().len(), 1);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+}
