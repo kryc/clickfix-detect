@@ -1,5 +1,7 @@
 use emulator_core::{AnalysisLimits, Host, VirtualHost};
-use windows_script_emulator::{ScriptError, ScriptHost, ScriptLanguage, WindowsScriptEmulator};
+use windows_script_emulator::{
+    ScriptError, ScriptHost, ScriptLanguage, ScriptResult, WindowsScriptEmulator,
+};
 
 fn host() -> VirtualHost {
     VirtualHost::new(AnalysisLimits::default())
@@ -165,4 +167,138 @@ fn jscript_trailing_tokens_are_syntax_errors() {
         matches!(&error, ScriptError::Syntax(message) if message.contains("unexpected token 2")),
         "{error}"
     );
+}
+
+#[test]
+fn tokenizer_diagnostics_survive_runtime_preparation() {
+    let mut host = host();
+    let mut emulator = WindowsScriptEmulator::new();
+    let result = emulator
+        .emulate(
+            "WScript.Echo(1); /* unterminated",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["1"]);
+    assert_eq!(result.diagnostics, ["unterminated block comment"]);
+}
+
+fn run_with_loop_limit(
+    source: &str,
+    language: ScriptLanguage,
+    count: usize,
+) -> Result<ScriptResult, ScriptError> {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: 3,
+        ..AnalysisLimits::default()
+    });
+    WindowsScriptEmulator::new().emulate(
+        &source
+            .replace("COUNT", &count.to_string())
+            .replace("LIST", &vec!["0"; count].join(",")),
+        language,
+        ScriptHost::CScript,
+        &[] as &[String],
+        &mut host,
+        0,
+    )
+}
+
+#[test]
+fn loops_behave_consistently_around_iteration_limit() {
+    let cases = [
+        (
+            ScriptLanguage::JScript,
+            "var n = 0; var i = 0; while (i < COUNT) { i++; n++; } WScript.Echo(n);",
+        ),
+        (
+            ScriptLanguage::JScript,
+            "var n = 0; for (var i = 0; i < COUNT; i++) { n++; } WScript.Echo(n);",
+        ),
+        (
+            ScriptLanguage::JScript,
+            "var n = 0; for (var x in [LIST]) { n++; } WScript.Echo(n);",
+        ),
+        (
+            ScriptLanguage::VBScript,
+            "n = 0\nFor i = 1 To COUNT\nn = n + 1\nNext\nWScript.Echo n",
+        ),
+        (
+            ScriptLanguage::VBScript,
+            "n = 0\nFor Each x In Array(LIST)\nn = n + 1\nNext\nWScript.Echo n",
+        ),
+        (
+            ScriptLanguage::VBScript,
+            "n = 0\nDo While n < COUNT\nn = n + 1\nLoop\nWScript.Echo n",
+        ),
+        (
+            ScriptLanguage::VBScript,
+            "n = 0\nWhile n < COUNT\nn = n + 1\nWend\nWScript.Echo n",
+        ),
+    ];
+    for (language, source) in cases {
+        for count in [0, 2, 3] {
+            let result = run_with_loop_limit(source, language, count)
+                .unwrap_or_else(|error| panic!("{source} with {count}: {error}"));
+            assert_eq!(result.stdout, [count.to_string()], "{source} with {count}");
+        }
+
+        let error = run_with_loop_limit(source, language, 4).unwrap_err();
+        assert!(
+            matches!(error, ScriptError::LoopLimit { limit: 3 }),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+fn jscript_loop_checks_condition_after_last_iteration_once() {
+    let result = run_with_loop_limit(
+        "var checks = 0; function test() { checks++; return checks <= 3; } \
+         while (test()) {} WScript.Echo(checks);",
+        ScriptLanguage::JScript,
+        0,
+    )
+    .unwrap();
+    assert_eq!(result.stdout, ["4"]);
+}
+
+#[test]
+fn zero_loop_limit_allows_empty_loops_and_rejects_nonempty_loops() {
+    for (language, empty, nonempty) in [
+        (
+            ScriptLanguage::JScript,
+            "while (false) {}",
+            "while (true) {}",
+        ),
+        (
+            ScriptLanguage::VBScript,
+            "For i = 1 To 0\nNext",
+            "For i = 1 To 1\nNext",
+        ),
+    ] {
+        for (source, should_fail) in [(empty, false), (nonempty, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_loop_iterations: 0,
+                ..AnalysisLimits::default()
+            });
+            let result = WindowsScriptEmulator::new().emulate(
+                source,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            );
+            if should_fail {
+                assert!(matches!(result, Err(ScriptError::LoopLimit { limit: 0 })));
+            } else {
+                assert!(result.is_ok(), "{result:?}");
+            }
+        }
+    }
 }
