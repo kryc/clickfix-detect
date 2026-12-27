@@ -42,6 +42,21 @@ fn webrequest_unavailable_response_raises_catchable_error() {
 }
 
 #[test]
+fn httpclient_unavailable_responses_raise_catchable_errors() {
+    let (stdout, host) = emulate(
+        r"
+        $client = [Net.Http.HttpClient]::new()
+        try { $client.GetStringAsync('https://example.invalid/string'); Write-Output 'unexpected' }
+        catch { Write-Output 'get failed' }
+        try { $client.PostAsync('https://example.invalid/post', 'data'); Write-Output 'unexpected' }
+        catch { Write-Output 'post failed' }
+        ",
+    );
+    assert_eq!(stdout, ["get failed", "post failed"]);
+    assert_eq!(host.snapshot().network_activity.len(), 2);
+}
+
+#[test]
 fn evaluates_arithmetic_strings_characters_and_ranges() {
     let (stdout, _) = emulate(
         r#"
