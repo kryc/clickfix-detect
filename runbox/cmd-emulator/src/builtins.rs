@@ -446,8 +446,27 @@ fn dir(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize) ->
         }
     }));
     stdout.push(format!("{file_count:>16} File(s) {total_bytes:>14} bytes"));
+    let free_bytes = host.virtual_volume().map_or(
+        34_359_738_368,
+        emulator_core::VirtualVolume::available_bytes,
+    );
+    let grouped_free_bytes = free_bytes
+        .to_string()
+        .chars()
+        .rev()
+        .enumerate()
+        .fold(String::new(), |mut output, (index, digit)| {
+            if index > 0 && index % 3 == 0 {
+                output.push(',');
+            }
+            output.push(digit);
+            output
+        })
+        .chars()
+        .rev()
+        .collect::<String>();
     stdout.push(format!(
-        "{directory_count:>16} Dir(s)  34,359,738,368 bytes free"
+        "{directory_count:>16} Dir(s)  {grouped_free_bytes} bytes free"
     ));
     CommandOutput {
         stdout,

@@ -1313,6 +1313,26 @@ fn child_result(limits: AnalysisLimits, program: &str, args: &[&str]) -> Process
 }
 
 #[test]
+fn child_cmd_directory_listing_uses_virtual_volume_capacity() {
+    let result = child_result(
+        AnalysisLimits {
+            max_virtual_volume_bytes: 1_000,
+            ..AnalysisLimits::default()
+        },
+        "cmd.exe",
+        &["/c", "dir"],
+    );
+    assert!(
+        result
+            .stdout
+            .iter()
+            .any(|line| line.contains("1,000 bytes free")),
+        "{:?}",
+        result.stdout
+    );
+}
+
+#[test]
 fn synchronous_child_propagates_host_limits() {
     for max_steps in [0, 1] {
         let limits = AnalysisLimits {
