@@ -34,6 +34,7 @@ move the relevant entries into a dated section.
 - Record top-level processes with an independently configurable record limit.
 - Include process records in Runbox host snapshots.
 - Allow deterministic one-at-a-time dispatch of queued processes.
+- Retain origin and explicit working directory in process records.
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
 - Preserve Windows Script CLI traces when execution fails.
