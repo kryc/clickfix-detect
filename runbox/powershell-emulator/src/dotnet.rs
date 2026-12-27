@@ -8,13 +8,45 @@ use crate::transforms::{
     zlib_compress, zlib_decompress,
 };
 use crate::{PowerShellEmulator, PowerShellError, Value};
-use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent};
+use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest};
 use regex::Regex;
 use std::collections::BTreeMap;
 
 pub(crate) enum DotNetDispatch {
     NotHandled,
     Handled(Value),
+}
+
+pub(crate) fn webclient_upload(
+    method: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let response = host
+        .network_request_detailed(NetworkRequest {
+            method: if args.len() >= 3 {
+                args[1].as_string()
+            } else {
+                "POST".into()
+            },
+            url: args.first().map_or_else(String::new, Value::as_string),
+            headers: BTreeMap::new(),
+            body: args
+                .last()
+                .filter(|_| args.len() >= 2)
+                .map_or_else(Vec::new, Value::as_bytes),
+            origin: format!("PowerShell WebClient.{method}"),
+            depth,
+        })
+        .ok_or_else(|| {
+            PowerShellError::Evaluation("WebClient network response unavailable".into())
+        })?;
+    Ok(if method.eq_ignore_ascii_case("uploadstring") {
+        Value::String(decode_utf8(&response.body))
+    } else {
+        Value::Bytes(response.body)
+    })
 }
 
 fn construct_object(
@@ -731,6 +763,12 @@ impl PowerShellEmulator {
                     }
                     _ => Value::Null,
                 }
+            }
+            (Value::Map(values), "uploadstring" | "uploaddata")
+                if map_type(values)
+                    .is_some_and(|value| value.eq_ignore_ascii_case("WebClient")) =>
+            {
+                webclient_upload(&method, args, host, depth)?
             }
             (Value::String(value), "substring") => {
                 let start = args.first().and_then(Value::as_i64).unwrap_or_default();
