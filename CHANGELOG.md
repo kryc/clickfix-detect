@@ -19,6 +19,10 @@ move the relevant entries into a dated section.
   no longer report filtered lines, and results are unchanged by trace caps.
 - Reaching the trace event limit no longer attaches network response,
   redirect, or request-body metadata to an unrelated earlier trace event.
+- Bash functions defined in one interactive submission or sourced file run
+  from their defining source when called later, instead of reading spans
+  from the caller's source (which produced wrong output or panicked).
+  Positional parameters and control flow are restored when a function fails.
 
 
 ### Changed

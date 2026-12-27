@@ -1,4 +1,5 @@
 use crate::ast::Command;
+use crate::parser::ParsedDocument;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,12 +17,19 @@ impl Default for FlowControl {
     }
 }
 
+/// A function body with the parsed source its spans refer to.
+#[derive(Debug, Clone)]
+pub(crate) struct BashFunction {
+    pub document: ParsedDocument,
+    pub body: Command,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Runtime {
     pub variables: BTreeMap<String, String>,
     pub arrays: BTreeMap<String, Vec<String>>,
     pub exported: BTreeSet<String>,
-    pub functions: BTreeMap<String, Command>,
+    pub functions: BTreeMap<String, BashFunction>,
     pub positional: Vec<String>,
     pub script_name: String,
     pub current_directory: String,
