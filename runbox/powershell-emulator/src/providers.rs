@@ -922,6 +922,11 @@ impl PowerShellEmulator {
         }
     }
 
+    /// Sets the virtual starting directory without changing the host environment.
+    pub fn set_current_directory(&mut self, path: &str) {
+        self.set_current_location(path);
+    }
+
     fn set_current_location(&mut self, path: &str) {
         let target = self.resolve_provider_path(path);
         self.current_location = display_provider_path(&target);

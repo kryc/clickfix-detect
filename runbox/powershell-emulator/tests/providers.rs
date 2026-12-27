@@ -20,6 +20,23 @@ fn property<'a>(value: &'a Value, name: &str) -> &'a Value {
 }
 
 #[test]
+fn explicitly_set_starting_directory_updates_pwd_and_relative_paths() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\work\data", b"from work")
+        .unwrap();
+    emulator.set_current_directory(r"C:\work");
+    assert_eq!(
+        run(&mut emulator, &mut host, "$PWD"),
+        Some(Value::String(r"c:\work".into()))
+    );
+    assert_eq!(
+        run(&mut emulator, &mut host, "Get-Content data"),
+        Some(Value::Array(vec![Value::String("from work".into())]))
+    );
+}
+
+#[test]
 fn models_files_directories_metadata_content_and_locations() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
