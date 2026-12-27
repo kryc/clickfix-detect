@@ -1,4 +1,7 @@
-use clickfix_detect::{AnalysisMode, Detector, DetectorInput, InputKind};
+use clickfix_detect::{
+    AnalysisMode, AnalysisReport, Detector, DetectorError, DetectorInput, InputKind,
+    MAX_DETECTOR_INPUT_BYTES,
+};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -60,6 +63,24 @@ fn analyze_payload_with_mode(
     analysis_mode: AnalysisMode,
 ) -> Result<JsValue, JsValue> {
     let mode = InputMode::parse(input_kind)?;
+    let (kind_name, report) = analyze_with_mode(payload, mode, analysis_mode)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_wasm_bindgen::to_value(&WasmAnalysis {
+        input_kind: kind_name,
+        report,
+    })
+    .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+fn analyze_with_mode(
+    payload: &str,
+    mode: InputMode,
+    analysis_mode: AnalysisMode,
+) -> Result<(&'static str, AnalysisReport), DetectorError> {
+    // Reject by size before automatic kind inference lowercases and scans it.
+    if payload.len() > MAX_DETECTOR_INPUT_BYTES {
+        return Err(DetectorError::InputTooLarge);
+    }
     let kind = match mode {
         InputMode::PowerShell => InputKind::PowerShellScript,
         InputMode::Bash => InputKind::BashScript,
@@ -73,14 +94,8 @@ fn analyze_payload_with_mode(
         InputKind::LinuxShellScript => ("linux-bash", DetectorInput::linux_shell_script(payload)),
         InputKind::RawCommand => ("command", DetectorInput::raw_command(payload)),
     };
-    let report = Detector::default()
-        .analyze_with_mode(input, analysis_mode)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    serde_wasm_bindgen::to_value(&WasmAnalysis {
-        input_kind: kind_name,
-        report,
-    })
-    .map_err(|error| JsValue::from_str(&error.to_string()))
+    let report = Detector::default().analyze_with_mode(input, analysis_mode)?;
+    Ok((kind_name, report))
 }
 
 /// Classify clipboard text before full detector analysis.
@@ -104,6 +119,15 @@ pub fn detector_version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_auto_input_is_rejected_before_inference() {
+        let payload = "A".repeat(MAX_DETECTOR_INPUT_BYTES + 1);
+        assert!(matches!(
+            analyze_with_mode(&payload, InputMode::Auto, AnalysisMode::HotPath),
+            Err(DetectorError::InputTooLarge)
+        ));
+    }
 
     #[test]
     fn auto_mode_recognizes_script_kinds() {
