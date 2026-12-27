@@ -49,8 +49,12 @@ impl PowerShellEmulator {
         let value = match (com_type.to_ascii_lowercase().as_str(), method.as_str()) {
             ("wscript.shell", "run" | "exec") => {
                 let command = args.first().map_or_else(String::new, Value::as_string);
-                match Self::request_command_line(&command, "PowerShell WScript.Shell", host, depth)?
-                {
+                match self.request_command_line(
+                    &command,
+                    "PowerShell WScript.Shell",
+                    host,
+                    depth,
+                )? {
                     Some(result) if method == "run" => {
                         self.record_process_status(&result, host, depth);
                         Value::Number(i64::from(result.exit_code))
@@ -115,7 +119,7 @@ impl PowerShellEmulator {
             ("shell.application", "shellexecute") => {
                 let program = args.first().map_or_else(String::new, Value::as_string);
                 let command_args = args.get(1).map_or_else(String::new, Value::as_string);
-                if let Some(result) = Self::request_process(
+                if let Some(result) = self.request_process(
                     &program,
                     split_windows_command_line(&command_args),
                     "PowerShell Shell.Application",

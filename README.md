@@ -46,6 +46,8 @@ caller instead of treating them as an ordinary child exit failure.
 Bash, cmd, and PowerShell child commands and scripts start in the caller's
 virtual directory; standalone embedders can set it with their
 `set_current_directory` methods.
+PowerShell propagates its current location through command, process, and
+modeled COM launch paths.
 The common byte-oriented `*`/`?` shell matcher lives in
 `emulator_core::pattern`; Windows callers use ASCII-insensitive matching and
 POSIX callers use case-sensitive matching.

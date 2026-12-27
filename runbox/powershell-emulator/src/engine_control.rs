@@ -326,7 +326,7 @@ impl PowerShellEmulator {
             "PowerShell invocation operator"
         };
         Ok(Some(
-            match Self::request_process(&target_text, evaluated_arguments, origin, host, depth)? {
+            match self.request_process(&target_text, evaluated_arguments, origin, host, depth)? {
                 Some(result) => self.consume_process_output(&result, host, depth),
                 None => Value::Object("BlockedProcess".into()),
             },

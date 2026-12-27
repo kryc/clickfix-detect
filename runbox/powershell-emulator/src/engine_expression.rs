@@ -693,7 +693,7 @@ impl PowerShellEmulator {
                     split_windows_command_line(&value.as_string())
                 });
                 Ok(
-                    match Self::request_process(
+                    match self.request_process(
                         &program,
                         command_args,
                         "PowerShell Process.Start",

@@ -1411,6 +1411,25 @@ fn powershell_children_start_in_the_callers_directory() {
 }
 
 #[test]
+fn powershell_launched_children_inherit_the_current_directory() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\work\data", b"from work\r\n")
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Set-Location C:\work; cmd.exe /c 'type data'".into(),
+        ))
+        .unwrap();
+    assert!(result
+        .snapshot
+        .trace
+        .iter()
+        .any(|event| { event.kind == EventKind::Output && event.message == "from work" }));
+}
+
+#[test]
 fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),
