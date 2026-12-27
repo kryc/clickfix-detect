@@ -17,7 +17,7 @@ fn allow_network_still_blocks_private_destinations() {
         .unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
 
-    assert!(output.status.success());
+    assert!(!output.status.success());
     assert!(stderr.contains("network destination is not public"));
 }
 
