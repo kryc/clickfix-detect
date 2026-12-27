@@ -1,0 +1,13 @@
+# Advisories accepted for zip 0.6.6. Patched releases (>= 9.0) require Rust 1.89,
+# above the workspace MSRV of 1.85.1. The emulators only read entries into memory
+# with `ZipArchive::by_index`; they never call `extract`, use `ZipStreamReader`,
+# write to the host filesystem, or enable AES support.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0367", # SUID/SGID preservation during extract
+    "RUSTSEC-2026-0368", # symlink targets outside destination during extract
+    "RUSTSEC-2026-0369", # permissions applied through symlinks during extract
+    "RUSTSEC-2026-0429", # extract aborts on large symlink entry
+    "RUSTSEC-2026-0545", # AES entries without authentication check
+    "RUSTSEC-2026-0548", # ZipStreamReader local-header name mismatch
+]

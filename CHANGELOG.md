@@ -7,6 +7,20 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+### Changed
+
+- CI runs pushes only for `main`, cancels superseded runs, and caches Cargo
+  build output and tools to reduce Actions usage.
+
+### Security
+
+- Updated `rustls` (0.23.49), `rustls-webpki` (0.103.17), `webpki-roots`
+  (1.0.12), `serde_json` (1.0.157), and `url` (2.5.9) for current RustSec
+  advisories.
+- Documented accepted `zip` 0.6.6 advisories in `.cargo/audit.toml`: fixed
+  releases require Rust 1.89, and the emulators only read archive entries in
+  memory without filesystem extraction.
+
 ## 0.2.0 - 2026-10-02
 
 ### Added
