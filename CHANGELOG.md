@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Let detector callers retain the Runbox and query complete artefact content.
 - Retain complete compressed bytes of captured artefacts and stop with a partial
   analysis when the configurable logical evidence budget fills.
 - Add logical-byte budgeting groundwork for complete compressed evidence.
