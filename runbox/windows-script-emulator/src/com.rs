@@ -416,6 +416,22 @@ fn call_text_file(
             if member == "writeline" {
                 text.push_str("\r\n");
             }
+            let end = if mode == TextFileMode::Write {
+                let Some(end) = position
+                    .checked_add(text.len())
+                    .filter(|&end| end <= host.limits().max_artifact_bytes)
+                else {
+                    host.record_resource_limit(
+                        runtime.engine(),
+                        depth,
+                        "positioned text write exceeds the virtual file limit",
+                    );
+                    return Err(emulator_core::HostError::DiskFull.into());
+                };
+                end
+            } else {
+                position
+            };
             let position = if mode == TextFileMode::Append {
                 host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
                 host.virtual_file_size(path).unwrap_or_else(|| {
@@ -423,19 +439,12 @@ fn call_text_file(
                         .map_or(0, |bytes| bytes.len())
                 })
             } else if host.virtual_file_size(path) == Some(position) {
-                let end = position
-                    .checked_add(text.len())
-                    .ok_or(emulator_core::HostError::DiskFull)?;
                 host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
                 end
             } else {
                 let mut bytes = host
                     .read_file(path, runtime.engine(), depth)
                     .unwrap_or_default();
-                let end = position
-                    .checked_add(text.len())
-                    .filter(|&end| end <= host.limits().max_artifact_bytes)
-                    .ok_or(emulator_core::HostError::DiskFull)?;
                 bytes.resize(bytes.len().max(end), 0);
                 bytes[position..end].copy_from_slice(text.as_bytes());
                 host.write_file(path, &bytes, false, runtime.engine(), depth)?;
@@ -794,6 +803,45 @@ mod tests {
         )
         .is_err());
         assert_eq!(host.virtual_file(r"C:\test"), Some(b"zbc".as_slice()));
+    }
+
+    #[test]
+    fn oversized_positioned_write_records_the_host_limit() {
+        let mut runtime = Runtime::default();
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_artifact_bytes: 3,
+            ..AnalysisLimits::default()
+        });
+        for _ in 0..2 {
+            call_fso(
+                &mut runtime,
+                "opentextfile",
+                &[Value::String(r"C:\test".into()), Value::Number(2.0)],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        }
+        call(
+            &mut runtime,
+            0,
+            "write",
+            &[Value::String("abc".into())],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        assert!(call(
+            &mut runtime,
+            1,
+            "write",
+            &[Value::String("long".into())],
+            &mut host,
+            0
+        )
+        .is_err());
+        assert_eq!(host.virtual_file(r"C:\test"), Some(b"abc".as_slice()));
+        assert!(host.snapshot().limits_reached > 0);
     }
 
     #[test]

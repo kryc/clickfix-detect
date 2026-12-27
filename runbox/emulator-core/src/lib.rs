@@ -557,6 +557,16 @@ pub trait Host {
         operation: &str,
     ) -> Result<(), HostError>;
     fn emit(&mut self, event: TraceEvent);
+    /// Record a resource limit detected by an interpreter before allocation.
+    fn record_resource_limit(&mut self, engine: Engine, depth: usize, message: &str) {
+        self.emit(TraceEvent::new(
+            depth,
+            engine,
+            EventKind::LimitReached,
+            message,
+        ));
+    }
+
     fn add_ioc(&mut self, ioc: Ioc);
     fn add_artifact(
         &mut self,
@@ -2341,6 +2351,10 @@ impl Host for VirtualHost {
         }
         self.steps_used += 1;
         Ok(())
+    }
+
+    fn record_resource_limit(&mut self, engine: Engine, depth: usize, message: &str) {
+        self.record_limit(engine, depth, message);
     }
 
     fn emit(&mut self, event: TraceEvent) {

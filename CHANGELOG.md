@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Record resource limits when Windows Script positioned writes are too large.
 - Track Windows Script text-file stream positions across reads and writes.
 - Report actual virtual-volume free space in cmd `dir`.
 - Represent virtual-volume capacity as `u64`, including on WASM.

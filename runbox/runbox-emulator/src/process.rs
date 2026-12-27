@@ -55,6 +55,10 @@ impl Host for Runbox {
         self.host.emit(event);
     }
 
+    fn record_resource_limit(&mut self, engine: Engine, depth: usize, message: &str) {
+        self.host.record_resource_limit(engine, depth, message);
+    }
+
     fn add_ioc(&mut self, ioc: Ioc) {
         self.host.add_ioc(ioc);
     }
