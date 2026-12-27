@@ -79,8 +79,26 @@ pub(crate) fn create(runtime: &mut Runtime, program_id: &str) -> usize {
     runtime.com_objects.len() - 1
 }
 
-pub(crate) fn get(runtime: &Runtime, id: usize, member: &str) -> Value {
+pub(crate) fn get(
+    runtime: &Runtime,
+    id: usize,
+    member: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Value {
     match runtime.com_objects.get(id) {
+        Some(ComObject::TextFile {
+            path,
+            mode: TextFileMode::Read,
+            position,
+            closed: false,
+        }) if member == "atendofstream" => {
+            let size = host.virtual_file_size(path).or_else(|| {
+                host.read_file(path, runtime.engine(), depth)
+                    .map(|bytes| bytes.len())
+            });
+            Value::Bool(*position >= size.unwrap_or(0))
+        }
         Some(ComObject::Http { status, body, .. }) => match member {
             "status" => Value::Number(f64::from(*status)),
             "responsetext" => Value::String(String::from_utf8_lossy(body).into_owned()),
@@ -845,6 +863,39 @@ mod tests {
     }
 
     #[test]
+    fn text_file_end_of_stream_tracks_the_current_file_length() {
+        let mut runtime = Runtime::default();
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\test", b"one").unwrap();
+        let file = call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[Value::String(r"C:\test".into()), Value::Number(1.0)],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        let Value::Com(reader) = file else {
+            panic!("expected stream")
+        };
+        assert_eq!(
+            get(&runtime, reader, "atendofstream", &mut host, 0),
+            Value::Bool(false)
+        );
+        call(&mut runtime, reader, "readall", &[], &mut host, 0).unwrap();
+        assert_eq!(
+            get(&runtime, reader, "atendofstream", &mut host, 0),
+            Value::Bool(true)
+        );
+        host.write_file(r"C:\test", b"two", true, runtime.engine(), 0)
+            .unwrap();
+        assert_eq!(
+            get(&runtime, reader, "atendofstream", &mut host, 0),
+            Value::Bool(false)
+        );
+    }
+
+    #[test]
     fn process_stream_sequential_reads_keep_cursor_and_output() {
         let mut runtime = Runtime::default();
         let mut host = VirtualHost::new(AnalysisLimits::default());
@@ -861,13 +912,19 @@ mod tests {
                 Value::String(expected.clone())
             );
         }
-        assert_eq!(get(&runtime, 0, "atendofstream"), Value::Bool(false));
+        assert_eq!(
+            get(&runtime, 0, "atendofstream", &mut host, 0),
+            Value::Bool(false)
+        );
         call(&mut runtime, 0, "skipline", &[], &mut host, 0).unwrap();
         assert_eq!(
             call(&mut runtime, 0, "readall", &[], &mut host, 0).unwrap(),
             Value::String(lines[2_046..].join("\r\n"))
         );
-        assert_eq!(get(&runtime, 0, "atendofstream"), Value::Bool(true));
+        assert_eq!(
+            get(&runtime, 0, "atendofstream", &mut host, 0),
+            Value::Bool(true)
+        );
         assert_eq!(
             call(&mut runtime, 0, "readline", &[], &mut host, 0).unwrap(),
             Value::String(String::new())

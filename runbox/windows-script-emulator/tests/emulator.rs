@@ -20,7 +20,9 @@ output.Write("one");
 output.WriteLine("two");
 output.Close();
 var input = f.OpenTextFile("C:\\test.txt", 1);
+WScript.Echo(input.AtEndOfStream);
 WScript.Echo(input.ReadLine());
+WScript.Echo(input.AtEndOfStream);
 WScript.Echo(input.ReadAll());
 "#,
             ScriptLanguage::JScript,
@@ -30,7 +32,7 @@ WScript.Echo(input.ReadAll());
             0,
         )
         .unwrap();
-    assert_eq!(result.stdout, ["onetwo", ""]);
+    assert_eq!(result.stdout, ["false", "onetwo", "true", ""]);
     assert_eq!(
         host.virtual_file(r"C:\test.txt"),
         Some(b"onetwo\r\n".as_slice())

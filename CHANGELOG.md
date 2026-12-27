@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report end-of-stream accurately for Windows Script text files.
 - Add stable host-local virtual-file identities as groundwork for handles.
 - Record resource limits when Windows Script positioned writes are too large.
 - Track Windows Script text-file stream positions across reads and writes.
