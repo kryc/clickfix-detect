@@ -1,13 +1,12 @@
 use clap::Parser;
-use cli_support::EnvironmentOverride;
+use cli_support::{EnvironmentOverride, MultilineAction as ReplAction};
 use emulator_core::{AnalysisLimits, EventKind, Host, HostSnapshot, NetworkPolicy, VirtualHost};
 use powershell_emulator::{
     tokenizer::{tokenize, Delimiter, TokenKind},
     PowerShellEmulator, Value,
 };
-use rustyline::{error::ReadlineError, DefaultEditor};
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, IsTerminal};
+use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -102,115 +101,47 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let terminal = io::stdin().is_terminal();
-    if terminal {
-        run_terminal_interactive(arguments)
-    } else {
-        run_stream_interactive(arguments)
-    }
+    cli_support::run_multiline_session(&mut PowerShellSession {
+        host: create_host(arguments),
+        emulator: PowerShellEmulator::new(),
+        trace: arguments.trace,
+        trace_index: 0,
+    })
 }
 
-fn run_terminal_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let mut host = create_host(arguments);
-    let mut emulator = PowerShellEmulator::new();
-    let mut editor = DefaultEditor::new()?;
-    let mut buffer = String::new();
-    let mut trace_index = 0;
-
-    loop {
-        let prompt = if buffer.is_empty() { "PS> " } else { ">> " };
-        match editor.readline(prompt) {
-            Ok(line) => match accept_interactive_line(&line, &mut buffer) {
-                ReplAction::Continue => {}
-                ReplAction::Help => {
-                    println!("Enter PowerShell code. Use exit, quit, :exit, or Ctrl-D to leave.");
-                }
-                ReplAction::Exit => break,
-                ReplAction::Evaluate => {
-                    let entry = buffer.trim_end().to_string();
-                    if !entry.is_empty() {
-                        editor.add_history_entry(entry)?;
-                    }
-                    evaluate_interactive(
-                        &buffer,
-                        &mut emulator,
-                        &mut host,
-                        arguments.trace,
-                        &mut trace_index,
-                    );
-                    buffer.clear();
-                }
-            },
-            Err(ReadlineError::Interrupted) => {
-                buffer.clear();
-            }
-            Err(ReadlineError::Eof) => {
-                if !buffer.trim().is_empty() {
-                    evaluate_interactive(
-                        &buffer,
-                        &mut emulator,
-                        &mut host,
-                        arguments.trace,
-                        &mut trace_index,
-                    );
-                }
-                break;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
+struct PowerShellSession {
+    host: VirtualHost,
+    emulator: PowerShellEmulator,
+    trace: bool,
+    trace_index: usize,
 }
 
-fn run_stream_interactive(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
-    let mut host = create_host(arguments);
-    let mut emulator = PowerShellEmulator::new();
-    let mut buffer = String::new();
-    let mut trace_index = 0;
-
-    loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            if !buffer.trim().is_empty() {
-                evaluate_interactive(
-                    &buffer,
-                    &mut emulator,
-                    &mut host,
-                    arguments.trace,
-                    &mut trace_index,
-                );
-            }
-            break;
-        }
-        match accept_interactive_line(&line, &mut buffer) {
-            ReplAction::Continue => {}
-            ReplAction::Help => {
-                println!("Enter PowerShell code. Use exit, quit, :exit, or Ctrl-D to leave.");
-            }
-            ReplAction::Exit => break,
-            ReplAction::Evaluate => {
-                evaluate_interactive(
-                    &buffer,
-                    &mut emulator,
-                    &mut host,
-                    arguments.trace,
-                    &mut trace_index,
-                );
-                buffer.clear();
-            }
+impl cli_support::MultilineSession for PowerShellSession {
+    fn prompt(&self, buffer: &str) -> &'static str {
+        if buffer.is_empty() {
+            "PS> "
+        } else {
+            ">> "
         }
     }
-    Ok(())
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReplAction {
-    Continue,
-    Help,
-    Exit,
-    Evaluate,
+    fn accept_line(&self, line: &str, buffer: &mut String) -> ReplAction {
+        accept_interactive_line(line, buffer)
+    }
+
+    fn help(&self) {
+        println!("Enter PowerShell code. Use exit, quit, :exit, or Ctrl-D to leave.");
+    }
+
+    fn evaluate(&mut self, input: &str) {
+        evaluate_interactive(
+            input,
+            &mut self.emulator,
+            &mut self.host,
+            self.trace,
+            &mut self.trace_index,
+        );
+    }
 }
 
 fn accept_interactive_line(line: &str, buffer: &mut String) -> ReplAction {
@@ -425,6 +356,7 @@ fn read_script(arguments: &Arguments) -> Result<String, io::Error> {
 mod tests {
     use super::*;
     use rustyline::history::{History, SearchDirection};
+    use rustyline::DefaultEditor;
 
     #[test]
     fn line_editor_retains_command_history() {

@@ -5,7 +5,11 @@ use std::path::Path;
 use std::str::FromStr;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod multiline;
+#[cfg(not(target_arch = "wasm32"))]
 mod single_line;
+#[cfg(not(target_arch = "wasm32"))]
+pub use multiline::{run_multiline_session, MultilineAction, MultilineSession};
 #[cfg(not(target_arch = "wasm32"))]
 pub use single_line::{run_line_session, run_terminal_line_session, LineSession};
 
