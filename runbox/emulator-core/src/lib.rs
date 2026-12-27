@@ -33,6 +33,7 @@ pub use script_signature_inspector::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnalysisLimits {
+    pub max_input_bytes: usize,
     pub max_steps: usize,
     pub max_depth: usize,
     pub max_loop_iterations: usize,
@@ -61,6 +62,7 @@ pub struct AnalysisLimits {
 impl Default for AnalysisLimits {
     fn default() -> Self {
         Self {
+            max_input_bytes: 1024 * 1024,
             max_steps: 20_000,
             max_depth: 12,
             max_loop_iterations: 1_000,
@@ -697,6 +699,8 @@ pub enum HostError {
     FileLimit,
     #[error("invalid POSIX file mode")]
     InvalidFileMode,
+    #[error("input exceeds the configured {limit}-byte limit")]
+    InputLimit { limit: usize },
     #[error("virtual file handle limit reached")]
     FileHandleLimit,
     #[error("virtual disk full")]
@@ -711,6 +715,25 @@ pub enum HostError {
 
 pub trait Host {
     fn limits(&self) -> &AnalysisLimits;
+
+    /// Checks the configured input size before parsing or emulation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::InputLimit`] when `length` exceeds the limit.
+    fn check_input_size(
+        &mut self,
+        length: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(), HostError> {
+        let limit = self.limits().max_input_bytes;
+        if length > limit {
+            self.record_resource_limit(engine, depth, "input byte limit reached");
+            return Err(HostError::InputLimit { limit });
+        }
+        Ok(())
+    }
 
     /// Check whether an analysis-wide resource limit has stopped execution.
     ///

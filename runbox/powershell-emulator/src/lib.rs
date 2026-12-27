@@ -232,6 +232,7 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<PowerShellResult, PowerShellError> {
+        host.check_input_size(script.len(), Engine::PowerShell, depth)?;
         self.flow = FlowControl::None;
         self.emitted_values.clear();
         host.consume_step(Engine::PowerShell, depth, "parsing PowerShell input")?;

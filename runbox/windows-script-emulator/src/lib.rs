@@ -16,8 +16,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
-const MAX_INPUT_BYTES: usize = 1024 * 1024;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScriptLanguage {
@@ -74,7 +72,7 @@ pub struct ScriptResult {
 pub enum ScriptError {
     #[error(transparent)]
     Host(#[from] HostError),
-    #[error("script input exceeds the {MAX_INPUT_BYTES} byte limit")]
+    #[error("script input exceeds the configured byte limit")]
     InputTooLarge,
     #[error("script syntax error: {0}")]
     Syntax(String),
@@ -111,9 +109,11 @@ impl WindowsScriptEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<ScriptResult, ScriptError> {
-        if source.len() > MAX_INPUT_BYTES {
-            return Err(ScriptError::InputTooLarge);
-        }
+        host.check_input_size(source.len(), engine(host_kind), depth)
+            .map_err(|error| match error {
+                HostError::InputLimit { .. } => ScriptError::InputTooLarge,
+                other => ScriptError::Host(other),
+            })?;
         host.consume_step(engine(host_kind), depth, "parsing Windows script input")?;
         let tokenization = tokenizer::tokenize(source, language);
         host.emit(

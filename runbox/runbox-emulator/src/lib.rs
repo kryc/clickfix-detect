@@ -136,6 +136,13 @@ impl Runbox {
     /// Returns an error when a nested emulator fails or a configured host
     /// resource limit rejects an operation.
     pub fn emulate(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
+        let input_len = match &input {
+            RunboxInput::RawCommand(input)
+            | RunboxInput::PowerShellScript(input)
+            | RunboxInput::BashScript(input)
+            | RunboxInput::LinuxShellScript(input) => input.len(),
+        };
+        self.host.check_input_size(input_len, Engine::Runbox, 0)?;
         match input {
             RunboxInput::RawCommand(command) => {
                 self.host.emit(

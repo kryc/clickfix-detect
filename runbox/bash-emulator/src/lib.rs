@@ -18,8 +18,6 @@ use serde::{Deserialize, Serialize};
 use stream::{bytes_to_lines, lines_to_bytes, InputStream};
 use thiserror::Error;
 
-const MAX_INPUT_BYTES: usize = 1024 * 1024;
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BashResult {
     pub stdout: Vec<String>,
@@ -49,7 +47,7 @@ pub struct BashParseDiagnostic {
 pub enum BashError {
     #[error(transparent)]
     Host(#[from] HostError),
-    #[error("bash input exceeds the {MAX_INPUT_BYTES} byte limit")]
+    #[error("bash input exceeds the configured byte limit")]
     InputTooLarge,
     #[error("bash parsing failed: {0}")]
     Parser(String),
@@ -178,9 +176,11 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<BashResult, BashError> {
-        if source.len() > MAX_INPUT_BYTES {
-            return Err(BashError::InputTooLarge);
-        }
+        host.check_input_size(source.len(), Engine::Bash, depth)
+            .map_err(|error| match error {
+                HostError::InputLimit { .. } => BashError::InputTooLarge,
+                other => BashError::Host(other),
+            })?;
         if !self.runtime.initialized_from_host {
             if let Some(directory) = host.environment("PWD").or_else(|| host.environment("HOME")) {
                 self.runtime.current_directory = directory.into();
@@ -210,6 +210,7 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
+        host.check_input_size(source.len(), Engine::Bash, depth)?;
         host.consume_step(Engine::Bash, depth, "parsing Bash input")?;
         let document = ParsedDocument::parse(source);
         if let Some(diagnostic) = document.diagnostics().iter().find(|item| item.fatal) {
