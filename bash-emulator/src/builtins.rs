@@ -1021,9 +1021,18 @@ fn move_file(
 ) -> Result<CommandOutput, BashError> {
     let result = copy(emulator, arguments, host, depth)?;
     if result.code == 0 {
-        if let Some(source) = arguments.iter().find(|argument| !argument.starts_with('-')) {
-            host.delete_file(&emulator.runtime.resolve_path(source), Engine::Bash, depth);
+        let paths = arguments
+            .iter()
+            .filter(|argument| !argument.starts_with('-'))
+            .collect::<Vec<_>>();
+        if let [source, target] = paths.as_slice() {
+            let source = emulator.runtime.resolve_path(source);
+            let target = emulator.runtime.resolve_path(target);
+            let moved = host.finish_file_move(&source, &target, Engine::Bash, depth);
             host.check_analysis_limit()?;
+            if !moved {
+                return Ok(failure(format!("mv: unable to move {source}")));
+            }
         }
     }
     Ok(result)

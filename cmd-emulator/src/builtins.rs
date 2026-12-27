@@ -505,6 +505,20 @@ fn type_files(
     }
 }
 
+fn copy_paths(emulator: &CmdEmulator, source: &str, target: &str) -> (String, String) {
+    let source = emulator.runtime.resolve_path(source);
+    let mut target = emulator.runtime.resolve_path(target);
+    if emulator
+        .runtime
+        .directories
+        .contains(&emulator_core::normalize_windows_path(&target))
+    {
+        let name = source.rsplit('\\').next().unwrap_or(&source);
+        target = format!(r"{}\{name}", target.trim_end_matches('\\'));
+    }
+    (source, target)
+}
+
 fn copy(
     emulator: &CmdEmulator,
     rest: &str,
@@ -518,16 +532,7 @@ fn copy(
     if words.len() < 2 {
         return Ok(failure("The syntax of the command is incorrect."));
     }
-    let source = emulator.runtime.resolve_path(&words[0]);
-    let mut target = emulator.runtime.resolve_path(&words[1]);
-    if emulator
-        .runtime
-        .directories
-        .contains(&emulator_core::normalize_windows_path(&target))
-    {
-        let name = source.rsplit('\\').next().unwrap_or(&source);
-        target = format!(r"{}\{name}", target.trim_end_matches('\\'));
-    }
+    let (source, target) = copy_paths(emulator, &words[0], &words[1]);
     let Some(bytes) = host.read_file(&source, Engine::Cmd, depth) else {
         return Ok(failure("The system cannot find the file specified."));
     };
@@ -543,12 +548,17 @@ fn move_files(
 ) -> Result<CommandOutput, CmdError> {
     let result = copy(emulator, rest, host, depth)?;
     if result.code == 0 {
-        if let Some(source) = split_words(rest)
+        let words = split_words(rest)
             .into_iter()
-            .find(|word| !word.starts_with('/'))
-        {
-            host.delete_file(&emulator.runtime.resolve_path(&source), Engine::Cmd, depth);
+            .filter(|word| !word.starts_with('/'))
+            .collect::<Vec<_>>();
+        if words.len() >= 2 {
+            let (source, target) = copy_paths(emulator, &words[0], &words[1]);
+            let moved = host.finish_file_move(&source, &target, Engine::Cmd, depth);
             host.check_analysis_limit()?;
+            if !moved {
+                return Ok(failure("The file could not be moved."));
+            }
         }
         Ok(output("        1 file(s) moved."))
     } else {
@@ -648,8 +658,11 @@ fn rename(
         return Ok(failure("The system cannot find the file specified."));
     };
     host.write_file(&target, &bytes, false, Engine::Cmd, depth)?;
-    host.delete_file(&source, Engine::Cmd, depth);
+    let moved = host.finish_file_move(&source, &target, Engine::Cmd, depth);
     host.check_analysis_limit()?;
+    if !moved {
+        return Ok(failure("The file could not be renamed."));
+    }
     Ok(success())
 }
 

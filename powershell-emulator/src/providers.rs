@@ -1000,8 +1000,18 @@ impl PowerShellEmulator {
                 };
             host.write_file(&destination_path, &bytes, false, Engine::PowerShell, depth)?;
             if move_item {
-                host.delete_file(&source.path, Engine::PowerShell, depth);
+                let moved = host.finish_file_move(
+                    &source.path,
+                    &destination_path,
+                    Engine::PowerShell,
+                    depth,
+                );
                 host.check_analysis_limit()?;
+                if !moved {
+                    return Err(PowerShellError::Evaluation(
+                        "virtual file move failed".into(),
+                    ));
+                }
             }
             return Ok(Some(Value::String(destination_path)));
         }
@@ -1073,8 +1083,16 @@ impl PowerShellEmulator {
         }
         if move_item {
             for file in files {
-                host.delete_file(&file, Engine::PowerShell, depth);
+                let normalized = normalize_windows_path(&file);
+                let suffix = normalized.strip_prefix(&source_root).unwrap_or_default();
+                let target = format!("{destination_root}{suffix}");
+                let moved = host.finish_file_move(&file, &target, Engine::PowerShell, depth);
                 host.check_analysis_limit()?;
+                if !moved {
+                    return Err(PowerShellError::Evaluation(
+                        "virtual file move failed".into(),
+                    ));
+                }
             }
             self.directories.retain(|directory, _| {
                 directory != &source_root && !directory.starts_with(&source_prefix)

@@ -1631,6 +1631,137 @@ fn deleting_files_stops_windows_script_when_evidence_budget_fills() {
     );
 }
 
+#[test]
+fn moving_a_file_does_not_consume_deleted_file_evidence_budget() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_total_evidence_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/a", b"abc")
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::LinuxShellScript(
+        "mv /tmp/a /tmp/b; echo done > /tmp/result".into(),
+    ));
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(runbox.host().virtual_file("/tmp/a").is_none());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/b"),
+        Some(b"abc".as_slice())
+    );
+    assert!(runbox.host().virtual_file("/tmp/result").is_some());
+    assert!(runbox.host().deleted_files().is_empty());
+}
+
+#[test]
+fn windows_moves_do_not_consume_deleted_file_evidence_budget() {
+    let cases = [
+        (r"cmd.exe /c move C:\a.txt C:\b.txt", r"C:\b.txt"),
+        (
+            r"cmd.exe /c mkdir C:\dest & move C:\a.txt C:\dest",
+            r"C:\dest\a.txt",
+        ),
+        (r"cmd.exe /c ren C:\a.txt b.txt", r"C:\b.txt"),
+    ];
+    for (command, destination) in cases {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_total_evidence_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\a.txt", b"abc")
+            .unwrap();
+        let result = runbox.emulate(RunboxInput::RawCommand(command.into()));
+        assert!(result.is_ok(), "{command}: {result:?}");
+        assert!(
+            runbox.host().virtual_file(r"C:\a.txt").is_none(),
+            "{command}: {result:?}"
+        );
+        assert_eq!(
+            runbox.host().virtual_file(destination),
+            Some(b"abc".as_slice()),
+            "{command}"
+        );
+        assert!(runbox.host().deleted_files().is_empty(), "{command}");
+    }
+
+    for command in [
+        r"Move-Item 'C:\a.txt' 'C:\b.txt'",
+        r"Rename-Item 'C:\a.txt' 'b.txt'",
+        r"[System.IO.File]::Move('C:\a.txt', 'C:\b.txt')",
+    ] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_total_evidence_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\a.txt", b"abc")
+            .unwrap();
+        let result = runbox.emulate(RunboxInput::PowerShellScript(command.into()));
+        assert!(result.is_ok(), "{command}: {result:?}");
+        assert!(
+            runbox.host().virtual_file(r"C:\a.txt").is_none(),
+            "{command}: {result:?}"
+        );
+        assert_eq!(
+            runbox.host().virtual_file(r"C:\b.txt"),
+            Some(b"abc".as_slice()),
+            "{command}"
+        );
+        assert!(runbox.host().deleted_files().is_empty(), "{command}");
+    }
+}
+
+#[test]
+fn moving_a_directory_does_not_consume_deleted_file_evidence_budget() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_total_evidence_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\source\sub\a.txt", b"abc")
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::PowerShellScript(
+        r"Move-Item 'C:\source' 'C:\dest' -Recurse".into(),
+    ));
+    assert!(result.is_ok(), "{result:?}");
+    assert!(runbox.host().virtual_file(r"C:\source\sub\a.txt").is_none());
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\dest\sub\a.txt"),
+        Some(b"abc".as_slice())
+    );
+    assert!(runbox.host().deleted_files().is_empty());
+}
+
+#[test]
+fn windows_script_move_does_not_consume_deleted_file_evidence_budget() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_total_evidence_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\a.txt", b"abc")
+        .unwrap();
+    runbox.host_mut().add_virtual_file(
+        r"C:\test.js",
+        br#"var fso = new ActiveXObject("Scripting.FileSystemObject"); fso.MoveFile("C:\\a.txt", "C:\\b.txt");"#,
+    ).unwrap();
+    let result = runbox.emulate(RunboxInput::RawCommand(r"wscript.exe C:\test.js".into()));
+    assert!(result.is_ok(), "{result:?}");
+    assert!(runbox.host().virtual_file(r"C:\a.txt").is_none());
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\b.txt"),
+        Some(b"abc".as_slice())
+    );
+    assert!(runbox.host().deleted_files().is_empty());
+}
+
 /// Program, arguments, expected stdout, expected stderr, expected exit code.
 type ChildCase<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], i32);
 

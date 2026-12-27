@@ -565,6 +565,26 @@ pub trait Host {
         depth: usize,
     ) -> Option<ScriptSignatureInspection>;
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool;
+
+    /// Remove a source after its complete contents have been copied to a
+    /// destination as part of a move. Hosts must override this to identify
+    /// distinct files safely; the default refuses moves between different paths.
+    fn finish_file_move(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> bool {
+        let Some(source_bytes) = self.read_file(source, engine, depth) else {
+            return false;
+        };
+        if self.read_file(destination, engine, depth).as_deref() != Some(source_bytes.as_slice()) {
+            return false;
+        }
+        source == destination
+    }
+
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
     /// Create a directory in the virtual filesystem.
     ///
@@ -2374,6 +2394,51 @@ impl Host for VirtualHost {
         removed
     }
 
+    fn finish_file_move(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> bool {
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return false;
+        }
+        let source = self.normalize_path(source);
+        let destination = self.normalize_path(destination);
+        let same_bytes = self
+            .files
+            .get(&source)
+            .zip(self.files.get(&destination))
+            .is_some_and(|(source, destination)| source.bytes == destination.bytes);
+        if !same_bytes {
+            return false;
+        }
+        if source == destination {
+            return true;
+        }
+        if let Some(file) = self.files.remove(&source) {
+            if !file.baseline {
+                self.retained_file_count -= 1;
+                self.retained_file_bytes -= file.bytes.len();
+            }
+            self.emit(
+                TraceEvent::new(
+                    depth,
+                    engine,
+                    EventKind::FileDelete,
+                    format!("moved virtual file {source}"),
+                )
+                .with_data("found", "true")
+                .with_data("destination", destination),
+            );
+            true
+        } else {
+            false
+        }
+    }
+
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {
         let normalized = self.normalize_path(prefix);
         let files = self
@@ -3839,6 +3904,22 @@ mod tests {
             host.read_file(r"c:\temp\drop.txt", Engine::PowerShell, 0),
             Some(b"payload".to_vec())
         );
+    }
+
+    #[test]
+    fn finish_move_checks_destinations_and_preserves_same_path_aliases() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\Temp\source", b"source").unwrap();
+        host.add_virtual_file(r"C:\Temp\other", b"other").unwrap();
+
+        assert!(!host.finish_file_move(r"C:\Temp\source", r"C:\Temp\missing", Engine::Runbox, 0));
+        assert!(!host.finish_file_move(r"C:\Temp\source", r"C:\Temp\other", Engine::Runbox, 0));
+        assert!(host.finish_file_move(r"C:\Temp\source", r"c:\temp\SOURCE", Engine::Runbox, 0));
+        assert_eq!(
+            host.virtual_file(r"C:\Temp\source"),
+            Some(b"source".as_slice())
+        );
+        assert!(host.deleted_files().is_empty());
     }
 
     #[test]
