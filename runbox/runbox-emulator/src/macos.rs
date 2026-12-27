@@ -113,20 +113,6 @@ impl Runbox {
         );
     }
 
-    fn emulate_posix_chmod(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
-        let executable = intent
-            .args
-            .first()
-            .is_some_and(|mode| mode.contains('x') || mode.ends_with("755"));
-        if executable {
-            for path in intent.args.iter().skip(1) {
-                self.host
-                    .register_executable(path, Engine::Bash, intent.depth)?;
-            }
-        }
-        Ok(())
-    }
-
     fn emulate_macos_credential_utility(&mut self, program: &str, intent: &ProcessIntent) {
         self.host.emit(
             TraceEvent::new(

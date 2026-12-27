@@ -105,6 +105,12 @@ Virtual files also carry POSIX mode bits (default `0644`, or `0755` for
 predefined executables); execute bits control the modeled executable status.
 Other permission bits are not yet enforced. Modes follow file moves and are
 retained in deleted and displaced file evidence.
+Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
+symbolic `rwxst` clauses; omitted classes apply to all (umask is not modeled).
+Conditional `X`, mode-copy clauses, options, and directory modes are not
+supported. Missing files and unsupported operations return errors; custom
+`Host` implementations must implement the optional mode methods to support
+`chmod`, which otherwise reports the operation as unsupported.
 Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards,
 `/S` recursion, and `/D` directory selection. Wildcard directory components
 are not yet supported. Attribute queries are recorded as

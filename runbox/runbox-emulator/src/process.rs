@@ -145,6 +145,20 @@ impl Host for Runbox {
         self.host.file_attributes(path)
     }
 
+    fn file_mode(&self, path: &str) -> Option<u16> {
+        self.host.file_mode(path)
+    }
+
+    fn set_file_mode(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host.set_file_mode(path, mode, engine, depth)
+    }
+
     fn set_file_attributes(
         &mut self,
         path: &str,

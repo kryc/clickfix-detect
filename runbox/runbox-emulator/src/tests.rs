@@ -1313,6 +1313,69 @@ fn child_result(limits: AnalysisLimits, program: &str, args: &[&str]) -> Process
 }
 
 #[test]
+fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tool", b"script")
+            .unwrap();
+        let request = |args: &[&str]| ProcessIntent {
+            program: "chmod".into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            command_line: format!("chmod {}", args.join(" ")),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        assert_eq!(
+            runbox
+                .process_request(request(&["750", "tool"]))
+                .unwrap()
+                .unwrap()
+                .exit_code,
+            0
+        );
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/tool"), Some(0o750));
+        assert_eq!(
+            runbox
+                .process_request(request(&["a-x", "tool"]))
+                .unwrap()
+                .unwrap()
+                .exit_code,
+            0
+        );
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/tool"), Some(0o640));
+        assert!(!runbox.host().is_executable("/tmp/tool"));
+        for args in [&["+x", "missing"][..], &["u+X", "tool"][..]] {
+            let result = runbox.process_request(request(args)).unwrap().unwrap();
+            assert_ne!(result.exit_code, 0);
+            assert!(!result.stderr.is_empty());
+        }
+        assert!(runbox.host().virtual_file("/tmp/missing").is_none());
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "bash".into(),
+                args: vec!["-c".into(), "chmod 711 /tmp/tool".into()],
+                command_line: "bash -c 'chmod 711 /tmp/tool'".into(),
+                origin: "test".into(),
+                depth: 1,
+                stdin: Vec::new(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/tool"), Some(0o711));
+    }
+}
+
+#[test]
 fn attrib_updates_and_displays_virtual_file_attributes() {
     let mut runbox = Runbox::default();
     runbox

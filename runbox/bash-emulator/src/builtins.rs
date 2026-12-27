@@ -1046,15 +1046,34 @@ fn chmod(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
-    let executable = arguments
-        .first()
-        .is_some_and(|mode| mode.contains('x') || mode.ends_with("755"));
-    if executable {
-        for path in arguments.iter().skip(1) {
-            host.register_executable(&emulator.runtime.resolve_path(path), Engine::Bash, depth)?;
+    let Some(mode) = arguments.first() else {
+        return Ok(failure("chmod: missing mode"));
+    };
+    if arguments.len() < 2 {
+        return Ok(failure("chmod: missing file"));
+    }
+    let mut errors = Vec::new();
+    for path in &arguments[1..] {
+        let path = emulator.runtime.resolve_path(path);
+        match emulator_core::permissions::apply_to_file(host, &path, mode, Engine::Bash, depth)? {
+            emulator_core::permissions::ModeUpdate::Applied => {}
+            emulator_core::permissions::ModeUpdate::Invalid => {
+                return Ok(failure(format!("chmod: invalid mode: {mode}")));
+            }
+            emulator_core::permissions::ModeUpdate::Missing => {
+                errors.push(format!("chmod: file not found: {path}"));
+            }
+            emulator_core::permissions::ModeUpdate::Unsupported => {
+                host.unsupported(Engine::Bash, depth, "chmod file mode is unavailable");
+                errors.push(format!("chmod: unsupported file mode: {path}"));
+            }
         }
     }
-    Ok(success())
+    Ok(CommandOutput {
+        code: i32::from(!errors.is_empty()),
+        stderr: errors,
+        ..CommandOutput::default()
+    })
 }
 
 /// Standard input as seen by a text tool.
