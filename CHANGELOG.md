@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add a configurable single virtual-volume capacity and report logical usage,
+  including baseline files and excluding deleted-file evidence.
 - Reject recursive PowerShell directory moves into the source subtree.
 - Move virtual files without requiring additional file slots or disk capacity,
   retaining complete contents and executable metadata.
