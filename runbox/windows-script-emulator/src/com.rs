@@ -476,7 +476,7 @@ fn call_text_file(
             }
             Ok(Value::Undefined)
         }
-        "readall" | "readline" => {
+        "read" | "readall" | "readline" | "skipline" => {
             if mode != TextFileMode::Read {
                 return Err(ScriptError::Runtime("text stream is not readable".into()));
             }
@@ -484,7 +484,7 @@ fn call_text_file(
                 .read_file(path, runtime.engine(), depth)
                 .unwrap_or_default();
             let start = position.min(bytes.len());
-            let (end, next) = if member == "readline" {
+            let (end, next) = if matches!(member, "readline" | "skipline") {
                 let end = bytes[start..]
                     .iter()
                     .position(|byte| matches!(byte, b'\r' | b'\n'))
@@ -497,15 +497,26 @@ fn call_text_file(
                     next += 1;
                 }
                 (end, next)
+            } else if member == "read" {
+                let count = argument(arguments, 0).number();
+                if !count.is_finite() || count < 0.0 {
+                    return Err(ScriptError::Runtime("invalid text read length".into()));
+                }
+                let end = start + utf8_prefix_bytes(&bytes[start..], count as usize);
+                (end, end)
             } else {
                 (bytes.len(), bytes.len())
             };
             if let Some(ComObject::TextFile { position, .. }) = runtime.com_objects.get_mut(id) {
                 *position = next;
             }
-            Ok(Value::String(
-                String::from_utf8_lossy(&bytes[start..end]).into_owned(),
-            ))
+            if member == "skipline" {
+                Ok(Value::Undefined)
+            } else {
+                Ok(Value::String(
+                    String::from_utf8_lossy(&bytes[start..end]).into_owned(),
+                ))
+            }
         }
         "close" => {
             if let Some(ComObject::TextFile { closed, .. }) = runtime.com_objects.get_mut(id) {
@@ -515,6 +526,27 @@ fn call_text_file(
         }
         _ => Ok(Value::Undefined),
     }
+}
+
+fn utf8_prefix_bytes(bytes: &[u8], mut count: usize) -> usize {
+    let mut consumed = 0;
+    for chunk in bytes.utf8_chunks() {
+        for character in chunk.valid().chars() {
+            if count == 0 {
+                return consumed;
+            }
+            consumed += character.len_utf8();
+            count -= 1;
+        }
+        if !chunk.invalid().is_empty() {
+            if count == 0 {
+                return consumed;
+            }
+            consumed += chunk.invalid().len();
+            count -= 1;
+        }
+    }
+    consumed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -892,6 +924,70 @@ mod tests {
         assert_eq!(
             get(&runtime, reader, "atendofstream", &mut host, 0),
             Value::Bool(false)
+        );
+    }
+
+    #[test]
+    fn text_file_read_and_skip_line_advance_the_cursor() {
+        let mut runtime = Runtime::default();
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\test", "héllo\r\nnext".as_bytes())
+            .unwrap();
+        let file = call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[Value::String(r"C:\test".into()), Value::Number(1.0)],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        let Value::Com(reader) = file else {
+            panic!("expected stream")
+        };
+        assert_eq!(
+            call(
+                &mut runtime,
+                reader,
+                "read",
+                &[Value::Number(2.0)],
+                &mut host,
+                0
+            )
+            .unwrap(),
+            Value::String("hé".into())
+        );
+        call(&mut runtime, reader, "skipline", &[], &mut host, 0).unwrap();
+        assert_eq!(
+            call(&mut runtime, reader, "readall", &[], &mut host, 0).unwrap(),
+            Value::String("next".into())
+        );
+        host.add_virtual_file(r"C:\invalid", b"a\xff\xfez").unwrap();
+        let file = call_fso(
+            &mut runtime,
+            "opentextfile",
+            &[Value::String(r"C:\invalid".into()), Value::Number(1.0)],
+            &mut host,
+            0,
+        )
+        .unwrap();
+        let Value::Com(reader) = file else {
+            panic!("expected stream")
+        };
+        assert_eq!(
+            call(
+                &mut runtime,
+                reader,
+                "read",
+                &[Value::Number(2.0)],
+                &mut host,
+                0
+            )
+            .unwrap(),
+            Value::String("a\u{fffd}".into())
+        );
+        assert_eq!(
+            call(&mut runtime, reader, "readall", &[], &mut host, 0).unwrap(),
+            Value::String("\u{fffd}z".into())
         );
     }
 
