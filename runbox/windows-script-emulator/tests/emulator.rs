@@ -113,6 +113,90 @@ WScript.Echo(request.responseText);
 }
 
 #[test]
+fn xmlhttp_unavailable_response_stops_script() {
+    let scripts = [
+        (
+            ScriptLanguage::JScript,
+            r#"
+var request = new ActiveXObject("MSXML2.XMLHTTP");
+request.open("GET", "https://example.invalid/missing", false);
+request.send();
+var f = new ActiveXObject("Scripting.FileSystemObject");
+f.CreateTextFile("C:\\Temp\\later.txt");
+"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"
+Dim request, f
+Set request = CreateObject("MSXML2.XMLHTTP")
+request.Open "GET", "https://example.invalid/missing", False
+request.Send
+Set f = CreateObject("Scripting.FileSystemObject")
+f.CreateTextFile "C:\Temp\later.txt"
+"#,
+        ),
+    ];
+    for (language, script) in scripts {
+        let mut host = host();
+        let result = WindowsScriptEmulator::new().emulate(
+            script,
+            language,
+            ScriptHost::WScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        );
+        assert!(matches!(result, Err(ScriptError::Runtime(_))));
+        assert!(host.virtual_file(r"C:\Temp\later.txt").is_none());
+        assert_eq!(host.snapshot().network_activity.len(), 1);
+    }
+}
+
+#[test]
+fn reopening_xmlhttp_clears_previous_response_and_headers() {
+    let mut host = host();
+    host.set_network_responder(|request: &emulator_core::NetworkRequest| {
+        if request.url.ends_with("/first") {
+            assert_eq!(request.headers["X-Test"], "first");
+            Ok(Some(emulator_core::NetworkResponse::text("previous")))
+        } else {
+            assert!(request.headers.is_empty());
+            Ok(None)
+        }
+    });
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"
+var request = new ActiveXObject("MSXML2.XMLHTTP");
+request.open("GET", "https://example.invalid/first", false);
+request.setRequestHeader("X-Test", "first");
+request.send();
+request.open("GET", "https://example.invalid/second", false);
+request.send();
+"#,
+            ScriptLanguage::JScript,
+            ScriptHost::WScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    let result = emulator
+        .emulate(
+            "WScript.Echo(request.status); WScript.Echo(request.responseText);",
+            ScriptLanguage::JScript,
+            ScriptHost::WScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["0", ""]);
+}
+
+#[test]
 fn vbscript_invokes_zero_argument_com_methods() {
     let mut host = host();
     host.set_default_network_response_text("synthetic");

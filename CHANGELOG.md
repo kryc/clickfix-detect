@@ -10,6 +10,7 @@ move the relevant entries into a dated section.
 ### Improved
 
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
+- Stop Windows Script HTTP COM execution when a response is unavailable.
 - Raise catchable errors for PowerShell WebClient download failures.
 - Raise catchable errors when PowerShell WebRequest responses are unavailable.
 - Raise catchable errors when modeled PowerShell HttpClient responses are unavailable.
