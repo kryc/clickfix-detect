@@ -40,6 +40,10 @@ move the relevant entries into a dated section.
   When they do not fit, the operation is rejected with a limit event and the
   baseline content is left untouched rather than reported untruncated over
   budget.
+- Automatic input-kind inference ignores terminal line endings, so a
+  one-line command piped through standard input or submitted interactively is
+  classified the same as when passed as an argument. Hashes and spans still
+  use the original input.
 
 
 ### Changed

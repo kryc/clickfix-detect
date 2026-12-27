@@ -660,6 +660,9 @@ impl Detector {
 
     #[must_use]
     pub fn infer_input_kind(content: &str) -> InputKind {
+        // A trailing line ending is transport framing (stdin, interactive
+        // submission), not multiline syntax. Hashes and spans keep the input.
+        let content = content.trim_end_matches(['\r', '\n']);
         let lowercase = content.to_ascii_lowercase();
         if looks_like_powershell_script(content, &lowercase) {
             return InputKind::PowerShellScript;
@@ -2614,6 +2617,26 @@ launchctl load "$HOME/Library/LaunchAgents/com.example.update.plist"
             .findings
             .iter()
             .any(|finding| finding.rule_id == "macos.launchd-persistence"));
+    }
+
+    #[test]
+    fn terminal_line_endings_do_not_change_inferred_kind() {
+        for payload in [
+            "cmd.exe /c echo hello",
+            "cmd.exe /c echo hello\n",
+            "cmd.exe /c echo hello\r\n",
+            "cmd.exe /c echo hello\n\n",
+        ] {
+            assert_eq!(
+                Detector::infer_input_kind(payload),
+                InputKind::RawCommand,
+                "{payload:?}"
+            );
+        }
+        assert_eq!(
+            Detector::infer_input_kind("cmd.exe /c echo one\ncmd.exe /c echo two\n"),
+            InputKind::PowerShellScript
+        );
     }
 
     #[test]
