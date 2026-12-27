@@ -196,6 +196,63 @@ fn minimal_elf64() -> Vec<u8> {
     bytes
 }
 
+#[test]
+fn universal_macho_reports_absolute_segment_offsets_per_slice() {
+    let slices = [
+        (0x0100_0007_u32, 3_u32, 0x1000_usize),
+        (0x0100_000c, 0, 0x2000),
+    ];
+    let mut bytes = vec![0_u8; 0x2000 + 104];
+    bytes[0..4].copy_from_slice(&0xcafe_babe_u32.to_be_bytes());
+    bytes[4..8].copy_from_slice(&2_u32.to_be_bytes());
+    for (index, (cputype, cpusubtype, offset)) in slices.into_iter().enumerate() {
+        let slice = macho64_slice_with_segment(cputype, cpusubtype);
+        let fields = [
+            cputype,
+            cpusubtype,
+            u32::try_from(offset).unwrap(),
+            u32::try_from(slice.len()).unwrap(),
+            12,
+        ];
+        for (field, value) in fields.into_iter().enumerate() {
+            let at = 8 + index * 20 + field * 4;
+            bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+        }
+        bytes[offset..offset + slice.len()].copy_from_slice(&slice);
+    }
+
+    let inspection = inspect(&bytes, &BinaryInspectionLimits::default()).unwrap();
+
+    assert_eq!(inspection.format, BinaryFormat::MachOFat);
+    assert_eq!(inspection.architectures, ["x86_64", "arm64"]);
+    let offsets = inspection
+        .sections
+        .iter()
+        .map(|section| (section.name.as_str(), section.file_offset))
+        .collect::<Vec<_>>();
+    assert_eq!(offsets, [("__TEXT", 0x1000), ("__TEXT", 0x2000)]);
+}
+
+/// Thin 64-bit Mach-O executable with one `__TEXT` segment at inner file
+/// offset 0 covering the header and load command.
+fn macho64_slice_with_segment(cputype: u32, cpusubtype: u32) -> Vec<u8> {
+    let mut bytes = minimal_macho64();
+    put_u32(&mut bytes, 4, cputype);
+    put_u32(&mut bytes, 8, cpusubtype);
+    put_u32(&mut bytes, 16, 1);
+    put_u32(&mut bytes, 20, 72);
+    bytes.resize(32 + 72, 0);
+    put_u32(&mut bytes, 32, 0x19);
+    put_u32(&mut bytes, 36, 72);
+    bytes[40..46].copy_from_slice(b"__TEXT");
+    put_u64(&mut bytes, 64, 0x1000);
+    put_u64(&mut bytes, 72, 0);
+    put_u64(&mut bytes, 80, 104);
+    put_u32(&mut bytes, 88, 5);
+    put_u32(&mut bytes, 92, 5);
+    bytes
+}
+
 fn minimal_macho64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 32];
     bytes[0..4].copy_from_slice(&0xfeed_facf_u32.to_le_bytes());
