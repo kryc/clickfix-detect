@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- JScript arrays and objects preserve identity when mutated through aliases;
+  cyclic values are reclaimed and emulator clones keep independent state.
 - Signature inspection and CLI regression coverage now includes a signed
   non-ASCII UTF-8 fixture and checks its original byte offsets.
 - Script-signature inspection reports exhausted budgets as `limited` rather

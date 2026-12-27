@@ -1,7 +1,7 @@
 use crate::com::{self, ComObject};
 use crate::expression::{self, Expr};
 use crate::host;
-use crate::value::Value;
+use crate::value::{ArrayRef, Heap, Value};
 use crate::{ScriptError, ScriptHost, ScriptLanguage, ScriptResult};
 use base64::Engine as _;
 use emulator_core::{Engine, EventKind, Host, TraceEvent};
@@ -15,9 +15,10 @@ pub(crate) struct FunctionDef {
     pub is_sub: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Runtime {
     variables: BTreeMap<String, Value>,
+    pub heap: Heap,
     pub functions: BTreeMap<String, FunctionDef>,
     pub com_objects: Vec<ComObject>,
     stdout: Vec<String>,
@@ -28,6 +29,26 @@ pub(crate) struct Runtime {
     language: Option<ScriptLanguage>,
     host_kind: Option<ScriptHost>,
     eval_passes: usize,
+}
+
+impl Clone for Runtime {
+    fn clone(&self) -> Self {
+        let (heap, variables) = self.heap.clone_roots(&self.variables);
+        Self {
+            variables,
+            heap,
+            functions: self.functions.clone(),
+            com_objects: self.com_objects.clone(),
+            stdout: self.stdout.clone(),
+            stderr: self.stderr.clone(),
+            diagnostics: self.diagnostics.clone(),
+            exit_code: self.exit_code,
+            exited: self.exited,
+            language: self.language,
+            host_kind: self.host_kind,
+            eval_passes: self.eval_passes,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +73,7 @@ impl Runtime {
         self.eval_passes = 0;
         self.language = Some(language);
         self.host_kind = Some(host_kind);
-        for (name, value) in host::globals(host_kind, arguments) {
+        for (name, value) in host::globals(&self.heap, host_kind, arguments) {
             let name = if language == ScriptLanguage::JScript {
                 match name.as_str() {
                     "wscript" => "WScript",
@@ -66,6 +87,10 @@ impl Runtime {
             };
             self.variables.insert(name, value);
         }
+    }
+
+    pub fn collect_garbage(&self) {
+        self.heap.collect(self.variables.values());
     }
 
     pub fn diagnostic(&mut self, message: String) {
@@ -174,12 +199,12 @@ impl Runtime {
                 .iter()
                 .map(|item| self.eval(item, host, depth))
                 .collect::<Result<Vec<_>, _>>()
-                .map(Value::Array),
+                .map(|values| self.heap.array(values)),
             Expr::Object(entries) => entries
                 .iter()
                 .map(|(key, value)| Ok((key.clone(), self.eval(value, host, depth)?)))
                 .collect::<Result<BTreeMap<_, _>, _>>()
-                .map(Value::Object),
+                .map(|values| self.heap.object(values)),
             Expr::Unary(operator, value) => {
                 let value = self.eval(value, host, depth)?;
                 Ok(eval_unary(operator, &value))
@@ -306,7 +331,7 @@ impl Runtime {
                 let program_id = argument(arguments, 0).string();
                 Ok(Value::Com(com::create(self, &program_id)))
             }
-            "array" => Ok(Value::Array(arguments.to_vec())),
+            "array" => Ok(self.heap.array(arguments.to_vec())),
             "ubound" => Ok(Value::Number(
                 as_array(argument(arguments, 0)).len().saturating_sub(1) as f64,
             )),
@@ -358,7 +383,7 @@ impl Runtime {
                 &argument(arguments, 1).string(),
                 &argument(arguments, 2).string(),
             ))),
-            "split" => Ok(Value::Array(
+            "split" => Ok(self.heap.array(
                 argument(arguments, 0)
                     .string()
                     .split(&argument(arguments, 1).string())
@@ -424,6 +449,7 @@ impl Runtime {
             return com::call(self, id, &lower, arguments, host, depth);
         }
         if let Value::Object(object) = &receiver {
+            let object = object.lock().unwrap().clone();
             let kind = object.get("__kind").map(Value::string).unwrap_or_default();
             match (kind.as_str(), lower.as_str()) {
                 ("wscript", "echo") => {
@@ -456,11 +482,7 @@ impl Runtime {
                 ("wscript", "arguments") => {
                     let values = object
                         .get("arguments")
-                        .and_then(|value| match value {
-                            Value::Array(values) => Some(values),
-                            _ => None,
-                        })
-                        .cloned()
+                        .and_then(Value::array_items)
                         .unwrap_or_default();
                     return Ok(values
                         .get(argument(arguments, 0).number().max(0.0) as usize)
@@ -504,7 +526,7 @@ impl Runtime {
             (Value::String(text), "substring" | "substr" | "slice") => {
                 Ok(Value::String(string_slice(text, &lower, arguments)))
             }
-            (Value::String(text), "split") => Ok(Value::Array(
+            (Value::String(text), "split") => Ok(self.heap.array(
                 text.split(&argument(arguments, 0).string())
                     .map(|part| Value::String(part.into()))
                     .collect(),
@@ -516,24 +538,27 @@ impl Runtime {
             ))),
             (Value::String(text), "tolowercase") => Ok(Value::String(text.to_lowercase())),
             (Value::String(text), "touppercase") => Ok(Value::String(text.to_uppercase())),
-            (Value::Array(values), "join") => Ok(Value::String(
-                values
-                    .iter()
-                    .map(Value::string)
-                    .collect::<Vec<_>>()
-                    .join(&argument(arguments, 0).string()),
-            )),
+            (Value::Array(values), "join") => Ok(Value::String(Value::join(
+                values,
+                &argument(arguments, 0).string(),
+            ))),
             (Value::Array(values), "reverse") => {
-                let mut values = values.clone();
-                values.reverse();
-                Ok(Value::Array(values))
+                values.lock().unwrap().reverse();
+                Ok(receiver.clone())
             }
-            (Value::Array(values), "item") => Ok(values
-                .get(argument(arguments, 0).number().max(0.0) as usize)
-                .cloned()
-                .unwrap_or(Value::Undefined)),
+            (Value::Array(values), "item") => {
+                let index = argument(arguments, 0).number().max(0.0) as usize;
+                Ok(values
+                    .lock()
+                    .unwrap()
+                    .get(index)
+                    .cloned()
+                    .unwrap_or(Value::Undefined))
+            }
             (Value::Array(values), "push") => {
-                Ok(Value::Number((values.len() + arguments.len()) as f64))
+                let mut values = values.lock().unwrap();
+                values.extend(arguments.iter().cloned());
+                Ok(Value::Number(values.len() as f64))
             }
             _ => {
                 host.unsupported(
@@ -551,17 +576,26 @@ impl Runtime {
         match receiver {
             Value::String(text) if lower == "length" => Value::Number(text.chars().count() as f64),
             Value::Array(values) if lower == "length" || lower == "count" => {
-                Value::Number(values.len() as f64)
+                Value::Number(values.lock().unwrap().len() as f64)
             }
             Value::Array(values) => member
                 .parse::<usize>()
                 .ok()
-                .and_then(|index| values.get(index).cloned())
+                .and_then(|index| values.lock().unwrap().get(index).cloned())
                 .unwrap_or(Value::Undefined),
-            Value::Object(values) => values
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(member))
-                .map_or(Value::Undefined, |(_, value)| value.clone()),
+            Value::Object(values) => {
+                let values = values.lock().unwrap();
+                values
+                    .get(member)
+                    .or_else(|| {
+                        values
+                            .iter()
+                            .find(|(key, _)| key.eq_ignore_ascii_case(member))
+                            .map(|(_, value)| value)
+                    })
+                    .cloned()
+                    .unwrap_or(Value::Undefined)
+            }
             Value::Com(id) => com::get(self, *id, &lower),
             _ => Value::Undefined,
         }
@@ -576,11 +610,56 @@ impl Runtime {
         depth: usize,
     ) -> Result<(), ScriptError> {
         if let Value::Com(id) = receiver {
-            com::set(self, id, &member.to_ascii_lowercase(), value, host, depth)?;
-        } else if member.eq_ignore_ascii_case("location") {
-            self.variables.insert("location".into(), value);
+            return com::set(self, id, &member.to_ascii_lowercase(), value, host, depth);
+        }
+        if member.eq_ignore_ascii_case("location") {
+            self.variables.insert("location".into(), value.clone());
+        }
+        match receiver {
+            Value::Array(values) => self.set_array_member(&values, member, value, host, depth),
+            Value::Object(entries) => {
+                entries.lock().unwrap().insert(member.to_owned(), value);
+            }
+            _ => {}
         }
         Ok(())
+    }
+
+    fn set_array_member(
+        &self,
+        values: &ArrayRef,
+        member: &str,
+        value: Value,
+        host: &mut dyn Host,
+        depth: usize,
+    ) {
+        let requested = member
+            .eq_ignore_ascii_case("length")
+            .then(|| value.number());
+        let mut values = values.lock().unwrap();
+        let length = values.len();
+        if let Some(requested) = requested {
+            if requested >= 0.0 && requested <= length as f64 {
+                values.truncate(requested as usize);
+                return;
+            }
+        } else if let Ok(index) = member.parse::<usize>() {
+            if index < length {
+                values[index] = value;
+                return;
+            }
+            if index == length {
+                values.push(value);
+                return;
+            }
+        } else {
+            return;
+        }
+        host.unsupported(
+            self.engine(),
+            depth,
+            &format!("unsupported sparse array assignment {member}"),
+        );
     }
 
     fn call_user_function(
@@ -699,7 +778,7 @@ fn argument(arguments: &[Value], index: usize) -> Value {
 
 fn as_array(value: Value) -> Vec<Value> {
     match value {
-        Value::Array(values) => values,
+        Value::Array(values) => values.lock().unwrap().clone(),
         other => vec![other],
     }
 }

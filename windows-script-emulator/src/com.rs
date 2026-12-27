@@ -75,7 +75,7 @@ pub(crate) fn get(runtime: &Runtime, id: usize, member: &str) -> Value {
         Some(ComObject::Http { status, body, .. }) => match member {
             "status" => Value::Number(f64::from(*status)),
             "responsetext" => Value::String(String::from_utf8_lossy(body).into_owned()),
-            "responsebody" => Value::Array(
+            "responsebody" => runtime.heap.array(
                 body.iter()
                     .map(|byte| Value::Number(f64::from(*byte)))
                     .collect(),
@@ -430,7 +430,10 @@ fn call_http(
         }
         "send" => {
             let request_body = match argument(arguments, 0) {
-                Value::Array(values) => values.iter().map(|value| value.number() as u8).collect(),
+                Value::Array(values) => {
+                    let items = values.lock().unwrap().clone();
+                    items.iter().map(|value| value.number() as u8).collect()
+                }
                 value => value.string().into_bytes(),
             };
             if let Some(response) = host.network_request_detailed(NetworkRequest {
@@ -473,7 +476,8 @@ fn call_stream(
         "write" => {
             match argument(arguments, 0) {
                 Value::Array(values) => {
-                    bytes.extend(values.iter().map(|value| value.number() as u8));
+                    let items = values.lock().unwrap().clone();
+                    bytes.extend(items.iter().map(|value| value.number() as u8));
                 }
                 value => bytes.extend(value.string().into_bytes()),
             }
@@ -499,7 +503,7 @@ fn call_stream(
             )?;
             Value::Undefined
         }
-        "read" => Value::Array(
+        "read" => runtime.heap.array(
             bytes
                 .iter()
                 .map(|byte| Value::Number(f64::from(*byte)))

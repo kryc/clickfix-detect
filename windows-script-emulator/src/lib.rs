@@ -133,13 +133,15 @@ impl WindowsScriptEmulator {
         for diagnostic in tokenization.diagnostics {
             self.runtime.diagnostic(diagnostic.message);
         }
-        if host_kind == ScriptHost::Mshta {
-            html::execute_hta(source, language, &mut self.runtime, host, depth)?;
+        let result = if host_kind == ScriptHost::Mshta {
+            html::execute_hta(source, language, &mut self.runtime, host, depth)
         } else if host_kind == ScriptHost::Scriptlet {
-            html::execute_scriptlet(source, language, &mut self.runtime, host, depth)?;
+            html::execute_scriptlet(source, language, &mut self.runtime, host, depth)
         } else {
-            runtime::execute_source(source, language, &mut self.runtime, host, depth)?;
-        }
+            runtime::execute_source(source, language, &mut self.runtime, host, depth).map(|_| ())
+        };
+        self.runtime.collect_garbage();
+        result?;
         Ok(self.runtime.take_result())
     }
 }
@@ -155,6 +157,40 @@ fn engine(host: ScriptHost) -> Engine {
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn discarded_cycles_are_collected_after_success_and_error() {
+        let mut emulator = WindowsScriptEmulator::new();
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_loop_iterations: 2,
+            ..AnalysisLimits::default()
+        });
+        let mut baseline = None;
+        for _ in 0..50 {
+            let result = emulator.emulate(
+                "var a = []; a.push(a); a = null;",
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            );
+            assert!(result.is_ok());
+            let live = emulator.runtime.heap.live_nodes();
+            assert_eq!(live, *baseline.get_or_insert(live));
+        }
+        assert!(emulator
+            .emulate(
+                "var a = []; a.push(a); a = null; while (true) {}",
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            )
+            .is_err());
+        assert_eq!(Some(emulator.runtime.heap.live_nodes()), baseline);
+    }
 
     #[test]
     fn variables_persist_across_calls() {

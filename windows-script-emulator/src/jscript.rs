@@ -218,8 +218,14 @@ impl Parser<'_> {
                 self.depth,
             )?;
             let values = match values {
-                Value::Array(values) => values,
-                Value::Object(values) => values.keys().cloned().map(Value::String).collect(),
+                Value::Array(values) => values.lock().unwrap().clone(),
+                Value::Object(values) => values
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
                 _ => Vec::new(),
             };
             let limit = self.host.limits().max_loop_iterations;
