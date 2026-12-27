@@ -42,15 +42,18 @@ patterns within provider and property filters.
 bounded decompression caching and incremental content building.
 `VirtualHost` stores captured artefacts in this compressed store and exposes
 their complete bytes through `artifact_content` and `artifact_content_range`.
-The runtime-configurable `max_total_evidence_bytes` limit currently counts
-logical artefact bytes: the artefact that fills or exceeds it is retained in
-full, then emulation stops and ClickFix reports a partial analysis. An
-artefact's `truncated` field refers to its report preview, not its stored
+Deleted virtual files also remain available through `deleted_files`,
+`deleted_file_content`, and `deleted_file_content_range`, while freeing their
+virtual-disk capacity. Artefacts and deleted files share the runtime-configurable
+`max_total_evidence_bytes` logical-byte budget. The item that fills or exceeds
+it is retained in full, then emulation stops and ClickFix reports a partial
+analysis; a recursive deletion can consequently stop partway through.
+An artefact's `truncated` field refers to its report preview, not its stored
 bytes. `Detector::analyze_with_mode_retaining_runbox` returns the report and
 the Runbox, allowing callers to query these bytes after analysis (including
 partial analysis). A prefilter-only result has no Runbox. Serialized ClickFix
-reports contain previews, not the content store.
-Virtual-file storage and deleted-file retention are not yet integrated.
+reports contain previews, not the content store. Live virtual-file storage is
+not yet integrated with the compressed store.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.

@@ -396,6 +396,7 @@ impl PowerShellEmulator {
                 if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
                     host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
                     host.delete_file(&source, Engine::PowerShell, depth);
+                    host.check_analysis_limit()?;
                     Some(Value::String(destination))
                 } else {
                     Some(Value::Null)

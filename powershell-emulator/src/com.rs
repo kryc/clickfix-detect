@@ -278,7 +278,9 @@ impl PowerShellEmulator {
             }
             ("scripting.filesystemobject", "deletefile") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(host.delete_file(&path, Engine::PowerShell, depth))
+                let removed = host.delete_file(&path, Engine::PowerShell, depth);
+                host.check_analysis_limit()?;
+                Value::Bool(removed)
             }
             ("textstream", "write" | "writeline") => {
                 let mut data = property(properties, "Data").as_string();

@@ -475,6 +475,7 @@ impl CmdEmulator {
             let expanded_document = ParsedDocument::parse(&expanded);
             self.execute_program(&expanded_document, expanded_document.program(), host, depth)?
         };
+        host.check_analysis_limit()?;
         self.apply_ast_redirections(&mut output, document, &command.redirections, host, depth)?;
         for line in &output.stdout {
             host.emit(

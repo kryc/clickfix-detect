@@ -62,8 +62,8 @@ pub(crate) fn execute(
         }
         "read" => read(emulator, arguments),
         "mkdir" => mkdir(emulator, arguments, host, depth)?,
-        "rmdir" => rmdir(emulator, arguments, host, depth),
-        "rm" => rm(emulator, arguments, host, depth),
+        "rmdir" => rmdir(emulator, arguments, host, depth)?,
+        "rm" => rm(emulator, arguments, host, depth)?,
         "touch" => touch(emulator, arguments, host, depth)?,
         "cat" => cat(emulator, arguments, raw_input, input_causes, host, depth),
         "base64" => base64_command(emulator, arguments, raw_input, input_causes, host, depth),
@@ -542,21 +542,25 @@ fn rmdir(
     arguments: &[String],
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, BashError> {
     for path in arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
-        if !host.delete_directory(
+        let removed = host.delete_directory(
             &emulator.runtime.resolve_path(path),
             false,
             Engine::Bash,
             depth,
-        ) {
-            return failure(format!("rmdir: {path}: Directory not empty or not found"));
+        );
+        host.check_analysis_limit()?;
+        if !removed {
+            return Ok(failure(format!(
+                "rmdir: {path}: Directory not empty or not found"
+            )));
         }
     }
-    success()
+    Ok(success())
 }
 
 fn rm(
@@ -564,7 +568,7 @@ fn rm(
     arguments: &[String],
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, BashError> {
     let recursive = arguments
         .iter()
         .any(|argument| matches!(argument.as_str(), "-r" | "-R" | "-rf" | "-fr"));
@@ -575,14 +579,20 @@ fn rm(
     {
         let path = emulator.runtime.resolve_path(path);
         if host.directory_exists(&path) {
-            if !host.delete_directory(&path, recursive, Engine::Bash, depth) && !force {
-                return failure(format!("rm: {path}: is a directory"));
+            let removed = host.delete_directory(&path, recursive, Engine::Bash, depth);
+            host.check_analysis_limit()?;
+            if !removed && !force {
+                return Ok(failure(format!("rm: {path}: is a directory")));
             }
-        } else if !host.delete_file(&path, Engine::Bash, depth) && !force {
-            return failure(format!("rm: {path}: No such file or directory"));
+        } else {
+            let removed = host.delete_file(&path, Engine::Bash, depth);
+            host.check_analysis_limit()?;
+            if !removed && !force {
+                return Ok(failure(format!("rm: {path}: No such file or directory")));
+            }
         }
     }
-    success()
+    Ok(success())
 }
 
 fn touch(
@@ -1013,6 +1023,7 @@ fn move_file(
     if result.code == 0 {
         if let Some(source) = arguments.iter().find(|argument| !argument.starts_with('-')) {
             host.delete_file(&emulator.runtime.resolve_path(source), Engine::Bash, depth);
+            host.check_analysis_limit()?;
         }
     }
     Ok(result)

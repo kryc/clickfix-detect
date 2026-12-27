@@ -338,11 +338,11 @@ fn call_fso(
         "fileexists" => Ok(Value::Bool(
             host.read_file(&path, runtime.engine(), depth).is_some(),
         )),
-        "deletefile" => Ok(Value::Bool(host.delete_file(
-            &path,
-            runtime.engine(),
-            depth,
-        ))),
+        "deletefile" => {
+            let removed = host.delete_file(&path, runtime.engine(), depth);
+            host.check_analysis_limit()?;
+            Ok(Value::Bool(removed))
+        }
         "copyfile" => {
             copy_virtual(
                 host,
@@ -362,6 +362,7 @@ fn call_fso(
                 depth,
             )?;
             host.delete_file(&path, runtime.engine(), depth);
+            host.check_analysis_limit()?;
             Ok(Value::Undefined)
         }
         _ => Ok(Value::Undefined),
