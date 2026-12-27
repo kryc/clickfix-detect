@@ -337,7 +337,9 @@ impl Runbox {
         &mut self,
         intent: ProcessIntent,
     ) -> Result<Option<ProcessResult>, HostError> {
-        self.host.record_process_request(&intent)?;
+        let process_id = self.host.register_process_request(&intent)?;
+        let started = self.host.begin_process(process_id);
+        debug_assert!(started);
         let start = self.host.checkpoint();
         let (network_start, artifact_start) = (start.network_activities, start.artifacts);
         self.process_frames.push(ProcessResult::default());
@@ -408,6 +410,13 @@ impl Runbox {
         );
         result.causes.sort();
         result.causes.dedup();
+        let finished = self.host.finish_process(
+            process_id,
+            fatal_error
+                .as_ref()
+                .map_or(Some(result.exit_code), |_| None),
+        );
+        debug_assert!(finished);
         if let Some(error) = fatal_error {
             return Err(error);
         }
