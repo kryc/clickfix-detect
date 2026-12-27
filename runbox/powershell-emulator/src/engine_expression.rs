@@ -774,14 +774,8 @@ impl PowerShellEmulator {
                     origin: "PowerShell WebClient.DownloadString".into(),
                     depth,
                 });
-                response.map_or_else(
-                    || {
-                        Err(PowerShellError::Evaluation(
-                            "WebClient network response unavailable".into(),
-                        ))
-                    },
-                    |response| Ok(Value::String(decode_utf8(&response.body))),
-                )
+                let response = dotnet::webclient_response(response)?;
+                Ok(Value::String(decode_utf8(&response.body)))
             }
             (Value::Object(type_name), "downloaddata")
                 if type_name.to_ascii_lowercase().contains("webclient") =>
@@ -793,14 +787,8 @@ impl PowerShellEmulator {
                     origin: "PowerShell WebClient.DownloadData".into(),
                     depth,
                 });
-                response.map_or_else(
-                    || {
-                        Err(PowerShellError::Evaluation(
-                            "WebClient network response unavailable".into(),
-                        ))
-                    },
-                    |response| Ok(Value::Bytes(response.body)),
-                )
+                let response = dotnet::webclient_response(response)?;
+                Ok(Value::Bytes(response.body))
             }
             (Value::Object(type_name), "downloadfile")
                 if type_name.to_ascii_lowercase().contains("webclient") =>
@@ -812,9 +800,7 @@ impl PowerShellEmulator {
                     origin: "PowerShell WebClient.DownloadFile".into(),
                     depth,
                 });
-                let response = response.ok_or_else(|| {
-                    PowerShellError::Evaluation("WebClient network response unavailable".into())
-                })?;
+                let response = dotnet::webclient_response(response)?;
                 if let Some(path) = args.get(1) {
                     host.write_file(
                         &path.as_string(),

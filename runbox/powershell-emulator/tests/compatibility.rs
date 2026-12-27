@@ -29,6 +29,42 @@ fn webclient_unavailable_responses_raise_catchable_errors() {
 }
 
 #[test]
+fn webclient_http_error_statuses_raise_catchable_errors() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_network_responder(|_: &emulator_core::NetworkRequest| {
+        Ok(Some(NetworkResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: b"not found".to_vec(),
+        }))
+    });
+    for constructor in ["[Net.WebClient]::new()", "New-Object Net.WebClient"] {
+        let script = format!(
+            r"
+            $client = {constructor}
+            try {{ $client.DownloadString('https://example.invalid/a') }} catch {{ Write-Output 'string failed' }}
+            try {{ $client.DownloadData('https://example.invalid/b') }} catch {{ Write-Output 'data failed' }}
+            try {{ $client.DownloadFile('https://example.invalid/c', 'C:\Temp\missing') }} catch {{ Write-Output 'file failed' }}
+            try {{ $client.UploadString('https://example.invalid/d', 'body') }} catch {{ Write-Output 'upload failed' }}
+            "
+        );
+        let result = PowerShellEmulator::new()
+            .emulate(&script, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.stdout,
+            [
+                "string failed",
+                "data failed",
+                "file failed",
+                "upload failed"
+            ]
+        );
+    }
+    assert!(host.virtual_file(r"C:\Temp\missing").is_none());
+}
+
+#[test]
 fn webrequest_unavailable_response_raises_catchable_error() {
     let (stdout, host) = emulate(
         r"

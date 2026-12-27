@@ -556,6 +556,7 @@ unavailable package instead of a successful result.
 Synchronous PowerShell `Start-BitsTransfer` reports unavailable responses as
 errors; asynchronous jobs retain their `TransientError` state.
 BITS file counts distinguish unavailable transfers from successful empty files.
+Modeled PowerShell WebClient methods raise errors for HTTP error statuses.
 `regsvr32` also reports failure when a remote scriptlet is unavailable.
 Modeled PowerShell `WebClient` transfer methods and `WebRequest.GetResponse`
 raise catchable errors when their response is unavailable. The modeled

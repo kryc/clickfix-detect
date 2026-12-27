@@ -8,7 +8,7 @@ use crate::transforms::{
     zlib_compress, zlib_decompress,
 };
 use crate::{PowerShellEmulator, PowerShellError, Value};
-use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest};
+use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest, NetworkResponse};
 use regex::Regex;
 use std::collections::BTreeMap;
 
@@ -17,14 +17,29 @@ pub(crate) enum DotNetDispatch {
     Handled(Value),
 }
 
+pub(crate) fn webclient_response(
+    response: Option<NetworkResponse>,
+) -> Result<NetworkResponse, PowerShellError> {
+    let response = response.ok_or_else(|| {
+        PowerShellError::Evaluation("WebClient network response unavailable".into())
+    })?;
+    if response.status >= 400 {
+        return Err(PowerShellError::Evaluation(format!(
+            "WebClient HTTP status {}",
+            response.status
+        )));
+    }
+    Ok(response)
+}
+
 pub(crate) fn webclient_upload(
     method: &str,
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    let response = host
-        .network_request_detailed(NetworkRequest {
+    let response = webclient_response(
+        host.network_request_detailed(NetworkRequest {
             method: if args.len() >= 3 {
                 args[1].as_string()
             } else {
@@ -38,10 +53,8 @@ pub(crate) fn webclient_upload(
                 .map_or_else(Vec::new, Value::as_bytes),
             origin: format!("PowerShell WebClient.{method}"),
             depth,
-        })
-        .ok_or_else(|| {
-            PowerShellError::Evaluation("WebClient network response unavailable".into())
-        })?;
+        }),
+    )?;
     Ok(if method.eq_ignore_ascii_case("uploadstring") {
         Value::String(decode_utf8(&response.body))
     } else {
@@ -746,17 +759,10 @@ impl PowerShellEmulator {
                     origin: format!("PowerShell WebClient.{method}"),
                     depth,
                 });
-                match (method.as_str(), response) {
-                    (_, None) => {
-                        return Err(PowerShellError::Evaluation(
-                            "WebClient network response unavailable".into(),
-                        ));
-                    }
-                    ("downloadstring", Some(response)) => {
-                        Value::String(decode_utf8(&response.body))
-                    }
-                    ("downloaddata", Some(response)) => Value::Bytes(response.body),
-                    ("downloadfile", Some(response)) => {
+                match (method.as_str(), webclient_response(response)?) {
+                    ("downloadstring", response) => Value::String(decode_utf8(&response.body)),
+                    ("downloaddata", response) => Value::Bytes(response.body),
+                    ("downloadfile", response) => {
                         let path = args.get(1).map_or_else(String::new, Value::as_string);
                         host.write_file(&path, &response.body, false, Engine::PowerShell, depth)?;
                         Value::Null
