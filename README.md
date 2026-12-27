@@ -46,8 +46,10 @@ The runtime-configurable `max_total_evidence_bytes` limit currently counts
 logical artefact bytes: the artefact that fills or exceeds it is retained in
 full, then emulation stops and ClickFix reports a partial analysis. An
 artefact's `truncated` field refers to its report preview, not its stored
-bytes. Keep the Runbox host to query the bytes; serialized ClickFix reports
-contain previews, not the content store.
+bytes. `Detector::analyze_with_mode_retaining_runbox` returns the report and
+the Runbox, allowing callers to query these bytes after analysis (including
+partial analysis). A prefilter-only result has no Runbox. Serialized ClickFix
+reports contain previews, not the content store.
 Virtual-file storage and deleted-file retention are not yet integrated.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and

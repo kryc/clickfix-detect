@@ -709,6 +709,23 @@ impl Detector {
         input: DetectorInput,
         mode: AnalysisMode,
     ) -> Result<AnalysisReport, DetectorError> {
+        self.analyze_with_mode_retaining_runbox(input, mode)
+            .map(|(report, _)| report)
+    }
+
+    /// Analyze an input and retain its Runbox for querying complete evidence.
+    ///
+    /// A prefilter-only report has no Runbox. Partial analyses retain the
+    /// Runbox and its evidence just like successfully emulated inputs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the detector input exceeds its configured limit.
+    pub fn analyze_with_mode_retaining_runbox(
+        &self,
+        input: DetectorInput,
+        mode: AnalysisMode,
+    ) -> Result<(AnalysisReport, Option<Runbox>), DetectorError> {
         let DetectorInput {
             kind,
             content,
@@ -727,11 +744,9 @@ impl Detector {
             && prefilter.decision == PrefilterDecision::DefinitelyBenign
             && !direct_signature_candidate
         {
-            return Ok(prefilter_benign_report(
-                input_kind,
-                source_bytes.len(),
-                prefilter,
-                mode,
+            return Ok((
+                prefilter_benign_report(input_kind, source_bytes.len(), prefilter, mode),
+                None,
             ));
         }
         let input_summary = summarize_candidate_input(input_kind, source_bytes);
@@ -783,7 +798,7 @@ impl Detector {
         let (network_urls, safe_network_urls) =
             collect_network_urls(&snapshot.network_activity, &self.safe_sources);
 
-        Ok(AnalysisReport {
+        let report = AnalysisReport {
             schema_version: REPORT_SCHEMA_VERSION.into(),
             analysis_mode: mode,
             analysis_status,
@@ -807,7 +822,8 @@ impl Detector {
             warnings: snapshot.warnings,
             steps_used: snapshot.steps_used,
             prefilter,
-        })
+        };
+        Ok((report, Some(runbox)))
     }
 }
 
@@ -2606,6 +2622,50 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("evidence budget")));
+    }
+
+    #[test]
+    fn retained_runbox_keeps_complete_evidence_after_analysis() {
+        for (limit, expected_status) in
+            [(6, AnalysisStatus::Emulated), (5, AnalysisStatus::Partial)]
+        {
+            let detector = Detector::new(AnalysisLimits {
+                max_artifact_bytes: 1,
+                max_total_evidence_bytes: limit,
+                ..AnalysisLimits::default()
+            });
+            let (report, runbox) = detector
+                .analyze_with_mode_retaining_runbox(
+                    DetectorInput::powershell_script("[Convert]::FromBase64String('AP8CAwQ=')"),
+                    AnalysisMode::Thorough,
+                )
+                .unwrap();
+            assert_eq!(report.analysis_status, expected_status);
+            assert!(report.artifacts[0].truncated);
+            let artifact_id = report.artifacts[0].id;
+            drop(report);
+            assert_eq!(
+                runbox
+                    .unwrap()
+                    .host()
+                    .artifact_content(artifact_id)
+                    .unwrap(),
+                Some(vec![0, 0xff, 2, 3, 4])
+            );
+        }
+    }
+
+    #[test]
+    fn prefilter_only_analysis_has_no_retained_runbox() {
+        let (report, runbox) = Detector::default()
+            .analyze_with_mode_retaining_runbox(
+                DetectorInput::raw_command("Meeting notes for Friday"),
+                AnalysisMode::HotPath,
+            )
+            .unwrap();
+
+        assert_eq!(report.analysis_status, AnalysisStatus::PrefilterOnly);
+        assert!(runbox.is_none());
     }
 
     #[test]
