@@ -563,6 +563,7 @@ Its error output distinguishes unavailable responses from HTTP error statuses.
 Modeled `wget` reports server error statuses instead of writing error pages.
 `msiexec` also rejects HTTP error pages instead of treating them as packages.
 Remote MSBuild projects are not executed from HTTP error responses.
+Queued child processes remain pending if dispatch stops at a resource limit.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.

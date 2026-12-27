@@ -1688,6 +1688,10 @@ impl VirtualHost {
         self.process_intents.drain(..).collect()
     }
 
+    pub fn pop_process_intent(&mut self) -> Option<ProcessIntent> {
+        self.process_intents.pop_front()
+    }
+
     /// Records a synchronous child-process request without adding it to the
     /// deferred process-intent queue.
     ///

@@ -212,33 +212,28 @@ impl Runbox {
     }
 
     fn drain_process_intents(&mut self) -> Result<(), RunboxError> {
-        loop {
-            let intents = self.host.take_process_intents();
-            if intents.is_empty() {
-                return Ok(());
-            }
-            for intent in intents {
-                if let Err(error) = self.dispatch_process(&intent) {
-                    match error {
-                        RunboxError::Host(error)
-                        | RunboxError::Cmd(CmdError::Host(error))
-                        | RunboxError::Bash(BashError::Host(error))
-                        | RunboxError::PowerShell(PowerShellError::Host(error))
-                        | RunboxError::WindowsScript(ScriptError::Host(error)) => {
-                            return Err(error.into());
-                        }
-                        error => self.host.unsupported(
-                            Engine::Runbox,
-                            intent.depth,
-                            &format!(
-                                "child process emulation failed for {}: {error}",
-                                intent.command_line
-                            ),
-                        ),
+        while let Some(intent) = self.host.pop_process_intent() {
+            if let Err(error) = self.dispatch_process(&intent) {
+                match error {
+                    RunboxError::Host(error)
+                    | RunboxError::Cmd(CmdError::Host(error))
+                    | RunboxError::Bash(BashError::Host(error))
+                    | RunboxError::PowerShell(PowerShellError::Host(error))
+                    | RunboxError::WindowsScript(ScriptError::Host(error)) => {
+                        return Err(error.into());
                     }
+                    error => self.host.unsupported(
+                        Engine::Runbox,
+                        intent.depth,
+                        &format!(
+                            "child process emulation failed for {}: {error}",
+                            intent.command_line
+                        ),
+                    ),
                 }
             }
         }
+        Ok(())
     }
 
     fn dispatch_command_line(

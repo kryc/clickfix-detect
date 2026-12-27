@@ -3298,3 +3298,26 @@ fn remote_regsvr32_rejects_http_error_scriptlet() {
     assert_ne!(result.exit_code, 0);
     assert!(runbox.host().snapshot().artifacts.is_empty());
 }
+#[test]
+fn draining_stops_on_resource_failure_without_discarding_queued_processes() {
+    let mut runbox = Runbox::default();
+    let request = |program: &str, depth| ProcessIntent {
+        program: program.into(),
+        args: Vec::new(),
+        command_line: program.into(),
+        origin: "test".into(),
+        depth,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    };
+    let too_deep = runbox.host().limits().max_depth + 1;
+    runbox
+        .process_intent(request("first.exe", too_deep))
+        .unwrap();
+    runbox.process_intent(request("second.exe", 0)).unwrap();
+    assert!(runbox.drain_pending_processes().is_err());
+    let pending = runbox.host_mut().take_process_intents();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].program, "second.exe");
+}
