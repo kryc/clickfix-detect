@@ -584,3 +584,25 @@ fn models_authenticode_unsigned_unsupported_missing_and_content_inputs() {
         &Value::String("Valid".into())
     );
 }
+
+#[test]
+fn process_argument_strings_keep_empty_quoted_arguments() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+
+    run(
+        &mut emulator,
+        &mut host,
+        r#"[Diagnostics.Process]::Start("cmd.exe", '/c "" x')"#,
+    );
+    run(
+        &mut emulator,
+        &mut host,
+        r#"Start-Process cmd.exe -ArgumentList '/c "" y'"#,
+    );
+
+    let intents = host.take_process_intents();
+    assert_eq!(intents.len(), 2);
+    assert_eq!(intents[0].args, ["/c", "", "x"]);
+    assert_eq!(intents[1].args, ["/c", "", "y"]);
+}
