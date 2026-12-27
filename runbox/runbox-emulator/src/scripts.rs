@@ -318,6 +318,9 @@ impl Runbox {
             )
         } else if matches!(extension.as_str(), "cmd" | "bat") {
             let mut emulator = CmdEmulator::new();
+            if !intent.current_directory.is_empty() {
+                emulator.set_current_directory(&intent.current_directory);
+            }
             let result =
                 emulator.emulate_batch_with_args(&content, path, arguments, self, depth + 1)?;
             self.record_process_result(&result.stdout, &result.stderr, result.exit_code);

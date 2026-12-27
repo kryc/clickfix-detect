@@ -279,7 +279,7 @@ impl Runbox {
             "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe" => {
                 self.dispatch_powershell_arguments(intent)
             }
-            "cmd" | "cmd.exe" => self.emulate_cmd(&intent.args, intent.depth),
+            "cmd" | "cmd.exe" => self.emulate_cmd(intent),
             "bash" | "sh" | "zsh" => self.dispatch_bash_arguments(&program, intent),
             "mshta" | "mshta.exe" => {
                 self.emulate_mshta(&intent.args, &intent.current_directory, intent.depth)

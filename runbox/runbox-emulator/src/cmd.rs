@@ -1,14 +1,11 @@
 use cmd_emulator::CmdEmulator;
-use emulator_core::{Engine, EventKind, Host, TraceEvent};
+use emulator_core::{Engine, EventKind, Host, ProcessIntent, TraceEvent};
 
 use crate::{Runbox, RunboxError};
 
 impl Runbox {
-    pub(crate) fn emulate_cmd(
-        &mut self,
-        arguments: &[String],
-        depth: usize,
-    ) -> Result<(), RunboxError> {
+    pub(crate) fn emulate_cmd(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
+        let (arguments, depth) = (&intent.args, intent.depth);
         let delayed_expansion = arguments
             .iter()
             .any(|argument| argument.eq_ignore_ascii_case("/v:on"));
@@ -25,6 +22,9 @@ impl Runbox {
             return Ok(());
         }
         let mut emulator = CmdEmulator::new().with_delayed_expansion(delayed_expansion);
+        if !intent.current_directory.is_empty() {
+            emulator.set_current_directory(&intent.current_directory);
+        }
         let result = emulator.emulate(&command, self, depth)?;
         self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
         self.host.emit(

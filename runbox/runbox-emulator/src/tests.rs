@@ -1348,6 +1348,37 @@ fn bash_children_start_in_the_callers_directory() {
 }
 
 #[test]
+fn cmd_children_start_in_the_callers_directory() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\work\data", b"from work\r\n")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\work\script.cmd", b"@type data\r\n")
+        .unwrap();
+    for (program, args) in [
+        ("cmd.exe", &["/c", "type data"][..]),
+        ("script.cmd", &[][..]),
+    ] {
+        let intent = ProcessIntent {
+            program: program.into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            command_line: format!("{program} {}", args.join(" ")),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: r"C:\work".into(),
+            causes: Vec::new(),
+        };
+        let result = runbox.process_request(intent).unwrap().unwrap();
+        assert_eq!(result.stdout, ["from work"], "{program}");
+        assert_eq!(result.exit_code, 0);
+    }
+}
+
+#[test]
 fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),

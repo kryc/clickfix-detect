@@ -98,6 +98,11 @@ impl CmdEmulator {
         &self.runtime.current_directory
     }
 
+    /// Sets the virtual starting directory without changing the host environment.
+    pub fn set_current_directory(&mut self, directory: &str) {
+        self.runtime.current_directory = self.runtime.resolve_path(directory);
+    }
+
     #[must_use]
     pub fn error_level(&self) -> i32 {
         self.runtime.error_level
