@@ -334,6 +334,10 @@ fn compare_values(
 }
 
 fn wildcard_match(input: &str, pattern: &str, case_sensitive: bool) -> bool {
+    wildcard_regex(pattern, case_sensitive).is_some_and(|regex| regex.is_match(input))
+}
+
+fn wildcard_regex(pattern: &str, case_sensitive: bool) -> Option<Regex> {
     let mut regex = String::from("^");
     for character in pattern.chars() {
         match character {
@@ -345,7 +349,7 @@ fn wildcard_match(input: &str, pattern: &str, case_sensitive: bool) -> bool {
     regex.push('$');
     let mut builder = regex::RegexBuilder::new(&regex);
     builder.case_insensitive(!case_sensitive);
-    builder.build().is_ok_and(|regex| regex.is_match(input))
+    builder.build().ok()
 }
 
 fn object_map(type_name: &str, data: Value) -> Value {

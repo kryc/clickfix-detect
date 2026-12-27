@@ -1,5 +1,5 @@
 use super::{
-    find_switch, named_or_positional, wildcard_match, Engine, EventKind, FunctionDefinition, Host,
+    find_switch, named_or_positional, wildcard_regex, Engine, EventKind, FunctionDefinition, Host,
     PowerShellEmulator, PowerShellError, ProcessIntent, TraceEvent, Value,
 };
 use crate::parser::ParsedSource;
@@ -682,9 +682,15 @@ impl PowerShellEmulator {
         let recurse = find_switch(arguments, "-recurse").is_some();
         let names_only = find_switch(arguments, "-name").is_some();
         let filter = named_or_positional(arguments, &["-filter"], usize::MAX)
-            .map(|filter| filter.trim_matches(['\'', '"']).to_owned());
-        let include = wildcard_patterns(arguments, "-include");
-        let exclude = wildcard_patterns(arguments, "-exclude");
+            .map(|filter| wildcard_regex(filter.trim_matches(['\'', '"']), false));
+        let include = wildcard_patterns(arguments, "-include")
+            .iter()
+            .map(|pattern| wildcard_regex(pattern, false))
+            .collect::<Vec<_>>();
+        let exclude = wildcard_patterns(arguments, "-exclude")
+            .iter()
+            .map(|pattern| wildcard_regex(pattern, false))
+            .collect::<Vec<_>>();
         let mut values = match target.provider {
             Provider::FileSystem => self.filesystem_children(&target.path, recurse, host, depth),
             Provider::Environment => host
@@ -713,22 +719,30 @@ impl PowerShellEmulator {
         };
         values.sort_by_key(|value| member_string(value, "FullName"));
         if let Some(filter) = filter {
-            values.retain(|value| wildcard_match(&member_string(value, "Name"), &filter, false));
+            values.retain(|value| {
+                filter
+                    .as_ref()
+                    .is_some_and(|regex| regex.is_match(&member_string(value, "Name")))
+            });
         }
         if !include.is_empty() {
             values.retain(|value| {
                 let name = member_string(value, "Name");
-                include
-                    .iter()
-                    .any(|pattern| wildcard_match(&name, pattern, false))
+                include.iter().any(|pattern| {
+                    pattern
+                        .as_ref()
+                        .is_some_and(|pattern| pattern.is_match(&name))
+                })
             });
         }
         if !exclude.is_empty() {
             values.retain(|value| {
                 let name = member_string(value, "Name");
-                !exclude
-                    .iter()
-                    .any(|pattern| wildcard_match(&name, pattern, false))
+                !exclude.iter().any(|pattern| {
+                    pattern
+                        .as_ref()
+                        .is_some_and(|pattern| pattern.is_match(&name))
+                })
             });
         }
         if find_switch(arguments, "-file").is_some() {

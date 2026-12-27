@@ -29,6 +29,19 @@ fn pipeline_collection_cmdlets_transform_objects() {
 }
 
 #[test]
+fn where_object_matches_properties_with_case_and_regex_options() {
+    let (stdout, _) = emulate(
+        r#"
+        $rows = $(ConvertFrom-Csv "Name`nAlpha`nalpha`nbeta")
+        $rows | Where-Object Name -like 'a*' | ForEach-Object { $_.Name }
+        $rows | Where-Object Name -clike 'a*' | ForEach-Object { $_.Name }
+        $rows | Where-Object Name -match '^B' | ForEach-Object { $_.Name }
+        "#,
+    );
+    assert_eq!(stdout, ["Alpha", "alpha", "alpha", "beta"]);
+}
+
+#[test]
 fn sort_object_orders_numbers_numerically() {
     let (stdout, _) = emulate(
         r"

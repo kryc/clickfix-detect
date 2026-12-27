@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reuse compiled PowerShell wildcard and regular-expression filter patterns.
 - Reuse causal-graph indexing and execution paths across detection rules.
 - Avoid copying entire WSH child-process streams for each line read.
 - Account for virtual-file sizes and SHA-256 incrementally, avoiding repeated

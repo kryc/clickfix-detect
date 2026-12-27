@@ -33,6 +33,8 @@ otherwise.
 The common byte-oriented `*`/`?` shell matcher lives in
 `emulator_core::pattern`; Windows callers use ASCII-insensitive matching and
 POSIX callers use case-sensitive matching.
+PowerShell retains its separate regex-based wildcard rules and reuses compiled
+patterns within provider and property filters.
 
 On Linux and macOS virtual hosts, relative file paths remain relative and
 unresolved leading `..` components are preserved during normalization.
