@@ -112,6 +112,46 @@ pub enum HostPlatform {
     Linux,
 }
 
+/// Platform and resource settings for a Runbox instance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunboxProfile {
+    pub platform: HostPlatform,
+    pub limits: AnalysisLimits,
+}
+
+impl Default for RunboxProfile {
+    fn default() -> Self {
+        Self::windows()
+    }
+}
+
+impl RunboxProfile {
+    #[must_use]
+    pub fn windows() -> Self {
+        Self {
+            platform: HostPlatform::Windows,
+            limits: AnalysisLimits::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn macos() -> Self {
+        Self {
+            platform: HostPlatform::MacOs,
+            limits: AnalysisLimits::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn linux() -> Self {
+        Self {
+            platform: HostPlatform::Linux,
+            limits: AnalysisLimits::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
@@ -1023,6 +1063,11 @@ pub struct VirtualHost {
 }
 
 impl VirtualHost {
+    #[must_use]
+    pub fn from_profile(profile: RunboxProfile) -> Self {
+        Self::with_platform(profile.limits, profile.platform)
+    }
+
     #[must_use]
     pub fn new(limits: AnalysisLimits) -> Self {
         Self::with_platform(limits, HostPlatform::Windows)
