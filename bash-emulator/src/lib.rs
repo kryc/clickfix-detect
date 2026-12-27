@@ -3,6 +3,7 @@ mod builtins;
 mod expansion;
 mod parser;
 mod runtime;
+mod stream;
 
 pub mod tokenizer;
 
@@ -14,6 +15,7 @@ use emulator_core::{
 use parser::ParsedDocument;
 use runtime::{BashFunction, FlowControl, Runtime};
 use serde::{Deserialize, Serialize};
+use stream::{bytes_to_lines, lines_to_bytes, InputStream};
 use thiserror::Error;
 
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
@@ -58,8 +60,7 @@ pub enum BashError {
 #[derive(Debug, Clone, Default)]
 pub struct BashEmulator {
     runtime: Runtime,
-    pipe_input: Option<Vec<String>>,
-    pipe_raw_input: Option<Vec<u8>>,
+    stdin: Option<InputStream>,
     pipe_causes: Vec<CausalEntity>,
 }
 
@@ -70,6 +71,29 @@ pub(crate) struct CommandOutput {
     pub stderr: Vec<String>,
     pub code: i32,
     pub causes: Vec<CausalEntity>,
+}
+
+impl CommandOutput {
+    pub(crate) fn stdout_bytes(&self) -> Vec<u8> {
+        self.raw_stdout
+            .clone()
+            .unwrap_or_else(|| lines_to_bytes(&self.stdout))
+    }
+
+    /// Append another command's stdout, keeping exact bytes when either side
+    /// has them.
+    pub(crate) fn append_stdout(&mut self, other: &mut CommandOutput) {
+        if self.raw_stdout.is_none() && other.raw_stdout.is_none() {
+            self.stdout.append(&mut other.stdout);
+            return;
+        }
+        let mut bytes = self.stdout_bytes();
+        bytes.extend(other.stdout_bytes());
+        other.stdout.clear();
+        other.raw_stdout = None;
+        self.stdout = bytes_to_lines(&bytes);
+        self.raw_stdout = Some(bytes);
+    }
 }
 
 impl BashEmulator {
@@ -248,13 +272,7 @@ impl BashEmulator {
                 );
             }
             let mut output = self.execute_pipeline(document, &item.pipeline, host, depth)?;
-            aggregate.stdout.append(&mut output.stdout);
-            if let Some(bytes) = output.raw_stdout.take() {
-                aggregate
-                    .raw_stdout
-                    .get_or_insert_with(Vec::new)
-                    .extend(bytes);
-            }
+            aggregate.append_stdout(&mut output);
             aggregate.stderr.append(&mut output.stderr);
             aggregate.causes.append(&mut output.causes);
             aggregate.causes.sort();
@@ -272,33 +290,34 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
-        let previous_input = self.pipe_input.take();
-        let previous_raw_input = self.pipe_raw_input.take();
         let previous_causes = std::mem::take(&mut self.pipe_causes);
-        self.pipe_input.clone_from(&previous_input);
-        self.pipe_raw_input.clone_from(&previous_raw_input);
         self.pipe_causes.clone_from(&previous_causes);
         let mut aggregate_stderr = Vec::new();
         let mut output = CommandOutput::default();
+        let mut piped = None;
         for (index, command) in pipeline.commands.iter().enumerate() {
             output = if pipeline.commands.len() > 1 {
                 let mut stage = self.clone();
-                stage.pipe_input = self.pipe_input.take();
-                stage.pipe_raw_input = self.pipe_raw_input.take();
+                if index > 0 {
+                    stage.stdin = piped.take();
+                }
                 stage.pipe_causes = std::mem::take(&mut self.pipe_causes);
-                stage.execute_command(document, command, host, depth)?
+                let output = stage.execute_command(document, command, host, depth)?;
+                if index == 0 {
+                    self.stdin = stage.stdin;
+                }
+                output
             } else {
                 self.execute_command(document, command, host, depth)?
             };
             aggregate_stderr.append(&mut output.stderr);
             if index + 1 < pipeline.commands.len() {
-                self.pipe_input = Some(std::mem::take(&mut output.stdout));
-                self.pipe_raw_input = output.raw_stdout.take();
+                piped = Some(InputStream::new(output.stdout_bytes()));
+                output.stdout.clear();
+                output.raw_stdout = None;
                 self.pipe_causes = std::mem::take(&mut output.causes);
             }
         }
-        self.pipe_input = previous_input;
-        self.pipe_raw_input = previous_raw_input;
         self.pipe_causes = previous_causes;
         output.stderr = aggregate_stderr;
         if pipeline.negated {
@@ -327,7 +346,7 @@ impl BashEmulator {
                 for (condition, body) in branches {
                     let mut condition_output =
                         self.execute_program(document, condition, host, depth + 1)?;
-                    aggregate.stdout.append(&mut condition_output.stdout);
+                    aggregate.append_stdout(&mut condition_output);
                     aggregate.stderr.append(&mut condition_output.stderr);
                     if condition_output.code == 0 {
                         selected = Some(body);
@@ -336,7 +355,7 @@ impl BashEmulator {
                 }
                 if let Some(body) = selected.or(else_body.as_ref()) {
                     let mut body_output = self.execute_program(document, body, host, depth + 1)?;
-                    aggregate.stdout.append(&mut body_output.stdout);
+                    aggregate.append_stdout(&mut body_output);
                     aggregate.stderr.append(&mut body_output.stderr);
                     aggregate.code = body_output.code;
                 }
@@ -384,7 +403,7 @@ impl BashEmulator {
                     }
                     self.runtime.variables.insert(name.clone(), value);
                     let mut iteration = self.execute_program(document, body, host, depth + 1)?;
-                    aggregate.stdout.append(&mut iteration.stdout);
+                    aggregate.append_stdout(&mut iteration);
                     aggregate.stderr.append(&mut iteration.stderr);
                     aggregate.code = iteration.code;
                     match self.runtime.flow {
@@ -414,7 +433,7 @@ impl BashEmulator {
                         break;
                     }
                     let mut iteration = self.execute_program(document, body, host, depth + 1)?;
-                    aggregate.stdout.append(&mut iteration.stdout);
+                    aggregate.append_stdout(&mut iteration);
                     aggregate.stderr.append(&mut iteration.stderr);
                     aggregate.code = iteration.code;
                     match self.runtime.flow {
@@ -444,7 +463,7 @@ impl BashEmulator {
                 for index in 0..host.limits().max_loop_iterations {
                     let mut condition_output =
                         self.execute_program(document, condition, host, depth + 1)?;
-                    aggregate.stdout.append(&mut condition_output.stdout);
+                    aggregate.append_stdout(&mut condition_output);
                     aggregate.stderr.append(&mut condition_output.stderr);
                     let selected = if *until {
                         condition_output.code != 0
@@ -455,7 +474,7 @@ impl BashEmulator {
                         break;
                     }
                     let mut iteration = self.execute_program(document, body, host, depth + 1)?;
-                    aggregate.stdout.append(&mut iteration.stdout);
+                    aggregate.append_stdout(&mut iteration);
                     aggregate.stderr.append(&mut iteration.stderr);
                     aggregate.code = iteration.code;
                     match self.runtime.flow {
@@ -499,7 +518,9 @@ impl BashEmulator {
             Command::Group { body, subshell } => {
                 if *subshell {
                     let mut nested = self.clone();
-                    nested.execute_program(document, body, host, depth + 1)?
+                    let result = nested.execute_program(document, body, host, depth + 1);
+                    self.stdin = nested.stdin;
+                    result?
                 } else {
                     self.execute_program(document, body, host, depth + 1)?
                 }
@@ -508,12 +529,14 @@ impl BashEmulator {
                 command,
                 redirections,
             } => {
-                let previous_input = self.pipe_input.take();
-                let mut input = previous_input.clone().unwrap_or_default();
-                self.apply_input_redirections(document, redirections, &mut input, host, depth)?;
-                self.pipe_input = Some(input);
-                let mut output = self.execute_command(document, command, host, depth + 1)?;
-                self.pipe_input = previous_input;
+                let redirected =
+                    self.apply_input_redirections(document, redirections, host, depth)?;
+                let previous_input = redirected.map(|input| self.stdin.replace(input));
+                let result = self.execute_command(document, command, host, depth + 1);
+                if let Some(previous_input) = previous_input {
+                    self.stdin = previous_input;
+                }
+                let mut output = result?;
                 self.apply_output_redirections(document, redirections, &mut output, host, depth)?;
                 output
             }
@@ -611,27 +634,38 @@ impl BashEmulator {
             }
         }
         let arguments = words.as_slice();
-        let mut input = self.pipe_input.take().unwrap_or_default();
-        let raw_input = self.pipe_raw_input.take();
         let input_causes = std::mem::take(&mut self.pipe_causes);
-        self.apply_input_redirections(document, &command.redirections, &mut input, host, depth)?;
-        let mut output = if let Some((name, arguments)) = arguments.split_first() {
-            host.emit(
-                TraceEvent::new(
-                    depth,
-                    Engine::Bash,
-                    EventKind::Command,
-                    format!("emulating Bash command {name}"),
-                )
-                .with_data("arguments", arguments.join(" ")),
-            );
-            if let Some(function) = self.runtime.functions.get(name).cloned() {
-                let previous = std::mem::replace(&mut self.runtime.positional, arguments.to_vec());
-                let saved_flow = self.runtime.flow.clone();
-                self.runtime.flow = FlowControl::None;
-                let mut output =
-                    match self.execute_command(&function.document, &function.body, host, depth + 1)
-                    {
+        let redirected =
+            self.apply_input_redirections(document, &command.redirections, host, depth)?;
+        let previous_input = redirected.map(|input| self.stdin.replace(input));
+        let input = self
+            .stdin
+            .as_ref()
+            .map(InputStream::lines)
+            .unwrap_or_default();
+        let raw_input = self.stdin.as_ref().map(|stdin| stdin.remaining().to_vec());
+        let result = (|| -> Result<CommandOutput, BashError> {
+            Ok(if let Some((name, arguments)) = arguments.split_first() {
+                host.emit(
+                    TraceEvent::new(
+                        depth,
+                        Engine::Bash,
+                        EventKind::Command,
+                        format!("emulating Bash command {name}"),
+                    )
+                    .with_data("arguments", arguments.join(" ")),
+                );
+                if let Some(function) = self.runtime.functions.get(name).cloned() {
+                    let previous =
+                        std::mem::replace(&mut self.runtime.positional, arguments.to_vec());
+                    let saved_flow = self.runtime.flow.clone();
+                    self.runtime.flow = FlowControl::None;
+                    let mut output = match self.execute_command(
+                        &function.document,
+                        &function.body,
+                        host,
+                        depth + 1,
+                    ) {
                         Ok(output) => output,
                         Err(error) => {
                             self.runtime.positional = previous;
@@ -639,33 +673,41 @@ impl BashEmulator {
                             return Err(error);
                         }
                     };
-                match self.runtime.flow {
-                    FlowControl::Return(code) => {
-                        output.code = code;
-                        self.runtime.flow = saved_flow;
+                    match self.runtime.flow {
+                        FlowControl::Return(code) => {
+                            output.code = code;
+                            self.runtime.flow = saved_flow;
+                        }
+                        FlowControl::None => self.runtime.flow = saved_flow,
+                        FlowControl::Break | FlowControl::Continue | FlowControl::Exit(_) => {}
                     }
-                    FlowControl::None => self.runtime.flow = saved_flow,
-                    FlowControl::Break | FlowControl::Continue | FlowControl::Exit(_) => {}
+                    self.runtime.positional = previous;
+                    output
+                } else if let Some(output) = builtins::execute(
+                    self,
+                    name,
+                    arguments,
+                    &input,
+                    raw_input.as_deref(),
+                    &input_causes,
+                    host,
+                    depth,
+                )? {
+                    output
+                } else {
+                    if let Some(stdin) = self.stdin.as_mut() {
+                        stdin.consume_all();
+                    }
+                    self.execute_external(name, arguments, input, input_causes, host, depth)?
                 }
-                self.runtime.positional = previous;
-                output
-            } else if let Some(output) = builtins::execute(
-                self,
-                name,
-                arguments,
-                &input,
-                raw_input.as_deref(),
-                &input_causes,
-                host,
-                depth,
-            )? {
-                output
             } else {
-                self.execute_external(name, arguments, input, input_causes, host, depth)?
-            }
-        } else {
-            CommandOutput::default()
-        };
+                CommandOutput::default()
+            })
+        })();
+        if let Some(previous_input) = previous_input {
+            self.stdin = previous_input;
+        }
+        let mut output = result?;
         self.apply_output_redirections(document, &command.redirections, &mut output, host, depth)?;
         self.flush_output_process_substitutions(&mut output, host, depth)?;
         for line in &output.stdout {
@@ -682,7 +724,6 @@ impl BashEmulator {
                     .with_data("exit_code", output.code.to_string()),
             );
         }
-        self.pipe_input = None;
         Ok(output)
     }
 
@@ -725,16 +766,10 @@ impl BashEmulator {
                 .read_file(&path, Engine::Bash, depth)
                 .unwrap_or_default();
             let mut nested = self.clone();
-            nested.pipe_input = Some(
-                String::from_utf8_lossy(&bytes)
-                    .lines()
-                    .map(str::to_owned)
-                    .collect(),
-            );
-            nested.pipe_raw_input = Some(bytes);
+            nested.stdin = Some(InputStream::new(bytes));
             nested.pipe_causes = vec![CausalEntity::VirtualFile { path }];
             let mut result = nested.execute_source(&command, host, depth + 1)?;
-            output.stdout.append(&mut result.stdout);
+            output.append_stdout(&mut result);
             output.stderr.append(&mut result.stderr);
             output.causes.append(&mut result.causes);
             output.code = result.code;
@@ -748,10 +783,10 @@ impl BashEmulator {
         &mut self,
         document: &ParsedDocument,
         redirections: &[Redirection],
-        input: &mut Vec<String>,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Result<(), BashError> {
+    ) -> Result<Option<InputStream>, BashError> {
+        let mut input = None;
         for redirection in redirections {
             if redirection.fd != 0 {
                 continue;
@@ -764,17 +799,15 @@ impl BashEmulator {
                     let target = self.expand_word(document, target, host, depth)?;
                     let path = self.runtime.resolve_path(&target);
                     if let Some(bytes) = host.read_file(&path, Engine::Bash, depth) {
-                        *input = String::from_utf8_lossy(&bytes)
-                            .lines()
-                            .map(str::to_owned)
-                            .collect();
+                        input = Some(InputStream::new(bytes));
                     }
                 }
                 RedirectKind::HereString => {
                     let Some(target) = &redirection.target else {
                         continue;
                     };
-                    *input = vec![self.expand_word(document, target, host, depth)?];
+                    let value = self.expand_word(document, target, host, depth)?;
+                    input = Some(InputStream::new(format!("{value}\n").into_bytes()));
                 }
                 RedirectKind::HereDoc => {
                     let Some(here_doc) = &redirection.here_doc else {
@@ -784,12 +817,12 @@ impl BashEmulator {
                     if here_doc.expand {
                         body = self.expand_text(&body, host, depth)?;
                     }
-                    *input = body.lines().map(str::to_owned).collect();
+                    input = Some(InputStream::new(body.into_bytes()));
                 }
                 _ => {}
             }
         }
-        Ok(())
+        Ok(input)
     }
 
     fn extract_heredoc_body(source: &str, here_doc: &ast::HereDoc) -> String {
@@ -828,9 +861,14 @@ impl BashEmulator {
         for redirection in redirections {
             if redirection.kind == RedirectKind::Merge {
                 if redirection.fd == 2 && redirection.merge_fd == Some(1) {
-                    output.stdout.append(&mut output.stderr);
+                    let mut stderr = CommandOutput {
+                        stdout: std::mem::take(&mut output.stderr),
+                        ..CommandOutput::default()
+                    };
+                    output.append_stdout(&mut stderr);
                 } else if redirection.fd == 1 && redirection.merge_fd == Some(2) {
                     output.stderr.append(&mut output.stdout);
+                    output.raw_stdout = None;
                 }
                 continue;
             }
@@ -851,17 +889,12 @@ impl BashEmulator {
                 std::mem::take(&mut output.stdout)
             };
             let bytes = if redirection.fd == 1 {
-                output.raw_stdout.take().unwrap_or_else(|| {
-                    if lines.is_empty() {
-                        Vec::new()
-                    } else {
-                        format!("{}\n", lines.join("\n")).into_bytes()
-                    }
-                })
-            } else if lines.is_empty() {
-                Vec::new()
+                output
+                    .raw_stdout
+                    .take()
+                    .unwrap_or_else(|| lines_to_bytes(&lines))
             } else {
-                format!("{}\n", lines.join("\n")).into_bytes()
+                lines_to_bytes(&lines)
             };
             host.write_file(
                 &path,

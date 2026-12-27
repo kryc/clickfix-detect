@@ -22,7 +22,8 @@ Supported language surfaces include:
   their spaces; field splitting applies to unquoted expansions, not literals;
 - stdin/stdout/stderr pipelines, expandable and quoted heredocs, `<<-` tab
   stripping, input and output process substitution, and file redirection,
-  including binary-safe Base64 and GZip decode pipelines;
+  including byte-preserving pipes, binary-safe Base64 and GZip decode
+  pipelines, and advancing input cursors for `read`;
 - common builtins and virtual filesystem operations, including deterministic
   `ls`, `ls -a`/`-A`, `ls -l`, and explicit file or directory arguments.
 
