@@ -94,6 +94,10 @@ move the relevant entries into a dated section.
   bytes and no entropy while keeping their virtual size, and overlay
   calculation now includes the program- and section-header tables, so a
   normal relocatable object no longer reports a trailing overlay.
+- Universal (fat) Mach-O inspection reports each slice's segment
+  `file_offset` as an absolute file offset instead of an offset relative to
+  its slice, so segments from different architectures with equal inner
+  offsets no longer collide.
 
 
 ### Changed

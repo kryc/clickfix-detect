@@ -60,6 +60,7 @@ pub(crate) fn inspect(
                 truncated: false,
             };
             for (index, arch) in binary.iter_arches().enumerate() {
+                let slice_offset = arch.as_ref().map_or(0, |arch| u64::from(arch.offset));
                 if index >= limits.max_architectures {
                     inspection.status = InspectionStatus::Partial;
                     inspection
@@ -82,7 +83,9 @@ pub(crate) fn inspect(
                     }
                 }
                 match binary.get(index) {
-                    Ok(SingleArch::MachO(arch)) => merge_arch(&mut inspection, &arch, limits),
+                    Ok(SingleArch::MachO(arch)) => {
+                        merge_arch(&mut inspection, &arch, slice_offset, limits);
+                    }
                     Ok(SingleArch::Archive(_)) => {
                         inspection.status = InspectionStatus::Partial;
                         inspection
@@ -175,7 +178,7 @@ fn inspect_thin(
         warnings: Vec::new(),
         truncated: false,
     };
-    merge_arch(&mut inspection, binary, limits);
+    merge_arch(&mut inspection, binary, 0, limits);
     inspection.overlay_bytes = heuristics::overlay_bytes(
         inspected_bytes,
         binary.segments.iter().filter_map(|segment| {
@@ -193,13 +196,16 @@ fn inspect_thin(
     inspection
 }
 
+/// `slice_offset` is the slice's absolute position in a universal file (0 for
+/// thin files), so reported segment offsets are absolute file offsets.
 fn merge_arch(
     inspection: &mut BinaryInspection,
     binary: &MachO<'_>,
+    slice_offset: u64,
     limits: &BinaryInspectionLimits,
 ) {
     merge_metadata(inspection, binary);
-    merge_segments(inspection, binary, limits.max_sections);
+    merge_segments(inspection, binary, slice_offset, limits.max_sections);
     merge_imports(inspection, binary, limits.max_imports);
     merge_exports(inspection, binary, limits.max_exports);
     merge_dependencies(inspection, binary, limits.max_dependencies);
@@ -250,7 +256,12 @@ fn merge_metadata(inspection: &mut BinaryInspection, binary: &MachO<'_>) {
     );
 }
 
-fn merge_segments(inspection: &mut BinaryInspection, binary: &MachO<'_>, limit: usize) {
+fn merge_segments(
+    inspection: &mut BinaryInspection,
+    binary: &MachO<'_>,
+    slice_offset: u64,
+    limit: usize,
+) {
     for segment in &binary.segments {
         if inspection.sections.len() >= limit {
             inspection.status = InspectionStatus::Partial;
@@ -264,7 +275,7 @@ fn merge_segments(inspection: &mut BinaryInspection, binary: &MachO<'_>, limit: 
             name: c_name(&segment.segname),
             virtual_address: segment.vmaddr,
             virtual_size: segment.vmsize,
-            file_offset: segment.fileoff,
+            file_offset: slice_offset.saturating_add(segment.fileoff),
             file_size: segment.filesize,
             readable: segment.initprot & VM_PROT_READ != 0,
             writable: segment.initprot & VM_PROT_WRITE != 0,
