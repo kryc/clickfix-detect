@@ -92,8 +92,9 @@ existing report paths retain their platform-specific normalization.
 `VirtualHost::virtual_file_id` exposes a host-local identity that survives
 moves and changes when a file is removed and recreated.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
-archive attributes on files; the attributes follow file identity across moves
-and are retained in deleted and displaced file metadata. These flags are
+archive attributes on files and directories; file attributes follow identity
+across moves and are retained in deleted and displaced file metadata. Directory
+attributes are not yet preserved by modeled directory moves. These flags are
 metadata only: they do not yet restrict operations or update automatically.
 Attribute-change trace events include the resulting flag values.
 Runbox models `attrib` queries and `+`/`-` changes for files, including filename
