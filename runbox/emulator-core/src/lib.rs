@@ -3482,6 +3482,7 @@ impl Host for VirtualHost {
             self.file_paths_by_id.insert(file.id, destination.clone());
             if let Some(destination_file) = self.files.get_mut(&destination) {
                 destination_file.id = file.id;
+                destination_file.executable = file.executable;
             }
             self.volume_used_bytes -= file.content.len();
             if !file.baseline {
@@ -5546,6 +5547,20 @@ mod tests {
             Some(b"same".to_vec())
         );
         assert_eq!(host.displaced_files().len(), 1);
+    }
+
+    #[test]
+    fn legacy_move_preserves_source_executable_status() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"same").unwrap();
+        host.add_virtual_file(r"C:\b", b"same").unwrap();
+        host.register_executable(r"C:\a", Engine::Runbox, 0)
+            .unwrap();
+        assert!(host.finish_file_move(r"C:\a", r"C:\b", Engine::Runbox, 0));
+        assert!(host.is_executable(r"C:\b"));
+        host.add_virtual_file(r"C:\c", b"same").unwrap();
+        assert!(host.finish_file_move(r"C:\c", r"C:\b", Engine::Runbox, 0));
+        assert!(!host.is_executable(r"C:\b"));
     }
 
     #[test]
