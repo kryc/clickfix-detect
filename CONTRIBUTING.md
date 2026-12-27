@@ -17,11 +17,16 @@ before submitting a pull request:
 
 ```console
 cargo fmt --all -- --check
+cargo fmt --manifest-path runbox/Cargo.toml --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked --manifest-path runbox/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
+cargo test --locked --manifest-path runbox/Cargo.toml --workspace --all-targets
 cargo run --locked --release -p clickfix-detect --example perf_gate
 cargo check --locked -p clickfix-wasm --target wasm32-unknown-unknown --release
+cargo check --locked --manifest-path runbox/Cargo.toml --workspace --lib --target wasm32-unknown-unknown --release
 cargo audit
+cargo audit --file runbox/Cargo.lock
 ```
 
 Run the Criterion benchmark when changing prefilter or detector hot paths:
@@ -33,8 +38,8 @@ cargo bench --locked -p clickfix-detect --bench hot_path
 Compile any affected fuzz package, for example:
 
 ```console
-cargo check --locked --manifest-path binary-inspector/fuzz/Cargo.toml --bins
-cargo check --locked --manifest-path script-signature-inspector/fuzz/Cargo.toml --bins
+cargo check --locked --manifest-path runbox/binary-inspector/fuzz/Cargo.toml --bins
+cargo check --locked --manifest-path runbox/script-signature-inspector/fuzz/Cargo.toml --bins
 ```
 
 ## Change guidelines

@@ -2516,7 +2516,9 @@ mod tests {
         });
         host.add_virtual_file(
             r"C:\Temp\signed.ps1",
-            include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1"),
+            include_bytes!(
+                "../../runbox/script-signature-inspector/tests/fixtures/valid-ascii.ps1"
+            ),
         )
         .unwrap();
         let snapshot = host.snapshot();

@@ -1032,7 +1032,6 @@ dependencies = [
  "cli-support",
  "cmd-emulator",
  "emulator-core",
- "flate2",
  "powershell-emulator",
  "regex",
  "rustyline",

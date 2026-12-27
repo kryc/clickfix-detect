@@ -7,6 +7,10 @@ an explicit bounded public-HTTP(S) opt-in.
 
 ## Workspace
 
+Runbox-owned crates form the `runbox/` Cargo workspace; ClickFix crates remain
+in the root workspace and use Runbox through local path dependencies. Each
+workspace has its own lockfile.
+
 | Package | Purpose |
 | --- | --- |
 | `script-signature-inspector` | Bounded Authenticode signature-block inspection for PowerShell and other signable scripts |
@@ -282,21 +286,21 @@ The PowerShell emulator also has a direct CLI. It prints captured
 `Write-Output`, `Write-Host`, and `echo` output to stdout:
 
 ```console
-cargo run -p powershell-emulator -- -c "echo 'hello'"
-cargo run -p powershell-emulator -- "Write-Output 'hello'"
-cargo run -p powershell-emulator -- --file sample.ps1
-cat sample.ps1 | cargo run -p powershell-emulator
+cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- -c "echo 'hello'"
+cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- "Write-Output 'hello'"
+cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- --file sample.ps1
+cat sample.ps1 | cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator
 ```
 
 The standalone cmd emulator provides the same hermetic boundary for command
 lines and batch input:
 
 ```console
-cargo run -p cmd-emulator -- -c "echo hello && ver"
-cargo run -p cmd-emulator -- --env NAME=tester "echo %NAME%"
-cargo run -p cmd-emulator -- --file samples/cmd/01-basics.cmd
-cargo run -p cmd-emulator -- --file samples/cmd/04-batch-control.cmd --arg tester
-cat samples/cmd/02-virtual-files.cmd | cargo run -p cmd-emulator
+cargo run --manifest-path runbox/Cargo.toml -p cmd-emulator -- -c "echo hello && ver"
+cargo run --manifest-path runbox/Cargo.toml -p cmd-emulator -- --env NAME=tester "echo %NAME%"
+cargo run --manifest-path runbox/Cargo.toml -p cmd-emulator -- --file runbox/samples/cmd/01-basics.cmd
+cargo run --manifest-path runbox/Cargo.toml -p cmd-emulator -- --file runbox/samples/cmd/04-batch-control.cmd --arg tester
+cat runbox/samples/cmd/02-virtual-files.cmd | cargo run --manifest-path runbox/Cargo.toml -p cmd-emulator
 ```
 
 With no input in a terminal it opens a persistent
@@ -305,7 +309,7 @@ input, `--delayed-expansion` enables `!VAR!`, and `--trace` prints typed
 effects. Built-ins operate only on the virtual host; external commands and
 `start` emit `ProcessIntent` events and are never executed on the host. Runbox
 can synchronously return modeled stdout, stderr, and exit codes. See
-[`cmd-emulator/README.md`](cmd-emulator/README.md) for the current bounded
+[`runbox/cmd-emulator/README.md`](runbox/cmd-emulator/README.md) for the current bounded
 batch, control-flow, expansion, and pipeline scope.
 
 In cmd, use `dir` rather than the PowerShell alias `ls`:
@@ -325,7 +329,7 @@ For an interactive cmd prompt that recursively dispatches PowerShell and the
 other Runbox application models, use the Runbox-backed shell:
 
 ```console
-cargo run -p runbox-emulator
+cargo run --manifest-path runbox/Cargo.toml -p runbox-emulator
 C:\Users\analysis> powershell -c "Write-Output 'hello'"
 hello
 C:\Users\analysis> powershell -c "Set-Content shared.txt 'from PowerShell'"
@@ -344,7 +348,7 @@ The same shell works in the opposite direction with a persistent PowerShell
 parent process:
 
 ```console
-cargo run -p runbox-emulator -- --shell powershell
+cargo run --manifest-path runbox/Cargo.toml -p runbox-emulator -- --shell powershell
 PS> $env:SHARED = 'from PowerShell'
 PS> cmd /c echo %SHARED%
 from PowerShell
@@ -356,11 +360,11 @@ from cmd
 The Bash emulator provides the matching macOS-oriented shell boundary:
 
 ```console
-cargo run -p bash-emulator -- -c 'name=world; echo "hello $name"'
-cargo run -p bash-emulator -- --file samples/bash/01-basics.sh --arg one
-cargo run -p bash-emulator -- --platform linux -c 'pwd; cat /etc/os-release'
-cargo run -p clickfix-detect -- --kind linux-bash --file samples/linux/01-systemd.sh
-cat samples/bash/02-files-and-pipelines.sh | cargo run -p bash-emulator
+cargo run --manifest-path runbox/Cargo.toml -p bash-emulator -- -c 'name=world; echo "hello $name"'
+cargo run --manifest-path runbox/Cargo.toml -p bash-emulator -- --file runbox/samples/bash/01-basics.sh --arg one
+cargo run --manifest-path runbox/Cargo.toml -p bash-emulator -- --platform linux -c 'pwd; cat /etc/os-release'
+cargo run -p clickfix-detect -- --kind linux-bash --file runbox/samples/linux/01-systemd.sh
+cat runbox/samples/bash/02-files-and-pipelines.sh | cargo run --manifest-path runbox/Cargo.toml -p bash-emulator
 ```
 
 It defaults to a deterministic `/Users/analysis` macOS environment; use
@@ -380,27 +384,27 @@ The Windows script emulator can be used directly for JScript, VBScript, HTA,
 and scriptlet compatibility work:
 
 ```console
-cargo run -p windows-script-emulator -- \
+cargo run --manifest-path runbox/Cargo.toml -p windows-script-emulator -- \
   -c 'WScript.Echo(String.fromCharCode(79,75))'
-cargo run -p windows-script-emulator -- \
+cargo run --manifest-path runbox/Cargo.toml -p windows-script-emulator -- \
   --language vbscript \
   -c 'WScript.Echo Chr(79) & Chr(75)'
-cargo run -p windows-script-emulator -- \
+cargo run --manifest-path runbox/Cargo.toml -p windows-script-emulator -- \
   --host mshta \
-  --file samples/windows-script/download.hta \
+  --file runbox/samples/windows-script/download.hta \
   --web-response "fixture body"
 ```
 
 Use `--host wscript|cscript|mshta|scriptlet`, repeatable `--arg` and
 `--env NAME=VALUE`, and `--trace` to configure the virtual host. See
-[`windows-script-emulator/README.md`](windows-script-emulator/README.md) for
+[`runbox/windows-script-emulator/README.md`](runbox/windows-script-emulator/README.md) for
 the language and COM scope.
 
 Running it without a script in a terminal opens a persistent interactive
 session:
 
 ```console
-cargo run -p powershell-emulator
+cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator
 PS> $value = 40
 PS> $value += 2
 PS> Write-Output $value
@@ -452,7 +456,7 @@ synthetic text response unless an exact/default fixture is configured.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console
-cargo run -p powershell-emulator -- \
+cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- \
   --web-response "fixed fixture body" \
   -c '$response = Invoke-WebRequest "https://example.invalid/test"; Write-Output $response.Content'
 ```
@@ -468,7 +472,7 @@ including `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramFiles`,
 more than once:
 
 ```console
-cargo run -p powershell-emulator -- \
+cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- \
   --env USERNAME=tester \
   --env 'TEMP=C:\Scratch' \
   -c 'Write-Output "$($env:USERNAME):$($env:TEMP)"'
@@ -485,21 +489,21 @@ ProgramData, Windows, System32, PowerShell, WMI, task, Startup, temporary, and
 in normal cmd and PowerShell directory listings. Baseline entries are omitted
 from analysis artifacts unless modified.
 
-Benign compatibility samples are available under `samples/powershell`:
+Benign compatibility samples are available under `runbox/samples/powershell`:
 
 ```console
-for script in samples/powershell/*.ps1; do
-  cargo run -p powershell-emulator -- --file "$script"
+for script in runbox/samples/powershell/*.ps1; do
+  cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- --file "$script"
 done
 ```
 
 The COM/security-intent sample expects a fixed synthetic web response:
 
 ```console
-cargo run -p powershell-emulator -- \
+cargo run --manifest-path runbox/Cargo.toml -p powershell-emulator -- \
   --web-response "fixture body" \
   --trace \
-  --file samples/powershell/08-com-and-security-intents.ps1
+  --file runbox/samples/powershell/08-com-and-security-intents.ps1
 ```
 
 Library callers can register deterministic virtual HTTP responses with
@@ -622,8 +626,11 @@ evaluating the source.
 
 ```console
 cargo fmt --all --check
+cargo fmt --manifest-path runbox/Cargo.toml --all --check
 cargo test --workspace
+cargo test --manifest-path runbox/Cargo.toml --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path runbox/Cargo.toml --workspace --all-targets -- -D warnings
 cargo run --release -p clickfix-detect --example perf_gate
 cargo bench -p clickfix-detect --bench hot_path
 ```
@@ -643,7 +650,7 @@ web-WASM archives with SHA-256 checksums.
 
 ### Fuzzing
 
-The `powershell-emulator/fuzz` project contains two `cargo-fuzz` targets:
+The `runbox/powershell-emulator/fuzz` project contains two `cargo-fuzz` targets:
 
 - `tokenizer` asserts complete, ordered, UTF-8-safe token spans.
 - `emulator` runs arbitrary valid UTF-8 scripts through the hermetic emulator
@@ -652,28 +659,28 @@ The `powershell-emulator/fuzz` project contains two `cargo-fuzz` targets:
 ```console
 rustup toolchain install nightly --profile minimal
 cargo install cargo-fuzz --version 0.12.0 --locked
-cd powershell-emulator
+cd runbox/powershell-emulator
 cargo +nightly fuzz run tokenizer -- -max_len=65536
 cargo +nightly fuzz run emulator -- -max_len=65536
 ```
 
 For a bounded smoke run, add `-runs=10000`. Seed corpora are stored under
-`powershell-emulator/fuzz/corpus`, and crashing inputs are written under
-`powershell-emulator/fuzz/artifacts`.
+`runbox/powershell-emulator/fuzz/corpus`, and crashing inputs are written under
+`runbox/powershell-emulator/fuzz/artifacts`.
 
-`cmd-emulator/fuzz` is an isolated cargo-fuzz workspace with matching
+`runbox/cmd-emulator/fuzz` is an isolated cargo-fuzz workspace with matching
 `tokenizer` and `emulator` targets plus command/batch seed corpora:
 
 ```console
-cd cmd-emulator
+cd runbox/cmd-emulator
 cargo +nightly fuzz run tokenizer -- -max_len=65536
 cargo +nightly fuzz run emulator -- -max_len=65536
 ```
 
-`windows-script-emulator/fuzz` provides the same tokenizer and full-emulator
+`runbox/windows-script-emulator/fuzz` provides the same tokenizer and full-emulator
 targets for JScript, VBScript, HTA, and scriptlet seeds.
 
-`bash-emulator/fuzz` provides matching tokenizer and full-emulator targets with
+`runbox/bash-emulator/fuzz` provides matching tokenizer and full-emulator targets with
 shell quoting, substitution, pipeline, function, and control-flow seeds.
 
 Synthetic fixtures use reserved `example.invalid` destinations and inert
