@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use thiserror::Error;
 
 static NEXT_VIRTUAL_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
@@ -22,7 +23,7 @@ pub use binary_inspector::{
     BinaryCapability, BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator,
     BinaryIndicatorKind, BinaryKind, BinarySection, InspectionStatus,
 };
-pub use network::NetworkPolicy;
+pub use network::{NetworkPolicy, NetworkResponder};
 pub use script_signature_inspector::{
     extension_supported as script_signature_extension_supported,
     inspect as inspect_script_signature, ScriptEncoding, ScriptSignatureInspection,
@@ -481,6 +482,7 @@ pub enum NetworkOutcome {
     Attempted,
     Blocked,
     Fixture,
+    Responded,
     Fetched,
     Failed,
 }
@@ -1062,6 +1064,15 @@ pub fn with_execution<T, E>(
     result
 }
 
+#[derive(Clone)]
+struct ResponderHandle(Arc<dyn NetworkResponder>);
+
+impl std::fmt::Debug for ResponderHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NetworkResponder")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct VirtualHost {
     platform: HostPlatform,
@@ -1096,6 +1107,7 @@ pub struct VirtualHost {
     environment: BTreeMap<String, String>,
     registry: BTreeMap<String, String>,
     network_responses: BTreeMap<(String, String), NetworkResponse>,
+    network_responder: Option<ResponderHandle>,
     default_network_response: Option<NetworkResponse>,
     network_policy: NetworkPolicy,
     network_activity: Vec<NetworkActivity>,
@@ -1234,6 +1246,7 @@ impl VirtualHost {
             environment,
             registry: BTreeMap::new(),
             network_responses: BTreeMap::new(),
+            network_responder: None,
             default_network_response: None,
             network_policy: NetworkPolicy::default(),
             network_activity: Vec::new(),
@@ -1731,6 +1744,16 @@ impl VirtualHost {
     ) {
         self.network_responses
             .insert((method.into(), url.into()), response);
+    }
+
+    /// Sets a virtual responder consulted after exact fixtures and before
+    /// real network access or the default fixture. Cloned hosts share it.
+    pub fn set_network_responder(&mut self, responder: impl NetworkResponder + 'static) {
+        self.network_responder = Some(ResponderHandle(Arc::new(responder)));
+    }
+
+    pub fn clear_network_responder(&mut self) {
+        self.network_responder = None;
     }
 
     pub fn set_default_network_response(&mut self, response: NetworkResponse) {
@@ -3228,11 +3251,11 @@ impl VirtualHost {
         }
         let action = match access {
             "real" => "allowed network request",
-            "fixture" => "modeled network request",
+            "fixture" | "responder" => "modeled network request",
             _ => "blocked network request",
         };
         let outcome = match access {
-            "real" => NetworkOutcome::Attempted,
+            "real" | "responder" => NetworkOutcome::Attempted,
             "fixture" => NetworkOutcome::Fixture,
             _ => NetworkOutcome::Blocked,
         };
@@ -3351,6 +3374,95 @@ impl VirtualHost {
             activity.outcome = NetworkOutcome::Failed;
             activity.error = Some(error.into());
         }
+    }
+
+    fn perform_network_request(
+        &mut self,
+        request: &NetworkRequest,
+        detailed: bool,
+    ) -> Option<NetworkResponse> {
+        let exact = self
+            .network_responses
+            .get(&(request.method.clone(), request.url.clone()))
+            .cloned();
+        let response = if exact.is_none() {
+            self.network_responder
+                .as_ref()
+                .map(|responder| responder.0.respond(request))
+                .transpose()
+        } else {
+            Ok(None)
+        };
+        let access = if exact.is_some() {
+            "fixture"
+        } else if matches!(response, Ok(Some(Some(_))) | Err(_)) {
+            "responder"
+        } else if self.network_policy.enabled {
+            "real"
+        } else {
+            "blocked"
+        };
+        let intent = NetworkIntent {
+            method: request.method.clone(),
+            url: request.url.clone(),
+            origin: request.origin.clone(),
+            depth: request.depth,
+        };
+        let activity_index = self.record_network_intent(intent, access);
+        if detailed {
+            let body_sha256 = sha256_hex(&request.body);
+            if let Some(event) = self.network_trace_event_mut(activity_index) {
+                event
+                    .data
+                    .insert("request_body_bytes".into(), request.body.len().to_string());
+                event.data.insert("request_body_sha256".into(), body_sha256);
+                event
+                    .data
+                    .insert("request_headers".into(), request.headers.len().to_string());
+            }
+        }
+        if let Some(response) = exact {
+            self.record_network_response(activity_index, &response, NetworkOutcome::Fixture);
+            return Some(response);
+        }
+        match response {
+            Ok(Some(Some(response))) => {
+                self.record_network_response(activity_index, &response, NetworkOutcome::Responded);
+                return Some(response);
+            }
+            Err(error) => {
+                self.record_network_failure(activity_index, &error);
+                self.unsupported(
+                    Engine::Runbox,
+                    request.depth,
+                    &format!("network responder failed for {}: {error}", request.url),
+                );
+                return None;
+            }
+            Ok(None | Some(None)) => {}
+        }
+        if self.network_policy.enabled {
+            return match network::send(&self.network_policy, request) {
+                Ok(fetch) => {
+                    self.record_network_fetch(activity_index, &fetch);
+                    Some(fetch.response)
+                }
+                Err(error) => {
+                    self.record_network_failure(activity_index, &error);
+                    self.unsupported(
+                        Engine::Runbox,
+                        request.depth,
+                        &format!("network request failed for {}: {error}", request.url),
+                    );
+                    None
+                }
+            };
+        }
+        let response = self.default_network_response.clone();
+        if let Some(response) = &response {
+            self.record_network_response(activity_index, response, NetworkOutcome::Blocked);
+        }
+        response
     }
 }
 
@@ -4449,111 +4561,19 @@ impl Host for VirtualHost {
     }
 
     fn network_request(&mut self, intent: NetworkIntent) -> Option<NetworkResponse> {
-        let exact = self
-            .network_responses
-            .get(&(intent.method.clone(), intent.url.clone()))
-            .cloned();
         let request = NetworkRequest {
-            method: intent.method.clone(),
-            url: intent.url.clone(),
+            method: intent.method,
+            url: intent.url,
             headers: BTreeMap::new(),
             body: Vec::new(),
-            origin: intent.origin.clone(),
+            origin: intent.origin,
             depth: intent.depth,
         };
-        let access = if exact.is_some() {
-            "fixture"
-        } else if self.network_policy.enabled {
-            "real"
-        } else {
-            "blocked"
-        };
-        let activity_index = self.record_network_intent(intent, access);
-        if let Some(response) = exact {
-            self.record_network_response(activity_index, &response, NetworkOutcome::Fixture);
-            return Some(response);
-        }
-        if self.network_policy.enabled {
-            return match network::send(&self.network_policy, &request) {
-                Ok(fetch) => {
-                    self.record_network_fetch(activity_index, &fetch);
-                    Some(fetch.response)
-                }
-                Err(error) => {
-                    self.record_network_failure(activity_index, &error);
-                    self.unsupported(
-                        Engine::Runbox,
-                        request.depth,
-                        &format!("network request failed for {}: {error}", request.url),
-                    );
-                    None
-                }
-            };
-        }
-        let response = self.default_network_response.clone();
-        if let Some(response) = &response {
-            self.record_network_response(activity_index, response, NetworkOutcome::Blocked);
-        }
-        response
+        self.perform_network_request(&request, false)
     }
 
     fn network_request_detailed(&mut self, request: NetworkRequest) -> Option<NetworkResponse> {
-        let exact = self
-            .network_responses
-            .get(&(request.method.clone(), request.url.clone()))
-            .cloned();
-        let body_sha256 = sha256_hex(&request.body);
-        let headers = request.headers.len();
-        let intent = NetworkIntent {
-            method: request.method.clone(),
-            url: request.url.clone(),
-            origin: request.origin.clone(),
-            depth: request.depth,
-        };
-        let access = if exact.is_some() {
-            "fixture"
-        } else if self.network_policy.enabled {
-            "real"
-        } else {
-            "blocked"
-        };
-        let activity_index = self.record_network_intent(intent, access);
-        if let Some(event) = self.network_trace_event_mut(activity_index) {
-            event
-                .data
-                .insert("request_body_bytes".into(), request.body.len().to_string());
-            event.data.insert("request_body_sha256".into(), body_sha256);
-            event
-                .data
-                .insert("request_headers".into(), headers.to_string());
-        }
-
-        if let Some(response) = exact {
-            self.record_network_response(activity_index, &response, NetworkOutcome::Fixture);
-            return Some(response);
-        }
-        if self.network_policy.enabled {
-            return match network::send(&self.network_policy, &request) {
-                Ok(fetch) => {
-                    self.record_network_fetch(activity_index, &fetch);
-                    Some(fetch.response)
-                }
-                Err(error) => {
-                    self.record_network_failure(activity_index, &error);
-                    self.unsupported(
-                        Engine::Runbox,
-                        request.depth,
-                        &format!("network request failed for {}: {error}", request.url),
-                    );
-                    None
-                }
-            };
-        }
-        let response = self.default_network_response.clone();
-        if let Some(response) = &response {
-            self.record_network_response(activity_index, response, NetworkOutcome::Blocked);
-        }
-        response
+        self.perform_network_request(&request, true)
     }
 
     fn latest_network_activity_id(&self) -> Option<usize> {
@@ -5734,6 +5754,107 @@ mod tests {
 
         assert_eq!(exact.body, b"exact");
         assert_eq!(fallback.body, b"fallback");
+    }
+
+    #[test]
+    fn network_responder_receives_requests_and_respects_fixture_precedence() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.set_default_network_response_text("fallback");
+        host.register_network_response(
+            "POST",
+            "https://example.invalid/exact",
+            NetworkResponse::text("exact"),
+        );
+        host.set_network_responder(|request: &NetworkRequest| {
+            assert_ne!(request.url, "https://example.invalid/exact");
+            if request.url.ends_with("/respond") {
+                assert_eq!(request.method, "POST");
+                assert_eq!(request.headers["x-test"], "header");
+                assert_eq!(request.body, b"request body");
+                Ok(Some(NetworkResponse::text("responded")))
+            } else {
+                Ok(None)
+            }
+        });
+        let request = |url: &str| NetworkRequest {
+            method: "POST".into(),
+            url: format!("https://example.invalid/{url}"),
+            headers: BTreeMap::from([("x-test".into(), "header".into())]),
+            body: b"request body".to_vec(),
+            origin: "test".into(),
+            depth: 1,
+        };
+        assert_eq!(
+            host.network_request_detailed(request("exact"))
+                .unwrap()
+                .body,
+            b"exact"
+        );
+        assert_eq!(
+            host.network_request_detailed(request("respond"))
+                .unwrap()
+                .body,
+            b"responded"
+        );
+        assert_eq!(
+            host.network_request_detailed(request("other"))
+                .unwrap()
+                .body,
+            b"fallback"
+        );
+        let snapshot = host.snapshot();
+        assert_eq!(
+            snapshot.network_activity[0].outcome,
+            NetworkOutcome::Fixture
+        );
+        assert_eq!(
+            snapshot.network_activity[1].outcome,
+            NetworkOutcome::Responded
+        );
+        assert_eq!(
+            snapshot.network_activity[2].outcome,
+            NetworkOutcome::Blocked
+        );
+        assert_eq!(snapshot.trace[1].data["request_body_bytes"], "12");
+        assert_eq!(snapshot.trace[1].data["network_access"], "responder");
+
+        let mut cloned = host.clone();
+        assert_eq!(
+            cloned
+                .network_request_detailed(request("respond"))
+                .unwrap()
+                .body,
+            b"responded"
+        );
+        cloned.clear_network_responder();
+        assert_eq!(
+            cloned
+                .network_request_detailed(request("respond"))
+                .unwrap()
+                .body,
+            b"fallback"
+        );
+    }
+
+    #[test]
+    fn network_responder_errors_stop_fallback_and_are_recorded() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.set_default_network_response_text("fallback");
+        host.set_network_responder(|_: &NetworkRequest| Err("fixture failure".into()));
+        assert!(host
+            .network_request(NetworkIntent {
+                method: "GET".into(),
+                url: "https://example.invalid/failure".into(),
+                origin: "test".into(),
+                depth: 0,
+            })
+            .is_none());
+        let snapshot = host.snapshot();
+        assert_eq!(snapshot.network_activity[0].outcome, NetworkOutcome::Failed);
+        assert_eq!(
+            snapshot.network_activity[0].error.as_deref(),
+            Some("fixture failure")
+        );
     }
 
     #[test]
