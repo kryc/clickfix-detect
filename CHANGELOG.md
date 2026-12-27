@@ -11,6 +11,7 @@ move the relevant entries into a dated section.
 
 - Preserve PowerShell HTTP COM request details and report unavailable responses.
 - Stop Windows Script HTTP COM execution when a response is unavailable.
+- Preserve Windows Script CLI traces when execution fails.
 - Preserve PowerShell child error output even when tracing is disabled.
 - Report unavailable PowerShell web cmdlet responses on the error stream.
 - Print PowerShell CLI non-terminating errors in batch and interactive modes.

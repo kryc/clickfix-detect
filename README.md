@@ -556,7 +556,8 @@ raise catchable errors when their response is unavailable. The modeled
 are not modeled. PowerShell HTTP COM objects pass headers and bodies to
 responders, and `Send` raises a catchable error when no response is available.
 Windows Script HTTP COM `Send` stops execution on an unavailable response;
-script-level exception handling is not yet modeled.
+script-level exception handling is not yet modeled. The Windows Script CLI
+still prints requested traces when execution fails.
 Runbox retains PowerShell child error output independently of trace retention.
 PowerShell web cmdlets report unavailable responses as non-terminating errors;
 `-ErrorAction Stop` makes them catchable.

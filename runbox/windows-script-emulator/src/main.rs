@@ -96,11 +96,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &arguments.script_arguments,
         &mut host,
         0,
-    )?;
-    print_result(&result);
+    );
     if arguments.trace {
         print_trace(&host.snapshot(), 0);
     }
+    print_result(&result?);
     Ok(())
 }
 
