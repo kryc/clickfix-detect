@@ -5,7 +5,10 @@ use script_signature_inspector::extension_supported as script_extension_supporte
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
+
+static NEXT_VIRTUAL_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
 
 pub mod content;
 pub mod evidence;
@@ -859,8 +862,6 @@ pub struct VirtualHost {
     open_write_handles: BTreeMap<VirtualWriteHandle, WriteHandleState>,
     open_file_counts: BTreeMap<VirtualFileId, usize>,
     orphaned_file_content: BTreeMap<VirtualFileId, OrphanedFile>,
-    next_read_handle_id: u64,
-    next_write_handle_id: u64,
     unlinked_file_writes: Vec<UnlinkedFileWrite>,
     unlinked_file_write_content: Vec<content::ContentId>,
     live_chunks: content::LiveChunkPool,
@@ -985,8 +986,6 @@ impl VirtualHost {
             open_write_handles: BTreeMap::new(),
             open_file_counts: BTreeMap::new(),
             orphaned_file_content: BTreeMap::new(),
-            next_read_handle_id: 1,
-            next_write_handle_id: 1,
             unlinked_file_writes: Vec::new(),
             unlinked_file_write_content: Vec::new(),
             live_chunks: content::LiveChunkPool::default(),
@@ -1625,15 +1624,18 @@ impl VirtualHost {
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
-        let Some(next) = self.next_read_handle_id.checked_add(1).filter(|_| {
-            self.open_read_handles.len() + self.open_write_handles.len()
-                < self.limits.max_open_virtual_files
-        }) else {
+        let next = (self.open_read_handles.len() + self.open_write_handles.len()
+            < self.limits.max_open_virtual_files)
+            .then(|| {
+                NEXT_VIRTUAL_HANDLE_ID
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            })
+            .and_then(Result::ok);
+        let Some(next) = next else {
             self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
             return Err(HostError::FileHandleLimit);
         };
-        let handle = VirtualReadHandle(self.next_read_handle_id);
-        self.next_read_handle_id = next;
+        let handle = VirtualReadHandle(next);
         self.open_read_handles.insert(
             handle,
             ReadHandleState {
@@ -1721,15 +1723,18 @@ impl VirtualHost {
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
-        let Some(next) = self.next_write_handle_id.checked_add(1).filter(|_| {
-            self.open_read_handles.len() + self.open_write_handles.len()
-                < self.limits.max_open_virtual_files
-        }) else {
+        let next = (self.open_read_handles.len() + self.open_write_handles.len()
+            < self.limits.max_open_virtual_files)
+            .then(|| {
+                NEXT_VIRTUAL_HANDLE_ID
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            })
+            .and_then(Result::ok);
+        let Some(next) = next else {
             self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
             return Err(HostError::FileHandleLimit);
         };
-        let handle = VirtualWriteHandle(self.next_write_handle_id);
-        self.next_write_handle_id = next;
+        let handle = VirtualWriteHandle(next);
         self.open_write_handles.insert(
             handle,
             WriteHandleState {
@@ -5188,6 +5193,59 @@ mod tests {
         assert_eq!(
             cloned.read_virtual_file_handle(handle, 5).unwrap(),
             Some(b"cdef".to_vec())
+        );
+    }
+
+    #[test]
+    fn handles_from_another_host_cannot_access_or_close_local_files() {
+        let mut first = VirtualHost::new(AnalysisLimits::default());
+        let mut second = VirtualHost::new(AnalysisLimits::default());
+        first.add_virtual_file(r"C:\a", b"first").unwrap();
+        second.add_virtual_file(r"C:\a", b"second").unwrap();
+        let foreign_read = first.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let foreign_write = first
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        let local_read = second.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let local_write = second
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            second.read_virtual_file_handle(foreign_read, 3).unwrap(),
+            None
+        );
+        assert!(!second.seek_virtual_file_handle(foreign_read, 0));
+        assert!(!second.close_virtual_file_handle(foreign_read));
+        assert!(!second
+            .write_virtual_file_handle(foreign_write, b"x")
+            .unwrap());
+        assert!(!second.seek_virtual_file_write_handle(foreign_write, 0));
+        assert!(!second.close_virtual_file_write_handle(foreign_write));
+        assert_eq!(
+            second.read_virtual_file_handle(local_read, 6).unwrap(),
+            Some(b"second".to_vec())
+        );
+        assert!(second.write_virtual_file_handle(local_write, b"S").unwrap());
+        assert_eq!(second.virtual_file(r"C:\a"), Some(b"Second".as_slice()));
+    }
+
+    #[test]
+    fn handles_opened_after_cloning_are_not_shared_between_hosts() {
+        let mut first = VirtualHost::new(AnalysisLimits::default());
+        first.add_virtual_file(r"C:\a", b"first").unwrap();
+        let mut second = first.clone();
+        second.add_virtual_file(r"C:\a", b"second").unwrap();
+        let first_handle = first.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let second_handle = second.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        assert_eq!(
+            second.read_virtual_file_handle(first_handle, 3).unwrap(),
+            None
+        );
+        assert_eq!(
+            second.read_virtual_file_handle(second_handle, 6).unwrap(),
+            Some(b"second".to_vec())
         );
     }
 

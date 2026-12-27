@@ -53,6 +53,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Prevent virtual-file handles from addressing files in unrelated hosts.
 - Do not charge virtual file moves and renames to deleted-file evidence.
 - Propagate exhausted analysis limits from synchronous Runbox child processes.
 - Avoid exponential backtracking in shared cmd, Bash and Runbox wildcard matching.
