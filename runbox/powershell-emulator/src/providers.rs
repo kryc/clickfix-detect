@@ -1019,6 +1019,14 @@ impl PowerShellEmulator {
                 finish_move(host, &source.path, &destination_path, depth)?;
             } else {
                 host.write_file(&destination_path, &bytes, false, Engine::PowerShell, depth)?;
+                if let Some(attributes) = host.file_attributes(&source.path) {
+                    host.set_file_attributes(
+                        &destination_path,
+                        attributes,
+                        Engine::PowerShell,
+                        depth,
+                    )?;
+                }
             }
             return Ok(Some(Value::String(destination_path)));
         }
@@ -1120,6 +1128,9 @@ impl PowerShellEmulator {
                 finish_move(host, file, &target, depth)?;
             } else if let Some(bytes) = host.read_file(file, Engine::PowerShell, depth) {
                 host.write_file(&target, &bytes, false, Engine::PowerShell, depth)?;
+                if let Some(attributes) = host.file_attributes(file) {
+                    host.set_file_attributes(&target, attributes, Engine::PowerShell, depth)?;
+                }
             }
         }
         if move_item && !files_incomplete {

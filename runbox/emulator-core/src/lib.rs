@@ -783,6 +783,26 @@ pub trait Host {
         None
     }
 
+    /// Returns file attributes if the host supports them.
+    fn file_attributes(&self, _path: &str) -> Option<VirtualFileAttributes> {
+        None
+    }
+
+    /// Sets file attributes when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit error when the operation cannot proceed.
+    fn set_file_attributes(
+        &mut self,
+        _path: &str,
+        _attributes: VirtualFileAttributes,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
     /// Returns virtual volume information when the host exposes it.
     fn virtual_volume(&self) -> Option<VirtualVolume> {
         None
@@ -3699,6 +3719,20 @@ impl Host for VirtualHost {
         self.files
             .get(&self.normalize_path(path))
             .map(|file| file.content.len())
+    }
+
+    fn file_attributes(&self, path: &str) -> Option<VirtualFileAttributes> {
+        self.virtual_file_attributes(path)
+    }
+
+    fn set_file_attributes(
+        &mut self,
+        path: &str,
+        attributes: VirtualFileAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_attributes_from(path, attributes, engine, depth)
     }
 
     fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {
