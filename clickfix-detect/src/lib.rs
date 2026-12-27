@@ -773,6 +773,9 @@ impl Detector {
             InputKind::LinuxShellScript => Runbox::new_linux(self.limits.clone()),
             InputKind::RawCommand | InputKind::PowerShellScript => Runbox::new(self.limits.clone()),
         };
+        // Keep ClickFix's existing empty-response model for exploring
+        // potential download chains without enabling network access.
+        runbox.host_mut().set_default_network_response_text("");
         runbox
             .host_mut()
             .set_network_policy(self.network_policy.clone());
@@ -2720,6 +2723,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(report.verdict, Verdict::Malicious);
+        assert!(report.network_activity.iter().any(|activity| {
+            activity.outcome == emulator_core::NetworkOutcome::Blocked
+                && activity.status == Some(200)
+                && activity.response_bytes == Some(0)
+        }));
         assert!(report
             .findings
             .iter()

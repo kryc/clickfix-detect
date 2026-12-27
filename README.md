@@ -545,7 +545,9 @@ Pass `--trace` to print the emulation trace to stderr.
 
 Web requests fail without accessing the network by default, unless an
 exact/default fixture is configured. Pass `--web-response` to configure a
-default synthetic response.
+default synthetic response. ClickFix explicitly uses an empty synthetic
+response for blocked requests to explore possible download chains; its
+network activity still identifies those requests as blocked.
 `--allow-network` opts into bounded public HTTP(S) retrieval:
 
 ```console
