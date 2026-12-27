@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Reject virtual-file writes that exceed byte limits without truncating or
+  replacing stored content; report `HostError::DiskFull` instead.
 - Normalize Rust source files to LF without changing signed script fixtures.
 - Kept workspace Clippy checks clean on newer Rust while preserving the
   Rust 1.85 minimum supported version.

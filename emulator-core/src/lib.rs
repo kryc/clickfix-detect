@@ -434,6 +434,8 @@ pub enum HostError {
     DepthLimit { depth: usize, limit: usize },
     #[error("virtual file limit reached")]
     FileLimit,
+    #[error("virtual disk full")]
+    DiskFull,
     #[error("child process limit reached")]
     ChildProcessLimit,
 }
@@ -469,7 +471,8 @@ pub trait Host {
     /// # Errors
     ///
     /// Returns [`HostError::FileLimit`] when no additional virtual file can be
-    /// created.
+    /// created, or [`HostError::DiskFull`] if the complete write exceeds a
+    /// virtual-file byte limit. Failed writes leave file contents unchanged.
     fn write_file(
         &mut self,
         path: &str,
@@ -535,7 +538,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns [`HostError::FileLimit`] when the virtual file limit is reached.
+    /// Returns [`HostError::FileLimit`] when the virtual file count is reached,
+    /// or [`HostError::DiskFull`] when the complete file exceeds a byte limit.
     fn register_executable(
         &mut self,
         path: &str,
@@ -1254,7 +1258,8 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns [`HostError::FileLimit`] when the virtual file limit is reached.
+    /// Returns [`HostError::FileLimit`] when the file count limit is reached,
+    /// or [`HostError::DiskFull`] when the complete file exceeds a byte limit.
     pub fn add_virtual_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.write_file(path, bytes, false, Engine::Runbox, 0)
     }
@@ -1280,7 +1285,8 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns [`HostError::FileLimit`] when the virtual file limit is reached.
+    /// Returns [`HostError::FileLimit`] when the file count limit is reached,
+    /// or [`HostError::DiskFull`] when a baseline file cannot be promoted.
     pub fn add_virtual_executable(&mut self, path: &str) -> Result<(), HostError> {
         self.register_executable(path, Engine::Runbox, 0)
     }
@@ -1762,7 +1768,7 @@ impl VirtualHost {
                 depth,
                 format!("baseline file {normalized} exceeds the remaining virtual file budget"),
             );
-            return Err(HostError::FileLimit);
+            return Err(HostError::DiskFull);
         }
         Ok(baseline_len)
     }
@@ -2049,7 +2055,6 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
-        self.ensure_parent_directories(&normalized);
         let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
         if consumes_slot
             && self.files.values().filter(|file| !file.baseline).count()
@@ -2059,26 +2064,32 @@ impl Host for VirtualHost {
             return Err(HostError::FileLimit);
         }
 
-        let existing_len = self
-            .files
-            .get(&normalized)
-            .filter(|file| !file.baseline)
-            .map_or(0, |file| file.bytes.len());
-        let retained_file_bytes = self.retained_file_bytes();
-        let promoted_len = if append {
-            self.reserve_baseline_promotion(&normalized, engine, depth)?
+        let existing = self.files.get(&normalized);
+        let retained_without_target = self.retained_file_bytes().saturating_sub(
+            existing
+                .filter(|file| !file.baseline)
+                .map_or(0, |file| file.bytes.len()),
+        );
+        let previous_len = if append {
+            existing.map_or(0, |file| file.bytes.len())
         } else {
             0
-        };
-        let retained_without_target = if append {
-            retained_file_bytes + promoted_len
-        } else {
-            retained_file_bytes.saturating_sub(existing_len)
         };
         let total_remaining = self
             .limits
             .max_total_virtual_file_bytes
             .saturating_sub(retained_without_target);
+        if previous_len.checked_add(bytes.len()).is_none_or(|length| {
+            length > self.limits.max_artifact_bytes || length > total_remaining
+        }) {
+            self.record_limit(
+                engine,
+                depth,
+                format!("virtual file {normalized} exceeds the remaining virtual file budget"),
+            );
+            return Err(HostError::DiskFull);
+        }
+        self.ensure_parent_directories(&normalized);
         let file = self.files.entry(normalized.clone()).or_insert(VirtualFile {
             bytes: Vec::new(),
             truncated: false,
@@ -2094,20 +2105,7 @@ impl Host for VirtualHost {
             file.binary_inspection_sha256 = None;
             file.script_signature_sha256 = None;
         }
-        let remaining = self
-            .limits
-            .max_artifact_bytes
-            .saturating_sub(file.bytes.len());
-        let accepted = bytes.len().min(remaining).min(total_remaining);
-        file.bytes.extend_from_slice(&bytes[..accepted]);
-        if accepted < bytes.len() {
-            file.truncated = true;
-            self.record_limit(
-                engine,
-                depth,
-                format!("virtual file {normalized} was truncated"),
-            );
-        }
+        file.bytes.extend_from_slice(bytes);
         let final_bytes = self
             .files
             .get(&normalized)
@@ -2754,7 +2752,10 @@ mod tests {
             0,
         );
         host.add_virtual_file(r"C:\one.bin", b"1234").unwrap();
-        host.add_virtual_file(r"C:\two.bin", b"5678").unwrap();
+        assert!(matches!(
+            host.add_virtual_file(r"C:\two.bin", b"5678"),
+            Err(HostError::DiskFull)
+        ));
         host.add_ioc(Ioc {
             kind: IocKind::Domain,
             value: "one.invalid".into(),
@@ -2778,7 +2779,7 @@ mod tests {
                 .iter()
                 .map(|file| file.size)
                 .sum::<usize>(),
-            5
+            4
         );
         assert_eq!(snapshot.trace.len(), 1);
         assert_eq!(snapshot.iocs.len(), 1);
@@ -2788,12 +2789,12 @@ mod tests {
 
     #[test]
     fn binary_inspection_uses_original_bytes_and_caches_by_hash() {
+        let bytes = minimal_elf64();
         let limits = AnalysisLimits {
-            max_artifact_bytes: 64,
-            max_total_virtual_file_bytes: 256,
+            max_artifact_bytes: bytes.len(),
+            max_total_virtual_file_bytes: bytes.len() * 2,
             ..AnalysisLimits::default()
         };
-        let bytes = minimal_elf64();
         let mut host = VirtualHost::linux(limits);
 
         host.add_virtual_file("/tmp/payload", &bytes).unwrap();
@@ -2813,23 +2814,27 @@ mod tests {
                 .iter()
                 .find(|file| file.path == "/tmp/payload")
                 .map(|file| file.size),
-            Some(64)
+            Some(bytes.len())
         );
-        assert!(snapshot
-            .virtual_files
-            .iter()
-            .all(|file| file.binary_inspection_sha256.is_none()));
+        let expected_sha256 = sha256_hex(&bytes);
+        assert!(
+            snapshot
+                .virtual_files
+                .iter()
+                .all(|file| file.binary_inspection_sha256.as_deref()
+                    == Some(expected_sha256.as_str()))
+        );
     }
 
     #[test]
     fn script_signature_inspection_uses_original_bytes_and_caches_by_hash() {
-        let limits = AnalysisLimits {
-            max_artifact_bytes: 64,
-            max_total_virtual_file_bytes: 256,
-            ..AnalysisLimits::default()
-        };
         let bytes =
             include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");
+        let limits = AnalysisLimits {
+            max_artifact_bytes: bytes.len(),
+            max_total_virtual_file_bytes: bytes.len() * 2,
+            ..AnalysisLimits::default()
+        };
         let mut host = VirtualHost::new(limits);
 
         host.add_virtual_file(r"C:\Temp\signed.ps1", bytes).unwrap();
@@ -2842,10 +2847,11 @@ mod tests {
             ScriptSignatureStatus::CryptographicallyValid
         );
         assert_eq!(snapshot.script_signatures[0].sources.len(), 2);
+        let expected_sha256 = sha256_hex(bytes);
         assert!(snapshot
             .virtual_files
             .iter()
-            .all(|file| file.script_signature_sha256.is_none()));
+            .all(|file| file.script_signature_sha256.as_deref() == Some(expected_sha256.as_str())));
     }
 
     #[test]
@@ -3088,6 +3094,79 @@ mod tests {
     }
 
     #[test]
+    fn oversized_virtual_file_appends_and_replacements_preserve_existing_content() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_artifact_bytes: 5,
+            max_total_virtual_file_bytes: 10,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\one.txt", b"1234").unwrap();
+        let before = host.snapshot();
+        assert!(matches!(
+            host.write_file(r"C:\one.txt", b"56", true, Engine::Cmd, 0),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(host.virtual_file(r"C:\one.txt"), Some(b"1234".as_slice()));
+        assert!(matches!(
+            host.add_virtual_file(r"C:\one.txt", b"abcdef"),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(host.virtual_file(r"C:\one.txt"), Some(b"1234".as_slice()));
+        let after = host.snapshot();
+        assert_eq!(
+            after.virtual_files[0].sha256,
+            before.virtual_files[0].sha256
+        );
+        assert_eq!(after.limits_reached, before.limits_reached + 2);
+        assert_eq!(
+            after
+                .trace
+                .iter()
+                .filter(|event| event.kind == EventKind::FileWrite)
+                .count(),
+            before
+                .trace
+                .iter()
+                .filter(|event| event.kind == EventKind::FileWrite)
+                .count()
+        );
+        host.write_file(r"C:\one.txt", b"5", true, Engine::Cmd, 0)
+            .unwrap();
+        assert_eq!(host.virtual_file(r"C:\one.txt"), Some(b"12345".as_slice()));
+        assert!(!host.snapshot().virtual_files[0].truncated);
+    }
+
+    #[test]
+    fn oversized_virtual_file_creation_preserves_aggregate_budget_and_baselines() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_artifact_bytes: 5,
+            max_total_virtual_file_bytes: 6,
+            ..AnalysisLimits::default()
+        });
+        let baseline = host.virtual_file("/etc/os-release").unwrap().to_vec();
+        host.add_virtual_file("/tmp/one", b"1234").unwrap();
+        assert!(matches!(
+            host.add_virtual_file("/new-dir/two", b"567"),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(host.virtual_file("/new-dir/two"), None);
+        assert!(!host.directory_exists("/new-dir"));
+        assert!(matches!(
+            host.add_virtual_file("/etc/os-release", b"123456"),
+            Err(HostError::DiskFull)
+        ));
+        assert_eq!(
+            host.virtual_file("/etc/os-release"),
+            Some(baseline.as_slice())
+        );
+        host.add_virtual_file("/tmp/one", b"12").unwrap();
+        host.add_virtual_file("/new-dir/two", b"567").unwrap();
+        assert_eq!(host.virtual_file("/new-dir/two"), Some(b"567".as_slice()));
+        assert!(host.remove_virtual_file("/tmp/one"));
+        host.add_virtual_file("/third", b"123").unwrap();
+    }
+
+    #[test]
     fn baseline_promotion_counts_existing_bytes_against_the_budget() {
         let mut host = VirtualHost::linux(AnalysisLimits {
             max_total_virtual_file_bytes: 5,
@@ -3096,11 +3175,11 @@ mod tests {
         let host_api: &mut dyn Host = &mut host;
         assert!(matches!(
             host_api.write_file("/etc/os-release", b"x", true, Engine::Bash, 0),
-            Err(HostError::FileLimit)
+            Err(HostError::DiskFull)
         ));
         assert!(matches!(
             host_api.register_executable("/etc/os-release", Engine::Bash, 0),
-            Err(HostError::FileLimit)
+            Err(HostError::DiskFull)
         ));
         let snapshot = host.snapshot();
         assert!(snapshot.virtual_files.is_empty());
