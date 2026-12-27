@@ -567,6 +567,7 @@ Queued child processes remain pending if dispatch stops at a resource limit.
 Runbox exposes session-local records for top-level submissions and registered
 process requests, including
 their parent IDs and queued, running, exited, interrupted, or handed-off state.
+Records retain each request's origin and explicit working directory when provided.
 `max_process_records` bounds these records independently of the child-process budget.
 Runbox snapshots include the process records and their current lifecycle states.
 Hosts can dispatch one queued process at a time with `run_next_process`; each

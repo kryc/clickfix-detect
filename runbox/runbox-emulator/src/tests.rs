@@ -3571,12 +3571,14 @@ fn queued_processes_can_be_dispatched_one_at_a_time_in_fifo_order() {
                 origin: "test".into(),
                 depth: 0,
                 stdin: Vec::new(),
-                current_directory: String::new(),
+                current_directory: "C:\\Temp".into(),
                 causes: Vec::new(),
             })
             .unwrap();
     }
     assert!(runbox.run_next_process().unwrap());
+    assert_eq!(runbox.host().processes()[0].origin, "test");
+    assert_eq!(runbox.host().processes()[0].current_directory, "C:\\Temp");
     assert_eq!(
         runbox.host().processes()[0].state,
         emulator_core::ProcessState::Exited(1)

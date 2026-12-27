@@ -19,5 +19,9 @@ pub struct ProcessRecord {
     pub parent: Option<ProcessId>,
     pub program: String,
     pub command_line: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub current_directory: String,
     pub state: ProcessState,
 }

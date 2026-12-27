@@ -1787,7 +1787,7 @@ impl VirtualHost {
             self.record_limit(Engine::Runbox, intent.depth, "child process limit reached");
             return Err(HostError::ChildProcessLimit);
         }
-        let id = self.create_process_record(&intent.program, &intent.command_line, intent.depth)?;
+        let id = self.create_process_record(intent)?;
         self.child_processes += 1;
         self.add_ioc(Ioc {
             kind: IocKind::Command,
@@ -1834,17 +1834,21 @@ impl VirtualHost {
         program: &str,
         command_line: &str,
     ) -> Result<ProcessId, HostError> {
-        self.create_process_record(program, command_line, 0)
+        self.create_process_record(&ProcessIntent {
+            program: program.into(),
+            args: Vec::new(),
+            command_line: command_line.into(),
+            origin: "analysis input".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
     }
 
-    fn create_process_record(
-        &mut self,
-        program: &str,
-        command_line: &str,
-        depth: usize,
-    ) -> Result<ProcessId, HostError> {
+    fn create_process_record(&mut self, intent: &ProcessIntent) -> Result<ProcessId, HostError> {
         if self.processes.len() >= self.limits.max_process_records {
-            self.record_limit(Engine::Runbox, depth, "process record limit reached");
+            self.record_limit(Engine::Runbox, intent.depth, "process record limit reached");
             return Err(HostError::ProcessRecordLimit);
         }
         let id = ProcessId(
@@ -1855,8 +1859,10 @@ impl VirtualHost {
         self.processes.push(ProcessRecord {
             id,
             parent: self.active_processes.last().copied(),
-            program: program.into(),
-            command_line: command_line.into(),
+            program: intent.program.clone(),
+            command_line: intent.command_line.clone(),
+            origin: intent.origin.clone(),
+            current_directory: intent.current_directory.clone(),
             state: ProcessState::Queued,
         });
         Ok(id)
