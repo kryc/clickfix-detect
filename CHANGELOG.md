@@ -47,6 +47,11 @@ move the relevant entries into a dated section.
 - Human-readable reports print the "hashing and emulation skipped" prefilter
   line only when analysis actually stopped at the prefilter, and list up to
   ten warnings instead of reporting only counts.
+- Signature inspection of direct PowerShell input goes through the virtual
+  host, so it counts against `max_script_signature_inspections` and
+  `max_script_signature_bytes` and shares the inspection cache with scripts
+  seen during emulation. The hot path skips inspection only when no
+  line-anchored signature block marker is present.
 
 
 ### Changed

@@ -1,9 +1,8 @@
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use emulator_core::{
-    inspect_script_signature, sha256_hex, AnalysisLimits, Artifact, BinaryInspectionRecord,
-    CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, HostPlatform, HostSnapshot,
-    InspectionStatus, Ioc, NetworkActivity, NetworkPolicy, ScriptSignatureLimits,
-    ScriptSignatureRecord, ScriptSignatureSource, ScriptSignatureStatus, TraceEvent,
+    sha256_hex, AnalysisLimits, Artifact, BinaryInspectionRecord, CausalEdge, CausalEntity,
+    CausalRelation, Engine, EventKind, HostPlatform, HostSnapshot, InspectionStatus, Ioc,
+    NetworkActivity, NetworkPolicy, ScriptSignatureRecord, ScriptSignatureStatus, TraceEvent,
     VirtualDirectorySnapshot, VirtualFileSnapshot,
 };
 use runbox_emulator::{Runbox, RunboxError, RunboxInput};
@@ -724,10 +723,10 @@ impl Detector {
             return Err(DetectorError::InputTooLarge);
         }
         let input_kind = input_kind_name(kind);
-        let direct_script_signature = direct_script_signature(kind, &content, source_bytes);
+        let direct_signature_candidate = has_signature_block_markers(kind, &content);
         if mode == AnalysisMode::HotPath
             && prefilter.decision == PrefilterDecision::DefinitelyBenign
-            && direct_script_signature.is_none()
+            && !direct_signature_candidate
         {
             return Ok(prefilter_benign_report(
                 input_kind,
@@ -745,13 +744,23 @@ impl Detector {
         runbox
             .host_mut()
             .set_network_policy(self.network_policy.clone());
+        if direct_signature_candidate {
+            // Inspect through the host so the input shares the inspection
+            // count/byte budget and cache with scripts seen during emulation.
+            runbox.host_mut().inspect_script_signature_bytes(
+                "input.ps1",
+                source_bytes,
+                Engine::Runbox,
+                0,
+            );
+        }
         let result = runbox.emulate(match kind {
             InputKind::RawCommand => RunboxInput::RawCommand(content.clone()),
             InputKind::PowerShellScript => RunboxInput::PowerShellScript(content.clone()),
             InputKind::BashScript => RunboxInput::BashScript(content.clone()),
             InputKind::LinuxShellScript => RunboxInput::LinuxShellScript(content.clone()),
         });
-        let (analysis_status, mut snapshot) = match result {
+        let (analysis_status, snapshot) = match result {
             Ok(result) => (AnalysisStatus::Emulated, result.snapshot),
             Err(error) => {
                 let mut snapshot = runbox.host().snapshot();
@@ -764,9 +773,6 @@ impl Detector {
                 (AnalysisStatus::Partial, snapshot)
             }
         };
-        if let Some(record) = direct_script_signature {
-            merge_script_signature_record(&mut snapshot.script_signatures, record);
-        }
         let findings = evaluate_rules(
             rule_input(kind, &content, &snapshot),
             &snapshot,
@@ -866,30 +872,10 @@ fn contains_long_base64_token(input: &[u8]) -> bool {
     false
 }
 
-fn direct_script_signature(
-    kind: InputKind,
-    content: &str,
-    bytes: &[u8],
-) -> Option<ScriptSignatureRecord> {
-    if kind != InputKind::PowerShellScript
-        || (!content.contains("SIG # Begin signature block")
-            && !content.contains("SIG # End signature block"))
-    {
-        return None;
-    }
-    let inspection = inspect_script_signature(bytes, "ps1", &ScriptSignatureLimits::default());
-    if inspection.status == ScriptSignatureStatus::NotPresent {
-        return None;
-    }
-    Some(ScriptSignatureRecord {
-        sha256: sha256_hex(bytes),
-        inspection,
-        sources: vec![ScriptSignatureSource {
-            name: "input.ps1".into(),
-            engine: Engine::Runbox,
-            depth: 0,
-        }],
-    })
+fn has_signature_block_markers(kind: InputKind, content: &str) -> bool {
+    kind == InputKind::PowerShellScript
+        && content.contains("SIG # Begin signature block")
+        && !marker_line_positions(content, "# SIG # Begin signature block").is_empty()
 }
 
 /// Command names the emulators actually invoked, normalized to lowercase
@@ -1030,31 +1016,6 @@ fn marker_line_positions(text: &str, marker: &str) -> Vec<usize> {
         offset += line.len();
     }
     positions
-}
-
-fn merge_script_signature_record(
-    records: &mut Vec<ScriptSignatureRecord>,
-    mut incoming: ScriptSignatureRecord,
-) {
-    if let Some(existing) = records.iter_mut().find(|record| {
-        record.sha256 == incoming.sha256
-            && record.inspection.extension == incoming.inspection.extension
-    }) {
-        for source in incoming.sources.drain(..) {
-            if existing.sources.len() >= 32 {
-                break;
-            }
-            if !existing.sources.contains(&source) {
-                existing.sources.push(source);
-            }
-        }
-        return;
-    }
-    records.push(incoming);
-    records.sort_by(|left, right| {
-        (&left.sha256, &left.inspection.extension)
-            .cmp(&(&right.sha256, &right.inspection.extension))
-    });
 }
 
 const fn input_kind_name(kind: InputKind) -> &'static str {
