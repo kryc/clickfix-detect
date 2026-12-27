@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add incremental chunk-based content building without rehashing earlier bytes.
 - Add content-addressed, LZ4-compressed chunk storage groundwork; virtual file
   and artefact integration is still pending.
 - Share multiline CLI session handling while preserving input limits.
