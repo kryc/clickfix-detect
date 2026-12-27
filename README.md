@@ -105,6 +105,8 @@ Virtual files also carry POSIX mode bits (default `0644`, or `0755` for
 predefined executables); execute bits control the modeled executable status.
 Other permission bits are not yet enforced. Modes follow file moves and are
 retained in deleted and displaced file evidence.
+Directories carry independent POSIX mode metadata, defaulting to `0755`; it is
+not yet enforced.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses; omitted classes apply to all (umask is not modeled).
 Conditional `X`, mode-copy clauses, options, and directory modes are not
