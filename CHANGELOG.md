@@ -68,6 +68,9 @@ move the relevant entries into a dated section.
   `C:\Src-old` for `C:\Src`). Recursive copies (`/S`, `/E`, `/MIR`) keep each
   file's relative path rather than flattening same-named files onto one
   destination; non-recursive copies take only the top-level files.
+- Runbox trace previews of long command lines end on a UTF-8 character
+  boundary instead of panicking when the 2,048-byte limit falls inside a
+  multibyte character. The dispatched command line is unchanged.
 
 
 ### Changed
