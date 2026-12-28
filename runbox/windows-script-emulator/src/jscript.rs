@@ -9,14 +9,19 @@ pub(crate) fn execute(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Flow, ScriptError> {
-    let mut parser = Parser {
-        source,
-        cursor: 0,
-        runtime,
-        host,
-        depth,
+    runtime.enter_jscript();
+    let result = {
+        let mut parser = Parser {
+            source,
+            cursor: 0,
+            runtime,
+            host,
+            depth,
+        };
+        parser.execute_until_end()
     };
-    parser.execute_until_end()
+    runtime.leave_jscript();
+    result
 }
 
 struct Parser<'a> {
@@ -37,6 +42,7 @@ impl Parser<'_> {
             if flow != Flow::Continue {
                 return Ok(flow);
             }
+            self.runtime.collect_after_top_level_statement();
         }
         Ok(Flow::Continue)
     }
