@@ -10,7 +10,7 @@ pub mod tokenizer;
 use ast::{Command, ListOperator, Pipeline, Program, RedirectKind, Redirection, SimpleCommand};
 use emulator_core::{
     CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, ProcessIntent,
-    ProcessResult, TraceEvent,
+    TraceEvent,
 };
 use parser::ParsedDocument;
 use runtime::{BashFunction, FlowControl, Runtime};
@@ -1053,25 +1053,19 @@ impl BashEmulator {
             causes,
         };
         match host.process_request(intent)? {
-            Some(ProcessResult {
-                stdout,
-                stderr,
-                exit_code,
-                causes,
-                stdout_bytes,
-                stderr_bytes,
-                stdin_consumed,
-            }) => {
+            Some(result) => {
                 if let Some(stdin) = self.stdin.as_mut() {
-                    stdin.consume(stdin_consumed.unwrap_or(input_len));
+                    stdin.consume(result.stdin_consumed.unwrap_or(input_len));
                 }
+                let stdout = result.stdout_lines();
+                let stderr = result.stderr_lines();
                 Ok(CommandOutput {
                     stdout,
-                    raw_stdout: stdout_bytes,
+                    raw_stdout: Some(result.stdout),
                     stderr,
-                    raw_stderr: stderr_bytes,
-                    code: exit_code,
-                    causes,
+                    raw_stderr: Some(result.stderr),
+                    code: result.exit_code,
+                    causes: result.causes,
                 })
             }
             None => Ok(CommandOutput {

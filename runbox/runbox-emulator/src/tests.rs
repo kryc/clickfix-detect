@@ -1539,7 +1539,7 @@ fn bash_children_start_in_the_callers_directory() {
             .process_request(request(program, args))
             .unwrap()
             .unwrap();
-        assert_eq!(result.stdout, ["from work"], "{program} {args:?}");
+        assert_eq!(result.stdout_lines(), ["from work"], "{program} {args:?}");
         assert_eq!(result.exit_code, 0);
     }
 }
@@ -1570,7 +1570,7 @@ fn cmd_children_start_in_the_callers_directory() {
             causes: Vec::new(),
         };
         let result = runbox.process_request(intent).unwrap().unwrap();
-        assert_eq!(result.stdout, ["from work"], "{program}");
+        assert_eq!(result.stdout_lines(), ["from work"], "{program}");
         assert_eq!(result.exit_code, 0);
     }
 }
@@ -1602,7 +1602,7 @@ fn powershell_children_start_in_the_callers_directory() {
             causes: Vec::new(),
         };
         let result = runbox.process_request(intent).unwrap().unwrap();
-        assert_eq!(result.stdout, ["from work"], "{program} {args:?}");
+        assert_eq!(result.stdout_lines(), ["from work"], "{program} {args:?}");
         assert_eq!(result.exit_code, 0);
     }
 }
@@ -1771,7 +1771,7 @@ fn attrib_updates_and_displays_virtual_file_attributes() {
         .iter()
         .all(|event| !event.message.contains("metadata change")));
     assert!(result
-        .stdout
+        .stdout_lines()
         .iter()
         .any(|line| line.contains('H') && line.contains('R') && line.contains(r"C:\work\a.txt")));
     let result = runbox
@@ -1888,18 +1888,18 @@ fn attrib_wildcards_and_recursion_respect_directory_boundaries() {
     );
     let listing = runbox.process_request(request(&[])).unwrap().unwrap();
     assert_eq!(listing.exit_code, 0);
-    assert_eq!(listing.stdout.len(), 2);
+    assert_eq!(listing.stdout_lines().len(), 2);
     runbox
         .host_mut()
         .add_virtual_file(r"C:\work\extensionless", b"x")
         .unwrap();
     let listing = runbox.process_request(request(&["*.*"])).unwrap().unwrap();
-    assert_eq!(listing.stdout.len(), 3);
+    assert_eq!(listing.stdout_lines().len(), 3);
     let listing = runbox
         .process_request(request(&["a.txt", "*.txt"]))
         .unwrap()
         .unwrap();
-    assert_eq!(listing.stdout.len(), 1);
+    assert_eq!(listing.stdout_lines().len(), 1);
 }
 
 #[test]
@@ -2119,7 +2119,7 @@ fn child_cmd_directory_listing_uses_virtual_volume_capacity() {
     );
     assert!(
         result
-            .stdout
+            .stdout_lines()
             .iter()
             .any(|line| line.contains("1,000 bytes free")),
         "{:?}",
@@ -2165,7 +2165,10 @@ fn synchronous_child_keeps_disk_full_as_a_process_failure() {
         &["/c", r"echo hello>C:\Temp\out.txt"],
     );
     assert_eq!(result.exit_code, 1);
-    assert!(result.stderr.iter().any(|line| line.contains("disk full")));
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("disk full")));
 }
 
 #[test]
@@ -2757,8 +2760,8 @@ fn child_process_results_do_not_depend_on_tracing() {
             };
             let result = child_result(limits, program, args);
             let context = format!("{program} {args:?} at trace cap {max_trace_events}");
-            assert_eq!(result.stdout, stdout, "{context}");
-            assert_eq!(result.stderr, stderr, "{context}");
+            assert_eq!(result.stdout_lines(), stdout, "{context}");
+            assert_eq!(result.stderr_lines(), stderr, "{context}");
             assert_eq!(result.exit_code, exit_code, "{context}");
         }
     }
@@ -3000,8 +3003,8 @@ fn powershell_child_preserves_error_stream_without_trace() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["after"]);
-    assert_eq!(result.stderr, ["failure"]);
+    assert_eq!(result.stdout_lines(), ["after"]);
+    assert_eq!(result.stderr_lines(), ["failure"]);
 }
 #[test]
 fn remote_mshta_reports_unavailable_document() {
@@ -3221,7 +3224,10 @@ fn bitsadmin_rejects_http_error_page() {
         .unwrap()
         .unwrap();
     assert_ne!(result.exit_code, 0);
-    assert!(result.stderr.iter().any(|line| line.contains("404")));
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("404")));
     assert!(runbox.host().virtual_file(r"C:\Temp\missing").is_none());
 }
 #[test]
@@ -3430,7 +3436,7 @@ fn internal_command_dispatch_creates_child_process_records() {
         })
         .unwrap()
         .unwrap();
-    assert!(result.stdout.iter().any(|line| line == "child"));
+    assert!(result.stdout_lines().iter().any(|line| line == "child"));
     let records = runbox.host().processes();
     assert_eq!(records.len(), 2);
     assert_eq!(records[1].program, "cmd.exe");
@@ -3620,7 +3626,7 @@ fn bash_external_process_receives_exact_binary_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["AP8KeA=="]);
+    assert_eq!(result.stdout_lines(), ["AP8KeA=="]);
 }
 
 #[test]
@@ -3644,7 +3650,7 @@ fn bash_child_inherits_stdin_bytes_and_newline_fidelity() {
             assert!(result.stdout.is_empty());
         } else {
             assert_eq!(
-                result.stdout,
+                result.stdout_lines(),
                 [base64::engine::general_purpose::STANDARD.encode(input)]
             );
         }
@@ -3670,7 +3676,7 @@ fn bash_external_pipeline_and_command_consume_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["aGkK", "eHl6"]);
+    assert_eq!(result.stdout_lines(), ["aGkK", "eHl6"]);
 }
 
 #[test]
@@ -3689,7 +3695,7 @@ fn bash_external_pipeline_preserves_binary_stdout() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["AP8KeA=="]);
+    assert_eq!(result.stdout_lines(), ["AP8KeA=="]);
 }
 
 #[test]
@@ -3708,7 +3714,7 @@ fn nested_bash_preserves_stdout_bytes_and_binary_redirection() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["aGk="]);
+    assert_eq!(result.stdout_lines(), ["aGk="]);
     runbox
         .process_request(ProcessIntent {
             program: "bash".into(),
@@ -3750,7 +3756,7 @@ fn associated_shell_script_inherits_binary_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["AP8KeA=="]);
+    assert_eq!(result.stdout_lines(), ["AP8KeA=="]);
 }
 
 #[test]
@@ -3772,7 +3778,7 @@ fn nested_bash_consumes_only_stdin_it_actually_reads() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["firstfoo", "eHl6"]);
+    assert_eq!(result.stdout_lines(), ["firstfoo", "eHl6"]);
 }
 
 #[test]
@@ -3814,7 +3820,7 @@ fn posix_wrapper_propagates_child_stdin_consumption() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["foo", "eHl6"]);
+    assert_eq!(result.stdout_lines(), ["foo", "eHl6"]);
 }
 
 #[test]
@@ -3833,7 +3839,7 @@ fn linux_identity_commands_do_not_consume_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["analysis", "eHl6"]);
+    assert_eq!(result.stdout_lines(), ["analysis", "eHl6"]);
 }
 
 #[test]
@@ -3859,7 +3865,7 @@ fn base64_file_operand_does_not_consume_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["aGVsbG8=", "eHl6"]);
+    assert_eq!(result.stdout_lines(), ["aGVsbG8=", "eHl6"]);
 }
 
 #[test]
@@ -3879,7 +3885,7 @@ fn posix_base64_empty_input_produces_no_stdout_bytes() {
         .unwrap()
         .unwrap();
     assert!(result.stdout.is_empty());
-    assert_eq!(result.stdout_bytes, Some(Vec::new()));
+    assert_eq!(result.stdout, b"");
 }
 
 #[test]
@@ -3926,7 +3932,7 @@ fn process_result_exposes_exact_bash_stderr_bytes() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stderr_bytes, Some(b"\0\xffxyz".to_vec()));
+    assert_eq!(result.stderr, b"\0\xffxyz");
 }
 
 #[test]
@@ -3948,8 +3954,11 @@ fn posix_base64_missing_file_fails_without_reading_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["failed", "eHl6"]);
-    assert!(result.stderr.iter().any(|line| line.contains("/tmp/nope")));
+    assert_eq!(result.stdout_lines(), ["failed", "eHl6"]);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("/tmp/nope")));
 }
 
 #[test]
@@ -3978,7 +3987,7 @@ fn linux_file_utilities_do_not_consume_stdin() {
             .unwrap()
             .unwrap();
         assert_eq!(
-            result.stdout.last().map(String::as_str),
+            result.stdout_lines().last().map(String::as_str),
             Some("eHl6"),
             "{command}"
         );
@@ -4008,7 +4017,7 @@ fn crontab_file_operand_does_not_consume_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["eHl6"]);
+    assert_eq!(result.stdout_lines(), ["eHl6"]);
 }
 
 #[test]
@@ -4030,7 +4039,34 @@ fn crontab_missing_file_fails_without_reading_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["failed", "eHl6"]);
-    assert!(result.stderr.iter().any(|line| line.contains("/tmp/nope")));
+    assert_eq!(result.stdout_lines(), ["failed", "eHl6"]);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("/tmp/nope")));
     assert!(runbox.host().snapshot().artifacts.is_empty());
+}
+
+#[test]
+fn process_results_expose_primary_byte_streams() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "printf AP8= | base64 -d; printf xyz 1>&2".into(),
+            ],
+            command_line: "bash -c binary-streams".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"\0\xff");
+    assert_eq!(result.stderr, b"xyz");
+    assert_eq!(result.stderr_lines(), ["xyz"]);
 }
