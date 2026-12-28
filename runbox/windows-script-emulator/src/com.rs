@@ -616,6 +616,15 @@ fn call_text_file(
             }
         }
         "close" => {
+            if read_lease
+                .is_some_and(|lease| host.virtual_read_handle_size(lease.handle()).is_none())
+                || write_lease
+                    .is_some_and(|lease| !host.is_virtual_write_handle_open(lease.handle()))
+            {
+                return Err(ScriptError::Runtime(
+                    "text stream host changed or handle is invalid".into(),
+                ));
+            }
             if let Some(ComObject::TextFile {
                 closed,
                 read_lease,
