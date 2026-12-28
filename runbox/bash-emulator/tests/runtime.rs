@@ -432,6 +432,36 @@ fn input_and_output_redirections_are_opened_in_order() {
 }
 
 #[test]
+fn replaced_output_descriptors_release_their_handles() {
+    let limits = AnalysisLimits {
+        max_open_virtual_files: 2,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::linux(limits);
+    let output = BashEmulator::new()
+        .emulate(
+            "echo final > /tmp/one > /tmp/two > /tmp/three",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/one"), Some(&b""[..]));
+    assert_eq!(host.virtual_file("/tmp/two"), Some(&b""[..]));
+    assert_eq!(host.virtual_file("/tmp/three"), Some(&b"final\n"[..]));
+    assert_eq!(emulator_core::Host::open_virtual_file_count(&host), Some(0));
+    let output = BashEmulator::new()
+        .emulate("cat /tmp/missing > /tmp/one 2>&1 > /tmp/two", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        host.virtual_file("/tmp/one"),
+        Some(&b"cat: /tmp/missing: No such file\n"[..])
+    );
+    assert_eq!(host.virtual_file("/tmp/two"), Some(&b""[..]));
+}
+
+#[test]
 fn failed_output_redirection_releases_previously_opened_handles() {
     let limits = AnalysisLimits {
         max_open_virtual_files: 1,

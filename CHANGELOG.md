@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Release replaced Bash output handles while preserving duplicated descriptors.
 - Route Bash redirect errors through earlier stderr redirects.
 - Open mixed Bash input and output redirects in their specified order.
 - Open Bash output redirects before execution and keep their virtual write handles.

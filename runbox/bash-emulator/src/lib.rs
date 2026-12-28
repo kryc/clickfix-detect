@@ -132,6 +132,7 @@ struct RedirectFile {
     path: String,
     lease: Option<VirtualWriteLease>,
     bytes: Vec<u8>,
+    active: bool,
 }
 
 struct OutputRedirections {
@@ -155,6 +156,28 @@ impl RedirectInput {
 }
 
 impl OutputRedirections {
+    fn set_destination(
+        &mut self,
+        fd: usize,
+        destination: RedirectDestination,
+        host: &mut dyn Host,
+    ) {
+        let previous = std::mem::replace(&mut self.destinations[fd], destination);
+        if let RedirectDestination::File(index) = previous {
+            let still_used = self
+                .destinations
+                .iter()
+                .any(|destination| matches!(destination, RedirectDestination::File(other) if *other == index));
+            if !still_used {
+                let file = &mut self.files[index];
+                file.active = false;
+                if let Some(lease) = file.lease.take() {
+                    host.close_virtual_file_write_handle(lease.handle());
+                }
+            }
+        }
+    }
+
     fn close(&self, host: &mut dyn Host) {
         for file in &self.files {
             if let Some(lease) = &file.lease {
@@ -1589,8 +1612,8 @@ impl BashEmulator {
         for redirection in redirections {
             if redirection.kind == RedirectKind::Merge {
                 if let (1..=2, Some(source @ 1..=2)) = (redirection.fd, redirection.merge_fd) {
-                    prepared.destinations[usize::from(redirection.fd - 1)] =
-                        prepared.destinations[usize::from(source - 1)];
+                    let destination = prepared.destinations[usize::from(source - 1)];
+                    prepared.set_destination(usize::from(redirection.fd - 1), destination, host);
                     prepared.redirected = true;
                 }
                 continue;
@@ -1629,13 +1652,18 @@ impl BashEmulator {
                 }
                 Err(error) => return Err(error.into()),
             };
-            prepared.destinations[usize::from(redirection.fd - 1)] =
-                RedirectDestination::File(prepared.files.len());
+            let index = prepared.files.len();
             prepared.files.push(RedirectFile {
                 path,
                 lease,
                 bytes: Vec::new(),
+                active: true,
             });
+            prepared.set_destination(
+                usize::from(redirection.fd - 1),
+                RedirectDestination::File(index),
+                host,
+            );
             prepared.redirected = true;
         }
         Ok(None)
@@ -1682,6 +1710,9 @@ impl BashEmulator {
 
         let result = (|| -> Result<(), BashError> {
             for file in &prepared.files {
+                if !file.active {
+                    continue;
+                }
                 if let Some(lease) = &file.lease {
                     if !host.write_virtual_file_handle(
                         lease.handle(),
