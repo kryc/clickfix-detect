@@ -1,0 +1,149 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportArtifactKind {
+    DecodedText,
+    Script,
+    VirtualFile,
+    Binary,
+}
+
+impl From<emulator_core::ArtifactKind> for ReportArtifactKind {
+    fn from(kind: emulator_core::ArtifactKind) -> Self {
+        match kind {
+            emulator_core::ArtifactKind::DecodedText => Self::DecodedText,
+            emulator_core::ArtifactKind::Script => Self::Script,
+            emulator_core::ArtifactKind::VirtualFile => Self::VirtualFile,
+            emulator_core::ArtifactKind::Binary => Self::Binary,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportArtifact {
+    pub id: usize,
+    pub kind: ReportArtifactKind,
+    pub name: String,
+    pub media_type: String,
+    pub size: usize,
+    pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary_inspection_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_signature_sha256: Option<String>,
+}
+
+impl From<emulator_core::Artifact> for ReportArtifact {
+    fn from(artifact: emulator_core::Artifact) -> Self {
+        Self {
+            id: artifact.id,
+            kind: artifact.kind.into(),
+            name: artifact.name,
+            media_type: artifact.media_type,
+            size: artifact.size,
+            sha256: artifact.sha256,
+            text: artifact.text,
+            truncated: artifact.truncated,
+            binary_inspection_sha256: artifact.binary_inspection_sha256,
+            script_signature_sha256: artifact.script_signature_sha256,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportVirtualFile {
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub truncated: bool,
+    #[serde(default)]
+    pub executable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary_inspection_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_signature_sha256: Option<String>,
+}
+
+impl From<emulator_core::VirtualFileSnapshot> for ReportVirtualFile {
+    fn from(file: emulator_core::VirtualFileSnapshot) -> Self {
+        Self {
+            path: file.path,
+            size: file.size,
+            sha256: file.sha256,
+            text: file.text,
+            truncated: file.truncated,
+            executable: file.executable,
+            binary_inspection_sha256: file.binary_inspection_sha256,
+            script_signature_sha256: file.script_signature_sha256,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportVirtualDirectory {
+    pub path: String,
+}
+
+impl From<emulator_core::VirtualDirectorySnapshot> for ReportVirtualDirectory {
+    fn from(directory: emulator_core::VirtualDirectorySnapshot) -> Self {
+        Self {
+            path: directory.path,
+        }
+    }
+}
+
+pub(crate) fn map_artifacts(artifacts: Vec<emulator_core::Artifact>) -> Vec<ReportArtifact> {
+    artifacts.into_iter().map(ReportArtifact::from).collect()
+}
+
+pub(crate) fn map_files(files: Vec<emulator_core::VirtualFileSnapshot>) -> Vec<ReportVirtualFile> {
+    files.into_iter().map(ReportVirtualFile::from).collect()
+}
+
+pub(crate) fn map_directories(
+    directories: Vec<emulator_core::VirtualDirectorySnapshot>,
+) -> Vec<ReportVirtualDirectory> {
+    directories
+        .into_iter()
+        .map(ReportVirtualDirectory::from)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_and_directory_mapping_preserves_serialized_evidence() {
+        let file = emulator_core::VirtualFileSnapshot {
+            path: "/tmp/example".into(),
+            size: 5,
+            sha256: "hash".into(),
+            text: Some("hello".into()),
+            truncated: false,
+            executable: true,
+            binary_inspection_sha256: Some("binary".into()),
+            script_signature_sha256: Some("script".into()),
+        };
+        let before = serde_json::to_value(&file).unwrap();
+        assert_eq!(
+            serde_json::to_value(ReportVirtualFile::from(file)).unwrap(),
+            before
+        );
+
+        let directory = emulator_core::VirtualDirectorySnapshot {
+            path: "/tmp".into(),
+        };
+        let before = serde_json::to_value(&directory).unwrap();
+        assert_eq!(
+            serde_json::to_value(ReportVirtualDirectory::from(directory)).unwrap(),
+            before
+        );
+    }
+}

@@ -1,5 +1,6 @@
 mod binary_classification;
 mod calibration;
+mod report_files;
 mod report_trace;
 mod rules;
 
@@ -10,9 +11,12 @@ pub use calibration::{
     CalibrationReport, CalibrationSummary,
 };
 use emulator_core::{
-    sha256_hex, AnalysisLimits, Artifact, CausalEdge, Engine, EventKind, HostPlatform,
-    HostSnapshot, InspectionStatus, NetworkActivity, NetworkPolicy, Observable, ObservableKind,
-    ScriptSignatureRecord, ScriptSignatureStatus, VirtualDirectorySnapshot, VirtualFileSnapshot,
+    sha256_hex, AnalysisLimits, CausalEdge, Engine, EventKind, HostPlatform, HostSnapshot,
+    InspectionStatus, NetworkActivity, NetworkPolicy, Observable, ObservableKind,
+    ScriptSignatureRecord, ScriptSignatureStatus,
+};
+pub use report_files::{
+    ReportArtifact, ReportArtifactKind, ReportVirtualDirectory, ReportVirtualFile,
 };
 pub use report_trace::{ReportEngine, ReportEventKind, ReportTraceEvent};
 #[cfg(test)]
@@ -281,9 +285,9 @@ pub struct AnalysisReport {
     pub findings: Vec<Finding>,
     pub trace: Vec<ReportTraceEvent>,
     pub iocs: Vec<Ioc>,
-    pub artifacts: Vec<Artifact>,
-    pub virtual_files: Vec<VirtualFileSnapshot>,
-    pub virtual_directories: Vec<VirtualDirectorySnapshot>,
+    pub artifacts: Vec<ReportArtifact>,
+    pub virtual_files: Vec<ReportVirtualFile>,
+    pub virtual_directories: Vec<ReportVirtualDirectory>,
     #[serde(default)]
     pub binary_inspections: Vec<BinaryInspectionRecord>,
     #[serde(default)]
@@ -884,9 +888,9 @@ impl Detector {
             findings,
             trace: report_trace::map_trace(snapshot.trace),
             iocs: snapshot.observables.into_iter().map(Ioc::from).collect(),
-            artifacts: snapshot.artifacts,
-            virtual_files: snapshot.virtual_files,
-            virtual_directories: snapshot.virtual_directories,
+            artifacts: report_files::map_artifacts(snapshot.artifacts),
+            virtual_files: report_files::map_files(snapshot.virtual_files),
+            virtual_directories: report_files::map_directories(snapshot.virtual_directories),
             binary_inspections: binary_classification::classify_inspections(
                 snapshot.binary_inspections,
             ),
