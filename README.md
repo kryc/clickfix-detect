@@ -64,6 +64,7 @@ The shared `Host` contract is in `runbox/emulator-core/src/host.rs`.
 Shared trace and observable models are in `runbox/emulator-core/src/events.rs`.
 Bash file utility implementations are grouped in
 `runbox/bash-emulator/src/builtins/files.rs`.
+Bash text utility implementations are in `runbox/bash-emulator/src/builtins/text.rs`.
 Signature verification is isolated from script decoding and block parsing in
 `runbox/script-signature-inspector/src/verification.rs`.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every
