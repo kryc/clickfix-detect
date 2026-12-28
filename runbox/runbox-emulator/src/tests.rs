@@ -3748,6 +3748,59 @@ fn cooperative_scheduler_preserves_queued_work_on_error_and_busy_context() {
 }
 
 #[test]
+fn queued_interpreter_input_limits_interrupt_and_preserve_pending_work() {
+    for (program, arguments) in [
+        ("bash", vec!["-c", "echo too long"]),
+        ("cmd.exe", vec!["/c", "echo too long"]),
+        ("cscript.exe", vec!["/tmp/long.js"]),
+    ] {
+        for cooperative in [true, false] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_input_bytes: 3,
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .write_file(
+                    "/tmp/long.js",
+                    b"WScript.Echo('too long')",
+                    false,
+                    Engine::Runbox,
+                    0,
+                )
+                .unwrap();
+            let mut first = scheduled_bash("");
+            first.program = program.into();
+            first.args = arguments
+                .iter()
+                .map(|argument| (*argument).into())
+                .collect();
+            runbox.process_intent(first).unwrap();
+            runbox.process_intent(scheduled_bash("ok")).unwrap();
+            let result = if cooperative {
+                runbox.run_next_process_slice().map(|_| ())
+            } else {
+                runbox.run_next_process().map(|_| ())
+            };
+            assert!(matches!(
+                result,
+                Err(RunboxError::Host(
+                    emulator_core::HostError::InputLimit { .. }
+                ))
+            ));
+            assert_eq!(
+                runbox.host().processes()[0].state,
+                emulator_core::ProcessState::Interrupted
+            );
+            assert_eq!(
+                runbox.host().processes()[1].state,
+                emulator_core::ProcessState::Queued
+            );
+        }
+    }
+}
+
+#[test]
 fn cooperative_shell_file_and_stdin_scripts_yield_between_pipelines() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

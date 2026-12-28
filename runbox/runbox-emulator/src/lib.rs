@@ -308,7 +308,9 @@ impl Runbox {
             let started = self.host.begin_process(id);
             debug_assert!(started);
             self.process_frames.push(ProcessResult::default());
-            let dispatched = self.dispatch_process(&intent);
+            let dispatched = self
+                .dispatch_process(&intent)
+                .map_err(|error| self.normalize_process_error(error));
             let result = self.process_frames.pop().unwrap_or_default();
             let exit_code = match &dispatched {
                 Ok(()) => Some(result.exit_code),
@@ -345,6 +347,18 @@ impl Runbox {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    fn normalize_process_error(&self, error: RunboxError) -> RunboxError {
+        match error {
+            RunboxError::Cmd(CmdError::InputTooLarge)
+            | RunboxError::Bash(BashError::InputTooLarge)
+            | RunboxError::WindowsScript(ScriptError::InputTooLarge) => HostError::InputLimit {
+                limit: self.host.limits().max_input_bytes,
+            }
+            .into(),
+            other => other,
+        }
     }
 
     fn dispatch_command_line(

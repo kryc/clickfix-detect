@@ -152,6 +152,7 @@ impl Runbox {
         };
 
         let frame = self.process_frames.pop().unwrap_or_default();
+        let outcome = outcome.map_err(|error| self.normalize_process_error(error));
         match outcome {
             Ok(Outcome::Yield(execution, stdin_consumed)) => {
                 if !self.host.suspend_process(id) {
