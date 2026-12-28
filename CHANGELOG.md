@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Group Runbox profile and limit definitions in a dedicated core module.
 - Separate signature verification from script decoding and block parsing.
 - Move virtual-host regression tests into a dedicated module.
 - Report permission denial for unreadable POSIX Base64 and crontab operands.

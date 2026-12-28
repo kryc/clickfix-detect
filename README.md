@@ -58,6 +58,8 @@ Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches
 to `powershell-emulator`, `cmd-emulator`, `bash-emulator`, and
 `windows-script-emulator`.
 Virtual-host regression tests live in `runbox/emulator-core/src/tests.rs`.
+Runbox profile and limit definitions are grouped in
+`runbox/emulator-core/src/profile.rs` and re-exported by `emulator-core`.
 Signature verification is isolated from script decoding and block parsing in
 `runbox/script-signature-inspector/src/verification.rs`.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every
