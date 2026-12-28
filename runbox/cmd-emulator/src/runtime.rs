@@ -1,4 +1,4 @@
-use emulator_core::Host;
+use emulator_core::{Host, HostError};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
@@ -40,24 +40,29 @@ impl Default for Runtime {
 }
 
 impl Runtime {
-    pub(crate) fn variable(&mut self, name: &str, host: &dyn Host) -> String {
-        if name.eq_ignore_ascii_case("CD") {
+    pub(crate) fn variable(&mut self, name: &str, host: &dyn Host) -> Result<String, HostError> {
+        Ok(if name.eq_ignore_ascii_case("CD") {
             self.current_directory.clone()
         } else if name.eq_ignore_ascii_case("ERRORLEVEL") {
             self.error_level.to_string()
         } else if name.eq_ignore_ascii_case("RANDOM") {
-            self.random_state = self
-                .random_state
-                .wrapping_mul(1_103_515_245)
-                .wrapping_add(12_345);
-            ((self.random_state >> 16) & 0x7fff).to_string()
+            let random = if let Some(value) = host.host_random_u64()? {
+                value & 0x7fff
+            } else {
+                self.random_state = self
+                    .random_state
+                    .wrapping_mul(1_103_515_245)
+                    .wrapping_add(12_345);
+                u64::from((self.random_state >> 16) & 0x7fff)
+            };
+            random.to_string()
         } else if name.eq_ignore_ascii_case("DATE") {
             host.virtual_time().windows_date
         } else if name.eq_ignore_ascii_case("TIME") {
             host.virtual_time().windows_time
         } else {
             host.environment(name).unwrap_or_default().into()
-        }
+        })
     }
 
     pub fn resolve_path(&self, path: &str) -> String {

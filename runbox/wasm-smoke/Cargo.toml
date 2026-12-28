@@ -1,0 +1,19 @@
+[package]
+name = "runbox-wasm-smoke"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cmd-emulator = { path = "../cmd-emulator" }
+emulator-core = { path = "../emulator-core" }
+powershell-emulator = { path = "../powershell-emulator" }
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

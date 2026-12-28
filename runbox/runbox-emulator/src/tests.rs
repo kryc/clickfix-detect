@@ -78,6 +78,72 @@ fn host_clock_is_opt_in_and_flagged_in_snapshots() {
 }
 
 #[test]
+fn host_randomness_is_opt_in_and_flagged_in_snapshots() {
+    fn samples(profile: RunboxProfile) -> (String, String, String, Vec<String>) {
+        let mut runbox = Runbox::from_profile(profile);
+        let cmd = cmd_emulator::CmdEmulator::new()
+            .emulate(
+                "echo %RANDOM% %RANDOM% %RANDOM% %RANDOM% %RANDOM%",
+                &mut runbox,
+                0,
+            )
+            .unwrap()
+            .stdout
+            .join("");
+        let mut powershell = PowerShellEmulator::new();
+        let random = format!(
+            "{:?}",
+            powershell
+                .emulate("Get-Random -Count 4", &mut runbox, 0)
+                .unwrap()
+                .last_value
+        );
+        let filename = powershell
+            .emulate("[System.IO.Path]::GetRandomFileName()", &mut runbox, 0)
+            .unwrap()
+            .last_value
+            .unwrap()
+            .as_string();
+        powershell
+            .emulate("$r = New-Object Random", &mut runbox, 0)
+            .unwrap();
+        let mut next = Vec::new();
+        for _ in 0..3 {
+            next.push(
+                powershell
+                    .emulate("$r.Next(0, 1000000000)", &mut runbox, 0)
+                    .unwrap()
+                    .last_value
+                    .unwrap()
+                    .as_string(),
+            );
+        }
+        (cmd, random, filename, next)
+    }
+
+    let deterministic = Runbox::from_profile(RunboxProfile::default());
+    assert_eq!(
+        serde_json::to_value(deterministic.host().snapshot()).unwrap()["random_source"],
+        "deterministic"
+    );
+    assert_eq!(deterministic.host_random_u64().unwrap(), None);
+
+    let profile: RunboxProfile = serde_json::from_str(r#"{"randomness":"host"}"#).unwrap();
+    let runbox = Runbox::from_profile(profile.clone());
+    let snapshot = serde_json::to_value(runbox.host().snapshot()).unwrap();
+    assert_eq!(snapshot["random_source"], "host");
+    assert!(runbox.host_random_u64().unwrap().is_some());
+
+    let baseline = samples(RunboxProfile::default());
+    assert_eq!(baseline, samples(RunboxProfile::default()));
+    let host = samples(profile);
+    assert_ne!(host.0, baseline.0);
+    assert_ne!(host.1, baseline.1);
+    assert_ne!(host.2, baseline.2);
+    assert_ne!(host.3, baseline.3);
+}
+
+#[test]
 fn profiles_apply_platform_sensitive_environment_overrides() {
     let profile: RunboxProfile = serde_json::from_str(
         r#"{"platform":"windows","environment":{"USERNAME":"custom","ComSpec":null,"CUSTOM":"value"}}"#,

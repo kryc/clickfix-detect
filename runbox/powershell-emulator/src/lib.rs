@@ -109,6 +109,16 @@ pub struct PowerShellEmulator {
 }
 
 impl PowerShellEmulator {
+    fn next_random(&mut self, host: &dyn Host) -> Result<(u64, bool), HostError> {
+        if let Some(random) = host.host_random_u64()? {
+            return Ok((random, true));
+        }
+        self.random_state ^= self.random_state << 13;
+        self.random_state ^= self.random_state >> 7;
+        self.random_state ^= self.random_state << 17;
+        Ok((self.random_state, false))
+    }
+
     /// Tokenize and parse a `PowerShell` source document without evaluating it.
     ///
     /// # Errors

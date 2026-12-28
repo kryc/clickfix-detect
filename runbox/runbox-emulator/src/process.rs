@@ -39,6 +39,10 @@ impl Host for Runbox {
         self.host.virtual_time()
     }
 
+    fn host_random_u64(&self) -> Result<Option<u64>, HostError> {
+        self.host.host_random_u64()
+    }
+
     fn open_virtual_file_count(&self) -> Option<usize> {
         Host::open_virtual_file_count(&self.host)
     }

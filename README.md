@@ -346,6 +346,10 @@ make them instances of a more specific typed-array type.
 Runbox profiles use a fixed clock by default. Set `"clock": "host"` to use
 the host's UTC clock for modeled date/time operations; snapshots record the
 selected clock source.
+Set `"randomness": "host"` to use host entropy for modeled random operations;
+snapshots record that choice. Unavailable host randomness stops the operation
+instead of silently substituting deterministic values. CI exercises host clock
+and randomness behavior, including entropy failures, in WebAssembly.
 
 Report schema version 8 includes `script_signatures`: PowerShell and other
 signable script inspections (Authenticode signature blocks) with their

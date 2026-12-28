@@ -136,6 +136,14 @@ pub enum ClockSource {
     Host,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RandomSource {
+    #[default]
+    Deterministic,
+    Host,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtualTime {
     pub unix_millis: i64,
@@ -177,6 +185,7 @@ pub struct RunboxProfile {
     pub platform: HostPlatform,
     pub limits: AnalysisLimits,
     pub clock: ClockSource,
+    pub randomness: RandomSource,
     /// Environment overrides; `None` removes a preset variable.
     pub environment: BTreeMap<String, Option<String>>,
 }
@@ -194,6 +203,7 @@ impl RunboxProfile {
             platform: HostPlatform::Windows,
             limits: AnalysisLimits::default(),
             clock: ClockSource::Deterministic,
+            randomness: RandomSource::Deterministic,
             environment: BTreeMap::new(),
         }
     }
@@ -204,6 +214,7 @@ impl RunboxProfile {
             platform: HostPlatform::MacOs,
             limits: AnalysisLimits::default(),
             clock: ClockSource::Deterministic,
+            randomness: RandomSource::Deterministic,
             environment: BTreeMap::new(),
         }
     }
@@ -214,6 +225,7 @@ impl RunboxProfile {
             platform: HostPlatform::Linux,
             limits: AnalysisLimits::default(),
             clock: ClockSource::Deterministic,
+            randomness: RandomSource::Deterministic,
             environment: BTreeMap::new(),
         }
     }
@@ -844,6 +856,8 @@ pub struct HostSnapshot {
     pub platform: HostPlatform,
     #[serde(default)]
     pub clock_source: ClockSource,
+    #[serde(default)]
+    pub random_source: RandomSource,
     pub trace: Vec<TraceEvent>,
     #[serde(alias = "iocs")]
     pub observables: Vec<Observable>,
@@ -900,6 +914,8 @@ pub enum HostError {
     ChildProcessLimit,
     #[error("process record limit reached")]
     ProcessRecordLimit,
+    #[error("host randomness unavailable")]
+    RandomUnavailable,
     #[error("evidence budget exhausted")]
     EvidenceLimit,
     #[error(transparent)]
@@ -912,6 +928,15 @@ pub trait Host {
     #[must_use]
     fn virtual_time(&self) -> VirtualTime {
         VirtualTime::deterministic()
+    }
+
+    /// Return host randomness when enabled, or `None` for deterministic models.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::RandomUnavailable`] if the enabled source fails.
+    fn host_random_u64(&self) -> Result<Option<u64>, HostError> {
+        Ok(None)
     }
 
     /// Starts an execution scope, nesting within any existing scope.
@@ -1405,6 +1430,7 @@ impl Clone for ExecutionCounter {
 pub struct VirtualHost {
     platform: HostPlatform,
     clock_source: ClockSource,
+    random_source: RandomSource,
     limits: AnalysisLimits,
     trace: Vec<TraceEvent>,
     event_log: event_log::EventLog,
@@ -1461,6 +1487,7 @@ impl VirtualHost {
     pub fn from_profile(profile: RunboxProfile) -> Self {
         let mut host = Self::with_platform(profile.limits, profile.platform);
         host.clock_source = profile.clock;
+        host.random_source = profile.randomness;
         for (name, value) in profile.environment {
             if let Some(value) = value {
                 host.set_environment(&name, &value);
@@ -1606,6 +1633,7 @@ impl VirtualHost {
         Self {
             platform,
             clock_source: ClockSource::Deterministic,
+            random_source: RandomSource::Deterministic,
             event_log: event_log::EventLog::with_subscriber_limits(
                 limits.max_trace_events,
                 limits.max_event_subscribers,
@@ -3592,6 +3620,7 @@ impl VirtualHost {
         HostSnapshot {
             platform: self.platform,
             clock_source: self.clock_source,
+            random_source: self.random_source,
             trace: self.trace.clone(),
             observables: self.observables.clone(),
             artifacts: self.artifacts.clone(),
@@ -4280,6 +4309,15 @@ impl Host for VirtualHost {
             ClockSource::Deterministic => VirtualTime::deterministic(),
             ClockSource::Host => VirtualTime::host(),
         }
+    }
+
+    fn host_random_u64(&self) -> Result<Option<u64>, HostError> {
+        if self.random_source == RandomSource::Deterministic {
+            return Ok(None);
+        }
+        let mut bytes = [0_u8; 8];
+        getrandom::getrandom(&mut bytes).map_err(|_| HostError::RandomUnavailable)?;
+        Ok(Some(u64::from_le_bytes(bytes)))
     }
 
     fn open_virtual_file_count(&self) -> Option<usize> {

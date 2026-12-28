@@ -322,7 +322,10 @@ impl PowerShellEmulator {
             ("io.path", "gettemppath") => {
                 Value::String(r"C:\Users\analysis\AppData\Local\Temp\".into())
             }
-            ("io.path", "getrandomfilename") => Value::String("cf_5f3759df.tmp".into()),
+            ("io.path", "getrandomfilename") => Value::String(host.host_random_u64()?.map_or_else(
+                || "cf_5f3759df.tmp".into(),
+                |random| format!("cf_{random:016x}.tmp"),
+            )),
             ("io.path", "getfilename") => Value::String(
                 args.first()
                     .map_or_else(String::new, Value::as_string)
@@ -980,12 +983,10 @@ impl PowerShellEmulator {
             (Value::Object(type_name), "next") if type_name.eq_ignore_ascii_case("random") => {
                 let minimum = args.first().and_then(Value::as_i64).unwrap_or_default();
                 let maximum = args.get(1).and_then(Value::as_i64).unwrap_or(i64::MAX);
-                self.random_state ^= self.random_state << 13;
-                self.random_state ^= self.random_state >> 7;
-                self.random_state ^= self.random_state << 17;
                 let width = maximum.saturating_sub(minimum).max(1);
-                let random = i64::try_from(self.random_state % u64::try_from(width).unwrap_or(1))
-                    .unwrap_or_default();
+                let random =
+                    i64::try_from(self.next_random(host)?.0 % u64::try_from(width).unwrap_or(1))
+                        .unwrap_or_default();
                 Value::Number(minimum.saturating_add(random))
             }
             (Value::Object(type_name), "computehash")

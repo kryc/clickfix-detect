@@ -1,6 +1,6 @@
 use crate::batch::BatchContext;
 use crate::runtime::Runtime;
-use emulator_core::Host;
+use emulator_core::{Host, HostError};
 use std::collections::BTreeMap;
 
 pub(crate) fn expand(
@@ -9,12 +9,12 @@ pub(crate) fn expand(
     batch: Option<&BatchContext>,
     loop_variables: &BTreeMap<char, String>,
     host: &dyn Host,
-) -> String {
-    let percent = expand_percent(source, runtime, batch, loop_variables, host);
+) -> Result<String, HostError> {
+    let percent = expand_percent(source, runtime, batch, loop_variables, host)?;
     if runtime.delayed_expansion {
         expand_delayed(&percent, runtime, host)
     } else {
-        percent
+        Ok(percent)
     }
 }
 
@@ -24,7 +24,7 @@ fn expand_percent(
     batch: Option<&BatchContext>,
     loop_variables: &BTreeMap<char, String>,
     host: &dyn Host,
-) -> String {
+) -> Result<String, HostError> {
     let mut output = String::new();
     let mut offset = 0;
     while offset < source.len() {
@@ -34,9 +34,10 @@ fn expand_percent(
         };
         let start = offset + relative;
         output.push_str(&source[offset..start]);
-        if let Some((value, consumed)) =
+        if let Some(expanded) =
             expand_percent_at(&source[start..], runtime, batch, loop_variables, host)
         {
+            let (value, consumed) = expanded?;
             output.push_str(&value);
             offset = start + consumed;
         } else {
@@ -44,7 +45,7 @@ fn expand_percent(
             offset = start + 1;
         }
     }
-    output
+    Ok(output)
 }
 
 fn expand_percent_at(
@@ -53,32 +54,32 @@ fn expand_percent_at(
     batch: Option<&BatchContext>,
     loop_variables: &BTreeMap<char, String>,
     host: &dyn Host,
-) -> Option<(String, usize)> {
+) -> Option<Result<(String, usize), HostError>> {
     let after = source.strip_prefix('%')?;
     let first = after.chars().next()?;
     if first == '%' {
         let remaining = &after[first.len_utf8()..];
         if let Some(variable) = remaining.chars().next() {
             if let Some(value) = loop_variables.get(&variable.to_ascii_uppercase()) {
-                return Some((value.clone(), 2 + variable.len_utf8()));
+                return Some(Ok((value.clone(), 2 + variable.len_utf8())));
             }
         }
-        return Some(("%".into(), 2));
+        return Some(Ok(("%".into(), 2)));
     }
     if first == '*' {
-        return batch.map(|context| (context.all_arguments(), 2));
+        return batch.map(|context| Ok((context.all_arguments(), 2)));
     }
     if first.is_ascii_digit() {
         let index = first.to_digit(10).unwrap_or_default() as usize;
-        return batch.map(|context| (context.argument(index), 2));
+        return batch.map(|context| Ok((context.argument(index), 2)));
     }
     if first == '~' {
-        return expand_modified(after, runtime, batch, loop_variables);
+        return expand_modified(after, runtime, batch, loop_variables).map(Ok);
     }
     if first.is_ascii_alphabetic() {
         let key = first.to_ascii_uppercase();
         if let Some(value) = loop_variables.get(&key) {
-            return Some((value.clone(), 1 + first.len_utf8()));
+            return Some(Ok((value.clone(), 1 + first.len_utf8())));
         }
         let following = &after[first.len_utf8()..];
         if following
@@ -86,16 +87,13 @@ fn expand_percent_at(
             .next()
             .is_none_or(|ch| ch != '%' && !is_environment_name_character(ch))
         {
-            return Some((format!("%{first}"), 1 + first.len_utf8()));
+            return Some(Ok((format!("%{first}"), 1 + first.len_utf8())));
         }
     }
 
     let end = after.find('%')?;
     let expression = &after[..end];
-    Some((
-        expand_environment_expression(expression, runtime, host),
-        end + 2,
-    ))
+    Some(expand_environment_expression(expression, runtime, host).map(|value| (value, end + 2)))
 }
 
 fn expand_modified(
@@ -170,16 +168,16 @@ fn expand_environment_expression(
     expression: &str,
     runtime: &mut Runtime,
     host: &dyn Host,
-) -> String {
+) -> Result<String, HostError> {
     let (name, transform) = expression
         .split_once(':')
         .map_or((expression, None), |(name, value)| (name, Some(value)));
-    let value = runtime.variable(name, host);
-    match transform {
+    let value = runtime.variable(name, host)?;
+    Ok(match transform {
         Some(slice) if slice.starts_with('~') => substring(&value, &slice[1..]),
         Some(replacement) => replace(&value, replacement),
         None => value,
-    }
+    })
 }
 
 fn substring(value: &str, specification: &str) -> String {
@@ -223,7 +221,11 @@ fn replace(value: &str, specification: &str) -> String {
     value.replace(old, new)
 }
 
-fn expand_delayed(source: &str, runtime: &mut Runtime, host: &dyn Host) -> String {
+fn expand_delayed(
+    source: &str,
+    runtime: &mut Runtime,
+    host: &dyn Host,
+) -> Result<String, HostError> {
     let mut output = String::new();
     let mut rest = source;
     while let Some(start) = rest.find('!') {
@@ -231,11 +233,11 @@ fn expand_delayed(source: &str, runtime: &mut Runtime, host: &dyn Host) -> Strin
         let after = &rest[start + 1..];
         let Some(end) = after.find('!') else {
             output.push_str(&rest[start..]);
-            return output;
+            return Ok(output);
         };
-        output.push_str(&runtime.variable(&after[..end], host));
+        output.push_str(&runtime.variable(&after[..end], host)?);
         rest = &after[end + 1..];
     }
     output.push_str(rest);
-    output
+    Ok(output)
 }

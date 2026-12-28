@@ -222,17 +222,19 @@ impl PowerShellEmulator {
                 let minimum = numeric_argument(arguments, &["-minimum"]).unwrap_or_default();
                 let maximum = numeric_argument(arguments, &["-maximum"]).unwrap_or(2_147_483_647);
                 let count = numeric_argument(arguments, &["-count"]).unwrap_or(1);
-                let values = (0..count)
-                    .map(|_| {
-                        self.random_state ^= self.random_state << 13;
-                        self.random_state ^= self.random_state >> 7;
-                        self.random_state ^= self.random_state << 17;
-                        let width = maximum.saturating_sub(minimum).max(1);
-                        let value = minimum
-                            + usize::try_from(self.random_state).unwrap_or_default() % width;
-                        Value::Number(i64::try_from(value).unwrap_or(i64::MAX))
-                    })
-                    .collect::<Vec<_>>();
+                let mut values = Vec::new();
+                for _ in 0..count {
+                    let (random, from_host) = self.next_random(host)?;
+                    let width = maximum.saturating_sub(minimum).max(1);
+                    let offset = if from_host {
+                        usize::try_from(random % u64::try_from(width).unwrap_or(u64::MAX))
+                            .unwrap_or_default()
+                    } else {
+                        usize::try_from(random).unwrap_or_default() % width
+                    };
+                    let value = minimum + offset;
+                    values.push(Value::Number(i64::try_from(value).unwrap_or(i64::MAX)));
+                }
                 if count == 1 {
                     values.into_iter().next()
                 } else {

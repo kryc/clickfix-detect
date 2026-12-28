@@ -368,7 +368,7 @@ impl CmdEmulator {
         }
     }
 
-    pub(crate) fn expand(&mut self, source: &str, host: &dyn Host) -> String {
+    pub(crate) fn expand(&mut self, source: &str, host: &dyn Host) -> Result<String, HostError> {
         expansion::expand(
             source,
             &mut self.runtime,
@@ -471,7 +471,7 @@ impl CmdEmulator {
         depth: usize,
     ) -> Result<CommandOutput, CmdError> {
         let raw = render_core(document, command);
-        let expanded = self.expand(&raw, host);
+        let expanded = self.expand(&raw, host)?;
         let mut output = if expanded == raw {
             host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
             host.emit(
@@ -699,19 +699,22 @@ impl CmdEmulator {
     ) -> Result<(), CmdError> {
         let redirections = redirections
             .iter()
-            .map(|redirection| syntax::Redirection {
-                stream: redirection.stream,
-                target: redirection
-                    .target
-                    .map(|target| {
-                        let expanded = self.expand(document.text(target), host);
+            .map(|redirection| {
+                let target = match redirection.target {
+                    Some(target) => {
+                        let expanded = self.expand(document.text(target), host)?;
                         unquote_and_unescape(&expanded)
-                    })
-                    .unwrap_or_default(),
-                append: redirection.append,
-                merge_to: redirection.merge_to,
+                    }
+                    None => String::new(),
+                };
+                Ok(syntax::Redirection {
+                    stream: redirection.stream,
+                    target,
+                    append: redirection.append,
+                    merge_to: redirection.merge_to,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, HostError>>()?;
         self.apply_redirections(output, redirections, host, depth)
     }
 

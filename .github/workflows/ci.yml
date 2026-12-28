@@ -71,6 +71,13 @@ jobs:
             --out-dir "$RUNNER_TEMP/clickfix-wasm-node" \
             target/wasm32-unknown-unknown/release/clickfix_wasm.wasm
           node clickfix-wasm/tests/node_smoke.cjs "$RUNNER_TEMP/clickfix-wasm-node/clickfix_wasm.js"
+          cargo build --locked --release --manifest-path runbox/Cargo.toml \
+            -p runbox-wasm-smoke --target wasm32-unknown-unknown
+          "$RUNNER_TEMP/wasm-bindgen/wasm-bindgen" --target nodejs \
+            --out-dir "$RUNNER_TEMP/runbox-wasm-node" \
+            target/wasm32-unknown-unknown/release/runbox_wasm_smoke.wasm
+          node runbox/wasm-smoke/node_smoke.cjs "$RUNNER_TEMP/runbox-wasm-node/runbox_wasm_smoke.js"
+          node runbox/wasm-smoke/node_smoke.cjs "$RUNNER_TEMP/runbox-wasm-node/runbox_wasm_smoke.js" unavailable
 
       - name: Compile fuzz targets
         shell: bash
