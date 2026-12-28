@@ -754,10 +754,9 @@ impl PowerShellEmulator {
         self.output_capture_depth += 1;
         let result = self.execute_script(parser, script, host, depth);
         self.output_capture_depth = self.output_capture_depth.saturating_sub(1);
-        let result = result?;
         self.stdout.truncate(stdout_start);
         let output = self.emitted_values.split_off(start);
-        Ok((result, output))
+        Ok((result?, output))
     }
 
     #[allow(clippy::too_many_lines)]

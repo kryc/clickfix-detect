@@ -28,6 +28,8 @@ workspace has its own lockfile.
 The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
+Parenthesized pipelines return their captured output without leaking
+intermediate pipeline output.
 Windows Script text-file streams keep per-stream read/write positions and
 retain file identity across moves and deletion when the host supports handles.
 Writes through an unlinked stream remain available as evidence.

@@ -120,6 +120,19 @@ impl PowerShellEmulator {
             }
             ExpressionKind::Parenthesized(inner) => {
                 let inner_text = parser.text(inner.range);
+                if crate::statement_parser::parse_statement(parser, inner_text).is_some_and(
+                    |statement| matches!(statement.kind, crate::ast::StatementKind::Pipeline(_)),
+                ) {
+                    let (result, mut output) =
+                        self.execute_script_collect(parser, inner_text, host, depth + 1)?;
+                    return Ok(if output.is_empty() {
+                        result.unwrap_or(Value::Null)
+                    } else if output.len() == 1 {
+                        output.pop().unwrap_or(Value::Null)
+                    } else {
+                        Value::Array(output)
+                    });
+                }
                 if matches!(inner.kind, ExpressionKind::Bare)
                     && self.looks_like_command_expression(parser, inner_text)
                 {

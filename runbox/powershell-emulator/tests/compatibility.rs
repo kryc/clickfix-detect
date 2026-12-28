@@ -565,6 +565,30 @@ fn cast_expressions_bind_before_binary_operators() {
 }
 
 #[test]
+fn parenthesized_pipelines_return_their_output() {
+    let (stdout, _) = emulate(
+        r"
+        $values = (3, 1, 2 | Sort-Object)
+        Write-Output ($values -join ',')
+        Write-Output ((Write-Output 'b' 'a' | Sort-Object) -join ',')
+        ",
+    );
+    assert_eq!(stdout, ["1,2,3", "a,b"]);
+}
+
+#[test]
+fn failed_parenthesized_pipelines_do_not_leak_captured_output() {
+    let (stdout, _) = emulate(
+        r"
+        try { $value = (Write-Output 'leak' | ForEach-Object { throw 'failure' }) }
+        catch { Write-Output 'caught' }
+        Write-Output 'after'
+        ",
+    );
+    assert_eq!(stdout, ["caught", "after"]);
+}
+
+#[test]
 fn short_circuits_logical_operators() {
     let (stdout, _) = emulate(
         r"
