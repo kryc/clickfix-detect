@@ -1,4 +1,6 @@
-use crate::{inspect, BinaryInspection, BinaryInspectionLimits, InspectionStatus};
+use binary_inspector::{
+    inspect, BinaryInspection, BinaryInspectionLimits, InspectionStatus, SignatureValidationStatus,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -108,9 +110,7 @@ fn features(inspection: &BinaryInspection) -> Vec<CalibrationFeature> {
     if inspection
         .signature_validation
         .as_ref()
-        .is_some_and(|signature| {
-            matches!(signature.status, crate::SignatureValidationStatus::Invalid)
-        })
+        .is_some_and(|signature| matches!(signature.status, SignatureValidationStatus::Invalid))
         || inspection.status == InspectionStatus::Partial
             && inspection
                 .warnings

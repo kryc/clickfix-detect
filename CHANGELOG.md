@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move labeled binary calibration from Runbox's binary inspector to ClickFix.
 - Split detector evaluation into rule families and a dedicated internal module.
 - Add golden reports for representative inert detector fixtures.
 - Allow platform profiles to override or remove virtual environment variables.

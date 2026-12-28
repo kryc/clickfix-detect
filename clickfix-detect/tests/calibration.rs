@@ -1,6 +1,5 @@
-use binary_inspector::{
-    calibrate, BinaryInspectionLimits, CalibrationClass, CalibrationFeature, CalibrationInput,
-};
+use binary_inspector::BinaryInspectionLimits;
+use clickfix_detect::{calibrate, CalibrationClass, CalibrationFeature, CalibrationInput};
 
 #[test]
 fn generated_cross_format_corpus_keeps_heuristics_non_scoring_and_measurable() {
@@ -59,7 +58,7 @@ fn generated_cross_format_corpus_keeps_heuristics_non_scoring_and_measurable() {
     assert!(frequency(suspicious, CalibrationFeature::WritableExecutableSection) >= 5_000);
 }
 
-fn frequency(summary: &binary_inspector::CalibrationSummary, feature: CalibrationFeature) -> u16 {
+fn frequency(summary: &clickfix_detect::CalibrationSummary, feature: CalibrationFeature) -> u16 {
     summary
         .frequencies
         .iter()

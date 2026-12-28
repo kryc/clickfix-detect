@@ -352,7 +352,8 @@ Native binary reports distinguish content-digest integrity, CMS signer
 cryptography, and certificate-chain trust. The first two are validated where
 bounded cross-platform support exists; trust-chain validation remains `null`
 unless a caller provides an explicit trust policy. Binary heuristic calibration
-is reported separately and does not affect verdict scores.
+is available through `clickfix_detect::calibrate` and does not affect verdict
+scores. It uses `binary_inspector::BinaryInspectionLimits` to bound inspection.
 
 ## CLI
 

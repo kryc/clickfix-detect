@@ -1,4 +1,3 @@
-mod calibration;
 mod capabilities;
 mod elf;
 mod heuristics;
@@ -10,10 +9,6 @@ mod probe;
 mod signatures;
 mod strings;
 
-pub use calibration::{
-    calibrate, CalibrationClass, CalibrationFeature, CalibrationFrequency, CalibrationInput,
-    CalibrationReport, CalibrationSummary,
-};
 pub use limits::BinaryInspectionLimits;
 pub use model::{
     BinaryCapability, BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator,

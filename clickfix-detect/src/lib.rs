@@ -1,6 +1,11 @@
+mod calibration;
 mod rules;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
+pub use calibration::{
+    calibrate, CalibrationClass, CalibrationFeature, CalibrationFrequency, CalibrationInput,
+    CalibrationReport, CalibrationSummary,
+};
 use emulator_core::{
     sha256_hex, AnalysisLimits, Artifact, BinaryInspectionRecord, CausalEdge, Engine, EventKind,
     HostPlatform, HostSnapshot, InspectionStatus, Ioc, NetworkActivity, NetworkPolicy,

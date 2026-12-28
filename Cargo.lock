@@ -342,6 +342,7 @@ version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "base64",
+ "binary-inspector",
  "clap",
  "cli-support",
  "criterion",
