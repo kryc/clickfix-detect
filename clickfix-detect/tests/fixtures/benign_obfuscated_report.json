@@ -1,0 +1,140 @@
+{
+  "schema_version": "7",
+  "analysis_mode": "thorough",
+  "analysis_status": "emulated",
+  "host_platform": "windows",
+  "input": {
+    "kind": "powershell_script",
+    "size": 143,
+    "sha256": "5786bf8d62ea79d95c0aae849d7b7934ca02e0c5ecc14a21d56cf3e7b5151c8d"
+  },
+  "verdict": "benign",
+  "risk": {
+    "score": 8,
+    "level": "low"
+  },
+  "confidence": {
+    "score": 100,
+    "completeness": 1.0,
+    "unsupported_operations": 0,
+    "limits_reached": 0
+  },
+  "findings": [
+    {
+      "rule_id": "behavior.decoding",
+      "title": "Payload decoded or unpacked embedded content",
+      "severity": "medium",
+      "score": 8,
+      "evidence": [
+        "decoded base64 content"
+      ]
+    }
+  ],
+  "trace": [
+    {
+      "sequence": 1,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "input",
+      "message": "received PowerShell script input",
+      "data": {
+        "bytes": "143"
+      }
+    },
+    {
+      "sequence": 2,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "parse",
+      "message": "parsed PowerShell input with span tokenizer",
+      "data": {
+        "bytes": "143",
+        "tokens": "29"
+      }
+    },
+    {
+      "sequence": 3,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "decode",
+      "message": "decoded base64 content",
+      "data": {
+        "output_bytes": "31",
+        "output_sha256": "8ed8fe446e8d26151f66759257fcc655dd407801ccc348d49f85ba014412cd68",
+        "transform": "base64"
+      }
+    },
+    {
+      "sequence": 4,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "artifact",
+      "message": "captured artifact decoded-base64",
+      "data": {
+        "artifact_id": "1",
+        "sha256": "8ed8fe446e8d26151f66759257fcc655dd407801ccc348d49f85ba014412cd68"
+      }
+    },
+    {
+      "sequence": 5,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "variable_assignment",
+      "message": "assigned $message",
+      "data": {
+        "value": "Test only: no action was taken."
+      }
+    },
+    {
+      "sequence": 6,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "command",
+      "message": "emulated PowerShell command write-output",
+      "data": {
+        "statement": "Write-Output $message"
+      }
+    },
+    {
+      "sequence": 7,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "output",
+      "message": "captured PowerShell output",
+      "data": {
+        "value": "Test only: no action was taken."
+      }
+    }
+  ],
+  "iocs": [],
+  "artifacts": [
+    {
+      "id": 1,
+      "kind": "decoded_text",
+      "name": "decoded-base64",
+      "media_type": "text/plain",
+      "size": 31,
+      "sha256": "8ed8fe446e8d26151f66759257fcc655dd407801ccc348d49f85ba014412cd68",
+      "text": "Test only: no action was taken.",
+      "truncated": false
+    }
+  ],
+  "virtual_files": [],
+  "virtual_directories": [],
+  "binary_inspections": [],
+  "script_signatures": [],
+  "causal_edges": [],
+  "network_urls": [],
+  "network_activity": [],
+  "safe_network_urls": [],
+  "warnings": [],
+  "steps_used": 7,
+  "prefilter": {
+    "decision": "candidate",
+    "input_bytes": 143,
+    "signals": [
+      "power_shell_syntax",
+      "encoding_or_obfuscation"
+    ]
+  }
+}

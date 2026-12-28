@@ -1,0 +1,263 @@
+{
+  "schema_version": "7",
+  "analysis_mode": "thorough",
+  "analysis_status": "emulated",
+  "host_platform": "windows",
+  "input": {
+    "kind": "raw_command",
+    "size": 216,
+    "sha256": "0f8f24f8875a5592d80dfa192025fd6f54141a00a8c48e4221388abf2ac57053"
+  },
+  "verdict": "malicious",
+  "risk": {
+    "score": 65,
+    "level": "high"
+  },
+  "confidence": {
+    "score": 100,
+    "completeness": 1.0,
+    "unsupported_operations": 0,
+    "limits_reached": 0
+  },
+  "findings": [
+    {
+      "rule_id": "powershell.encoded-command",
+      "title": "PowerShell encoded command",
+      "severity": "high",
+      "score": 22,
+      "evidence": [
+        "input contains \"-encodedcommand\""
+      ]
+    },
+    {
+      "rule_id": "powershell.defense-evasion-flags",
+      "title": "PowerShell launched with hidden or policy-bypass options",
+      "severity": "medium",
+      "score": 5,
+      "evidence": [
+        "input contains \"-windowstyle hidden\""
+      ]
+    },
+    {
+      "rule_id": "behavior.network-intent",
+      "title": "Payload attempted network access",
+      "severity": "low",
+      "score": 5,
+      "evidence": [
+        "blocked network request: GET https://example.invalid/clickfix-test"
+      ]
+    },
+    {
+      "rule_id": "powershell.encoded-remote-command",
+      "title": "Encoded PowerShell decoded into network-capable code",
+      "severity": "critical",
+      "score": 25,
+      "evidence": [
+        "encoded PowerShell produced a modeled network request after decoding"
+      ]
+    },
+    {
+      "rule_id": "behavior.decoding",
+      "title": "Payload decoded or unpacked embedded content",
+      "severity": "medium",
+      "score": 8,
+      "evidence": [
+        "decoded PowerShell -EncodedCommand"
+      ]
+    }
+  ],
+  "trace": [
+    {
+      "sequence": 1,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "input",
+      "message": "received raw command input",
+      "data": {
+        "command": "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand SQBuAHYAbwBrAGUALQBXAGUAYgBSAGUAcQB1AGUAcwB0ACAAJwBoAHQAdABwAHMAOgAvAC8AZQB4AGEAbQBwAGwAZQAuAGkAbgB2AGEAbABpAGQALwBjAGwAaQBjAGsAZgBpAHgALQB0AGUAcwB0ACcA\n\n"
+      }
+    },
+    {
+      "sequence": 2,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "command",
+      "message": "dispatching virtual executable powershell.exe",
+      "data": {
+        "command_line": "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand SQBuAHYAbwBrAGUALQBXAGUAYgBSAGUAcQB1AGUAcwB0ACAAJwBoAHQAdABwAHMAOgAvAC8AZQB4AGEAbQBwAGwAZQAuAGkAbgB2AGEAbABpAGQALwBjAGwAaQBjAGsAZgBpAHgALQB0AGUAcwB0ACcA\n\n",
+        "origin": "analysis input"
+      }
+    },
+    {
+      "sequence": 3,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "parse",
+      "message": "inspected script signature for encoded-command.ps1",
+      "data": {
+        "bytes": "57",
+        "sha256": "476b3bc3adb41ec46301bca8669611c2a32b03aedb61581e142d473f4f29c1da",
+        "status": "notpresent"
+      }
+    },
+    {
+      "sequence": 4,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "artifact",
+      "message": "captured artifact encoded-command.ps1",
+      "data": {
+        "artifact_id": "1",
+        "sha256": "476b3bc3adb41ec46301bca8669611c2a32b03aedb61581e142d473f4f29c1da"
+      }
+    },
+    {
+      "sequence": 5,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "decode",
+      "message": "decoded PowerShell -EncodedCommand",
+      "data": {
+        "decoded_bytes": "57"
+      }
+    },
+    {
+      "sequence": 6,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "parse",
+      "message": "parsed PowerShell input with span tokenizer",
+      "data": {
+        "bytes": "57",
+        "tokens": "3"
+      }
+    },
+    {
+      "sequence": 7,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "command",
+      "message": "emulated PowerShell command invoke-webrequest",
+      "data": {
+        "statement": "Invoke-WebRequest 'https://example.invalid/clickfix-test'"
+      }
+    },
+    {
+      "sequence": 8,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "command",
+      "message": "modeled PowerShell HTTP request options",
+      "data": {
+        "maximum_redirection": "5",
+        "method": "GET",
+        "timeout_seconds": "0",
+        "use_default_credentials": "false"
+      }
+    },
+    {
+      "sequence": 9,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "network_intent",
+      "message": "blocked network request: GET https://example.invalid/clickfix-test",
+      "data": {
+        "method": "GET",
+        "network_access": "blocked",
+        "origin": "PowerShell invoke-webrequest",
+        "request_body_bytes": "0",
+        "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "request_headers": "0",
+        "response_bytes": "0",
+        "response_status": "200",
+        "url": "https://example.invalid/clickfix-test"
+      }
+    }
+  ],
+  "iocs": [
+    {
+      "kind": "url",
+      "value": "https://example.invalid/clickfix-test",
+      "source": "PowerShell invoke-webrequest",
+      "depth": 0
+    },
+    {
+      "kind": "domain",
+      "value": "example.invalid",
+      "source": "PowerShell invoke-webrequest",
+      "depth": 0
+    }
+  ],
+  "artifacts": [
+    {
+      "id": 1,
+      "kind": "script",
+      "name": "encoded-command.ps1",
+      "media_type": "text/x-powershell",
+      "size": 57,
+      "sha256": "476b3bc3adb41ec46301bca8669611c2a32b03aedb61581e142d473f4f29c1da",
+      "text": "Invoke-WebRequest 'https://example.invalid/clickfix-test'",
+      "truncated": false,
+      "script_signature_sha256": "476b3bc3adb41ec46301bca8669611c2a32b03aedb61581e142d473f4f29c1da"
+    }
+  ],
+  "virtual_files": [],
+  "virtual_directories": [],
+  "binary_inspections": [],
+  "script_signatures": [
+    {
+      "sha256": "476b3bc3adb41ec46301bca8669611c2a32b03aedb61581e142d473f4f29c1da",
+      "inspection": {
+        "status": "not_present",
+        "extension": "ps1",
+        "encoding": "utf8",
+        "block_style": "hash_comment",
+        "signed_content_bytes": 0,
+        "signature_start": 0,
+        "signature_end": 0,
+        "signature_bytes": 0,
+        "signer_count": 0,
+        "certificate_count": 0,
+        "timestamp": {
+          "present": false,
+          "signer_count": 0
+        }
+      },
+      "sources": [
+        {
+          "name": "encoded-command.ps1",
+          "engine": "runbox",
+          "depth": 0
+        }
+      ]
+    }
+  ],
+  "causal_edges": [],
+  "network_urls": [
+    "https://example.invalid/clickfix-test"
+  ],
+  "network_activity": [
+    {
+      "method": "GET",
+      "url": "https://example.invalid/clickfix-test",
+      "origin": "PowerShell invoke-webrequest",
+      "depth": 0,
+      "outcome": "blocked",
+      "status": 200,
+      "response_bytes": 0
+    }
+  ],
+  "safe_network_urls": [],
+  "warnings": [],
+  "steps_used": 6,
+  "prefilter": {
+    "decision": "candidate",
+    "input_bytes": 216,
+    "signals": [
+      "command_interpreter",
+      "power_shell_syntax",
+      "executable_or_script",
+      "encoding_or_obfuscation"
+    ]
+  }
+}
