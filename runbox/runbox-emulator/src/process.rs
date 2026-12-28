@@ -35,6 +35,10 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn open_virtual_file_count(&self) -> Option<usize> {
+        Host::open_virtual_file_count(&self.host)
+    }
+
     fn is_virtual_write_handle_open(&self, handle: VirtualWriteHandle) -> bool {
         Host::is_virtual_write_handle_open(&self.host, handle)
     }

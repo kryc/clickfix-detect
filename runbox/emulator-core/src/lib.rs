@@ -935,6 +935,11 @@ pub trait Host {
         None
     }
 
+    /// Return the number of open virtual file handles, when available.
+    fn open_virtual_file_count(&self) -> Option<usize> {
+        None
+    }
+
     /// Read bytes from a stable handle, advancing its position.
     ///
     /// # Errors
@@ -3916,6 +3921,10 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn open_virtual_file_count(&self) -> Option<usize> {
+        Some(self.open_read_handles.len() + self.open_write_handles.len())
+    }
+
     fn is_virtual_write_handle_open(&self, handle: VirtualWriteHandle) -> bool {
         self.open_write_handles.contains_key(&handle)
     }

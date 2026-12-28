@@ -42,7 +42,7 @@ impl Parser<'_> {
             if flow != Flow::Continue {
                 return Ok(flow);
             }
-            self.runtime.collect_after_top_level_statement();
+            self.runtime.collect_after_top_level_statement(self.host);
         }
         Ok(Flow::Continue)
     }
