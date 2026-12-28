@@ -27,6 +27,8 @@ pub struct BashResult {
     #[serde(default)]
     pub stdout_bytes: Option<Vec<u8>>,
     #[serde(default)]
+    pub stderr_bytes: Option<Vec<u8>>,
+    #[serde(default)]
     pub stdin_consumed: usize,
 }
 
@@ -253,6 +255,7 @@ impl BashEmulator {
             exit_code,
             exited,
             stdout_bytes: output.raw_stdout,
+            stderr_bytes: output.raw_stderr,
             stdin_consumed: stdin_before.saturating_sub(stdin_after),
         })
     }
@@ -1028,6 +1031,7 @@ impl BashEmulator {
                 exit_code,
                 causes,
                 stdout_bytes,
+                stderr_bytes,
                 stdin_consumed,
             }) => {
                 if let Some(stdin) = self.stdin.as_mut() {
@@ -1037,7 +1041,7 @@ impl BashEmulator {
                     stdout,
                     raw_stdout: stdout_bytes,
                     stderr,
-                    raw_stderr: None,
+                    raw_stderr: stderr_bytes,
                     code: exit_code,
                     causes,
                 })

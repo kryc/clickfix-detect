@@ -125,10 +125,11 @@ impl Runbox {
         }
         emulator.set_stdin(stdin.to_vec());
         let result = emulator.emulate_with_args(script, script_name, arguments, self, depth)?;
-        self.record_process_result_with_stdout_bytes(
+        self.record_process_result_with_stream_bytes(
             &result.stdout,
             result.stdout_bytes.as_deref(),
             &result.stderr,
+            result.stderr_bytes.as_deref(),
             result.exit_code,
         );
         if let Some(frame) = self.process_frames.last_mut() {

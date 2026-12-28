@@ -375,10 +375,11 @@ impl Runbox {
         };
         let finished = self.host.finish_process(id, exit_code);
         debug_assert!(finished);
-        self.record_process_result_with_stdout_bytes(
+        self.record_process_result_with_stream_bytes(
             &result.stdout,
             result.stdout_bytes.as_deref(),
             &result.stderr,
+            result.stderr_bytes.as_deref(),
             result.exit_code,
         );
         dispatched.map(|()| result.stdin_consumed)
@@ -514,30 +515,30 @@ impl Runbox {
         stderr: &[String],
         exit_code: i32,
     ) {
+        self.record_process_result_with_stream_bytes(stdout, stdout_bytes, stderr, None, exit_code);
+    }
+
+    pub(crate) fn record_process_result_with_stream_bytes(
+        &mut self,
+        stdout: &[String],
+        stdout_bytes: Option<&[u8]>,
+        stderr: &[String],
+        stderr_bytes: Option<&[u8]>,
+        exit_code: i32,
+    ) {
         if let Some(frame) = self.process_frames.last_mut() {
-            if frame.stdout_bytes.is_some() || stdout_bytes.is_some() {
-                let bytes = frame.stdout_bytes.get_or_insert_with(|| {
-                    if frame.stdout.is_empty() {
-                        Vec::new()
-                    } else {
-                        format!("{}\n", frame.stdout.join("\n")).into_bytes()
-                    }
-                });
-                if let Some(stdout_bytes) = stdout_bytes {
-                    bytes.extend_from_slice(stdout_bytes);
-                } else if !stdout.is_empty() {
-                    bytes.extend_from_slice(format!("{}\n", stdout.join("\n")).as_bytes());
-                }
-            }
-            if let Some(bytes) = &frame.stdout_bytes {
-                frame.stdout = String::from_utf8_lossy(bytes)
-                    .lines()
-                    .map(str::to_owned)
-                    .collect();
-            } else {
-                frame.stdout.extend_from_slice(stdout);
-            }
-            frame.stderr.extend_from_slice(stderr);
+            append_process_stream(
+                &mut frame.stdout,
+                &mut frame.stdout_bytes,
+                stdout,
+                stdout_bytes,
+            );
+            append_process_stream(
+                &mut frame.stderr,
+                &mut frame.stderr_bytes,
+                stderr,
+                stderr_bytes,
+            );
             frame.exit_code = exit_code;
         }
     }
@@ -622,6 +623,34 @@ impl Runbox {
             .virtual_file(&candidate)
             .is_some()
             .then_some(candidate)
+    }
+}
+
+fn append_process_stream(
+    lines: &mut Vec<String>,
+    bytes: &mut Option<Vec<u8>>,
+    new_lines: &[String],
+    new_bytes: Option<&[u8]>,
+) {
+    if bytes.is_some() || new_bytes.is_some() {
+        let output = bytes.get_or_insert_with(|| {
+            if lines.is_empty() {
+                Vec::new()
+            } else {
+                format!("{}\n", lines.join("\n")).into_bytes()
+            }
+        });
+        if let Some(new_bytes) = new_bytes {
+            output.extend_from_slice(new_bytes);
+        } else if !new_lines.is_empty() {
+            output.extend_from_slice(format!("{}\n", new_lines.join("\n")).as_bytes());
+        }
+        *lines = String::from_utf8_lossy(output)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+    } else {
+        lines.extend_from_slice(new_lines);
     }
 }
 
