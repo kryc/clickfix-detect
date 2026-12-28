@@ -14,6 +14,7 @@ move the relevant entries into a dated section.
 - Reject Windows Script EOF checks on handles belonging to a different host.
 - Preserve Windows Script streams when close is attempted on a different host.
 - Reclaim discarded text streams between top-level JScript statements.
+- Avoid repeated JScript heap scans while virtual file handle capacity remains.
 - Preserve binary and newline-sensitive stdin across Bash process launches.
 - Preserve binary stdout from modeled POSIX Base64 and nested Bash processes.
 - Forward inherited stdin bytes to associated shell scripts.

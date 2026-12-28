@@ -120,9 +120,12 @@ impl Runtime {
         self.jscript_depth -= 1;
     }
 
-    pub fn collect_after_top_level_statement(&mut self) {
+    pub fn collect_after_top_level_statement(&mut self, host: &dyn Host) {
         if self.source_depth == 1
             && self.jscript_depth == 1
+            && host
+                .open_virtual_file_count()
+                .is_none_or(|count| count >= host.limits().max_open_virtual_files)
             && self
                 .com_objects
                 .iter()

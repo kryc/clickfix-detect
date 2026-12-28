@@ -178,6 +178,34 @@ WScript.Echo(retained.ReadAll()); retained.Close();"#,
 }
 
 #[test]
+fn discarded_streams_are_collected_when_other_handles_fill_the_limit() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 2,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let other = host
+        .open_virtual_file_read(r"C:\file.txt")
+        .unwrap()
+        .unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+f.OpenTextFile("C:\\file.txt", 1);
+var input = f.OpenTextFile("C:\\file.txt", 1);
+WScript.Echo(input.ReadAll()); input.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+    assert!(host.close_virtual_file_handle(other));
+}
+
+#[test]
 fn top_level_collection_preserves_shadowed_function_arguments() {
     let mut host = host();
     host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
