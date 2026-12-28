@@ -1,4 +1,3 @@
-mod capabilities;
 mod elf;
 mod heuristics;
 mod limits;
@@ -79,6 +78,5 @@ pub fn inspect(bytes: &[u8], limits: &BinaryInspectionLimits) -> Option<BinaryIn
         ));
     }
     inspection.indicators = strings::indicators(inspected, limits);
-    inspection.capabilities = capabilities::infer(&inspection.imports, &inspection.dependencies);
     Some(inspection)
 }

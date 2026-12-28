@@ -355,7 +355,8 @@ unless a caller provides an explicit trust policy. Binary heuristic calibration
 is available through `clickfix_detect::calibrate` and does not affect verdict
 scores. It uses `binary_inspector::BinaryInspectionLimits` to bound inspection.
 High-entropy section labels in detector reports are derived by ClickFix from
-Runbox's neutral per-section entropy measurements.
+Runbox's neutral per-section entropy measurements; capability labels are
+derived from imports and dependencies.
 
 ## CLI
 

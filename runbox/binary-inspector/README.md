@@ -9,7 +9,7 @@ executes the inspected file.
 - SHA-256, original size, inspected byte count, format, kind, architectures,
   endianness, bitness, and entry point;
 - bounded sections or segments with file/virtual ranges and permissions;
-- bounded imports, exports, dependencies, capability tags, and static
+- bounded imports, exports, dependencies, and static
   indicators;
 - basic ASLR/PIE, NX-stack, stack-canary, RELRO, CFG, high-entropy VA, and
   signature metadata where the format exposes it;
@@ -30,8 +30,9 @@ let report = inspect(bytes, &BinaryInspectionLimits::default());
 ```
 
 Corpus calibration with benign and suspicious labels belongs to ClickFix, not
-the binary inspector. The legacy `high_entropy_sections` field is left empty;
-ClickFix derives its threshold-based classification from section measurements.
+the binary inspector. The legacy `high_entropy_sections` and `capabilities`
+fields are left empty; ClickFix derives these classifications from section
+measurements, imports, and dependencies.
 
 Limits are independent from virtual-file and artifact retention limits so a
 caller can inspect original downloaded bytes before retaining a smaller virtual

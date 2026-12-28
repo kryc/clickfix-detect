@@ -120,6 +120,7 @@ fn elf_truncation_counts_the_entries_that_collection_reports() {
     let inspection = inspect(&dynamic_elf64_importing_system(), &limits).unwrap();
     assert_eq!(inspection.imports.len(), 1);
     assert_eq!(inspection.imports[0].symbol, "system");
+    assert!(inspection.capabilities.is_empty());
     assert!(inspection.warnings.is_empty(), "{:?}", inspection.warnings);
     assert_eq!(inspection.status, InspectionStatus::Complete);
 

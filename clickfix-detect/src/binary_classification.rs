@@ -1,4 +1,5 @@
-use crate::{BinaryCapability, BinaryImport};
+use binary_inspector::{BinaryCapability, BinaryImport, BinarySection};
+use emulator_core::BinaryInspectionRecord;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -129,6 +130,33 @@ pub(crate) fn infer(imports: &[BinaryImport], dependencies: &[String]) -> Vec<Bi
     capabilities.into_iter().collect()
 }
 
+pub(crate) fn high_entropy_sections(sections: &[BinarySection]) -> Vec<String> {
+    sections
+        .iter()
+        .filter(|section| section.file_size >= 256)
+        .filter(|section| {
+            section
+                .entropy_milli_bits
+                .is_some_and(|entropy| entropy >= 7_200)
+        })
+        .map(|section| section.name.clone())
+        .collect()
+}
+
+pub(crate) fn classify_inspections(
+    records: Vec<BinaryInspectionRecord>,
+) -> Vec<BinaryInspectionRecord> {
+    records
+        .into_iter()
+        .map(|mut record| {
+            let inspection = &mut record.inspection;
+            inspection.high_entropy_sections = high_entropy_sections(&inspection.sections);
+            inspection.capabilities = infer(&inspection.imports, &inspection.dependencies);
+            record
+        })
+        .collect()
+}
+
 fn normalize_symbol(symbol: &str) -> String {
     let symbol = symbol.split('@').next().unwrap_or_default();
     symbol.trim_start_matches('_').to_ascii_lowercase()
@@ -144,6 +172,24 @@ mod tests {
             symbol: symbol.into(),
             ordinal: None,
         }
+    }
+
+    #[test]
+    fn report_classification_uses_neutral_imports() {
+        let mut inspection = binary_inspector::inspect(
+            b"\x7fELF",
+            &binary_inspector::BinaryInspectionLimits::default(),
+        )
+        .unwrap();
+        inspection.imports.push(import("libc.so.6", "system"));
+        let records = classify_inspections(vec![BinaryInspectionRecord {
+            inspection,
+            sources: Vec::new(),
+        }]);
+        assert_eq!(
+            records[0].inspection.capabilities,
+            [BinaryCapability::ProcessExecution]
+        );
     }
 
     #[test]

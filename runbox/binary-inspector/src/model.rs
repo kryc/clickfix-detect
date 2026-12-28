@@ -161,6 +161,7 @@ pub struct BinaryInspection {
     pub high_entropy_sections: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gnu_properties: Vec<String>,
+    /// Reserved for downstream classification; the inspector leaves this empty.
     pub capabilities: Vec<BinaryCapability>,
     pub indicators: Vec<BinaryIndicator>,
     pub warnings: Vec<String>,

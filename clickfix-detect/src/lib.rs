@@ -1,3 +1,4 @@
+mod binary_classification;
 mod calibration;
 mod rules;
 
@@ -844,7 +845,9 @@ impl Detector {
             artifacts: snapshot.artifacts,
             virtual_files: snapshot.virtual_files,
             virtual_directories: snapshot.virtual_directories,
-            binary_inspections: calibration::classify_inspections(snapshot.binary_inspections),
+            binary_inspections: binary_classification::classify_inspections(
+                snapshot.binary_inspections,
+            ),
             script_signatures: snapshot.script_signatures,
             causal_edges: snapshot.causal_edges,
             network_urls,

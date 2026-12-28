@@ -1,8 +1,7 @@
+use crate::binary_classification::high_entropy_sections;
 use binary_inspector::{
-    inspect, BinaryInspection, BinaryInspectionLimits, BinarySection, InspectionStatus,
-    SignatureValidationStatus,
+    inspect, BinaryInspection, BinaryInspectionLimits, InspectionStatus, SignatureValidationStatus,
 };
-use emulator_core::BinaryInspectionRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -135,32 +134,6 @@ fn features(inspection: &BinaryInspection) -> Vec<CalibrationFeature> {
         features.push(CalibrationFeature::WritableExecutableSection);
     }
     features
-}
-
-pub(crate) fn high_entropy_sections(sections: &[BinarySection]) -> Vec<String> {
-    sections
-        .iter()
-        .filter(|section| section.file_size >= 256)
-        .filter(|section| {
-            section
-                .entropy_milli_bits
-                .is_some_and(|entropy| entropy >= 7_200)
-        })
-        .map(|section| section.name.clone())
-        .collect()
-}
-
-pub(crate) fn classify_inspections(
-    records: Vec<BinaryInspectionRecord>,
-) -> Vec<BinaryInspectionRecord> {
-    records
-        .into_iter()
-        .map(|mut record| {
-            record.inspection.high_entropy_sections =
-                high_entropy_sections(&record.inspection.sections);
-            record
-        })
-        .collect()
 }
 
 fn basis_points(count: usize, total: usize) -> u16 {
