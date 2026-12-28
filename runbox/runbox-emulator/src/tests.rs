@@ -1783,6 +1783,42 @@ fn powershell_launched_children_inherit_the_current_directory() {
 }
 
 #[test]
+fn bash_launch_errors_return_failure_in_direct_and_scheduled_processes() {
+    use emulator_core::ProcessState;
+
+    for (args, expected_code, diagnostic) in [
+        (vec!["missing.sh"], 127, "No such file or directory"),
+        (vec!["-c"], 2, "option requires an argument"),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let mut intent = scheduled_bash("");
+            intent.args = args.iter().map(|arg| (*arg).into()).collect();
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let slice = runbox.run_next_process_slice().unwrap().unwrap();
+                assert_eq!(
+                    runbox.host().processes()[0].state,
+                    ProcessState::Exited(expected_code)
+                );
+                slice.result.unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, expected_code, "{args:?}, {scheduled}");
+            assert!(
+                result
+                    .stderr_lines()
+                    .iter()
+                    .any(|line| line.contains(diagnostic)),
+                "{args:?}, {scheduled}: {:?}",
+                result.stderr_lines()
+            );
+        }
+    }
+}
+
+#[test]
 fn unreadable_shell_scripts_report_permission_failure() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),

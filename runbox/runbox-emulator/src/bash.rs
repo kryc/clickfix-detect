@@ -51,6 +51,12 @@ impl Runbox {
             let Some(script) = arguments.get(index + 1) else {
                 self.host
                     .unsupported(Engine::Bash, depth, "shell -c command was empty");
+                self.record_process_error(
+                    Engine::Bash,
+                    depth,
+                    &format!("{shell}: -c: option requires an argument"),
+                    2,
+                );
                 return Ok(None);
             };
             return Ok(Some(BashLaunch {
@@ -74,6 +80,12 @@ impl Runbox {
                         Engine::Bash,
                         depth,
                         &format!("shell script is absent from the virtual filesystem: {path}"),
+                    );
+                    self.record_process_error(
+                        Engine::Bash,
+                        depth,
+                        &format!("{shell}: {path}: No such file or directory"),
+                        127,
                     );
                     return Ok(None);
                 }

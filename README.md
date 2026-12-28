@@ -73,6 +73,8 @@ is trusted embedder code, not sandboxed by Runbox.
 newlines; text-oriented models can use `stdin_lines()` for a lossy line view.
 Bash forwards inherited and redirected stdin to external processes.
 Associated shell scripts also inherit their caller's stdin bytes.
+Missing Bash script files and missing `-c` arguments produce diagnostics and
+nonzero exit statuses for both synchronous and scheduled launches.
 `BashEmulator::start_execution` supports resumable submissions that yield
 between top-level pipelines. Callers must preserve one host execution scope
 across all steps. Compound commands and pipeline stages remain synchronous.
