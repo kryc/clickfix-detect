@@ -104,7 +104,7 @@ impl Runbox {
         )
     }
 
-    fn emulate_bash_with_args_and_stdin(
+    pub(crate) fn emulate_bash_with_args_and_stdin(
         &mut self,
         script: &str,
         script_name: &str,

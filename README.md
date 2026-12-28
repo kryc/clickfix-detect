@@ -44,6 +44,7 @@ otherwise.
 `ProcessIntent::stdin` carries exact bytes, including binary data and final
 newlines; text-oriented models can use `stdin_lines()` for a lossy line view.
 Bash forwards inherited and redirected stdin to external processes.
+Associated shell scripts also inherit their caller's stdin bytes.
 `ProcessResult::stdout_bytes` and `BashResult::stdout_bytes` retain exact
 stdout when supported by the model, including binary POSIX Base64 decoding;
 other text-oriented output is reconstructed from lines when mixed with exact
