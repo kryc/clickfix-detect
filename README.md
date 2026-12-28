@@ -591,6 +591,8 @@ Modeled `wget` reports server error statuses instead of writing error pages.
 `msiexec` also rejects HTTP error pages instead of treating them as packages.
 Remote MSBuild projects are not executed from HTTP error responses.
 Queued child processes remain pending if dispatch stops at a resource limit.
+Interpreter input-size limits also interrupt the active queued process instead
+of being treated as an ordinary emulation failure.
 Runbox exposes session-local records for top-level submissions and registered
 process requests, including
 their parent IDs and queued, running, suspended, exited, interrupted, or handed-off state.

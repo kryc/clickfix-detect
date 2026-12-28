@@ -33,6 +33,7 @@ move the relevant entries into a dated section.
 - Cooperatively schedule Bash scripts launched from virtual files or stdin.
 - Allow suspended cooperative processes to be interrupted.
 - Report Bash's synchronous background fallback on the correct pipeline.
+- Stop queued dispatch on interpreter input limits without discarding pending processes.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
