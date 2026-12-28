@@ -109,6 +109,7 @@ Listing the root directory does not include an empty entry for the root itself.
 Linux external `find` reports inaccessible directories without traversing them.
 Direct virtual-host path access checks search permission on directories
 encountered before `..`, even when normalization removes those components.
+Bash `cat`, `source`, and redirections preserve those components for access checks.
 Bash `touch` reports denied operands and continues with subsequent operands.
 Bash `cp` reports denied destinations as command failures.
 Bash `tee` reports denied destinations while preserving stdout and other writes.

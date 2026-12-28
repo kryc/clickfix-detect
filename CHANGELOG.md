@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve parent path components for Bash reads and redirection access checks.
 - Check directory search permission before resolving parent path components.
 - Group Bash text utility implementations in a dedicated module.
 - Report denied Bash `uniq` output files as command failures.

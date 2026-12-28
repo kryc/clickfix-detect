@@ -180,7 +180,7 @@ pub(super) fn cat(
     let mut output = CommandOutput::default();
     let mut raw = Vec::new();
     for path in paths {
-        let path = emulator.runtime.resolve_path(path);
+        let path = emulator.runtime.resolve_access_path(path);
         let bytes = match host.try_read_file(&path, Engine::Bash, depth) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {

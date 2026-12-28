@@ -684,6 +684,33 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn bash_reads_and_redirects_check_search_before_parent_components() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/data", b"evidence").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o400)
+        .unwrap();
+    for script in [
+        "cat /tmp/locked/../data",
+        "source /tmp/locked/../data",
+        "cat < /tmp/locked/../data",
+        "echo changed > /tmp/locked/../data",
+    ] {
+        let output = BashEmulator::new().emulate(script, &mut host, 0).unwrap();
+        assert_ne!(output.exit_code, 0, "{script}");
+        assert!(
+            output
+                .stderr
+                .iter()
+                .any(|line| line.contains("Permission denied")),
+            "{script}: {:?}",
+            output.stderr
+        );
+        assert_eq!(host.virtual_file("/tmp/data"), Some(&b"evidence"[..]));
+    }
+}
+
+#[test]
 fn uniq_reports_denied_output_file() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/input", b"one\none\n").unwrap();

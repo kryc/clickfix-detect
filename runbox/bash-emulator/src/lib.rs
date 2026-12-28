@@ -1424,7 +1424,7 @@ impl BashEmulator {
                             continue;
                         };
                         let target = self.expand_word(document, target, host, depth)?;
-                        let path = self.runtime.resolve_path(&target);
+                        let path = self.runtime.resolve_access_path(&target);
                         match Self::open_input_redirection(&path, host, depth)? {
                             Ok(input) => Some(input),
                             Err(output) => return Ok(Some(output)),
@@ -1626,7 +1626,7 @@ impl BashEmulator {
                 continue;
             }
             let target = self.expand_word(document, target, host, depth)?;
-            let path = self.runtime.resolve_path(&target);
+            let path = self.runtime.resolve_access_path(&target);
             let append = redirection.kind == RedirectKind::Append;
             let opened =
                 host.lease_virtual_file_write(&path, append, !append, true, Engine::Bash, depth);
@@ -1800,7 +1800,7 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
-        let path = self.runtime.resolve_path(path);
+        let path = self.runtime.resolve_access_path(path);
         let bytes = match host.try_read_file(&path, Engine::Bash, depth) {
             Ok(Some(bytes)) => bytes,
             result => {

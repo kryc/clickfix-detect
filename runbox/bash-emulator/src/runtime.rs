@@ -64,6 +64,10 @@ impl Default for Runtime {
 
 impl Runtime {
     pub(crate) fn resolve_path(&self, path: &str) -> String {
+        emulator_core::normalize_posix_path(&self.resolve_access_path(path))
+    }
+
+    pub(crate) fn resolve_access_path(&self, path: &str) -> String {
         let path = path.trim();
         let path = if path == "~" {
             "/Users/analysis".into()
@@ -76,7 +80,11 @@ impl Runtime {
         } else {
             format!("{}/{}", self.current_directory.trim_end_matches('/'), path)
         };
-        emulator_core::normalize_posix_path(&path)
+        if path.split('/').any(|component| component == "..") {
+            path
+        } else {
+            emulator_core::normalize_posix_path(&path)
+        }
     }
 
     pub(crate) fn variable(&self, name: &str, environment: Option<&str>) -> String {
