@@ -26,6 +26,7 @@ move the relevant entries into a dated section.
 - Preserve stdin when modeled crontab reads an existing file.
 - Report a missing crontab input file without consuming stdin.
 - Expose process stdout and stderr as bytes, with text line helpers.
+- Add resumable Bash execution at top-level pipeline boundaries.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.

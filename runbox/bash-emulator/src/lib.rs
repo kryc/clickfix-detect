@@ -59,6 +59,8 @@ pub enum BashError {
     Parser(String),
     #[error("bash loop iteration limit {limit} reached")]
     LoopLimit { limit: usize },
+    #[error("bash execution has stopped after an error")]
+    ExecutionStopped,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -66,6 +68,19 @@ pub struct BashEmulator {
     runtime: Runtime,
     stdin: Option<InputStream>,
     pipe_causes: Vec<CausalEntity>,
+}
+
+/// A Bash submission that can yield between top-level pipelines.
+#[derive(Debug)]
+pub struct BashExecution {
+    emulator: BashEmulator,
+    document: ParsedDocument,
+    next_item: usize,
+    aggregate: CommandOutput,
+    stdin_before: usize,
+    depth: usize,
+    result: Option<BashResult>,
+    failed: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -121,6 +136,99 @@ impl CommandOutput {
     }
 }
 
+impl BashExecution {
+    /// Run at most one top-level pipeline, returning a result when complete.
+    ///
+    /// Compound commands and individual pipeline stages still run to completion.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a command or configured host limit fails.
+    pub fn step(&mut self, host: &mut dyn Host) -> Result<Option<BashResult>, BashError> {
+        if self.failed {
+            return Err(BashError::ExecutionStopped);
+        }
+        if let Some(result) = &self.result {
+            return Ok(Some(result.clone()));
+        }
+        while let Some(item) = self.document.program().items.get(self.next_item) {
+            if !matches!(self.emulator.runtime.flow, FlowControl::None) {
+                break;
+            }
+            self.next_item += 1;
+            let should_run = match item.operator {
+                ListOperator::Always | ListOperator::Background => true,
+                ListOperator::OnSuccess => self.aggregate.code == 0,
+                ListOperator::OnFailure => self.aggregate.code != 0,
+            };
+            if !should_run {
+                continue;
+            }
+            if item.operator == ListOperator::Background {
+                host.unsupported(
+                    Engine::Bash,
+                    self.depth,
+                    "background command was emulated synchronously",
+                );
+            }
+            let mut output = match self.emulator.execute_pipeline(
+                &self.document,
+                &item.pipeline,
+                host,
+                self.depth,
+            ) {
+                Ok(output) => output,
+                Err(error) => {
+                    self.failed = true;
+                    return Err(error);
+                }
+            };
+            self.aggregate.append_stdout(&mut output);
+            self.aggregate.append_stderr(&mut output);
+            self.aggregate.causes.append(&mut output.causes);
+            self.aggregate.causes.sort();
+            self.aggregate.causes.dedup();
+            self.aggregate.code = output.code;
+            self.emulator.runtime.last_status = output.code;
+            if self.next_item < self.document.program().items.len()
+                && matches!(self.emulator.runtime.flow, FlowControl::None)
+            {
+                return Ok(None);
+            }
+            break;
+        }
+
+        let exited = matches!(self.emulator.runtime.flow, FlowControl::Exit(_));
+        let exit_code = match self.emulator.runtime.flow {
+            FlowControl::Exit(code) | FlowControl::Return(code) => code,
+            _ => self.aggregate.code,
+        };
+        self.emulator.runtime.last_status = exit_code;
+        let stdin_after = self
+            .emulator
+            .stdin
+            .as_ref()
+            .map_or(0, |input| input.remaining().len());
+        let result = BashResult {
+            stdout: self.aggregate.stdout.clone(),
+            stderr: self.aggregate.stderr.clone(),
+            exit_code,
+            exited,
+            stdout_bytes: self.aggregate.raw_stdout.clone(),
+            stderr_bytes: self.aggregate.raw_stderr.clone(),
+            stdin_consumed: self.stdin_before.saturating_sub(stdin_after),
+        };
+        self.result = Some(result.clone());
+        Ok(Some(result))
+    }
+
+    /// Recover the emulator state, abandoning any remaining commands.
+    #[must_use]
+    pub fn into_emulator(self) -> BashEmulator {
+        self.emulator
+    }
+}
+
 impl BashEmulator {
     #[must_use]
     pub fn new() -> Self {
@@ -154,6 +262,56 @@ impl BashEmulator {
             .iter()
             .map(|argument| argument.as_ref().into())
             .collect();
+    }
+
+    /// Prepare a resumable Bash submission.
+    ///
+    /// Callers must keep one host execution scope open for the entire
+    /// submission, including every call to [`BashExecution::step`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when parsing fails or a configured host limit is reached.
+    pub fn start_execution<S: AsRef<str>>(
+        mut self,
+        source: &str,
+        script_name: &str,
+        arguments: &[S],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<BashExecution, BashError> {
+        host.check_input_size(source.len(), Engine::Bash, depth)
+            .map_err(|error| match error {
+                HostError::InputLimit { .. } => BashError::InputTooLarge,
+                other => BashError::Host(other),
+            })?;
+        if !self.runtime.initialized_from_host {
+            if let Some(directory) = host.environment("PWD").or_else(|| host.environment("HOME")) {
+                self.runtime.current_directory = directory.into();
+            }
+            self.runtime.initialized_from_host = true;
+        }
+        self.set_arguments(script_name, arguments);
+        self.runtime.flow = FlowControl::None;
+        let stdin_before = self
+            .stdin
+            .as_ref()
+            .map_or(0, |input| input.remaining().len());
+        let document = Self::parse_document(source, host, depth)?;
+        let aggregate = CommandOutput {
+            code: self.runtime.last_status,
+            ..CommandOutput::default()
+        };
+        Ok(BashExecution {
+            emulator: self,
+            document,
+            next_item: 0,
+            aggregate,
+            stdin_before,
+            depth,
+            result: None,
+            failed: false,
+        })
     }
 
     #[must_use]
@@ -266,6 +424,15 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
+        let document = Self::parse_document(source, host, depth)?;
+        self.execute_program(&document, document.program(), host, depth)
+    }
+
+    fn parse_document(
+        source: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<ParsedDocument, BashError> {
         host.check_input_size(source.len(), Engine::Bash, depth)?;
         host.consume_step(Engine::Bash, depth, "parsing Bash input")?;
         let document = ParsedDocument::parse(source);
@@ -289,7 +456,7 @@ impl BashEmulator {
                 &format!("Bash structural diagnostic: {}", diagnostic.message),
             );
         }
-        self.execute_program(&document, document.program(), host, depth)
+        Ok(document)
     }
 
     pub(crate) fn execute_substitution(
