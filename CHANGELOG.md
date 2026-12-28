@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Keep Windows Script read streams attached to virtual files across moves and deletion.
 - Preserve binary and newline-sensitive stdin across Bash process launches.
 - Preserve binary stdout from modeled POSIX Base64 and nested Bash processes.
 - Forward inherited stdin bytes to associated shell scripts.

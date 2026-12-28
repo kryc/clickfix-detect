@@ -40,6 +40,217 @@ WScript.Echo(input.ReadAll());
 }
 
 #[test]
+fn jscript_open_text_stream_survives_file_rename_between_submissions() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\old.txt", b"first\nsecond")
+        .unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    let execute = |emulator: &mut WindowsScriptEmulator, host: &mut VirtualHost, source: &str| {
+        emulator
+            .emulate(
+                source,
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[String],
+                host,
+                0,
+            )
+            .unwrap()
+    };
+    let first = execute(
+        &mut emulator,
+        &mut host,
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\old.txt", 1);
+WScript.Echo(input.ReadLine());"#,
+    );
+    assert_eq!(first.stdout, ["first"]);
+    assert!(host
+        .move_file(
+            r"C:\old.txt",
+            r"C:\new.txt",
+            emulator_core::Engine::Runbox,
+            0
+        )
+        .unwrap());
+    let second = execute(
+        &mut emulator,
+        &mut host,
+        "WScript.Echo(input.AtEndOfStream); WScript.Echo(input.ReadAll()); input.Close();",
+    );
+    assert_eq!(second.stdout, ["false", "second"]);
+}
+
+#[test]
+fn jscript_open_text_stream_reads_unlinked_file() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\old.txt", b"first\nsecond")
+        .unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    let script = r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\old.txt", 1);
+WScript.Echo(input.ReadLine());
+f.DeleteFile("C:\\old.txt");
+WScript.Echo(input.AtEndOfStream);
+WScript.Echo(input.ReadAll()); input.Close();"#;
+    let result = emulator
+        .emulate(
+            script,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["first", "false", "second"]);
+}
+
+#[test]
+fn dropped_text_streams_release_handle_capacity() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let open = r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\file.txt", 1);"#;
+    for _ in 0..3 {
+        WindowsScriptEmulator::new()
+            .emulate(
+                open,
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn unreachable_text_streams_release_capacity_between_submissions() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    for _ in 0..3 {
+        emulator
+            .emulate(
+                r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\file.txt", 1); input = null;"#,
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn text_stream_in_array_remains_open_across_submissions() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var files = [f.OpenTextFile("C:\\file.txt", 1)];"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    host.move_file(
+        r"C:\file.txt",
+        r"C:\moved.txt",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let result = emulator
+        .emulate(
+            "WScript.Echo(files[0].ReadAll()); files[0].Close();",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
+fn cloned_emulators_keep_independent_stream_positions_after_close() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", "aéc".as_bytes())
+        .unwrap();
+    let mut original = WindowsScriptEmulator::new();
+    let execute = |emulator: &mut WindowsScriptEmulator, host: &mut VirtualHost, source: &str| {
+        emulator
+            .emulate(
+                source,
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[String],
+                host,
+                0,
+            )
+            .unwrap()
+    };
+    let result = execute(
+        &mut original,
+        &mut host,
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.Read(1));"#,
+    );
+    assert_eq!(result.stdout, ["a"]);
+    let mut cloned = original.clone();
+    let result = execute(
+        &mut original,
+        &mut host,
+        "WScript.Echo(input.Read(1)); input.Close();",
+    );
+    assert_eq!(result.stdout, ["é"]);
+    let result = execute(
+        &mut cloned,
+        &mut host,
+        "WScript.Echo(input.Read(1)); WScript.Echo(input.ReadAll()); input.Close();",
+    );
+    assert_eq!(result.stdout, ["é", "c"]);
+}
+
+#[test]
+fn text_stream_create_does_not_mutate_file_when_handle_limit_is_reached() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = WindowsScriptEmulator::new().emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+f.OpenTextFile("C:\\new.txt", 1, true);"#,
+        ScriptLanguage::JScript,
+        ScriptHost::CScript,
+        &[] as &[String],
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(ScriptError::Host(emulator_core::HostError::FileHandleLimit))
+    ));
+    assert!(host.virtual_file(r"C:\new.txt").is_none());
+}
+
+#[test]
 fn jscript_decodes_and_emits_process_intent() {
     let mut host = host();
     let mut emulator = WindowsScriptEmulator::new();

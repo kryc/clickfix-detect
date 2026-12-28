@@ -89,8 +89,19 @@ impl Runtime {
         }
     }
 
-    pub fn collect_garbage(&self) {
-        self.heap.collect(self.variables.values());
+    pub fn collect_garbage(&mut self) {
+        let reachable = self.heap.collect(self.variables.values());
+        for (id, object) in self.com_objects.iter_mut().enumerate() {
+            if !reachable.contains(&id) {
+                if let ComObject::TextFile {
+                    read_lease, closed, ..
+                } = object
+                {
+                    *read_lease = None;
+                    *closed = true;
+                }
+            }
+        }
     }
 
     pub fn diagnostic(&mut self, message: String) {

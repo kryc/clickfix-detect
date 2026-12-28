@@ -48,9 +48,10 @@ impl Heap {
         Value::Object(value)
     }
 
-    pub fn collect<'a>(&self, roots: impl Iterator<Item = &'a Value>) {
+    pub fn collect<'a>(&self, roots: impl Iterator<Item = &'a Value>) -> HashSet<usize> {
         let mut pending = roots.cloned().collect::<Vec<_>>();
         let mut reachable = HashSet::new();
+        let mut com_objects = HashSet::new();
         while let Some(value) = pending.pop() {
             match value {
                 Value::Array(values) if reachable.insert(Arc::as_ptr(&values) as usize) => {
@@ -58,6 +59,9 @@ impl Heap {
                 }
                 Value::Object(values) if reachable.insert(Arc::as_ptr(&values) as usize) => {
                     pending.extend(values.lock().unwrap().values().cloned());
+                }
+                Value::Com(id) => {
+                    com_objects.insert(id);
                 }
                 _ => {}
             }
@@ -85,6 +89,7 @@ impl Heap {
                 }
             }
         });
+        com_objects
     }
 
     pub fn clone_roots(&self, roots: &BTreeMap<String, Value>) -> (Self, BTreeMap<String, Value>) {
