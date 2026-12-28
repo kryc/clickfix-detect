@@ -340,6 +340,9 @@ Unsupported operations are always traced explicitly. The project does not
 claim complete Windows PowerShell, JScript, VBScript, COM, DOM, or Win32
 compatibility yet.
 
+PowerShell generic arrays are modeled as `object[]`; their contents do not
+make them instances of a more specific typed-array type.
+
 Report schema version 7 adds `script_signatures`: PowerShell and other
 signable script inspections (Authenticode signature blocks) with their
 sources, linked from virtual files by SHA-256. It also includes typed causal

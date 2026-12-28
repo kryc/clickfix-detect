@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stop treating PowerShell `object[]` values as typed arrays based on contents.
 - Remove detector-only classification fields from Runbox binary inspection facts.
 - Expose neutral observables in Runbox and map them to ClickFix-owned IOCs.
 - Derive binary capability labels in ClickFix instead of Runbox.

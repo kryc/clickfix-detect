@@ -161,8 +161,8 @@ pub(crate) fn normalize_type_name(name: &str) -> String {
     .into()
 }
 
-/// Whether `value` is an instance of the normalized type `type_name`. Arrays
-/// carry no element type, so `T[]` matches when every element is a `T`.
+/// Whether `value` is an instance of the normalized type `type_name`.
+/// Generic arrays represent `object[]` regardless of their elements.
 pub(crate) fn value_is_type(value: &Value, type_name: &str) -> bool {
     match (type_name, value) {
         (_, Value::Null) => false,
@@ -176,7 +176,6 @@ pub(crate) fn value_is_type(value: &Value, type_name: &str) -> bool {
         _ => match type_name.strip_suffix("[]") {
             Some(element) => match value {
                 Value::Bytes(_) => element == "byte",
-                Value::Array(values) => values.iter().all(|value| value_is_type(value, element)),
                 _ => false,
             },
             None => value.type_name() == type_name,

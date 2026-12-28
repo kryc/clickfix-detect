@@ -529,6 +529,8 @@ fn compares_values_with_type_literals() {
             (@(1, 2) -is [array]),
             (@(1, 2) -is [object[]]),
             (@('a', 'b') -is [string[]]),
+            (@() -is [string[]]),
+            (@() -is [int[]]),
             (@(1, 'b') -is [string[]]),
             ($bytes -is [byte[]]),
             ($bytes -is [string]),
@@ -541,7 +543,7 @@ fn compares_values_with_type_literals() {
 
     assert_eq!(
         stdout,
-        ["True,True,True,True,False,True,True,True,True,True,True,False,True,False,True,True"]
+        ["True,True,True,True,False,True,True,True,True,True,False,False,False,False,True,False,True,True"]
     );
 }
 
