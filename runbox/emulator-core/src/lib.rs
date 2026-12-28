@@ -2654,12 +2654,11 @@ impl VirtualHost {
 
     /// Sets POSIX file mode metadata, updating modeled executable status.
     ///
-    /// Returns false if the file does not exist. Permission bits other than
-    /// execute are not yet enforced.
+    /// Returns false if the file does not exist.
     ///
     /// # Errors
     ///
-    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
     pub fn set_virtual_file_mode(&mut self, path: &str, mode: u16) -> Result<bool, HostError> {
         self.set_virtual_file_mode_from(path, mode, Engine::Runbox, 0)
     }
@@ -2668,7 +2667,7 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
     pub fn set_virtual_file_mode_from(
         &mut self,
         path: &str,
@@ -2679,6 +2678,9 @@ impl VirtualHost {
         self.check_analysis_limit()?;
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
+        }
+        if self.parent_search_denied(path) {
+            return Err(HostError::AccessDenied);
         }
         let normalized = self.normalize_path(path);
         let Some(file) = self.files.get(&normalized) else {
@@ -3182,11 +3184,11 @@ impl VirtualHost {
             .map(|directory| directory.posix_mode)
     }
 
-    /// Sets directory mode metadata without enforcing access restrictions.
+    /// Sets directory mode metadata.
     ///
     /// # Errors
     ///
-    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
     pub fn set_virtual_directory_mode(&mut self, path: &str, mode: u16) -> Result<bool, HostError> {
         self.set_virtual_directory_mode_from(path, mode, Engine::Runbox, 0)
     }
@@ -3195,7 +3197,7 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error or [`HostError::InvalidFileMode`].
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
     pub fn set_virtual_directory_mode_from(
         &mut self,
         path: &str,
@@ -3206,6 +3208,9 @@ impl VirtualHost {
         self.check_analysis_limit()?;
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
+        }
+        if self.parent_search_denied(path) {
+            return Err(HostError::AccessDenied);
         }
         let normalized = self.normalize_path(path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
@@ -7919,6 +7924,31 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_mode_changes_require_searchable_ancestors() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/private/file", b"evidence")
+                .unwrap();
+            host.add_virtual_directory("/tmp/private/child").unwrap();
+            host.set_virtual_directory_mode("/tmp/private", 0o400)
+                .unwrap();
+            assert!(matches!(
+                host.set_virtual_file_mode("/tmp/private/file", 0o777),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(matches!(
+                host.set_virtual_directory_mode("/tmp/private/child", 0o777),
+                Err(HostError::AccessDenied)
+            ));
+            assert_eq!(host.virtual_file_mode("/tmp/private/file"), Some(0o644));
+            assert_eq!(
+                host.virtual_directory_mode("/tmp/private/child"),
+                Some(0o755)
+            );
+        }
     }
 
     #[test]

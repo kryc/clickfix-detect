@@ -324,6 +324,37 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn chmod_reports_unsearchable_parent_without_changing_modes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/private/file", b"evidence")
+        .unwrap();
+    host.add_virtual_directory("/tmp/private/child").unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o400)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate(
+            "chmod 777 /tmp/private/file /tmp/private/child /tmp/private/missing",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        [
+            "chmod: /tmp/private/file: Permission denied",
+            "chmod: /tmp/private/child: Permission denied",
+            "chmod: /tmp/private/missing: Permission denied",
+        ]
+    );
+    assert_eq!(host.virtual_file_mode("/tmp/private/file"), Some(0o644));
+    assert_eq!(
+        host.virtual_directory_mode("/tmp/private/child"),
+        Some(0o755)
+    );
+}
+
+#[test]
 fn ls_long_format_displays_virtual_permission_and_special_bits() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/entries/file", b"data").unwrap();

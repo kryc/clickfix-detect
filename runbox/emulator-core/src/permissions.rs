@@ -22,6 +22,9 @@ pub fn apply_to_path(
     engine: Engine,
     depth: usize,
 ) -> Result<ModeUpdate, HostError> {
+    if !host.can_search_path(path) {
+        return Err(HostError::AccessDenied);
+    }
     if host.file_mode(path).is_some() || !host.directory_exists(path) {
         return apply_to_file(host, path, specification, engine, depth);
     }
@@ -53,6 +56,9 @@ pub fn apply_to_file(
     engine: Engine,
     depth: usize,
 ) -> Result<ModeUpdate, HostError> {
+    if !host.can_search_path(path) {
+        return Err(HostError::AccessDenied);
+    }
     if apply_mode(0, specification).is_none() {
         return Ok(ModeUpdate::Invalid);
     }

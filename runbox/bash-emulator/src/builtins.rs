@@ -1215,7 +1215,17 @@ fn chmod(
     let mut errors = Vec::new();
     for path in &arguments[1..] {
         let path = emulator.runtime.resolve_path(path);
-        match emulator_core::permissions::apply_to_path(host, &path, mode, Engine::Bash, depth)? {
+        let update =
+            match emulator_core::permissions::apply_to_path(host, &path, mode, Engine::Bash, depth)
+            {
+                Ok(update) => update,
+                Err(HostError::AccessDenied) => {
+                    errors.push(format!("chmod: {path}: Permission denied"));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+        match update {
             emulator_core::permissions::ModeUpdate::Applied => {}
             emulator_core::permissions::ModeUpdate::Invalid => {
                 return Ok(failure(format!("chmod: invalid mode: {mode}")));
