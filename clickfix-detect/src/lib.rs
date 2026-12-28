@@ -1,6 +1,7 @@
 mod binary_classification;
 mod calibration;
 mod report_files;
+mod report_network;
 mod report_trace;
 mod rules;
 
@@ -18,6 +19,7 @@ use emulator_core::{
 pub use report_files::{
     ReportArtifact, ReportArtifactKind, ReportVirtualDirectory, ReportVirtualFile,
 };
+pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
 pub use report_trace::{ReportEngine, ReportEventKind, ReportTraceEvent};
 #[cfg(test)]
 use rules::add_script_signature_findings;
@@ -295,7 +297,7 @@ pub struct AnalysisReport {
     #[serde(default)]
     pub causal_edges: Vec<CausalEdge>,
     pub network_urls: Vec<String>,
-    pub network_activity: Vec<NetworkActivity>,
+    pub network_activity: Vec<ReportNetworkActivity>,
     pub safe_network_urls: Vec<String>,
     pub warnings: Vec<String>,
     pub steps_used: usize,
@@ -897,7 +899,7 @@ impl Detector {
             script_signatures: snapshot.script_signatures,
             causal_edges: snapshot.causal_edges,
             network_urls,
-            network_activity: snapshot.network_activity,
+            network_activity: report_network::map_network(snapshot.network_activity),
             safe_network_urls,
             warnings: snapshot.warnings,
             steps_used: snapshot.steps_used,
@@ -1336,7 +1338,7 @@ pub fn render_human(report: &AnalysisReport) -> String {
     output
 }
 
-fn render_network_activity_human(output: &mut String, activities: &[NetworkActivity]) {
+fn render_network_activity_human(output: &mut String, activities: &[ReportNetworkActivity]) {
     if activities.is_empty() {
         return;
     }
@@ -1791,7 +1793,7 @@ mod tests {
 
         assert_eq!(report.verdict, Verdict::Malicious);
         assert!(report.network_activity.iter().any(|activity| {
-            activity.outcome == emulator_core::NetworkOutcome::Blocked
+            activity.outcome == ReportNetworkOutcome::Blocked
                 && activity.status == Some(200)
                 && activity.response_bytes == Some(0)
         }));
