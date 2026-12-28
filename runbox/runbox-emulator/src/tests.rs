@@ -2026,6 +2026,77 @@ fn posix_direct_execution_requires_owner_execute_permission() {
 }
 
 #[test]
+fn posix_external_utilities_check_search_before_parent_components() {
+    for (mut runbox, programs) in [
+        (
+            Runbox::new_linux(AnalysisLimits::default()),
+            vec!["base64", "chmod", "crontab", "ls", "find"],
+        ),
+        (
+            Runbox::new_macos(AnalysisLimits::default()),
+            vec!["base64", "chmod"],
+        ),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_directory("/tmp/locked")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/data", b"evidence")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/locked", 0o400)
+            .unwrap();
+        for program in programs {
+            let mut args = vec!["locked/../data".into()];
+            if program == "chmod" {
+                args.insert(0, "600".into());
+            }
+            let result = runbox
+                .process_request(ProcessIntent {
+                    program: program.into(),
+                    args,
+                    command_line: program.into(),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: b"unread".to_vec(),
+                    current_directory: "/tmp".into(),
+                    causes: Vec::new(),
+                })
+                .unwrap()
+                .unwrap();
+            assert_ne!(result.exit_code, 0, "{program}");
+            assert!(
+                result
+                    .stderr_lines()
+                    .iter()
+                    .any(|line| line.contains("Permission denied")),
+                "{program}: {:?}",
+                result.stderr_lines()
+            );
+            assert_eq!(result.stdin_consumed, Some(0), "{program}");
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/data"),
+                Some(&b"evidence"[..])
+            );
+            assert_eq!(runbox.host().virtual_file_mode("/tmp/data"), Some(0o644));
+        }
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/locked", 0o700)
+            .unwrap();
+        let mut allowed = scheduled_bash("");
+        allowed.program = "base64".into();
+        allowed.args = vec!["locked/../data".into()];
+        let result = runbox.process_request(allowed).unwrap().unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.stdout_lines(), ["ZXZpZGVuY2U="]);
+    }
+}
+
+#[test]
 fn posix_external_chmod_reports_denied_operands_and_continues() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),

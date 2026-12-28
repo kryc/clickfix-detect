@@ -113,6 +113,7 @@ Bash file utilities, predicates, `cd`, `source`, and redirections preserve those
 components for access checks.
 Bash glob expansion likewise checks search access before normalizing `..`.
 Runbox preserves parent components when checking relative POSIX launches.
+POSIX utility file access also checks parent components before normalization.
 Bash `touch` reports denied operands and continues with subsequent operands.
 Bash `cp` reports denied destinations as command failures.
 Bash `tee` reports denied destinations while preserving stdout and other writes.

@@ -183,7 +183,7 @@ impl Runbox {
                 .extension()
                 .is_some_and(|extension| extension == "service" || extension == "timer")
             {
-                let path = resolve_linux_path(&intent.current_directory, argument);
+                let path = resolve_linux_access_path(&intent.current_directory, argument);
                 if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
                     self.host.add_artifact(
                         ArtifactKind::Script,
@@ -346,7 +346,7 @@ impl Runbox {
             frame.stdin_consumed = Some(0);
         }
         let error = match self.host.try_read_file(
-            &resolve_linux_path(&intent.current_directory, path),
+            &resolve_linux_access_path(&intent.current_directory, path),
             Engine::Runbox,
             intent.depth,
         ) {
@@ -478,7 +478,7 @@ impl Runbox {
             .iter()
             .find(|argument| !argument.starts_with('-'))
             .map_or(".", String::as_str);
-        let root = resolve_linux_path(&intent.current_directory, requested);
+        let root = resolve_linux_access_path(&intent.current_directory, requested);
         match self.host.check_directory_access(&root, true, false) {
             Ok(true) => {}
             Ok(false) if self.host.virtual_file_id(&root).is_some() => {
@@ -505,6 +505,7 @@ impl Runbox {
             }
             Err(error) => return Err(error.into()),
         }
+        let root = emulator_core::normalize_posix_path(&root);
         let prefix = format!("{}/", root.trim_end_matches('/'));
         let mut entries = self
             .host
@@ -528,8 +529,8 @@ impl Runbox {
             .first()
             .filter(|argument| !argument.starts_with('-'))
             .map_or_else(
-                || resolve_linux_path(&intent.current_directory, "."),
-                |path| resolve_linux_path(&intent.current_directory, path),
+                || resolve_linux_access_path(&intent.current_directory, "."),
+                |path| resolve_linux_access_path(&intent.current_directory, path),
             );
         let pattern = intent
             .args
@@ -545,6 +546,7 @@ impl Runbox {
             );
             return Ok(());
         }
+        let root = emulator_core::normalize_posix_path(&root);
         let is_directory = self.host.directory_exists(&root);
         if !is_directory && self.host.virtual_file_id(&root).is_none() {
             self.emit_linux_output(
@@ -664,7 +666,7 @@ impl Runbox {
         .to_owned();
         let mut errors = Vec::new();
         for path in &intent.args[1..] {
-            let path = resolve_linux_path(&current_directory, path);
+            let path = resolve_linux_access_path(&current_directory, path);
             let update = match emulator_core::permissions::apply_to_path(
                 &mut self.host,
                 &path,
@@ -760,16 +762,21 @@ impl Runbox {
     }
 }
 
-fn resolve_linux_path(current_directory: &str, path: &str) -> String {
-    if path.starts_with('/') {
-        emulator_core::normalize_posix_path(path)
+fn resolve_linux_access_path(current_directory: &str, path: &str) -> String {
+    let path = if path.starts_with('/') {
+        path.into()
     } else {
         let current = if current_directory.is_empty() {
             "/home/analysis"
         } else {
             current_directory
         };
-        emulator_core::normalize_posix_path(&format!("{}/{}", current.trim_end_matches('/'), path))
+        format!("{}/{}", current.trim_end_matches('/'), path)
+    };
+    if path.split('/').any(|component| component == "..") {
+        path
+    } else {
+        emulator_core::normalize_posix_path(&path)
     }
 }
 
