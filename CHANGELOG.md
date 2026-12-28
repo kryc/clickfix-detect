@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Split detector evaluation into rule families and a dedicated internal module.
 - Add golden reports for representative inert detector fixtures.
 - Allow platform profiles to override or remove virtual environment variables.
 - Expand cmd FOR loop redirection targets separately for each iteration.
