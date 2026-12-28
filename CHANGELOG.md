@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report permission denial when sourcing an unreadable Bash script.
 - Report unreadable file operands accurately in Bash text tools.
 - Fail Bash input redirection before execution when the file is missing or unreadable.
 - Preserve unreadable virtual-file contents when Bash touches them.

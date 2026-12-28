@@ -1561,12 +1561,21 @@ impl BashEmulator {
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
         let path = self.runtime.resolve_path(path);
-        let Some(bytes) = host.read_file(&path, Engine::Bash, depth) else {
-            return Ok(CommandOutput {
-                stderr: vec![format!("bash: {path}: No such file or directory")],
-                code: 1,
-                ..CommandOutput::default()
-            });
+        let bytes = match host.try_read_file(&path, Engine::Bash, depth) {
+            Ok(Some(bytes)) => bytes,
+            result => {
+                let reason = match result {
+                    Ok(None) => "No such file or directory",
+                    Err(HostError::AccessDenied) => "Permission denied",
+                    Err(error) => return Err(error.into()),
+                    Ok(Some(_)) => unreachable!(),
+                };
+                return Ok(CommandOutput {
+                    stderr: vec![format!("bash: {path}: {reason}")],
+                    code: 1,
+                    ..CommandOutput::default()
+                });
+            }
         };
         let previous_name = std::mem::replace(&mut self.runtime.script_name, path);
         let previous_args = std::mem::replace(&mut self.runtime.positional, arguments.to_vec());

@@ -211,6 +211,7 @@ Bash `touch` creates missing files without replacing the contents of existing
 files, even when their contents are not readable.
 Missing or unreadable Bash input redirections fail without executing the command.
 Bash text tools report unreadable file operands while continuing with readable ones.
+Sourcing an unreadable Bash script reports permission denial without executing it.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

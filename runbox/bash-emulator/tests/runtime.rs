@@ -263,6 +263,20 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn sourcing_unreadable_script_reports_permission_denied() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/no-source", b"echo should-not-run")
+        .unwrap();
+    host.set_virtual_file_mode("/tmp/no-source", 0o200).unwrap();
+    let output = BashEmulator::new()
+        .emulate("source /tmp/no-source", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, ["bash: /tmp/no-source: Permission denied"]);
+}
+
+#[test]
 fn text_tools_report_unreadable_operands_and_continue() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-read", b"secret").unwrap();
