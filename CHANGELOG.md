@@ -39,6 +39,7 @@ move the relevant entries into a dated section.
 - Schedule top-level Bash background conditional lists in their own child process.
 - Expand Bash `$!` to the latest cooperative background process ID.
 - Cooperatively wait for all Bash background jobs or one process ID.
+- Accept multiple process IDs in cooperative Bash `wait` commands.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
