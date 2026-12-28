@@ -74,6 +74,12 @@ impl Runbox {
                 | "kill"
                 | "killall"
                 | "pkill"
+                | "ls"
+                | "find"
+                | "chmod"
+                | "chown"
+                | "chgrp"
+                | "chattr"
         ) {
             if let Some(frame) = self.process_frames.last_mut() {
                 frame.stdin_consumed = Some(0);

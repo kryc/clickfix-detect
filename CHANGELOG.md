@@ -22,6 +22,7 @@ move the relevant entries into a dated section.
 - Preserve Bash stderr bytes across process boundaries.
 - Respect Bash output descriptor duplication order.
 - Report a missing POSIX Base64 input file without consuming stdin.
+- Preserve stdin for modeled Linux file-inspection and permission utilities.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
