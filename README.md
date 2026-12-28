@@ -618,6 +618,8 @@ budget; their output is returned with the child's result. Nested background
 commands and non-cooperative execution remain synchronous
 and produce an unsupported observation. Bash job-control commands such as
 `wait` are not yet modeled.
+In cooperative Bash execution, `$!` is the most recently launched background
+process's session-local Runbox process ID.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.

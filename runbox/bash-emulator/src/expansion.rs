@@ -355,19 +355,7 @@ impl BashEmulator {
                         continue;
                     }
                 }
-                let length = remaining
-                    .char_indices()
-                    .take_while(|(index, character)| {
-                        if *index == 0 {
-                            character.is_alphanumeric()
-                                || matches!(character, '_' | '?' | '$' | '#' | '@' | '*')
-                        } else {
-                            character.is_alphanumeric() || *character == '_'
-                        }
-                    })
-                    .map(|(index, character)| index + character.len_utf8())
-                    .last()
-                    .unwrap_or(0);
+                let length = parameter_name_length(remaining);
                 if length > 0 {
                     let name = &remaining[..length];
                     push_piece(
@@ -601,6 +589,25 @@ enum Quoting {
 struct Piece {
     text: String,
     quoting: Quoting,
+}
+
+fn parameter_name_length(remaining: &str) -> usize {
+    if remaining.starts_with('!') {
+        return 1;
+    }
+    remaining
+        .char_indices()
+        .take_while(|(index, character)| {
+            if *index == 0 {
+                character.is_alphanumeric()
+                    || matches!(character, '_' | '?' | '$' | '#' | '@' | '*')
+            } else {
+                character.is_alphanumeric() || *character == '_'
+            }
+        })
+        .map(|(index, character)| index + character.len_utf8())
+        .last()
+        .unwrap_or(0)
 }
 
 fn push_piece(pieces: &mut Vec<Piece>, text: &str, quoting: Quoting) {

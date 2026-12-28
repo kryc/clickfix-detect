@@ -159,6 +159,11 @@ impl BashExecution {
         std::mem::take(&mut self.background)
     }
 
+    /// Record the process identifier assigned to the most recent background job.
+    pub fn set_last_background_pid(&mut self, pid: u64) {
+        self.emulator.runtime.last_background_pid = Some(pid);
+    }
+
     /// Run at most one top-level pipeline, returning a result when complete.
     ///
     /// Compound commands and individual pipeline stages still run to completion.

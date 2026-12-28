@@ -37,6 +37,7 @@ move the relevant entries into a dated section.
 - Let related execution scopes share a step budget across cooperative yields.
 - Schedule standalone top-level Bash background pipelines as isolated child processes.
 - Schedule top-level Bash background conditional lists in their own child process.
+- Expand Bash `$!` to the latest cooperative background process ID.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
