@@ -1115,6 +1115,22 @@ impl std::fmt::Debug for ResponderHandle {
     }
 }
 
+#[derive(Debug)]
+struct ExecutionIdentity(Arc<()>);
+
+impl Clone for ExecutionIdentity {
+    fn clone(&self) -> Self {
+        Self(Arc::new(()))
+    }
+}
+
+/// A suspended outer execution scope and its accumulated step budget.
+#[derive(Debug)]
+pub struct SuspendedExecution {
+    identity: Arc<()>,
+    steps: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct VirtualHost {
     platform: HostPlatform,
@@ -1160,6 +1176,7 @@ pub struct VirtualHost {
     steps_used: usize,
     execution_steps: usize,
     execution_depth: usize,
+    execution_identity: ExecutionIdentity,
     unsupported_operations: usize,
     limits_reached: usize,
     child_processes: usize,
@@ -1187,6 +1204,42 @@ impl VirtualHost {
     #[must_use]
     pub fn linux(limits: AnalysisLimits) -> Self {
         Self::with_platform(limits, HostPlatform::Linux)
+    }
+
+    /// Suspend an outer execution scope, retaining its consumed step budget.
+    ///
+    /// Returns `None` if the scope is not outermost or a process is active.
+    #[must_use]
+    pub fn suspend_execution_scope(&mut self) -> Option<SuspendedExecution> {
+        if self.execution_depth != 1 || !self.active_processes.is_empty() {
+            return None;
+        }
+        self.execution_depth = 0;
+        Some(SuspendedExecution {
+            identity: Arc::clone(&self.execution_identity.0),
+            steps: self.execution_steps,
+        })
+    }
+
+    /// Resume a scope previously suspended on this host.
+    ///
+    /// # Errors
+    ///
+    /// Returns the unchanged token if another scope or process is active, or
+    /// if the token belongs to a different host.
+    pub fn resume_execution_scope(
+        &mut self,
+        suspended: SuspendedExecution,
+    ) -> Result<(), SuspendedExecution> {
+        if self.execution_depth != 0
+            || !self.active_processes.is_empty()
+            || !Arc::ptr_eq(&self.execution_identity.0, &suspended.identity)
+        {
+            return Err(suspended);
+        }
+        self.execution_steps = suspended.steps;
+        self.execution_depth = 1;
+        Ok(())
     }
 
     #[must_use]
@@ -1301,6 +1354,7 @@ impl VirtualHost {
             steps_used: 0,
             execution_steps: 0,
             execution_depth: 0,
+            execution_identity: ExecutionIdentity(Arc::new(())),
             unsupported_operations: 0,
             limits_reached: 0,
             child_processes: 0,
@@ -5976,6 +6030,44 @@ mod tests {
                 .state,
             ProcessState::Interrupted
         );
+    }
+
+    #[test]
+    fn suspended_execution_scopes_keep_budgets_and_host_identity() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_execution_steps: Some(2),
+            ..AnalysisLimits::default()
+        });
+        host.begin_execution();
+        host.consume_step(Engine::Runbox, 0, "first slice").unwrap();
+        let process = host.register_entry_process("test", "test").unwrap();
+        assert!(host.begin_process(process));
+        assert!(host.suspend_execution_scope().is_none());
+        assert!(host.suspend_process(process));
+        host.begin_execution();
+        assert!(host.suspend_execution_scope().is_none());
+        host.end_execution();
+        let suspended = host.suspend_execution_scope().unwrap();
+
+        let mut other = host.clone();
+        let suspended = other.resume_execution_scope(suspended).unwrap_err();
+        host.begin_execution();
+        host.consume_step(Engine::Runbox, 0, "independent execution")
+            .unwrap();
+        let suspended = host.resume_execution_scope(suspended).unwrap_err();
+        host.end_execution();
+
+        assert!(host.resume_process(process));
+        let suspended = host.resume_execution_scope(suspended).unwrap_err();
+        assert!(host.suspend_process(process));
+        host.resume_execution_scope(suspended).unwrap();
+        host.consume_step(Engine::Runbox, 0, "second slice")
+            .unwrap();
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "over budget"),
+            Err(HostError::ExecutionStepLimit)
+        ));
+        host.end_execution();
     }
 
     #[test]
