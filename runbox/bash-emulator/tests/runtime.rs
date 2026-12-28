@@ -634,3 +634,11 @@ fn functions_run_from_their_defining_source_in_later_submissions() {
     let result = emulator.emulate("shout again", &mut host, 0).unwrap();
     assert_eq!(result.stdout, ["loud again"]);
 }
+#[test]
+fn base64_empty_input_writes_no_bytes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    BashEmulator::new()
+        .emulate("printf '' | base64 > /tmp/empty", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/empty"), Some(&b""[..]));
+}
