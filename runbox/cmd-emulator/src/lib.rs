@@ -68,6 +68,13 @@ struct PendingBatchCall {
     execution_depth: usize,
     stdout_start: usize,
     stderr_start: usize,
+    trace_layers: usize,
+}
+
+enum BatchCallStart {
+    NotHandled,
+    Started,
+    Completed(CommandOutput),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -330,10 +337,22 @@ impl CmdEmulator {
             if trimmed.is_empty() || line.is_non_executable() {
                 continue;
             }
-            if self.start_plain_batch_call(&line, execution_depth, &result, &mut pending, host)? {
-                continue;
-            }
-            let line_output = self.execute_program(&line, line.program(), host, execution_depth)?;
+            let line_output = match self.start_plain_batch_call(
+                &line,
+                execution_depth,
+                &result,
+                &mut pending,
+                host,
+            )? {
+                BatchCallStart::Started => continue,
+                BatchCallStart::Completed(output) => {
+                    self.runtime.error_level = output.code;
+                    output
+                }
+                BatchCallStart::NotHandled => {
+                    self.execute_program(&line, line.program(), host, execution_depth)?
+                }
+            };
             result.stdout.extend(line_output.stdout);
             result.stderr.extend(line_output.stderr);
             result.code = line_output.code;
@@ -360,46 +379,67 @@ impl CmdEmulator {
         result: &CommandOutput,
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
-    ) -> Result<bool, CmdError> {
+    ) -> Result<BatchCallStart, CmdError> {
         let [part] = document.program().parts.as_slice() else {
-            return Ok(false);
+            return Ok(BatchCallStart::NotHandled);
         };
         let command = &part.command;
         if command.group.is_some() || !command.redirections.is_empty() {
-            return Ok(false);
+            return Ok(BatchCallStart::NotHandled);
         }
-        let CommandKind::Simple {
-            command: name,
-            arguments,
-        } = &command.kind
-        else {
-            return Ok(false);
+        let CommandKind::Simple { command: name, .. } = &command.kind else {
+            return Ok(BatchCallStart::NotHandled);
         };
         if !unquote_and_unescape(document.text(*name)).eq_ignore_ascii_case("call") {
-            return Ok(false);
+            return Ok(BatchCallStart::NotHandled);
         }
         let raw = render_core(document, command);
-        if raw.contains(['%', '!']) {
-            return Ok(false);
+        let expanded = self.expand(&raw, host)?;
+        let expanded_document = (raw != expanded).then(|| ParsedDocument::parse(&expanded));
+        let target = expanded_document.as_ref().unwrap_or(document);
+        let candidate = match target.program().parts.as_slice() {
+            [part] if part.command.group.is_none() && part.command.redirections.is_empty() => {
+                Some(&part.command)
+            }
+            _ => None,
+        };
+        let candidate_parts = candidate.and_then(|candidate| match &candidate.kind {
+            CommandKind::Simple { command, arguments }
+                if unquote_and_unescape(target.text(*command)).eq_ignore_ascii_case("call") =>
+            {
+                Some(arguments)
+            }
+            _ => None,
+        });
+        if expanded.contains(['%', '!']) || candidate_parts.is_none() {
+            return self
+                .execute_expanded_ast_command(document, command, &raw, &expanded, host, depth)
+                .map(BatchCallStart::Completed);
         }
-        let rest = arguments
+        let rest = candidate_parts
+            .expect("candidate arguments exist")
             .iter()
-            .map(|argument| document.text(*argument))
+            .map(|argument| target.text(*argument))
             .collect::<Vec<_>>()
             .join(" ");
-        let Some(label_call) = rest.trim().strip_prefix(':') else {
-            return Ok(false);
-        };
-        let words = syntax::split_words(label_call);
-        let Some(label) = words.first() else {
-            return Ok(false);
-        };
+        let words = rest
+            .trim()
+            .strip_prefix(':')
+            .map(syntax::split_words)
+            .unwrap_or_default();
         let batch = self.batch.as_ref().expect("batch context exists");
-        if !batch.labels.contains_key(&label.to_ascii_lowercase()) {
-            return Ok(false);
+        if !words
+            .first()
+            .is_some_and(|label| batch.labels.contains_key(&label.to_ascii_lowercase()))
+        {
+            return self
+                .execute_expanded_ast_command(document, command, &raw, &expanded, host, depth)
+                .map(BatchCallStart::Completed);
         }
+        let label = &words[0];
         let call_depth = batch.call_depth() + 1;
         let call_step_depth = batch.depth.saturating_add(call_depth);
+        let trace_layers = usize::from(raw != expanded) + 1;
         host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
         host.emit(
             TraceEvent::new(
@@ -408,7 +448,10 @@ impl CmdEmulator {
                 EventKind::Command,
                 "emulated cmd command",
             )
-            .with_data("command", raw),
+            .with_data(
+                "command",
+                render_core(target, candidate.expect("candidate exists")),
+            ),
         );
         host.consume_step(Engine::Cmd, call_step_depth, "calling batch subroutine")?;
         self.batch
@@ -420,8 +463,9 @@ impl CmdEmulator {
             execution_depth: depth,
             stdout_start: result.stdout.len(),
             stderr_start: result.stderr.len(),
+            trace_layers,
         });
-        Ok(true)
+        Ok(BatchCallStart::Started)
     }
 
     fn finish_plain_batch_calls(
@@ -440,22 +484,24 @@ impl CmdEmulator {
             .is_some_and(|call| result.exited || call.call_depth > depth)
         {
             let call = pending.pop().expect("pending call exists");
-            host.check_analysis_limit()?;
-            for (stream, lines) in [
-                ("stdout", &result.stdout[call.stdout_start..]),
-                ("stderr", &result.stderr[call.stderr_start..]),
-            ] {
-                for line in lines {
-                    host.emit(
-                        TraceEvent::new(
-                            call.execution_depth,
-                            Engine::Cmd,
-                            EventKind::Output,
-                            line.clone(),
-                        )
-                        .with_data("stream", stream)
-                        .with_data("exit_code", result.code.to_string()),
-                    );
+            for _ in 0..call.trace_layers {
+                host.check_analysis_limit()?;
+                for (stream, lines) in [
+                    ("stdout", &result.stdout[call.stdout_start..]),
+                    ("stderr", &result.stderr[call.stderr_start..]),
+                ] {
+                    for line in lines {
+                        host.emit(
+                            TraceEvent::new(
+                                call.execution_depth,
+                                Engine::Cmd,
+                                EventKind::Output,
+                                line.clone(),
+                            )
+                            .with_data("stream", stream)
+                            .with_data("exit_code", result.code.to_string()),
+                        );
+                    }
                 }
             }
         }
@@ -594,6 +640,18 @@ impl CmdEmulator {
     ) -> Result<CommandOutput, CmdError> {
         let raw = render_core(document, command);
         let expanded = self.expand(&raw, host)?;
+        self.execute_expanded_ast_command(document, command, &raw, &expanded, host, depth)
+    }
+
+    fn execute_expanded_ast_command(
+        &mut self,
+        document: &ParsedDocument,
+        command: &Command,
+        raw: &str,
+        expanded: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<CommandOutput, CmdError> {
         let mut output = if expanded == raw {
             host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
             host.emit(
@@ -603,7 +661,7 @@ impl CmdEmulator {
                     EventKind::Command,
                     "emulated cmd command",
                 )
-                .with_data("command", raw.clone()),
+                .with_data("command", raw),
             );
             if let Some(group) = &command.group {
                 self.execute_program(document, group, host, depth + 1)?
@@ -623,7 +681,7 @@ impl CmdEmulator {
                 unreachable!("all cmd command kinds are handled")
             }
         } else {
-            let expanded_document = ParsedDocument::parse(&expanded);
+            let expanded_document = ParsedDocument::parse(expanded);
             self.execute_program(&expanded_document, expanded_document.program(), host, depth)?
         };
         host.check_analysis_limit()?;

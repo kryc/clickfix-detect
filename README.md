@@ -30,9 +30,9 @@ unexpected trailing expression tokens as syntax errors.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.
-Standalone batch `CALL :label` lines without variable expansion use iterative
-continuations, avoiding native stack growth in deeply nested calls. Calls in
-compound commands and calls requiring expansion still use recursive execution.
+Standalone batch `CALL :label` lines use iterative continuations, including
+ordinary variable expansion. Compound calls and calls requiring repeated
+expansion still use recursive execution.
 Parenthesized pipelines return their captured output without leaking
 intermediate pipeline output.
 Cmd `FOR` loop body redirections are evaluated on each iteration.

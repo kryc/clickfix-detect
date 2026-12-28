@@ -128,6 +128,55 @@ fn nested_calls_preserve_output_trace() {
 }
 
 #[test]
+fn expanded_batch_calls_preserve_output_trace() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "set NAME=first\ncall :%NAME%\ngoto :eof\n:first\necho output\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["output"]);
+    let output_events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        output_events,
+        [
+            (1, "output".into()),
+            (0, "output".into()),
+            (0, "output".into()),
+        ]
+    );
+}
+
+#[test]
+fn expanded_call_fallback_does_not_repeat_expansion() {
+    let mut first_host = host();
+    let expected = CmdEmulator::new()
+        .emulate_batch("echo %RANDOM%\necho %RANDOM%", &mut first_host, 0)
+        .unwrap()
+        .stdout;
+    let mut host = host();
+    let actual = CmdEmulator::new()
+        .emulate_batch("call echo %RANDOM%\necho %RANDOM%", &mut host, 0)
+        .unwrap()
+        .stdout;
+    assert_eq!(actual, expected);
+
+    host.set_environment("PAYLOAD", "echo first & echo second");
+    let result = CmdEmulator::new()
+        .emulate_batch("call %PAYLOAD%", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["first", "second"]);
+}
+
+#[test]
 fn deeply_nested_plain_calls_use_bounded_native_stack() {
     const CHILD: &str = "RUNBOX_TEST_DEEP_PLAIN_CALLS";
     if std::env::var_os(CHILD).is_some() {
@@ -151,6 +200,24 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
                     .emulate_batch(&script, &mut host, 0)
                     .unwrap();
                 assert_eq!(result.stdout, ["inner", "after"]);
+
+                let mut script = String::from("call :level0 argument\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\ncall :level{} %1\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho %1\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout, ["argument"]);
             })
             .unwrap()
             .join()

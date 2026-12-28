@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Extend stack-safe standalone batch label calls to ordinary expansion.
 - Avoid native stack growth for standalone unexpanded batch label calls.
 - Preserve PowerShell typed-array identities across casts and array operations.
 - Distinguish PowerShell `int32` and `int64` values in type checks.
