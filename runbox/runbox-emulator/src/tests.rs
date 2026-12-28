@@ -3831,3 +3831,29 @@ fn linux_identity_commands_do_not_consume_stdin() {
         .unwrap();
     assert_eq!(result.stdout, ["analysis", "eHl6"]);
 }
+
+#[test]
+fn base64_file_operand_does_not_consume_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file("/tmp/input", b"hello", false, Engine::Bash, 0)
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/base64 /tmp/input; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c base64-file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["aGVsbG8=", "eHl6"]);
+}

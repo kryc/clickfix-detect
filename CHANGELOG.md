@@ -15,6 +15,7 @@ move the relevant entries into a dated section.
 - Preserve unread stdin after a nested Bash process exits.
 - Propagate stdin consumption through modeled POSIX process wrappers.
 - Keep stdin unread for modeled Linux identity, date, and process-control utilities.
+- Preserve stdin when modeled POSIX Base64 reads a file operand.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
