@@ -54,7 +54,8 @@ a file operand.
 stdout when supported by the model, including binary POSIX Base64 decoding;
 other text-oriented output is reconstructed from lines when mixed with exact
 bytes. Stderr and the remaining output models are still line-oriented.
-The Bash and POSIX Base64 models produce no output for empty input.
+The Bash and POSIX Base64 models produce no output for empty input. Within
+Bash, stderr redirections retain binary bytes and final-newline fidelity.
 Synchronous child dispatch propagates exhausted analysis budgets to the
 caller instead of treating them as an ordinary child exit failure.
 Bash, cmd, and PowerShell child commands and scripts start in the caller's
