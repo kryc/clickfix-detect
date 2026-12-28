@@ -2324,7 +2324,7 @@ fn synchronous_child_keeps_disk_full_as_a_process_failure() {
 }
 
 #[test]
-fn evidence_budget_stops_bash_before_redirecting_or_running_another_command() {
+fn evidence_budget_stops_bash_before_writing_redirect_or_running_another_command() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_total_evidence_bytes: 5,
         ..AnalysisLimits::default()
@@ -2343,7 +2343,7 @@ fn evidence_budget_stops_bash_before_redirecting_or_running_another_command() {
         runbox.host().artifact_content(1).unwrap(),
         Some(b"hello".to_vec())
     );
-    assert!(runbox.host().virtual_file("/tmp/decoded").is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/decoded"), Some(&b""[..]));
     assert!(runbox.host().virtual_file("/tmp/later").is_none());
 }
 
