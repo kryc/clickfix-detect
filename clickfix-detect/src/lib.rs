@@ -9,9 +9,9 @@ pub use calibration::{
 };
 use emulator_core::{
     sha256_hex, AnalysisLimits, Artifact, BinaryInspectionRecord, CausalEdge, Engine, EventKind,
-    HostPlatform, HostSnapshot, InspectionStatus, Ioc, NetworkActivity, NetworkPolicy,
-    ScriptSignatureRecord, ScriptSignatureStatus, TraceEvent, VirtualDirectorySnapshot,
-    VirtualFileSnapshot,
+    HostPlatform, HostSnapshot, InspectionStatus, NetworkActivity, NetworkPolicy, Observable,
+    ObservableKind, ScriptSignatureRecord, ScriptSignatureStatus, TraceEvent,
+    VirtualDirectorySnapshot, VirtualFileSnapshot,
 };
 #[cfg(test)]
 use rules::add_script_signature_findings;
@@ -224,6 +224,46 @@ pub struct InputSummary {
     pub size: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IocKind {
+    Url,
+    Domain,
+    IpAddress,
+    FilePath,
+    RegistryPath,
+    Command,
+    Sha256,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ioc {
+    pub kind: IocKind,
+    pub value: String,
+    pub source: String,
+    pub depth: usize,
+}
+
+impl From<Observable> for Ioc {
+    fn from(observable: Observable) -> Self {
+        let kind = match observable.kind {
+            ObservableKind::Url => IocKind::Url,
+            ObservableKind::Domain => IocKind::Domain,
+            ObservableKind::IpAddress => IocKind::IpAddress,
+            ObservableKind::FilePath => IocKind::FilePath,
+            ObservableKind::RegistryPath => IocKind::RegistryPath,
+            ObservableKind::Command => IocKind::Command,
+            ObservableKind::Sha256 => IocKind::Sha256,
+        };
+        Self {
+            kind,
+            value: observable.value,
+            source: observable.source,
+            depth: observable.depth,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -841,7 +881,7 @@ impl Detector {
             confidence,
             findings,
             trace: snapshot.trace,
-            iocs: snapshot.iocs,
+            iocs: snapshot.observables.into_iter().map(Ioc::from).collect(),
             artifacts: snapshot.artifacts,
             virtual_files: snapshot.virtual_files,
             virtual_directories: snapshot.virtual_directories,

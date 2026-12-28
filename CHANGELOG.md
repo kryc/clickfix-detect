@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Expose neutral observables in Runbox and map them to ClickFix-owned IOCs.
 - Derive binary capability labels in ClickFix instead of Runbox.
 - Derive high-entropy section labels in ClickFix instead of Runbox.
 - Move labeled binary calibration from Runbox's binary inspector to ClickFix.

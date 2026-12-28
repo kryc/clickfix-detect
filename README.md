@@ -228,7 +228,8 @@ own limits, and use `downgrade` to reclaim state after the last lease is dropped
 
 The emulator is hermetic by construction:
 
-- Network APIs emit blocked `NetworkIntent` events and IOCs by default.
+- Network APIs emit blocked `NetworkIntent` events and observables by default.
+  ClickFix maps observables to its report's IOC types.
   Explicit opt-in can permit bounded public HTTP(S) retrieval, but never native
   payload execution.
 - Process APIs emit `ProcessIntent` events for recursive runbox dispatch.
@@ -242,7 +243,7 @@ The emulator is hermetic by construction:
   attempted execution. Inspections are cached by SHA-256; native code is never
   mapped or run.
 - Step, depth, loop, process, file, artifact, decoding, aggregate retained-byte,
-  binary-inspection, trace, IOC, and warning limits are configurable. Reaching
+  binary-inspection, trace, observable, and warning limits are configurable. Reaching
   a limit produces a partial report or a visible limit warning.
 
 Risk and analysis confidence are separate. Unsupported syntax lowers

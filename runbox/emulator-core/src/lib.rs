@@ -66,7 +66,8 @@ pub struct AnalysisLimits {
     pub max_trace_events: usize,
     pub max_event_subscribers: usize,
     pub max_event_subscriber_queue: usize,
-    pub max_iocs: usize,
+    #[serde(alias = "max_iocs")]
+    pub max_observables: usize,
     pub max_warnings: usize,
 }
 
@@ -97,7 +98,7 @@ impl Default for AnalysisLimits {
             max_trace_events: 50_000,
             max_event_subscribers: 16,
             max_event_subscriber_queue: 1_024,
-            max_iocs: 4_096,
+            max_observables: 4_096,
             max_warnings: 1_024,
         }
     }
@@ -227,7 +228,7 @@ impl TraceEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum IocKind {
+pub enum ObservableKind {
     Url,
     Domain,
     IpAddress,
@@ -238,8 +239,8 @@ pub enum IocKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ioc {
-    pub kind: IocKind,
+pub struct Observable {
+    pub kind: ObservableKind,
     pub value: String,
     pub source: String,
     pub depth: usize,
@@ -782,7 +783,7 @@ pub struct ScriptSignatureRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum RetentionLimit {
     Trace,
-    Ioc,
+    Observable,
     Artifact,
     Evidence,
     Warning,
@@ -796,7 +797,8 @@ pub struct HostSnapshot {
     #[serde(default)]
     pub platform: HostPlatform,
     pub trace: Vec<TraceEvent>,
-    pub iocs: Vec<Ioc>,
+    #[serde(alias = "iocs")]
+    pub observables: Vec<Observable>,
     pub artifacts: Vec<Artifact>,
     pub virtual_files: Vec<VirtualFileSnapshot>,
     #[serde(default)]
@@ -915,7 +917,7 @@ pub trait Host {
         ));
     }
 
-    fn add_ioc(&mut self, ioc: Ioc);
+    fn add_observable(&mut self, observable: Observable);
     fn add_artifact(
         &mut self,
         kind: ArtifactKind,
@@ -1352,7 +1354,7 @@ pub struct VirtualHost {
     limits: AnalysisLimits,
     trace: Vec<TraceEvent>,
     event_log: event_log::EventLog,
-    iocs: Vec<Ioc>,
+    observables: Vec<Observable>,
     artifacts: Vec<Artifact>,
     evidence: evidence::EvidenceStore,
     artifact_content: Vec<content::ContentId>,
@@ -1555,7 +1557,7 @@ impl VirtualHost {
             ),
             limits,
             trace: Vec::new(),
-            iocs: Vec::new(),
+            observables: Vec::new(),
             artifacts: Vec::new(),
             evidence,
             artifact_content: Vec::new(),
@@ -2149,8 +2151,8 @@ impl VirtualHost {
         }
         let id = self.create_process_record(intent)?;
         self.child_processes += 1;
-        self.add_ioc(Ioc {
-            kind: IocKind::Command,
+        self.add_observable(Observable {
+            kind: ObservableKind::Command,
             value: intent.command_line.clone(),
             source: intent.origin.clone(),
             depth: intent.depth,
@@ -3091,20 +3093,20 @@ impl VirtualHost {
         let format = format!("{:?}", inspection.format).to_ascii_lowercase();
         for indicator in &inspection.indicators {
             let kind = match indicator.kind {
-                BinaryIndicatorKind::Url => IocKind::Url,
-                BinaryIndicatorKind::Domain => IocKind::Domain,
-                BinaryIndicatorKind::IpAddress => IocKind::IpAddress,
-                BinaryIndicatorKind::Path => IocKind::FilePath,
+                BinaryIndicatorKind::Url => ObservableKind::Url,
+                BinaryIndicatorKind::Domain => ObservableKind::Domain,
+                BinaryIndicatorKind::IpAddress => ObservableKind::IpAddress,
+                BinaryIndicatorKind::Path => ObservableKind::FilePath,
             };
-            self.add_ioc(Ioc {
+            self.add_observable(Observable {
                 kind,
                 value: indicator.value.clone(),
                 source: format!("{engine:?} static binary string"),
                 depth,
             });
         }
-        self.add_ioc(Ioc {
-            kind: IocKind::Sha256,
+        self.add_observable(Observable {
+            kind: ObservableKind::Sha256,
             value: sha256.clone(),
             source: format!("{engine:?} static binary inspection"),
             depth,
@@ -3534,7 +3536,7 @@ impl VirtualHost {
         HostSnapshot {
             platform: self.platform,
             trace: self.trace.clone(),
-            iocs: self.iocs.clone(),
+            observables: self.observables.clone(),
             artifacts: self.artifacts.clone(),
             virtual_files,
             virtual_directories,
@@ -3765,15 +3767,15 @@ impl VirtualHost {
     }
 
     fn record_network_intent(&mut self, intent: NetworkIntent, access: &str) -> usize {
-        self.add_ioc(Ioc {
-            kind: IocKind::Url,
+        self.add_observable(Observable {
+            kind: ObservableKind::Url,
             value: intent.url.clone(),
             source: intent.origin.clone(),
             depth: intent.depth,
         });
         if let Some(domain) = extract_url_host(&intent.url) {
-            self.add_ioc(Ioc {
-                kind: IocKind::Domain,
+            self.add_observable(Observable {
+                kind: ObservableKind::Domain,
                 value: domain,
                 source: intent.origin.clone(),
                 depth: intent.depth,
@@ -3874,15 +3876,15 @@ impl VirtualHost {
             .get(activity_index)
             .map_or(0, |activity| activity.depth);
         for url in &fetch.redirects {
-            self.add_ioc(Ioc {
-                kind: IocKind::Url,
+            self.add_observable(Observable {
+                kind: ObservableKind::Url,
                 value: url.clone(),
                 source: "network redirect".into(),
                 depth,
             });
             if let Some(domain) = extract_url_host(url) {
-                self.add_ioc(Ioc {
-                    kind: IocKind::Domain,
+                self.add_observable(Observable {
+                    kind: ObservableKind::Domain,
                     value: domain,
                     source: "network redirect".into(),
                     depth,
@@ -4106,8 +4108,8 @@ impl VirtualHost {
             file.script_signature_sha256 =
                 script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
         }
-        self.add_ioc(Ioc {
-            kind: IocKind::FilePath,
+        self.add_observable(Observable {
+            kind: ObservableKind::FilePath,
             value: normalized.clone(),
             source: format!("{engine:?} file write"),
             depth,
@@ -4423,21 +4425,24 @@ impl Host for VirtualHost {
         self.emit_retained(event);
     }
 
-    fn add_ioc(&mut self, ioc: Ioc) {
+    fn add_observable(&mut self, observable: Observable) {
         if !self
-            .iocs
+            .observables
             .iter()
-            .any(|existing| existing.kind == ioc.kind && existing.value == ioc.value)
+            .any(|existing| existing.kind == observable.kind && existing.value == observable.value)
         {
-            if self.iocs.len() >= self.limits.max_iocs {
-                if self.retention_limits_reached.insert(RetentionLimit::Ioc) {
+            if self.observables.len() >= self.limits.max_observables {
+                if self
+                    .retention_limits_reached
+                    .insert(RetentionLimit::Observable)
+                {
                     self.limits_reached += 1;
-                    self.push_bounded_warning("IOC limit reached".into());
+                    self.push_bounded_warning("observable limit reached".into());
                 }
 
                 return;
             }
-            self.iocs.push(ioc);
+            self.observables.push(observable);
         }
     }
 
@@ -4720,8 +4725,8 @@ impl Host for VirtualHost {
             file.script_signature_sha256 =
                 script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
         }
-        self.add_ioc(Ioc {
-            kind: IocKind::FilePath,
+        self.add_observable(Observable {
+            kind: ObservableKind::FilePath,
             value: destination_key.clone(),
             source: format!("{engine:?} file write"),
             depth,
@@ -5161,8 +5166,8 @@ impl Host for VirtualHost {
     fn write_registry(&mut self, path: &str, value: &str, engine: Engine, depth: usize) {
         let normalized = path.to_ascii_lowercase();
         self.registry.insert(normalized.clone(), value.into());
-        self.add_ioc(Ioc {
-            kind: IocKind::RegistryPath,
+        self.add_observable(Observable {
+            kind: ObservableKind::RegistryPath,
             value: path.into(),
             source: format!("{engine:?} registry write"),
             depth,
@@ -5414,7 +5419,7 @@ mod tests {
         });
 
         let snapshot = host.snapshot();
-        assert_eq!(snapshot.iocs.len(), 2);
+        assert_eq!(snapshot.observables.len(), 2);
         assert_eq!(snapshot.trace[0].kind, EventKind::NetworkIntent);
         assert_eq!(snapshot.network_activity.len(), 1);
         assert_eq!(
@@ -5432,7 +5437,7 @@ mod tests {
             max_virtual_files: 4,
             max_total_virtual_file_bytes: 5,
             max_trace_events: 1,
-            max_iocs: 1,
+            max_observables: 1,
             max_warnings: 4,
             ..AnalysisLimits::default()
         };
@@ -5457,14 +5462,14 @@ mod tests {
             host.add_virtual_file(r"C:\two.bin", b"5678"),
             Err(HostError::DiskFull)
         ));
-        host.add_ioc(Ioc {
-            kind: IocKind::Domain,
+        host.add_observable(Observable {
+            kind: ObservableKind::Domain,
             value: "one.invalid".into(),
             source: "test".into(),
             depth: 0,
         });
-        host.add_ioc(Ioc {
-            kind: IocKind::Domain,
+        host.add_observable(Observable {
+            kind: ObservableKind::Domain,
             value: "two.invalid".into(),
             source: "test".into(),
             depth: 0,
@@ -5483,7 +5488,7 @@ mod tests {
             4
         );
         assert_eq!(snapshot.trace.len(), 1);
-        assert_eq!(snapshot.iocs.len(), 1);
+        assert_eq!(snapshot.observables.len(), 1);
         assert!(snapshot.limits_reached >= 3);
         assert_ne!(snapshot.warnings, [] as [std::string::String; 0]);
     }
@@ -6339,7 +6344,7 @@ mod tests {
             .unwrap();
         assert_eq!(observations.events.len(), 2);
         assert!(!observations.events[0].data.contains_key("response_status"));
-        assert_eq!(snapshot.iocs.len(), 2);
+        assert_eq!(snapshot.observables.len(), 2);
     }
 
     #[test]

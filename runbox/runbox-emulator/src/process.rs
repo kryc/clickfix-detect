@@ -1,8 +1,8 @@
 use emulator_core::{
     AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, Host,
-    HostError, Ioc, NetworkIntent, NetworkRequest, NetworkResponse, ProcessIntent, ProcessResult,
-    ScriptSignatureInspection, TraceEvent, VirtualReadHandle, VirtualReadLease, VirtualWriteHandle,
-    VirtualWriteLease,
+    HostError, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessIntent,
+    ProcessResult, ScriptSignatureInspection, TraceEvent, VirtualReadHandle, VirtualReadLease,
+    VirtualWriteHandle, VirtualWriteLease,
 };
 
 use crate::command_line::quote_argument;
@@ -150,8 +150,8 @@ impl Host for Runbox {
         self.host.record_resource_limit(engine, depth, message);
     }
 
-    fn add_ioc(&mut self, ioc: Ioc) {
-        self.host.add_ioc(ioc);
+    fn add_observable(&mut self, observable: Observable) {
+        self.host.add_observable(observable);
     }
 
     fn add_causal_edge(&mut self, edge: CausalEdge) {
