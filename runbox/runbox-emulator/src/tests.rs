@@ -3928,3 +3928,26 @@ fn process_result_exposes_exact_bash_stderr_bytes() {
         .unwrap();
     assert_eq!(result.stderr_bytes, Some(b"\0\xffxyz".to_vec()));
 }
+
+#[test]
+fn posix_base64_missing_file_fails_without_reading_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/base64 /tmp/nope || echo failed; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c missing-base64-file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["failed", "eHl6"]);
+    assert!(result.stderr.iter().any(|line| line.contains("/tmp/nope")));
+}
