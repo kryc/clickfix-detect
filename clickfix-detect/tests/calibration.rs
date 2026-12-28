@@ -55,6 +55,7 @@ fn generated_cross_format_corpus_keeps_heuristics_non_scoring_and_measurable() {
         0
     );
     assert!(frequency(suspicious, CalibrationFeature::PackerMarker) >= 5_000);
+    assert!(frequency(suspicious, CalibrationFeature::HighEntropySection) >= 5_000);
     assert!(frequency(suspicious, CalibrationFeature::WritableExecutableSection) >= 5_000);
 }
 

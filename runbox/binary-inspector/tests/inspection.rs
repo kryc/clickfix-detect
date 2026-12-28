@@ -92,7 +92,8 @@ fn reports_pe_overlay_entropy_and_packer_markers() {
         .packer_markers
         .iter()
         .any(|marker| marker == "upx"));
-    assert_eq!(inspection.high_entropy_sections, ["UPX0"]);
+    assert!(inspection.high_entropy_sections.is_empty());
+    assert!(inspection.sections[0].entropy_milli_bits.unwrap() >= 7_200);
 }
 
 #[test]

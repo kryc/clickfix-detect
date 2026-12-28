@@ -58,7 +58,6 @@ pub(crate) fn inspect(
         .any(|import| import.symbol == "__stack_chk_fail");
     let overlay_bytes = heuristics::overlay_bytes(inspected_bytes, file_extents(binary));
     let packer_markers = heuristics::packer_markers(bytes, &sections);
-    let high_entropy_sections = heuristics::high_entropy_sections(&sections);
     BinaryInspection {
         sha256,
         original_size,
@@ -94,7 +93,7 @@ pub(crate) fn inspect(
         signature_validation: None,
         entitlement_keys: Vec::new(),
         packer_markers,
-        high_entropy_sections,
+        high_entropy_sections: Vec::new(),
         gnu_properties,
         capabilities: Vec::new(),
         indicators: Vec::new(),

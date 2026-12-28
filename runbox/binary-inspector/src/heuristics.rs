@@ -54,19 +54,6 @@ pub(crate) fn packer_markers(bytes: &[u8], sections: &[BinarySection]) -> Vec<St
     markers.into_iter().collect()
 }
 
-pub(crate) fn high_entropy_sections(sections: &[BinarySection]) -> Vec<String> {
-    sections
-        .iter()
-        .filter(|section| section.file_size >= 256)
-        .filter(|section| {
-            section
-                .entropy_milli_bits
-                .is_some_and(|entropy| entropy >= 7_200)
-        })
-        .map(|section| section.name.clone())
-        .collect()
-}
-
 pub(crate) fn overlay_bytes(total: usize, ends: impl Iterator<Item = usize>) -> usize {
     total.saturating_sub(ends.max().unwrap_or(0).min(total))
 }

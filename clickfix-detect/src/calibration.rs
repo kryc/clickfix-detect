@@ -1,6 +1,8 @@
 use binary_inspector::{
-    inspect, BinaryInspection, BinaryInspectionLimits, InspectionStatus, SignatureValidationStatus,
+    inspect, BinaryInspection, BinaryInspectionLimits, BinarySection, InspectionStatus,
+    SignatureValidationStatus,
 };
+use emulator_core::BinaryInspectionRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -104,7 +106,7 @@ pub fn calibrate(
 
 fn features(inspection: &BinaryInspection) -> Vec<CalibrationFeature> {
     let mut features = Vec::new();
-    if !inspection.high_entropy_sections.is_empty() {
+    if !high_entropy_sections(&inspection.sections).is_empty() {
         features.push(CalibrationFeature::HighEntropySection);
     }
     if inspection
@@ -133,6 +135,32 @@ fn features(inspection: &BinaryInspection) -> Vec<CalibrationFeature> {
         features.push(CalibrationFeature::WritableExecutableSection);
     }
     features
+}
+
+pub(crate) fn high_entropy_sections(sections: &[BinarySection]) -> Vec<String> {
+    sections
+        .iter()
+        .filter(|section| section.file_size >= 256)
+        .filter(|section| {
+            section
+                .entropy_milli_bits
+                .is_some_and(|entropy| entropy >= 7_200)
+        })
+        .map(|section| section.name.clone())
+        .collect()
+}
+
+pub(crate) fn classify_inspections(
+    records: Vec<BinaryInspectionRecord>,
+) -> Vec<BinaryInspectionRecord> {
+    records
+        .into_iter()
+        .map(|mut record| {
+            record.inspection.high_entropy_sections =
+                high_entropy_sections(&record.inspection.sections);
+            record
+        })
+        .collect()
 }
 
 fn basis_points(count: usize, total: usize) -> u16 {

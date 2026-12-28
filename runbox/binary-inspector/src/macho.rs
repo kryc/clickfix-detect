@@ -103,8 +103,6 @@ pub(crate) fn inspect(
             inspection.entitlement_keys =
                 heuristics::entitlement_keys(bytes, limits.max_entitlement_keys);
             inspection.packer_markers = heuristics::packer_markers(bytes, &inspection.sections);
-            inspection.high_entropy_sections =
-                heuristics::high_entropy_sections(&inspection.sections);
             inspection.signature_validation = Some(signatures::validate_macho(
                 bytes,
                 inspection.signature_bytes.is_some(),
@@ -188,7 +186,6 @@ fn inspect_thin(
         }),
     );
     inspection.packer_markers = heuristics::packer_markers(bytes, &inspection.sections);
-    inspection.high_entropy_sections = heuristics::high_entropy_sections(&inspection.sections);
     inspection.signature_validation = Some(signatures::validate_macho(
         bytes,
         inspection.signature_bytes.is_some(),

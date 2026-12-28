@@ -114,7 +114,6 @@ pub(crate) fn inspect(
         .map(|certificate| certificate.length as usize)
         .sum::<usize>();
     let packer_markers = heuristics::packer_markers(bytes, &sections);
-    let high_entropy_sections = heuristics::high_entropy_sections(&sections);
     BinaryInspection {
         sha256,
         original_size,
@@ -152,7 +151,7 @@ pub(crate) fn inspect(
         )),
         entitlement_keys: Vec::new(),
         packer_markers,
-        high_entropy_sections,
+        high_entropy_sections: Vec::new(),
         gnu_properties: Vec::new(),
         capabilities: Vec::new(),
         indicators: Vec::new(),

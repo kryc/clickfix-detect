@@ -27,6 +27,32 @@ fn decoded_linux_binary_is_exposed_in_detector_report() {
     }));
 }
 
+#[test]
+fn detector_classifies_section_entropy_from_neutral_binary_facts() {
+    let mut bytes = minimal_elf64();
+    bytes[72..80].copy_from_slice(&120_u64.to_le_bytes());
+    bytes[96..104].copy_from_slice(&512_u64.to_le_bytes());
+    bytes[104..112].copy_from_slice(&512_u64.to_le_bytes());
+    bytes.extend((0..512).map(|value| u8::try_from(value % 256).unwrap()));
+    let inspection =
+        binary_inspector::inspect(&bytes, &binary_inspector::BinaryInspectionLimits::default())
+            .unwrap();
+    assert!(inspection.high_entropy_sections.is_empty());
+
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let report = Detector::default()
+        .analyze_full(DetectorInput::linux_shell_script(format!(
+            "echo '{encoded}' | base64 -d > /tmp/payload"
+        )))
+        .unwrap();
+    assert_eq!(
+        report.binary_inspections[0]
+            .inspection
+            .high_entropy_sections,
+        ["PT_LOAD[0]"]
+    );
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

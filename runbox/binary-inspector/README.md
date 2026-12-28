@@ -13,7 +13,7 @@ executes the inspected file.
   indicators;
 - basic ASLR/PIE, NX-stack, stack-canary, RELRO, CFG, high-entropy VA, and
   signature metadata where the format exposes it;
-- section entropy, high-entropy section names, file overlays, common packer
+- section entropy measurements, file overlays, common packer
   markers, PE certificate counts, Mach-O signature sizes and entitlement keys,
   and ELF build IDs, interpreters, and runtime paths;
 - native PE Authenticode file-digest and CMS signer verification, bounded
@@ -30,7 +30,8 @@ let report = inspect(bytes, &BinaryInspectionLimits::default());
 ```
 
 Corpus calibration with benign and suspicious labels belongs to ClickFix, not
-the binary inspector.
+the binary inspector. The legacy `high_entropy_sections` field is left empty;
+ClickFix derives its threshold-based classification from section measurements.
 
 Limits are independent from virtual-file and artifact retention limits so a
 caller can inspect original downloaded bytes before retaining a smaller virtual

@@ -156,6 +156,7 @@ pub struct BinaryInspection {
     pub entitlement_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packer_markers: Vec<String>,
+    /// Reserved for downstream classification; the inspector leaves this empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub high_entropy_sections: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
