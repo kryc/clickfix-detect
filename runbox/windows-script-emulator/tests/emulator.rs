@@ -189,6 +189,45 @@ var files = [f.OpenTextFile("C:\\file.txt", 1)];"#,
 }
 
 #[test]
+fn text_stream_eof_rejects_a_different_host() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\file.txt", 1);"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let mut other = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator.emulate(
+        "WScript.Echo(input.AtEndOfStream);",
+        ScriptLanguage::JScript,
+        ScriptHost::CScript,
+        &[] as &[String],
+        &mut other,
+        0,
+    );
+    assert!(matches!(result, Err(ScriptError::Runtime(_))));
+    let result = emulator
+        .emulate(
+            "WScript.Echo(input.ReadAll()); input.Close();",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
 fn jscript_open_write_stream_survives_file_rename() {
     let mut host = host();
     let mut emulator = WindowsScriptEmulator::new();

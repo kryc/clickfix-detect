@@ -258,12 +258,12 @@ impl Runtime {
             }
             Expr::Member(target, member) => {
                 let value = self.eval(target, host, depth)?;
-                Ok(self.get_member(&value, member, host, depth))
+                self.get_member(&value, member, host, depth)
             }
             Expr::Index(target, index) => {
                 let value = self.eval(target, host, depth)?;
                 let index = self.eval(index, host, depth)?;
-                Ok(self.get_member(&value, &index.string(), host, depth))
+                self.get_member(&value, &index.string(), host, depth)
             }
             Expr::Call(callee, arguments) | Expr::New(callee, arguments) => {
                 let arguments = arguments
@@ -592,9 +592,9 @@ impl Runtime {
         member: &str,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Value {
+    ) -> Result<Value, ScriptError> {
         let lower = member.to_ascii_lowercase();
-        match receiver {
+        Ok(match receiver {
             Value::String(text) if lower == "length" => Value::Number(text.chars().count() as f64),
             Value::Array(values) if lower == "length" || lower == "count" => {
                 Value::Number(values.lock().unwrap().len() as f64)
@@ -617,9 +617,9 @@ impl Runtime {
                     .cloned()
                     .unwrap_or(Value::Undefined)
             }
-            Value::Com(id) => com::get(self, *id, &lower, host, depth),
+            Value::Com(id) => com::get(self, *id, &lower, host, depth)?,
             _ => Value::Undefined,
-        }
+        })
     }
 
     fn set_member(
