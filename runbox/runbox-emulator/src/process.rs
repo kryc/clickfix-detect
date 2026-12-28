@@ -216,6 +216,15 @@ impl Host for Runbox {
         self.host.delete_file(path, engine, depth)
     }
 
+    fn try_delete_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host.try_delete_file(path, engine, depth)
+    }
+
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
         self.host.delete_file_force(path, engine, depth)
     }

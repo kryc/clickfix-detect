@@ -324,6 +324,31 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn forced_remove_reports_directory_permission_denial() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/no-delete/file", b"evidence")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/no-delete", 0o500)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate("rm -f /tmp/no-delete/file", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["rm: /tmp/no-delete/file: Permission denied"]
+    );
+    assert_eq!(
+        host.virtual_file("/tmp/no-delete/file"),
+        Some(&b"evidence"[..])
+    );
+    let output = BashEmulator::new()
+        .emulate("rm -f /tmp/no-delete/missing", &mut host, 0)
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+}
+
+#[test]
 fn move_reports_parent_directory_permission_failure() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/from/file", b"source").unwrap();

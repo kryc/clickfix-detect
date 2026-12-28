@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enforce POSIX parent-directory permissions when unlinking virtual files.
 - Enforce POSIX parent-directory write permissions when moving virtual files.
 - Allow POSIX virtual files to be moved without read permission.
 - Enforce POSIX parent-directory write permission when creating virtual files.

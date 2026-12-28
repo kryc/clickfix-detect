@@ -1172,6 +1172,20 @@ pub trait Host {
     ) -> Option<ScriptSignatureInspection>;
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool;
 
+    /// Delete a file, distinguishing access errors from missing files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error when a parent directory denies removal.
+    fn try_delete_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(self.delete_file(path, engine, depth))
+    }
+
     /// Delete a file while overriding its read-only attribute when supported.
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
         self.delete_file(path, engine, depth)
@@ -4329,7 +4343,10 @@ impl VirtualHost {
         depth: usize,
         force: bool,
     ) -> bool {
-        if !force && self.write_protected_path(path) {
+        if self.parent_search_denied(path)
+            || self.parent_write_denied(path)
+            || (!force && self.write_protected_path(path))
+        {
             return false;
         }
         let normalized = self.normalize_path(path);
@@ -4798,6 +4815,21 @@ impl Host for VirtualHost {
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
         self.delete_file_internal(path, engine, depth, false)
+    }
+
+    fn try_delete_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        if self.parent_search_denied(path)
+            || (self.files.contains_key(&self.normalize_path(path))
+                && self.parent_write_denied(path))
+        {
+            return Err(HostError::AccessDenied);
+        }
+        Ok(self.delete_file_internal(path, engine, depth, false))
     }
 
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
@@ -7777,6 +7809,36 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_file_unlink_requires_parent_write_and_search_even_when_forced() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            for mode in [0o500, 0o600] {
+                let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+                host.add_virtual_file("/tmp/no-delete/file", b"evidence")
+                    .unwrap();
+                host.set_virtual_file_mode("/tmp/no-delete/file", 0o400)
+                    .unwrap();
+                host.set_virtual_directory_mode("/tmp/no-delete", mode)
+                    .unwrap();
+                assert!(matches!(
+                    host.try_delete_file("/tmp/no-delete/file", Engine::Bash, 0),
+                    Err(HostError::AccessDenied)
+                ));
+                assert!(!host.delete_file("/tmp/no-delete/file", Engine::Bash, 0));
+                assert!(!host.delete_file_force("/tmp/no-delete/file", Engine::Bash, 0));
+                assert_eq!(
+                    host.virtual_file("/tmp/no-delete/file"),
+                    Some(&b"evidence"[..])
+                );
+                assert!(host.deleted_files().is_empty());
+                host.set_virtual_directory_mode("/tmp/no-delete", 0o700)
+                    .unwrap();
+                assert!(host.delete_file("/tmp/no-delete/file", Engine::Bash, 0));
+                assert_eq!(host.deleted_files().len(), 1);
+            }
+        }
     }
 
     #[test]

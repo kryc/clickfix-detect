@@ -591,7 +591,13 @@ fn rm(
                 return Ok(failure(format!("rm: {path}: is a directory")));
             }
         } else {
-            let removed = host.delete_file(&path, Engine::Bash, depth);
+            let removed = match host.try_delete_file(&path, Engine::Bash, depth) {
+                Ok(removed) => removed,
+                Err(HostError::AccessDenied) => {
+                    return Ok(failure(format!("rm: {path}: Permission denied")));
+                }
+                Err(error) => return Err(error.into()),
+            };
             host.check_analysis_limit()?;
             if !removed && !force {
                 return Ok(failure(format!("rm: {path}: No such file or directory")));
