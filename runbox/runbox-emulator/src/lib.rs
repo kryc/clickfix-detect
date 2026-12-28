@@ -375,13 +375,11 @@ impl Runbox {
         };
         let finished = self.host.finish_process(id, exit_code);
         debug_assert!(finished);
-        self.record_process_result_with_stream_bytes(
-            &result.stdout,
-            result.stdout_bytes.as_deref(),
-            &result.stderr,
-            result.stderr_bytes.as_deref(),
-            result.exit_code,
-        );
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdout.extend_from_slice(&result.stdout);
+            frame.stderr.extend_from_slice(&result.stderr);
+            frame.exit_code = result.exit_code;
+        }
         dispatched.map(|()| result.stdin_consumed)
     }
 
@@ -527,18 +525,8 @@ impl Runbox {
         exit_code: i32,
     ) {
         if let Some(frame) = self.process_frames.last_mut() {
-            append_process_stream(
-                &mut frame.stdout,
-                &mut frame.stdout_bytes,
-                stdout,
-                stdout_bytes,
-            );
-            append_process_stream(
-                &mut frame.stderr,
-                &mut frame.stderr_bytes,
-                stderr,
-                stderr_bytes,
-            );
+            append_process_stream(&mut frame.stdout, stdout, stdout_bytes);
+            append_process_stream(&mut frame.stderr, stderr, stderr_bytes);
             frame.exit_code = exit_code;
         }
     }
@@ -626,31 +614,11 @@ impl Runbox {
     }
 }
 
-fn append_process_stream(
-    lines: &mut Vec<String>,
-    bytes: &mut Option<Vec<u8>>,
-    new_lines: &[String],
-    new_bytes: Option<&[u8]>,
-) {
-    if bytes.is_some() || new_bytes.is_some() {
-        let output = bytes.get_or_insert_with(|| {
-            if lines.is_empty() {
-                Vec::new()
-            } else {
-                format!("{}\n", lines.join("\n")).into_bytes()
-            }
-        });
-        if let Some(new_bytes) = new_bytes {
-            output.extend_from_slice(new_bytes);
-        } else if !new_lines.is_empty() {
-            output.extend_from_slice(format!("{}\n", new_lines.join("\n")).as_bytes());
-        }
-        *lines = String::from_utf8_lossy(output)
-            .lines()
-            .map(str::to_owned)
-            .collect();
-    } else {
-        lines.extend_from_slice(new_lines);
+fn append_process_stream(bytes: &mut Vec<u8>, new_lines: &[String], new_bytes: Option<&[u8]>) {
+    if let Some(new_bytes) = new_bytes {
+        bytes.extend_from_slice(new_bytes);
+    } else if !new_lines.is_empty() {
+        bytes.extend_from_slice(format!("{}\n", new_lines.join("\n")).as_bytes());
     }
 }
 

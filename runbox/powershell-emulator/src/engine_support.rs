@@ -289,7 +289,7 @@ impl PowerShellEmulator {
         depth: usize,
     ) -> Value {
         self.record_process_status(result, host, depth);
-        match result.stdout.as_slice() {
+        match result.stdout_lines().as_slice() {
             [] => Value::Null,
             [line] => Value::String(line.clone()),
             lines => Value::Array(lines.iter().cloned().map(Value::String).collect()),
@@ -303,6 +303,8 @@ impl PowerShellEmulator {
         depth: usize,
     ) -> Value {
         self.record_process_status(result, host, depth);
+        let stdout = result.stdout_lines().join("\n");
+        let stderr = result.stderr_lines().join("\n");
         Value::Map(
             [
                 ("__type".into(), Value::String("ModeledProcess".into())),
@@ -311,16 +313,10 @@ impl PowerShellEmulator {
                     Value::Number(i64::from(result.exit_code)),
                 ),
                 ("HasExited".into(), Value::Bool(true)),
-                (
-                    "StandardOutput".into(),
-                    Value::String(result.stdout.join("\n")),
-                ),
-                (
-                    "StandardError".into(),
-                    Value::String(result.stderr.join("\n")),
-                ),
-                ("StdOut".into(), Value::String(result.stdout.join("\n"))),
-                ("StdErr".into(), Value::String(result.stderr.join("\n"))),
+                ("StandardOutput".into(), Value::String(stdout.clone())),
+                ("StandardError".into(), Value::String(stderr.clone())),
+                ("StdOut".into(), Value::String(stdout)),
+                ("StdErr".into(), Value::String(stderr)),
             ]
             .into_iter()
             .collect(),
@@ -339,8 +335,9 @@ impl PowerShellEmulator {
         );
         self.variables
             .insert("?".into(), Value::Bool(result.exit_code == 0));
-        self.error_output.extend(result.stderr.iter().cloned());
-        for line in &result.stderr {
+        let stderr = result.stderr_lines();
+        self.error_output.extend(stderr.iter().cloned());
+        for line in &stderr {
             host.emit(
                 TraceEvent::new(depth, Engine::PowerShell, EventKind::Output, line.clone())
                     .with_data("stream", "stderr")

@@ -857,8 +857,8 @@ fn external(
             ..CommandOutput::default()
         },
         |result| CommandOutput {
-            stdout: result.stdout,
-            stderr: result.stderr,
+            stdout: result.stdout_lines(),
+            stderr: result.stderr_lines(),
             code: result.exit_code,
             ..CommandOutput::default()
         },

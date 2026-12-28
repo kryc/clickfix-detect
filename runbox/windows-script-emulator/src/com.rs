@@ -305,12 +305,12 @@ fn create_process_object(runtime: &mut Runtime, result: Option<ProcessResult>) -
     let (status, result) =
         result.map_or_else(|| (0, ProcessResult::default()), |result| (1, result));
     runtime.com_objects.push(ComObject::ProcessStream {
-        lines: result.stdout,
+        lines: result.stdout_lines(),
         cursor: 0,
     });
     let stdout = runtime.com_objects.len() - 1;
     runtime.com_objects.push(ComObject::ProcessStream {
-        lines: result.stderr,
+        lines: result.stderr_lines(),
         cursor: 0,
     });
     let stderr = runtime.com_objects.len() - 1;

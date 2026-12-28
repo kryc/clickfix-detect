@@ -448,22 +448,34 @@ impl ProcessIntent {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessResult {
-    pub stdout: Vec<String>,
-    pub stderr: Vec<String>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
     pub exit_code: i32,
-    /// Stdout bytes when provided by the process model; mixed line-only output
-    /// is reconstructed with newline terminators.
-    #[serde(default)]
-    pub stdout_bytes: Option<Vec<u8>>,
-    /// Stderr bytes when provided by the process model; mixed line-only output
-    /// is reconstructed with newline terminators.
-    #[serde(default)]
-    pub stderr_bytes: Option<Vec<u8>>,
     /// Bytes consumed from stdin, or `None` when the model does not report it.
     #[serde(default)]
     pub stdin_consumed: Option<usize>,
     #[serde(default)]
     pub causes: Vec<CausalEntity>,
+}
+
+impl ProcessResult {
+    /// Decode stdout as lines for text-oriented process consumers.
+    #[must_use]
+    pub fn stdout_lines(&self) -> Vec<String> {
+        String::from_utf8_lossy(&self.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Decode stderr as lines for text-oriented process consumers.
+    #[must_use]
+    pub fn stderr_lines(&self) -> Vec<String> {
+        String::from_utf8_lossy(&self.stderr)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

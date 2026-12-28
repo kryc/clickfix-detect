@@ -374,12 +374,7 @@ impl Runbox {
             }),
             Err(error) => {
                 result.exit_code = 1;
-                crate::append_process_stream(
-                    &mut result.stderr,
-                    &mut result.stderr_bytes,
-                    &[error.to_string()],
-                    None,
-                );
+                crate::append_process_stream(&mut result.stderr, &[error.to_string()], None);
                 None
             }
             Ok(()) => None,
