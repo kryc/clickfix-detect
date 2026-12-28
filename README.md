@@ -104,6 +104,7 @@ Modeled crontab likewise leaves stdin unread when it reads a file or reports a
 missing file.
 POSIX Base64 and crontab distinguish unreadable files from missing files.
 Linux external `ls` checks directory access and reports explicit file operands.
+Listing the root directory does not include an empty entry for the root itself.
 Linux external `find` reports inaccessible directories without traversing them.
 `ProcessResult::stdout` and `stderr` are byte streams, with lossy
 `stdout_lines()` and `stderr_lines()` helpers for text consumers.

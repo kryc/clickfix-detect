@@ -513,7 +513,7 @@ impl Runbox {
             .chain(self.host.list_files(&root, Engine::Runbox, intent.depth))
             .filter_map(|path| {
                 let remainder = path.strip_prefix(&prefix)?;
-                (!remainder.contains('/')).then(|| remainder.to_owned())
+                (!remainder.is_empty() && !remainder.contains('/')).then(|| remainder.to_owned())
             })
             .collect::<Vec<_>>();
         entries.sort();

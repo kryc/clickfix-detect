@@ -5197,6 +5197,26 @@ fn linux_external_ls_honors_directory_and_file_access() {
 }
 
 #[test]
+fn linux_external_ls_root_excludes_root_itself() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "/usr/bin/ls".into(),
+            args: vec!["/".into()],
+            command_line: "ls /".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(!result.stdout_lines().iter().any(String::is_empty));
+}
+
+#[test]
 fn linux_file_utilities_do_not_consume_stdin() {
     for command in [
         "/usr/bin/find /tmp -name nonexistent",
