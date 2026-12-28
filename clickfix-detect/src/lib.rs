@@ -4,6 +4,7 @@ mod report_causal;
 mod report_files;
 mod report_network;
 mod report_platform;
+mod report_signature;
 mod report_trace;
 mod rules;
 
@@ -15,7 +16,7 @@ pub use calibration::{
 };
 use emulator_core::{
     sha256_hex, AnalysisLimits, Engine, EventKind, HostSnapshot, InspectionStatus, NetworkActivity,
-    NetworkPolicy, Observable, ObservableKind, ScriptSignatureRecord, ScriptSignatureStatus,
+    NetworkPolicy, Observable, ObservableKind, ScriptSignatureStatus,
 };
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 pub use report_files::{
@@ -23,6 +24,11 @@ pub use report_files::{
 };
 pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
 pub use report_platform::ReportHostPlatform;
+pub use report_signature::{
+    ReportScriptEncoding, ReportScriptSignatureInspection, ReportScriptSignatureRecord,
+    ReportScriptSignatureSource, ReportScriptSignatureStatus, ReportScriptSigner,
+    ReportScriptTimestamp, ReportSignatureBlockStyle,
+};
 pub use report_trace::{ReportEngine, ReportEventKind, ReportTraceEvent};
 #[cfg(test)]
 use rules::add_script_signature_findings;
@@ -296,7 +302,7 @@ pub struct AnalysisReport {
     #[serde(default)]
     pub binary_inspections: Vec<BinaryInspectionRecord>,
     #[serde(default)]
-    pub script_signatures: Vec<ScriptSignatureRecord>,
+    pub script_signatures: Vec<ReportScriptSignatureRecord>,
     #[serde(default)]
     pub causal_edges: Vec<ReportCausalEdge>,
     pub network_urls: Vec<String>,
@@ -899,7 +905,7 @@ impl Detector {
             binary_inspections: binary_classification::classify_inspections(
                 snapshot.binary_inspections,
             ),
-            script_signatures: snapshot.script_signatures,
+            script_signatures: report_signature::map_signatures(snapshot.script_signatures),
             causal_edges: report_causal::map_edges(snapshot.causal_edges),
             network_urls,
             network_activity: report_network::map_network(snapshot.network_activity),
@@ -1392,7 +1398,7 @@ fn render_analysis_gaps_human(output: &mut String, confidence: &Confidence) {
     }
 }
 
-fn render_script_signatures_human(output: &mut String, records: &[ScriptSignatureRecord]) {
+fn render_script_signatures_human(output: &mut String, records: &[ReportScriptSignatureRecord]) {
     if records.is_empty() {
         return;
     }
@@ -1652,10 +1658,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(report.analysis_status, AnalysisStatus::PrefilterOnly);
-        assert_eq!(
-            report.script_signatures,
-            [] as [emulator_core::ScriptSignatureRecord; 0]
-        );
+        assert!(report.script_signatures.is_empty());
     }
 
     #[test]

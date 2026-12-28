@@ -353,7 +353,8 @@ property metadata. Detection uses causal edges for staged-execution and
 safe-source correlation instead of relying on trace order.
 Detector platform, trace events, causal edges, artifacts, network activity, and
 virtual file and directory records are ClickFix-owned report types, mapped from
-Runbox facts.
+Runbox facts. Script-signature records and their nested metadata are also
+ClickFix-owned.
 
 Native binary reports distinguish content-digest integrity, CMS signer
 cryptography, and certificate-chain trust. The first two are validated where

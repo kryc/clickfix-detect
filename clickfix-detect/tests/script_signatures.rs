@@ -1,16 +1,24 @@
+use clickfix_detect::ReportScriptSignatureStatus as ScriptSignatureStatus;
 use clickfix_detect::{
-    Detector, DetectorError, DetectorInput, InputKind, Verdict, REPORT_SCHEMA_VERSION,
+    AnalysisMode, Detector, DetectorError, DetectorInput, InputKind, Verdict, REPORT_SCHEMA_VERSION,
 };
-use emulator_core::ScriptSignatureStatus;
 
 #[test]
 fn direct_signed_powershell_input_exposes_signature_metadata() {
-    let report = Detector::default()
-        .analyze(DetectorInput::powershell_script(include_str!(
-            "../../runbox/script-signature-inspector/tests/fixtures/valid-ascii.ps1"
-        )))
+    let (report, runbox) = Detector::default()
+        .analyze_with_mode_retaining_runbox(
+            DetectorInput::powershell_script(include_str!(
+                "../../runbox/script-signature-inspector/tests/fixtures/valid-ascii.ps1"
+            )),
+            AnalysisMode::Thorough,
+        )
         .unwrap();
 
+    let snapshot = runbox.unwrap().host().snapshot();
+    assert_eq!(
+        serde_json::to_value(&report.script_signatures).unwrap(),
+        serde_json::to_value(&snapshot.script_signatures).unwrap()
+    );
     assert_eq!(REPORT_SCHEMA_VERSION, "7");
     assert_eq!(report.script_signatures.len(), 1);
     assert_eq!(
@@ -90,10 +98,7 @@ fn direct_input_inspection_shares_the_host_budget() {
         )))
         .unwrap();
 
-    assert_eq!(
-        report.script_signatures,
-        [] as [emulator_core::ScriptSignatureRecord; 0]
-    );
+    assert!(report.script_signatures.is_empty());
     assert!(report.trace.iter().any(|event| {
         event.kind == clickfix_detect::ReportEventKind::LimitReached
             && event
