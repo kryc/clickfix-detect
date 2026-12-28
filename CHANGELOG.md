@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add an opt-in host clock to Runbox profiles and record its source in snapshots.
 - Publish report schema 8; WASM reports use plain objects and throw `Error` objects.
 - Map binary-inspection facts to ClickFix-owned report types.
 - Map script-signature evidence to ClickFix-owned report types.

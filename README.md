@@ -343,6 +343,10 @@ compatibility yet.
 PowerShell generic arrays are modeled as `object[]`; their contents do not
 make them instances of a more specific typed-array type.
 
+Runbox profiles use a fixed clock by default. Set `"clock": "host"` to use
+the host's UTC clock for modeled date/time operations; snapshots record the
+selected clock source.
+
 Report schema version 8 includes `script_signatures`: PowerShell and other
 signable script inspections (Authenticode signature blocks) with their
 sources, linked from virtual files by SHA-256. It also includes typed causal

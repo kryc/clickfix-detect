@@ -26,5 +26,6 @@ rustyline.workspace = true
 workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 flate2.workspace = true
 serde_json.workspace = true

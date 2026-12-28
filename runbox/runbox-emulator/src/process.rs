@@ -2,7 +2,7 @@ use emulator_core::{
     AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, Host,
     HostError, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessIntent,
     ProcessResult, ScriptSignatureInspection, TraceEvent, VirtualReadHandle, VirtualReadLease,
-    VirtualWriteHandle, VirtualWriteLease,
+    VirtualTime, VirtualWriteHandle, VirtualWriteLease,
 };
 
 use crate::command_line::quote_argument;
@@ -35,6 +35,10 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn virtual_time(&self) -> VirtualTime {
+        self.host.virtual_time()
+    }
+
     fn open_virtual_file_count(&self) -> Option<usize> {
         Host::open_virtual_file_count(&self.host)
     }

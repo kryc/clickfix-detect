@@ -24,6 +24,7 @@ authenticode = { version = "0.6.0", default-features = false }
 base64 = "0.22.1"
 bcder = "0.7.7"
 cbc = { version = "0.1.2", features = ["alloc"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "now", "wasmbind"] }
 clap = { version = "4.5.48", features = ["derive"] }
 cms = "0.2.3"
 cryptographic-message-syntax = { version = "0.27.0", default-features = false }

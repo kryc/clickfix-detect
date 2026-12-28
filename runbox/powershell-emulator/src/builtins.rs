@@ -239,7 +239,7 @@ impl PowerShellEmulator {
                     Some(Value::Array(values))
                 }
             }
-            "get-date" => Some(Value::String("2024-01-01T00:00:00Z".into())),
+            "get-date" => Some(Value::String(host.virtual_time().iso8601)),
             "get-command" => {
                 let requested = arguments
                     .first()

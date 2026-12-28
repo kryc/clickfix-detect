@@ -128,12 +128,55 @@ pub enum HostPlatform {
     Linux,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClockSource {
+    #[default]
+    Deterministic,
+    Host,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualTime {
+    pub unix_millis: i64,
+    pub iso8601: String,
+    pub windows_date: String,
+    pub windows_time: String,
+}
+
+impl VirtualTime {
+    #[must_use]
+    pub fn deterministic() -> Self {
+        Self {
+            unix_millis: 1_704_067_200_000,
+            iso8601: "2024-01-01T00:00:00Z".into(),
+            windows_date: "Mon 01/01/2024".into(),
+            windows_time: "00:00:00.00".into(),
+        }
+    }
+
+    fn host() -> Self {
+        let now = chrono::Utc::now();
+        Self {
+            unix_millis: now.timestamp_millis(),
+            iso8601: now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+            windows_date: now.format("%a %m/%d/%Y").to_string(),
+            windows_time: format!(
+                "{}.{:02}",
+                now.format("%H:%M:%S"),
+                now.timestamp_subsec_millis() / 10
+            ),
+        }
+    }
+}
+
 /// Platform and resource settings for a Runbox instance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RunboxProfile {
     pub platform: HostPlatform,
     pub limits: AnalysisLimits,
+    pub clock: ClockSource,
     /// Environment overrides; `None` removes a preset variable.
     pub environment: BTreeMap<String, Option<String>>,
 }
@@ -150,6 +193,7 @@ impl RunboxProfile {
         Self {
             platform: HostPlatform::Windows,
             limits: AnalysisLimits::default(),
+            clock: ClockSource::Deterministic,
             environment: BTreeMap::new(),
         }
     }
@@ -159,6 +203,7 @@ impl RunboxProfile {
         Self {
             platform: HostPlatform::MacOs,
             limits: AnalysisLimits::default(),
+            clock: ClockSource::Deterministic,
             environment: BTreeMap::new(),
         }
     }
@@ -168,6 +213,7 @@ impl RunboxProfile {
         Self {
             platform: HostPlatform::Linux,
             limits: AnalysisLimits::default(),
+            clock: ClockSource::Deterministic,
             environment: BTreeMap::new(),
         }
     }
@@ -796,6 +842,8 @@ enum RetentionLimit {
 pub struct HostSnapshot {
     #[serde(default)]
     pub platform: HostPlatform,
+    #[serde(default)]
+    pub clock_source: ClockSource,
     pub trace: Vec<TraceEvent>,
     #[serde(alias = "iocs")]
     pub observables: Vec<Observable>,
@@ -860,6 +908,11 @@ pub enum HostError {
 
 pub trait Host {
     fn limits(&self) -> &AnalysisLimits;
+
+    #[must_use]
+    fn virtual_time(&self) -> VirtualTime {
+        VirtualTime::deterministic()
+    }
 
     /// Starts an execution scope, nesting within any existing scope.
     fn begin_execution(&mut self) {}
@@ -1351,6 +1404,7 @@ impl Clone for ExecutionCounter {
 #[derive(Debug, Clone)]
 pub struct VirtualHost {
     platform: HostPlatform,
+    clock_source: ClockSource,
     limits: AnalysisLimits,
     trace: Vec<TraceEvent>,
     event_log: event_log::EventLog,
@@ -1406,6 +1460,7 @@ impl VirtualHost {
     #[must_use]
     pub fn from_profile(profile: RunboxProfile) -> Self {
         let mut host = Self::with_platform(profile.limits, profile.platform);
+        host.clock_source = profile.clock;
         for (name, value) in profile.environment {
             if let Some(value) = value {
                 host.set_environment(&name, &value);
@@ -1550,6 +1605,7 @@ impl VirtualHost {
         );
         Self {
             platform,
+            clock_source: ClockSource::Deterministic,
             event_log: event_log::EventLog::with_subscriber_limits(
                 limits.max_trace_events,
                 limits.max_event_subscribers,
@@ -3535,6 +3591,7 @@ impl VirtualHost {
 
         HostSnapshot {
             platform: self.platform,
+            clock_source: self.clock_source,
             trace: self.trace.clone(),
             observables: self.observables.clone(),
             artifacts: self.artifacts.clone(),
@@ -4218,6 +4275,13 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn virtual_time(&self) -> VirtualTime {
+        match self.clock_source {
+            ClockSource::Deterministic => VirtualTime::deterministic(),
+            ClockSource::Host => VirtualTime::host(),
+        }
+    }
+
     fn open_virtual_file_count(&self) -> Option<usize> {
         Some(self.open_read_handles.len() + self.open_write_handles.len())
     }

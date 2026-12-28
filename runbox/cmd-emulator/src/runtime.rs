@@ -52,9 +52,9 @@ impl Runtime {
                 .wrapping_add(12_345);
             ((self.random_state >> 16) & 0x7fff).to_string()
         } else if name.eq_ignore_ascii_case("DATE") {
-            "Mon 01/01/2024".into()
+            host.virtual_time().windows_date
         } else if name.eq_ignore_ascii_case("TIME") {
-            "00:00:00.00".into()
+            host.virtual_time().windows_time
         } else {
             host.environment(name).unwrap_or_default().into()
         }

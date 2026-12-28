@@ -40,6 +40,44 @@ fn profiles_select_platform_and_deserialize_limit_overrides() {
 }
 
 #[test]
+fn host_clock_is_opt_in_and_flagged_in_snapshots() {
+    let default = Runbox::from_profile(RunboxProfile::default());
+    assert_eq!(
+        serde_json::to_value(default.host().snapshot()).unwrap()["clock_source"],
+        "deterministic"
+    );
+    assert_eq!(default.virtual_time().iso8601, "2024-01-01T00:00:00Z");
+
+    let profile: RunboxProfile = serde_json::from_str(r#"{"clock":"host"}"#).unwrap();
+    let mut runbox = Runbox::from_profile(profile);
+    let snapshot = serde_json::to_value(runbox.host().snapshot()).unwrap();
+    assert_eq!(snapshot["clock_source"], "host");
+
+    let before = chrono::Utc::now().timestamp() - 1;
+    let powershell = PowerShellEmulator::new()
+        .emulate("Get-Date", &mut runbox, 0)
+        .unwrap()
+        .last_value
+        .unwrap()
+        .as_string();
+    let cmd = cmd_emulator::CmdEmulator::new()
+        .emulate("echo %DATE% %TIME%", &mut runbox, 0)
+        .unwrap()
+        .stdout
+        .join("");
+    let after = chrono::Utc::now().timestamp() + 1;
+    let powershell_time = chrono::DateTime::parse_from_rfc3339(&powershell)
+        .unwrap()
+        .timestamp();
+    let cmd_time = chrono::NaiveDateTime::parse_from_str(&cmd, "%a %m/%d/%Y %H:%M:%S%.f")
+        .unwrap()
+        .and_utc()
+        .timestamp();
+    assert!((before..=after).contains(&powershell_time));
+    assert!((before..=after).contains(&cmd_time));
+}
+
+#[test]
 fn profiles_apply_platform_sensitive_environment_overrides() {
     let profile: RunboxProfile = serde_json::from_str(
         r#"{"platform":"windows","environment":{"USERNAME":"custom","ComSpec":null,"CUSTOM":"value"}}"#,
