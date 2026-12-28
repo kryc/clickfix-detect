@@ -1,7 +1,7 @@
 use emulator_core::{
     AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, Host,
     HostError, Ioc, NetworkIntent, NetworkRequest, NetworkResponse, ProcessIntent, ProcessResult,
-    ScriptSignatureInspection, TraceEvent,
+    ScriptSignatureInspection, TraceEvent, VirtualReadHandle, VirtualReadLease,
 };
 
 use crate::command_line::quote_argument;
@@ -34,6 +34,38 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn lease_virtual_file_read(
+        &mut self,
+        path: &str,
+        create: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<VirtualReadLease>, HostError> {
+        Host::lease_virtual_file_read(&mut self.host, path, create, engine, depth)
+    }
+
+    fn virtual_read_handle_size(&self, handle: VirtualReadHandle) -> Option<usize> {
+        Host::virtual_read_handle_size(&self.host, handle)
+    }
+
+    fn read_virtual_file_handle(
+        &mut self,
+        handle: VirtualReadHandle,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        self.host
+            .read_virtual_file_handle(handle, length)
+            .map_err(Into::into)
+    }
+
+    fn seek_virtual_file_handle(&mut self, handle: VirtualReadHandle, offset: usize) -> bool {
+        self.host.seek_virtual_file_handle(handle, offset)
+    }
+
+    fn close_virtual_file_handle(&mut self, handle: VirtualReadHandle) -> bool {
+        self.host.close_virtual_file_handle(handle)
+    }
+
     fn limits(&self) -> &AnalysisLimits {
         self.host.limits()
     }

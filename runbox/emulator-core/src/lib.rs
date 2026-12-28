@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use thiserror::Error;
 
 static NEXT_VIRTUAL_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
@@ -349,6 +349,25 @@ pub struct VirtualFileId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualReadHandle(u64);
 
+/// A read handle whose host can reclaim it after its final lease is dropped.
+#[derive(Debug, Clone)]
+pub struct VirtualReadLease {
+    handle: VirtualReadHandle,
+    lifetime: Arc<()>,
+}
+
+impl VirtualReadLease {
+    #[must_use]
+    pub fn handle(&self) -> VirtualReadHandle {
+        self.handle
+    }
+
+    #[must_use]
+    pub fn is_last(&self) -> bool {
+        Arc::strong_count(&self.lifetime) == 1
+    }
+}
+
 /// An open write handle, valid only within the host that created it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualWriteHandle(u64);
@@ -357,6 +376,7 @@ pub struct VirtualWriteHandle(u64);
 struct ReadHandleState {
     file_id: VirtualFileId,
     position: usize,
+    lease: Option<Weak<()>>,
 }
 
 #[derive(Debug, Clone)]
@@ -874,6 +894,50 @@ pub trait Host {
         Ok(())
     }
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>>;
+
+    /// Open a stable read handle, or return `None` if unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit error when opening fails.
+    fn lease_virtual_file_read(
+        &mut self,
+        _path: &str,
+        _create: bool,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<Option<VirtualReadLease>, HostError> {
+        Ok(None)
+    }
+
+    /// Return the current length of the file referenced by a read handle.
+    fn virtual_read_handle_size(&self, _handle: VirtualReadHandle) -> Option<usize> {
+        None
+    }
+
+    /// Read bytes from a stable handle, advancing its position.
+    ///
+    /// # Errors
+    ///
+    /// Returns a content-storage error when reading fails.
+    fn read_virtual_file_handle(
+        &mut self,
+        _handle: VirtualReadHandle,
+        _length: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Ok(None)
+    }
+
+    /// Set a read handle's absolute byte position.
+    fn seek_virtual_file_handle(&mut self, _handle: VirtualReadHandle, _offset: usize) -> bool {
+        false
+    }
+
+    /// Release a read handle after its final lease is dropped.
+    fn close_virtual_file_handle(&mut self, _handle: VirtualReadHandle) -> bool {
+        false
+    }
+
     fn inspect_script_signature(
         &mut self,
         name: &str,
@@ -2316,6 +2380,23 @@ impl VirtualHost {
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
+        let next = self.reserve_virtual_file_handle_id()?;
+        let handle = VirtualReadHandle(next);
+        self.open_read_handles.insert(
+            handle,
+            ReadHandleState {
+                file_id,
+                position: 0,
+                lease: None,
+            },
+        );
+        *self.open_file_counts.entry(file_id).or_default() += 1;
+        Ok(Some(handle))
+    }
+
+    fn reserve_virtual_file_handle_id(&mut self) -> Result<u64, HostError> {
+        self.collect_released_virtual_file_handles();
+        self.check_analysis_limit()?;
         let next = (self.open_read_handles.len() + self.open_write_handles.len()
             < self.limits.max_open_virtual_files)
             .then(|| {
@@ -2327,16 +2408,26 @@ impl VirtualHost {
             self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
             return Err(HostError::FileHandleLimit);
         };
-        let handle = VirtualReadHandle(next);
-        self.open_read_handles.insert(
-            handle,
-            ReadHandleState {
-                file_id,
-                position: 0,
-            },
-        );
-        *self.open_file_counts.entry(file_id).or_default() += 1;
-        Ok(Some(handle))
+        Ok(next)
+    }
+
+    fn collect_released_virtual_file_handles(&mut self) {
+        let released = self
+            .open_read_handles
+            .iter()
+            .filter_map(|(&handle, state)| {
+                state.lease.as_ref().and_then(|lease| {
+                    if lease.strong_count() == 0 {
+                        Some(handle)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        for handle in released {
+            self.close_virtual_file_handle(handle);
+        }
     }
 
     /// Reads from an open handle and advances it by the number of bytes read.
@@ -2411,6 +2502,7 @@ impl VirtualHost {
         path: &str,
         append: bool,
     ) -> Result<Option<VirtualWriteHandle>, HostError> {
+        self.collect_released_virtual_file_handles();
         self.check_analysis_limit()?;
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
@@ -3752,6 +3844,68 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn lease_virtual_file_read(
+        &mut self,
+        path: &str,
+        create: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<VirtualReadLease>, HostError> {
+        let handle = if self.virtual_file_id(path).is_none() && create {
+            let handle = VirtualReadHandle(self.reserve_virtual_file_handle_id()?);
+            self.write_file(path, b"", false, engine, depth)?;
+            let file_id = self.virtual_file_id(path).expect("created file must exist");
+            self.open_read_handles.insert(
+                handle,
+                ReadHandleState {
+                    file_id,
+                    position: 0,
+                    lease: None,
+                },
+            );
+            *self.open_file_counts.entry(file_id).or_default() += 1;
+            handle
+        } else {
+            let Some(handle) = VirtualHost::open_virtual_file_read(self, path)? else {
+                return Ok(None);
+            };
+            handle
+        };
+        let lifetime = Arc::new(());
+        self.open_read_handles.get_mut(&handle).unwrap().lease = Some(Arc::downgrade(&lifetime));
+        Ok(Some(VirtualReadLease {
+            handle,
+            lifetime,
+        }))
+    }
+
+    fn virtual_read_handle_size(&self, handle: VirtualReadHandle) -> Option<usize> {
+        let state = self.open_read_handles.get(&handle)?;
+        if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+            self.files.get(path).map(|file| file.content.len())
+        } else {
+            self.orphaned_file_content
+                .get(&state.file_id)
+                .map(|file| file.size)
+        }
+    }
+
+    fn read_virtual_file_handle(
+        &mut self,
+        handle: VirtualReadHandle,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        VirtualHost::read_virtual_file_handle(self, handle, length).map_err(Into::into)
+    }
+
+    fn seek_virtual_file_handle(&mut self, handle: VirtualReadHandle, offset: usize) -> bool {
+        VirtualHost::seek_virtual_file_handle(self, handle, offset)
+    }
+
+    fn close_virtual_file_handle(&mut self, handle: VirtualReadHandle) -> bool {
+        VirtualHost::close_virtual_file_handle(self, handle)
+    }
+
     fn limits(&self) -> &AnalysisLimits {
         &self.limits
     }

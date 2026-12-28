@@ -3,7 +3,7 @@ use crate::value::Value;
 use crate::ScriptError;
 use emulator_core::{
     windows::{classify_com_progid, process_intent_from_command_line, ComClass},
-    Host, NetworkRequest, ProcessResult,
+    EventKind, Host, NetworkRequest, ProcessResult, TraceEvent, VirtualReadLease,
 };
 use std::collections::BTreeMap;
 
@@ -16,6 +16,7 @@ pub(crate) enum ComObject {
         mode: TextFileMode,
         position: usize,
         closed: bool,
+        read_lease: Option<VirtualReadLease>,
     },
     Http {
         method: String,
@@ -92,11 +93,16 @@ pub(crate) fn get(
             mode: TextFileMode::Read,
             position,
             closed: false,
+            read_lease,
         }) if member == "atendofstream" => {
-            let size = host.virtual_file_size(path).or_else(|| {
-                host.read_file(path, runtime.engine(), depth)
-                    .map(|bytes| bytes.len())
-            });
+            let size = if let Some(lease) = read_lease {
+                host.virtual_read_handle_size(lease.handle())
+            } else {
+                host.virtual_file_size(path).or_else(|| {
+                    host.read_file(path, runtime.engine(), depth)
+                        .map(|bytes| bytes.len())
+                })
+            };
             Value::Bool(*position >= size.unwrap_or(0))
         }
         Some(ComObject::Http { status, body, .. }) => match member {
@@ -185,8 +191,19 @@ pub(crate) fn call(
             mode,
             position,
             closed,
+            read_lease,
         } => call_text_file(
-            runtime, id, &path, mode, position, closed, member, arguments, host, depth,
+            runtime,
+            id,
+            &path,
+            mode,
+            position,
+            closed,
+            read_lease.as_ref(),
+            member,
+            arguments,
+            host,
+            depth,
         ),
         ComObject::Http {
             method,
@@ -359,6 +376,7 @@ fn call_fso(
                 mode: TextFileMode::Write,
                 position: 0,
                 closed: false,
+                read_lease: None,
             });
             Ok(Value::Com(runtime.com_objects.len() - 1))
         }
@@ -375,7 +393,12 @@ fn call_fso(
             if !exists && !argument(arguments, 2).truthy() {
                 return Err(ScriptError::Runtime("text file not found".into()));
             }
-            if mode == TextFileMode::Write || !exists {
+            let read_lease = if mode == TextFileMode::Read {
+                host.lease_virtual_file_read(&path, !exists, runtime.engine(), depth)?
+            } else {
+                None
+            };
+            if mode == TextFileMode::Write || (!exists && read_lease.is_none()) {
                 host.write_file(&path, b"", false, runtime.engine(), depth)?;
             }
             runtime.com_objects.push(ComObject::TextFile {
@@ -383,6 +406,7 @@ fn call_fso(
                 mode,
                 position: 0,
                 closed: false,
+                read_lease,
             });
             Ok(Value::Com(runtime.com_objects.len() - 1))
         }
@@ -423,6 +447,7 @@ fn call_text_file(
     mode: TextFileMode,
     position: usize,
     closed: bool,
+    read_lease: Option<&VirtualReadLease>,
     member: &str,
     arguments: &[Value],
     host: &mut dyn Host,
@@ -486,9 +511,28 @@ fn call_text_file(
             if mode != TextFileMode::Read {
                 return Err(ScriptError::Runtime("text stream is not readable".into()));
             }
-            let bytes = host
-                .read_file(path, runtime.engine(), depth)
-                .unwrap_or_default();
+            let bytes = if let Some(lease) = read_lease {
+                let handle = lease.handle();
+                if !host.seek_virtual_file_handle(handle, 0) {
+                    return Err(ScriptError::Runtime("text stream host changed".into()));
+                }
+                let bytes = host
+                    .read_virtual_file_handle(handle, usize::MAX)?
+                    .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
+                host.emit(
+                    TraceEvent::new(
+                        depth,
+                        runtime.engine(),
+                        EventKind::FileRead,
+                        format!("read virtual file {path}"),
+                    )
+                    .with_data("found", "true"),
+                );
+                bytes
+            } else {
+                host.read_file(path, runtime.engine(), depth)
+                    .unwrap_or_default()
+            };
             let start = position.min(bytes.len());
             let (end, next) = if matches!(member, "readline" | "skipline") {
                 let end = bytes[start..]
@@ -525,8 +569,15 @@ fn call_text_file(
             }
         }
         "close" => {
-            if let Some(ComObject::TextFile { closed, .. }) = runtime.com_objects.get_mut(id) {
+            if let Some(ComObject::TextFile {
+                closed, read_lease, ..
+            }) = runtime.com_objects.get_mut(id)
+            {
                 *closed = true;
+                *read_lease = None;
+            }
+            if let Some(lease) = read_lease.filter(|lease| lease.is_last()) {
+                host.close_virtual_file_handle(lease.handle());
             }
             Ok(Value::Undefined)
         }
