@@ -554,7 +554,7 @@ impl SortKey {
         );
         match value {
             Value::Null => Self::Null,
-            Value::Number(number) => Self::Integer(number),
+            Value::Number(number) | Value::Int64(number) => Self::Integer(number),
             Value::Float(number) => Self::Float(number),
             other => Self::Text(other.as_string().to_ascii_lowercase()),
         }

@@ -357,7 +357,11 @@ impl PowerShellEmulator {
                     .collect(),
             ),
             "byte[]" => Value::Bytes(value.as_bytes()),
-            "int" | "int32" | "int64" | "long" => value.as_i64().map_or(Value::Null, Value::Number),
+            "int" | "int32" | "system.int32" => value
+                .as_i64()
+                .and_then(|value| i32::try_from(value).ok())
+                .map_or(Value::Null, |value| Value::Number(i64::from(value))),
+            "int64" | "long" | "system.int64" => value.as_i64().map_or(Value::Null, Value::Int64),
             "string" => Value::String(value.as_string()),
             "xml" => parse_simple_xml(&value.as_string()),
             "regex" => Value::Object(format!("Regex:{}", value.as_string())),

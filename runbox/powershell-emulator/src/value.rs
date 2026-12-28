@@ -7,6 +7,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Number(i64),
+    Int64(i64),
     Float(f64),
     String(String),
     Bytes(Vec<u8>),
@@ -27,7 +28,7 @@ impl Value {
                     "False".into()
                 }
             }
-            Self::Number(value) => value.to_string(),
+            Self::Number(value) | Self::Int64(value) => value.to_string(),
             Self::Float(value) => value.to_string(),
             Self::String(value) | Self::Object(value) => value.clone(),
             Self::Bytes(value) => String::from_utf8_lossy(value).into_owned(),
@@ -52,7 +53,7 @@ impl Value {
             Self::Array(values) => values
                 .iter()
                 .filter_map(|value| match value {
-                    Self::Number(number) => u8::try_from(*number).ok(),
+                    Self::Number(number) | Self::Int64(number) => u8::try_from(*number).ok(),
                     Self::Float(number) => {
                         let integer = *number as i64;
                         u8::try_from(integer).ok()
@@ -69,7 +70,7 @@ impl Value {
         match self {
             Self::Null => false,
             Self::Bool(value) => *value,
-            Self::Number(value) => *value != 0,
+            Self::Number(value) | Self::Int64(value) => *value != 0,
             Self::Float(value) => *value != 0.0,
             Self::String(value) | Self::Object(value) => !value.is_empty(),
             Self::Bytes(value) => !value.is_empty(),
@@ -82,7 +83,7 @@ impl Value {
     #[allow(clippy::cast_possible_truncation)]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
-            Self::Number(value) => Some(*value),
+            Self::Number(value) | Self::Int64(value) => Some(*value),
             Self::Float(value) if value.is_finite() => Some(*value as i64),
             Self::Bool(value) => Some(i64::from(*value)),
             Self::String(value) => parse_integer(value),
@@ -94,7 +95,7 @@ impl Value {
     #[allow(clippy::cast_precision_loss)]
     pub fn as_f64(&self) -> Option<f64> {
         match self {
-            Self::Number(value) => Some(*value as f64),
+            Self::Number(value) | Self::Int64(value) => Some(*value as f64),
             Self::Float(value) => Some(*value),
             Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
             Self::String(value) => value.parse().ok(),
@@ -110,7 +111,7 @@ impl Value {
             Self::Bytes(value) => value.len(),
             Self::Array(value) => value.len(),
             Self::Map(value) => value.len(),
-            Self::Bool(_) | Self::Number(_) | Self::Float(_) => 1,
+            Self::Bool(_) | Self::Number(_) | Self::Int64(_) | Self::Float(_) => 1,
         }
     }
 
@@ -124,7 +125,8 @@ impl Value {
         match self {
             Self::Null => "null",
             Self::Bool(_) => "bool",
-            Self::Number(_) => "int64",
+            Self::Number(value) if i32::try_from(*value).is_ok() => "int32",
+            Self::Number(_) | Self::Int64(_) => "int64",
             Self::Float(_) => "double",
             Self::String(_) => "string",
             Self::Bytes(_) => "byte[]",
@@ -136,8 +138,7 @@ impl Value {
 }
 
 /// Canonical lowercase form of a type reference such as `[System.Int32]`,
-/// `Type:string` (a type literal value) or `string[]`. Integer and floating
-/// point aliases collapse to the names reported by [`Value::type_name`].
+/// `Type:string` (a type literal value) or `string[]`.
 pub(crate) fn normalize_type_name(name: &str) -> String {
     let name = name.trim();
     let name = name.strip_prefix("Type:").unwrap_or(name).trim();
@@ -152,7 +153,8 @@ pub(crate) fn normalize_type_name(name: &str) -> String {
     }
     let name = name.strip_prefix("system.").unwrap_or(&name);
     match name {
-        "int" | "int32" | "int64" | "long" => "int64",
+        "int" | "int32" => "int32",
+        "int64" | "long" => "int64",
         "double" | "float" | "single" | "decimal" => "double",
         "bool" | "boolean" => "bool",
         "hashtable" | "collections.hashtable" => "hashtable",

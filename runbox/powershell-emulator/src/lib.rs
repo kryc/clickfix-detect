@@ -284,7 +284,9 @@ impl PowerShellEmulator {
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn numeric_binary(left: &Value, right: &Value, operation: impl Fn(f64, f64) -> f64) -> Value {
-    let integer_inputs = matches!(left, Value::Number(_)) && matches!(right, Value::Number(_));
+    let integer_inputs = matches!(left, Value::Number(_) | Value::Int64(_))
+        && matches!(right, Value::Number(_) | Value::Int64(_));
+    let long_result = left.type_name() == "int64" || right.type_name() == "int64";
     let Some(left) = left.as_f64() else {
         return Value::Null;
     };
@@ -298,29 +300,41 @@ fn numeric_binary(left: &Value, right: &Value, operation: impl Fn(f64, f64) -> f
         && result <= i64::MAX as f64
         && result >= i64::MIN as f64
     {
-        Value::Number(result as i64)
+        if long_result {
+            Value::Int64(result as i64)
+        } else {
+            Value::Number(result as i64)
+        }
     } else {
         Value::Float(result)
     }
 }
 
 fn bitwise_binary(left: &Value, right: &Value, operation: impl Fn(i64, i64) -> i64) -> Value {
+    let long_result = left.type_name() == "int64" || right.type_name() == "int64";
     match (left.as_i64(), right.as_i64()) {
+        (Some(left), Some(right)) if long_result => Value::Int64(operation(left, right)),
         (Some(left), Some(right)) => Value::Number(operation(left, right)),
         _ => Value::Null,
     }
 }
 
 fn bitwise_shift(left: &Value, right: &Value, left_shift: bool) -> Value {
+    let long_result = left.type_name() == "int64";
     let (Some(left), Some(right)) = (left.as_i64(), right.as_i64()) else {
         return Value::Null;
     };
     let shift = u32::try_from(right.clamp(0, 63)).unwrap_or_default();
-    Value::Number(if left_shift {
+    let result = if left_shift {
         left.wrapping_shl(shift)
     } else {
         left.wrapping_shr(shift)
-    })
+    };
+    if long_result {
+        Value::Int64(result)
+    } else {
+        Value::Number(result)
+    }
 }
 
 fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {

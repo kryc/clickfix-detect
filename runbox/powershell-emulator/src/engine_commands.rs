@@ -26,7 +26,7 @@ fn powershell_argument(value: &Value) -> String {
         Value::Null => "$null".into(),
         Value::Bool(true) => "$true".into(),
         Value::Bool(false) => "$false".into(),
-        Value::Number(value) => value.to_string(),
+        Value::Number(value) | Value::Int64(value) => value.to_string(),
         Value::Float(value) => value.to_string(),
         Value::String(value) | Value::Object(value) => {
             format!("'{}'", value.replace('\'', "''"))

@@ -548,6 +548,43 @@ fn compares_values_with_type_literals() {
 }
 
 #[test]
+fn integer_type_checks_distinguish_int32_from_int64() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for (expression, expected) in [
+        ("3 -is [int32]", true),
+        ("3 -is [int64]", false),
+        ("2147483648 -is [long]", true),
+        ("[long]3 -is [System.Int64]", true),
+        ("[long]3 -is [int]", false),
+        ("[System.Int32]3 -is [int]", true),
+        ("[System.Int64]3 -is [long]", true),
+        ("([long]3 + 2) -is [long]", true),
+        ("([long]3 - 2) -is [long]", true),
+        ("([long]3 % 2) -is [long]", true),
+        ("([long]3 -band 2) -is [long]", true),
+        ("([long]3 -shl 2) -is [long]", true),
+        ("(-bnot [long]3) -is [long]", true),
+        ("[long]3 + 2 -eq 5", true),
+    ] {
+        let result = emulator.emulate(expression, &mut host, 0).unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::Bool(expected)),
+            "{expression}"
+        );
+    }
+
+    let (stdout, _) = emulate(
+        r"
+        Write-Output ((@([long]10, [long]2) | Sort-Object) -join ',')
+        Write-Output (ConvertTo-Json ([long]3))
+        ",
+    );
+    assert_eq!(stdout, ["2,10", "3"]);
+}
+
+#[test]
 fn cast_expressions_bind_before_binary_operators() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

@@ -28,6 +28,8 @@ workspace has its own lockfile.
 The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
+PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
+values during type checks and modeled integer operations.
 Parenthesized pipelines return their captured output without leaking
 intermediate pipeline output.
 Cmd `FOR` loop body redirections are evaluated on each iteration.

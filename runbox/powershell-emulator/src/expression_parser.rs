@@ -106,6 +106,8 @@ fn parse_expression_kind(parser: &ParsedSource, expression: &str) -> Option<Expr
         "int32",
         "int64",
         "long",
+        "system.int32",
+        "system.int64",
         "string",
         "pscustomobject",
         "xml",

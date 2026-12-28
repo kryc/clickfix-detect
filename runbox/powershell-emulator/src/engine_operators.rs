@@ -8,11 +8,16 @@ impl PowerShellEmulator {
     pub(crate) fn apply_unary(operator: &str, value: Value) -> Value {
         match operator.to_ascii_lowercase().as_str() {
             "-not" | "!" => Value::Bool(!value.truthy()),
-            "-bnot" => value
-                .as_i64()
-                .map_or(Value::Null, |value| Value::Number(!value)),
+            "-bnot" => value.as_i64().map_or(Value::Null, |number| {
+                if value.type_name() == "int64" {
+                    Value::Int64(!number)
+                } else {
+                    Value::Number(!number)
+                }
+            }),
             "-" => match value {
                 Value::Number(value) => Value::Number(-value),
+                Value::Int64(value) => Value::Int64(-value),
                 Value::Float(value) => Value::Float(-value),
                 other => other
                     .as_f64()
@@ -83,10 +88,21 @@ impl PowerShellEmulator {
         let normalized = operator.to_ascii_lowercase();
         match normalized.as_str() {
             "+" => match (left, right) {
+                (Value::Number(left), Value::Number(right))
+                    if i32::try_from(left).is_err() || i32::try_from(right).is_err() =>
+                {
+                    Value::Int64(left + right)
+                }
                 (Value::Number(left), Value::Number(right)) => Value::Number(left + right),
+                (Value::Int64(left), Value::Number(right) | Value::Int64(right))
+                | (Value::Number(left), Value::Int64(right)) => Value::Int64(left + right),
                 (Value::Float(left), Value::Float(right)) => Value::Float(left + right),
-                (Value::Number(left), Value::Float(right)) => Value::Float(left as f64 + right),
-                (Value::Float(left), Value::Number(right)) => Value::Float(left + right as f64),
+                (Value::Number(left) | Value::Int64(left), Value::Float(right)) => {
+                    Value::Float(left as f64 + right)
+                }
+                (Value::Float(left), Value::Number(right) | Value::Int64(right)) => {
+                    Value::Float(left + right as f64)
+                }
                 (Value::Bytes(mut left), Value::Bytes(right)) => {
                     left.extend(right);
                     Value::Bytes(left)
@@ -109,7 +125,9 @@ impl PowerShellEmulator {
             },
             "-" => numeric_binary(&left, &right, |left, right| left - right),
             "*" => match (&left, &right) {
-                (Value::String(value), Value::Number(count)) if *count >= 0 => {
+                (Value::String(value), Value::Number(count) | Value::Int64(count))
+                    if *count >= 0 =>
+                {
                     let requested = usize::try_from(*count).unwrap_or(usize::MAX);
                     let by_bytes = if value.is_empty() {
                         host.limits().max_loop_iterations
@@ -129,7 +147,9 @@ impl PowerShellEmulator {
                     }
                     Value::String(value.repeat(accepted))
                 }
-                (Value::Array(values), Value::Number(count)) if *count >= 0 => {
+                (Value::Array(values), Value::Number(count) | Value::Int64(count))
+                    if *count >= 0 =>
+                {
                     let requested = usize::try_from(*count).unwrap_or(usize::MAX);
                     let by_items = if values.is_empty() {
                         host.limits().max_loop_iterations
@@ -162,6 +182,7 @@ impl PowerShellEmulator {
                 }
             }
             "%" => {
+                let long_result = left.type_name() == "int64" || right.type_name() == "int64";
                 let Some(left) = left.as_i64() else {
                     return Value::Null;
                 };
@@ -171,6 +192,8 @@ impl PowerShellEmulator {
                 if right == 0 {
                     host.unsupported(Engine::PowerShell, depth, "remainder by zero");
                     Value::Null
+                } else if long_result {
+                    Value::Int64(left % right)
                 } else {
                     Value::Number(left % right)
                 }

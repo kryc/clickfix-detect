@@ -712,7 +712,7 @@ fn value_to_json(value: &Value) -> serde_json::Value {
     match value {
         Value::Null => serde_json::Value::Null,
         Value::Bool(value) => serde_json::Value::Bool(*value),
-        Value::Number(value) => (*value).into(),
+        Value::Number(value) | Value::Int64(value) => (*value).into(),
         Value::Float(value) => serde_json::Number::from_f64(*value)
             .map_or(serde_json::Value::Null, serde_json::Value::Number),
         Value::String(value) | Value::Object(value) => value.clone().into(),
