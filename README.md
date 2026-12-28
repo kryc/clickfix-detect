@@ -46,9 +46,8 @@ newlines; text-oriented models can use `stdin_lines()` for a lossy line view.
 Bash forwards inherited and redirected stdin to external processes.
 Associated shell scripts also inherit their caller's stdin bytes.
 `BashEmulator::start_execution` supports resumable submissions that yield
-between top-level pipelines. Callers must keep one host execution scope open
-across all steps. Compound commands and pipeline stages remain synchronous;
-this is not yet a Runbox process scheduler.
+between top-level pipelines. Callers must preserve one host execution scope
+across all steps. Compound commands and pipeline stages remain synchronous.
 The virtual host can suspend and resume process records while preserving the
 active process context for child launches.
 Its outer execution scopes can also be suspended and resumed without resetting
@@ -594,12 +593,18 @@ Remote MSBuild projects are not executed from HTTP error responses.
 Queued child processes remain pending if dispatch stops at a resource limit.
 Runbox exposes session-local records for top-level submissions and registered
 process requests, including
-their parent IDs and queued, running, exited, interrupted, or handed-off state.
+their parent IDs and queued, running, suspended, exited, interrupted, or handed-off state.
 Records retain each request's origin and explicit working directory when provided.
 `max_process_records` bounds these records independently of the child-process budget.
 Runbox snapshots include the process records and their current lifecycle states.
-Hosts can dispatch one queued process at a time with `run_next_process`; each
-dispatch currently runs that process to completion.
+Hosts can dispatch one queued process at a time with `run_next_process`.
+Alternatively, `run_next_process_slice` cooperatively interleaves queued Bash
+`-c` processes between top-level pipelines and returns their completed byte
+streams and status. Other process models, Bash compound commands, and
+individual pipeline stages remain synchronous. Each suspended process retains
+its own execution budget and parent context. New submissions through `emulate`
+are rejected while cooperative processes remain suspended; finish them with
+the slice, single-process, or drain API first.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.

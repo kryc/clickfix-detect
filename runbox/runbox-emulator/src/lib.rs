@@ -9,6 +9,7 @@ mod lolbins;
 mod macos;
 mod powershell;
 mod process;
+mod scheduler;
 mod scripts;
 mod system_utilities;
 
@@ -24,6 +25,7 @@ use thiserror::Error;
 use windows_script_emulator::ScriptError;
 
 pub use emulator_core::RunboxProfile;
+pub use scheduler::ProcessSlice;
 
 use command_line::{
     basename, expand_environment_variables, has_script_extension, limited,
@@ -56,6 +58,10 @@ pub enum RunboxError {
     Bash(#[from] BashError),
     #[error(transparent)]
     WindowsScript(#[from] ScriptError),
+    #[error("the host execution context is already active")]
+    SchedulerBusy,
+    #[error("a scheduled process has an invalid lifecycle state")]
+    SchedulerState,
 }
 
 #[derive(Debug)]
@@ -63,6 +69,7 @@ pub struct Runbox {
     host: VirtualHost,
     /// Results of in-progress synchronous child processes, innermost last.
     process_frames: Vec<ProcessResult>,
+    scheduler: scheduler::Scheduler,
 }
 
 impl Default for Runbox {
@@ -77,6 +84,7 @@ impl Runbox {
         Self {
             host: VirtualHost::from_profile(profile),
             process_frames: Vec::new(),
+            scheduler: scheduler::Scheduler::default(),
         }
     }
 
@@ -85,6 +93,7 @@ impl Runbox {
         Self {
             host: VirtualHost::new(limits),
             process_frames: Vec::new(),
+            scheduler: scheduler::Scheduler::default(),
         }
     }
 
@@ -93,6 +102,7 @@ impl Runbox {
         Self {
             host: VirtualHost::macos(limits),
             process_frames: Vec::new(),
+            scheduler: scheduler::Scheduler::default(),
         }
     }
 
@@ -101,6 +111,7 @@ impl Runbox {
         Self {
             host: VirtualHost::linux(limits),
             process_frames: Vec::new(),
+            scheduler: scheduler::Scheduler::default(),
         }
     }
 
@@ -120,6 +131,10 @@ impl Runbox {
     /// Returns an error when a queued child emulator reaches a host resource
     /// limit or cannot complete its modeled execution.
     pub fn drain_pending_processes(&mut self) -> Result<(), RunboxError> {
+        if self.scheduler.is_active() {
+            while self.run_next_process_slice()?.is_some() {}
+            return Ok(());
+        }
         self.host.begin_execution();
         let result = self.drain_process_intents();
         self.host.end_execution();
@@ -132,6 +147,14 @@ impl Runbox {
     ///
     /// Returns an error when dispatch reaches a host resource limit.
     pub fn run_next_process(&mut self) -> Result<bool, RunboxError> {
+        if self.scheduler.is_active() {
+            while let Some(slice) = self.run_next_process_slice()? {
+                if slice.result.is_some() {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
         self.host.begin_execution();
         let result = self.dispatch_next_process();
         self.host.end_execution();
@@ -151,6 +174,9 @@ impl Runbox {
     /// Returns an error when a nested emulator fails or a configured host
     /// resource limit rejects an operation.
     pub fn emulate(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
+        if self.scheduler.is_active() {
+            return Err(RunboxError::SchedulerBusy);
+        }
         self.host.begin_execution();
         let result = self.emulate_entry(input);
         self.host.end_execution();
@@ -383,8 +409,7 @@ impl Runbox {
         dispatched.map(|()| result.stdin_consumed)
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn dispatch_process(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
+    fn dispatch_preamble(&mut self, intent: &ProcessIntent) -> Result<Option<String>, RunboxError> {
         self.host
             .consume_step(Engine::Runbox, intent.depth, "dispatching virtual process")?;
         let program = basename(&intent.program).to_ascii_lowercase();
@@ -399,40 +424,57 @@ impl Runbox {
             .with_data("command_line", limited(&intent.command_line, 2_048)),
         );
         if self.block_virtual_binary_execution(intent) {
-            return Ok(());
+            return Ok(None);
         }
         if let Some(result) = self.dispatch_extended_utility(&program, intent) {
-            return result;
+            result?;
+            return Ok(None);
         }
         if self.dispatch_lolbin_utility(&program, intent) {
-            return Ok(());
+            return Ok(None);
         }
         match self.host.platform() {
             HostPlatform::MacOs if self.dispatch_macos_utility(&program, intent)? => {
-                return Ok(());
+                return Ok(None);
             }
             HostPlatform::Linux if self.dispatch_linux_utility(&program, intent)? => {
-                return Ok(());
+                return Ok(None);
             }
             HostPlatform::Windows | HostPlatform::MacOs | HostPlatform::Linux => {}
         }
+        Ok(Some(program))
+    }
 
-        match program.as_str() {
+    #[allow(clippy::too_many_lines)]
+    fn dispatch_process(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
+        let Some(program) = self.dispatch_preamble(intent)? else {
+            return Ok(());
+        };
+        self.dispatch_remaining_process(&program, intent)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn dispatch_remaining_process(
+        &mut self,
+        program: &str,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
+        match program {
             "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe" => {
                 self.dispatch_powershell_arguments(intent)
             }
             "cmd" | "cmd.exe" => self.emulate_cmd(intent),
-            "bash" | "sh" | "zsh" => self.dispatch_bash_arguments(&program, intent),
+            "bash" | "sh" | "zsh" => self.dispatch_bash_arguments(program, intent),
             "mshta" | "mshta.exe" => {
                 self.emulate_mshta(&intent.args, &intent.current_directory, intent.depth)
             }
             "wscript" | "wscript.exe" | "cscript" | "cscript.exe" => {
-                self.emulate_wscript(&program, intent)
+                self.emulate_wscript(program, intent)
             }
             "rundll32" | "rundll32.exe" => self.emulate_rundll32(&intent.args, intent.depth),
             "regsvr32" | "regsvr32.exe" => self.emulate_regsvr32(&intent.args, intent.depth),
             "curl" | "curl.exe" | "wget" | "wget.exe" => {
-                self.emulate_downloader(&program, &intent.args, intent.depth)
+                self.emulate_downloader(program, &intent.args, intent.depth)
             }
             "bitsadmin" | "bitsadmin.exe" => self.emulate_bitsadmin(&intent.args, intent.depth),
             "certutil" | "certutil.exe" => self.emulate_certutil(&intent.args, intent.depth),
@@ -457,7 +499,7 @@ impl Runbox {
                 Ok(())
             }
             "xcopy" | "xcopy.exe" | "robocopy" | "robocopy.exe" => {
-                self.emulate_copy_utility(&program, intent)
+                self.emulate_copy_utility(program, intent)
             }
             "attrib" | "attrib.exe" => self.emulate_attrib(intent),
             "chcp" | "chcp.com" => {
@@ -472,7 +514,7 @@ impl Runbox {
             }
             "wmic" | "wmic.exe" => self.emulate_wmic(&intent.args, intent.depth),
             "wevtutil" | "wevtutil.exe" | "auditpol" | "auditpol.exe" | "cmdkey" | "cmdkey.exe" => {
-                self.emulate_system_audit_utility(&program, &intent.args, intent.depth);
+                self.emulate_system_audit_utility(program, &intent.args, intent.depth);
                 Ok(())
             }
             "msiexec" | "msiexec.exe" => {

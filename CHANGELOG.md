@@ -29,6 +29,7 @@ move the relevant entries into a dated section.
 - Add resumable Bash execution at top-level pipeline boundaries.
 - Add suspend and resume transitions for virtual process records.
 - Preserve per-execution step budgets when suspending host execution scopes.
+- Cooperatively schedule queued Bash command pipelines with per-process budgets.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.

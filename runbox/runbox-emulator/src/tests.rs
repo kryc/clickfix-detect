@@ -9,7 +9,7 @@ use flate2::{write::GzEncoder, Compression};
 use powershell_emulator::PowerShellEmulator;
 use std::io::Write;
 
-use crate::{Runbox, RunboxInput, RunboxProfile};
+use crate::{Runbox, RunboxError, RunboxInput, RunboxProfile};
 
 #[test]
 fn profiles_select_platform_and_deserialize_limit_overrides() {
@@ -3599,6 +3599,152 @@ fn queued_processes_can_be_dispatched_one_at_a_time_in_fifo_order() {
         emulator_core::ProcessState::Exited(1)
     );
     assert!(!runbox.run_next_process().unwrap());
+}
+
+fn scheduled_bash(script: &str) -> ProcessIntent {
+    ProcessIntent {
+        program: "bash".into(),
+        args: vec!["-c".into(), script.into()],
+        command_line: format!("bash -c {script}"),
+        origin: "scheduler test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    }
+}
+
+#[test]
+fn cooperative_slices_interleave_preserve_output_and_child_parentage() {
+    use emulator_core::ProcessState;
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "printf A >> /tmp/order; printf C >> /tmp/order; missing-program",
+        ))
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "printf B >> /tmp/order; printf D >> /tmp/order; echo done",
+        ))
+        .unwrap();
+
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(runbox.host().processes()[0].state, ProcessState::Suspended);
+    let second = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(second.result.is_none());
+    assert_ne!(first.id, second.id);
+    assert_eq!(runbox.host().processes()[1].state, ProcessState::Suspended);
+    assert_eq!(
+        runbox.run_next_process_slice().unwrap().unwrap().id,
+        first.id
+    );
+    assert_eq!(
+        runbox.run_next_process_slice().unwrap().unwrap().id,
+        second.id
+    );
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/order", Engine::Runbox, 0),
+        Some(b"ABCD".to_vec())
+    );
+
+    let finished_first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(finished_first.id, first.id);
+    assert_ne!(finished_first.result.unwrap().exit_code, 0);
+    let finished_second = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(finished_second.id, second.id);
+    assert_eq!(finished_second.result.unwrap().stdout, b"done\n");
+    let processes = runbox.host().processes();
+    assert!(processes.iter().any(|process| {
+        process.program == "missing-program" && process.parent == Some(first.id)
+    }));
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}
+
+#[test]
+fn cooperative_slices_retain_per_process_budgets_and_pending_work() {
+    use emulator_core::ProcessState;
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_execution_steps: Some(4),
+        ..AnalysisLimits::default()
+    });
+    for _ in 0..2 {
+        runbox
+            .process_intent(scheduled_bash("echo one; echo two; echo three"))
+            .unwrap();
+    }
+    let first = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let second = runbox.run_next_process_slice().unwrap().unwrap().id;
+    assert_eq!(runbox.run_next_process_slice().unwrap().unwrap().id, first);
+    assert_eq!(runbox.run_next_process_slice().unwrap().unwrap().id, second);
+    assert!(runbox.run_next_process_slice().is_err());
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        ProcessState::Interrupted
+    );
+    assert_eq!(runbox.host().processes()[1].state, ProcessState::Suspended);
+
+    runbox.process_intent(scheduled_bash("echo fresh")).unwrap();
+    let fresh = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(fresh.result.unwrap().stdout, b"fresh\n");
+    assert_eq!(runbox.host().processes()[1].state, ProcessState::Suspended);
+    assert!(runbox.run_next_process_slice().is_err());
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        ProcessState::Interrupted
+    );
+}
+
+#[test]
+fn cooperative_scheduler_handles_synchronous_work_and_legacy_draining() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("echo one; echo two"))
+        .unwrap();
+    let mut utility = scheduled_bash("");
+    utility.program = "missing-program".into();
+    utility.args.clear();
+    runbox.process_intent(utility).unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert!(matches!(
+        runbox.emulate(RunboxInput::BashScript("echo separate".into())),
+        Err(RunboxError::SchedulerBusy)
+    ));
+    let synchronous = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_ne!(synchronous.id, first.id);
+    assert_eq!(synchronous.result.unwrap().exit_code, 1);
+    assert!(runbox.run_next_process().unwrap());
+    assert!(!runbox.run_next_process().unwrap());
+    assert!(runbox
+        .emulate(RunboxInput::BashScript("echo separate".into()))
+        .is_ok());
+}
+
+#[test]
+fn cooperative_scheduler_preserves_queued_work_on_error_and_busy_context() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let mut first = scheduled_bash("echo one");
+    first.depth = runbox.host().limits().max_depth + 1;
+    runbox.process_intent(first).unwrap();
+    runbox.process_intent(scheduled_bash("echo two")).unwrap();
+
+    runbox.host_mut().begin_execution();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::SchedulerBusy)
+    ));
+    runbox.host_mut().end_execution();
+    assert!(runbox.run_next_process_slice().is_err());
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Queued
+    );
+    let result = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(result.result.unwrap().stdout, b"two\n");
 }
 #[test]
 fn bash_external_process_receives_exact_binary_stdin() {
