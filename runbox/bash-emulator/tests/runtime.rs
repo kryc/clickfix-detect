@@ -684,6 +684,21 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn touch_reports_denied_creation_and_continues_other_operands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o500)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("touch /tmp/locked/new /tmp/created", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stderr, ["touch: /tmp/locked/new: Permission denied"]);
+    assert!(host.virtual_file("/tmp/locked/new").is_none());
+    assert_eq!(host.virtual_file("/tmp/created"), Some(&b""[..]));
+}
+
+#[test]
 fn touching_unreadable_files_preserves_their_contents() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/unreadable-touch", b"keep me")

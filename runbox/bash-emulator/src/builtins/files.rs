@@ -135,14 +135,24 @@ pub(super) fn touch(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
+    let mut output = CommandOutput::default();
     for path in arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
         let path = emulator.runtime.resolve_path(path);
-        host.write_file(&path, &[], true, Engine::Bash, depth)?;
+        match host.write_file(&path, &[], true, Engine::Bash, depth) {
+            Ok(()) => {}
+            Err(HostError::AccessDenied) => {
+                output
+                    .stderr
+                    .push(format!("touch: {path}: Permission denied"));
+                output.code = 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
-    Ok(success())
+    Ok(output)
 }
 
 pub(super) fn cat(
