@@ -1,5 +1,6 @@
 mod binary_classification;
 mod calibration;
+mod report_causal;
 mod report_files;
 mod report_network;
 mod report_trace;
@@ -12,10 +13,11 @@ pub use calibration::{
     CalibrationReport, CalibrationSummary,
 };
 use emulator_core::{
-    sha256_hex, AnalysisLimits, CausalEdge, Engine, EventKind, HostPlatform, HostSnapshot,
-    InspectionStatus, NetworkActivity, NetworkPolicy, Observable, ObservableKind,
-    ScriptSignatureRecord, ScriptSignatureStatus,
+    sha256_hex, AnalysisLimits, Engine, EventKind, HostPlatform, HostSnapshot, InspectionStatus,
+    NetworkActivity, NetworkPolicy, Observable, ObservableKind, ScriptSignatureRecord,
+    ScriptSignatureStatus,
 };
+pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 pub use report_files::{
     ReportArtifact, ReportArtifactKind, ReportVirtualDirectory, ReportVirtualFile,
 };
@@ -295,7 +297,7 @@ pub struct AnalysisReport {
     #[serde(default)]
     pub script_signatures: Vec<ScriptSignatureRecord>,
     #[serde(default)]
-    pub causal_edges: Vec<CausalEdge>,
+    pub causal_edges: Vec<ReportCausalEdge>,
     pub network_urls: Vec<String>,
     pub network_activity: Vec<ReportNetworkActivity>,
     pub safe_network_urls: Vec<String>,
@@ -897,7 +899,7 @@ impl Detector {
                 snapshot.binary_inspections,
             ),
             script_signatures: snapshot.script_signatures,
-            causal_edges: snapshot.causal_edges,
+            causal_edges: report_causal::map_edges(snapshot.causal_edges),
             network_urls,
             network_activity: report_network::map_network(snapshot.network_activity),
             safe_network_urls,
@@ -1506,7 +1508,7 @@ fn assess_confidence(snapshot: &HostSnapshot) -> Confidence {
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use emulator_core::{CausalEntity, CausalRelation};
+    use emulator_core::{CausalEdge, CausalEntity, CausalRelation};
 
     #[test]
     fn causal_findings_preserve_evidence_for_large_graphs() {
@@ -1882,10 +1884,10 @@ mod tests {
             .iter()
             .any(|finding| finding.rule_id == "persistence.autorun-download"));
         assert!(report.causal_edges.iter().any(|edge| {
-            edge.relation == CausalRelation::Downloaded
+            edge.relation == ReportCausalRelation::Downloaded
                 && matches!(
                     &edge.to,
-                    CausalEntity::VirtualFile { path }
+                    ReportCausalEntity::VirtualFile { path }
                         if path.to_ascii_lowercase().contains(r"\startup\update.cmd")
                 )
         }));
@@ -1909,11 +1911,11 @@ mod tests {
             .iter()
             .any(|finding| finding.rule_id.starts_with("chain.")));
         assert!(report.causal_edges.iter().any(|edge| {
-            edge.relation == CausalRelation::Executed
-                && matches!(edge.from, CausalEntity::NetworkActivity { .. })
+            edge.relation == ReportCausalRelation::Executed
+                && matches!(edge.from, ReportCausalEntity::NetworkActivity { .. })
                 && matches!(
                     &edge.to,
-                    CausalEntity::Process { command_line }
+                    ReportCausalEntity::Process { command_line }
                         if command_line.starts_with("bash")
                 )
         }));
