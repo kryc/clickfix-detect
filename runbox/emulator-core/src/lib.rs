@@ -984,6 +984,11 @@ pub trait Host {
         false
     }
 
+    /// Return whether a write handle belongs to this host and is open.
+    fn is_virtual_write_handle_open(&self, _handle: VirtualWriteHandle) -> bool {
+        false
+    }
+
     /// Write through a stable handle.
     ///
     /// # Errors
@@ -3911,6 +3916,10 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn is_virtual_write_handle_open(&self, handle: VirtualWriteHandle) -> bool {
+        self.open_write_handles.contains_key(&handle)
+    }
+
     fn lease_virtual_file_write(
         &mut self,
         path: &str,

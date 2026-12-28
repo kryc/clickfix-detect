@@ -35,6 +35,10 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn is_virtual_write_handle_open(&self, handle: VirtualWriteHandle) -> bool {
+        Host::is_virtual_write_handle_open(&self.host, handle)
+    }
+
     fn lease_virtual_file_write(
         &mut self,
         path: &str,

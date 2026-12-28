@@ -32,7 +32,7 @@ retain file identity across moves and deletion when the host supports handles.
 Writes through an unlinked stream remain available as evidence.
 Oversized positioned writes are rejected and recorded as resource limits.
 The `AtEndOfStream` property reflects the current virtual file size.
-Like stream reads, it rejects a handle used with an unrelated host.
+Like stream reads and closes, it rejects a handle used with an unrelated host.
 Text streams also support character-counted `Read` and `SkipLine`.
 `OpenTextFile` requires the create flag for a missing file.
 
