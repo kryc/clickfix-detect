@@ -1441,12 +1441,22 @@ impl BashEmulator {
             }
             Ok(None)
         })();
-        if !matches!(result, Ok(None)) {
-            if let Some(input) = &input {
-                input.close(host);
+        match result {
+            Ok(None) => {}
+            Ok(Some(mut output)) => {
+                if let Some(input) = &input {
+                    input.close(host);
+                }
+                Self::apply_output_redirections(prepared, &mut output, host, depth)?;
+                return Ok(Err(output));
             }
-            prepared.close(host);
-            return result.map(|output| Err(output.expect("redirect error output")));
+            Err(error) => {
+                if let Some(input) = &input {
+                    input.close(host);
+                }
+                prepared.close(host);
+                return Err(error);
+            }
         }
         match Self::materialize_redirect_input(input.as_ref(), host, depth) {
             Ok(input) => Ok(Ok((input, prepared))),

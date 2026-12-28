@@ -450,6 +450,22 @@ fn failed_output_redirection_releases_previously_opened_handles() {
 }
 
 #[test]
+fn redirection_failures_follow_prior_stderr_redirects() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let output = BashEmulator::new()
+        .emulate("echo ran 2> /tmp/errors < /tmp/missing", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        host.virtual_file("/tmp/errors"),
+        Some(&b"bash: /tmp/missing: No such file or directory\n"[..])
+    );
+    assert_eq!(emulator_core::Host::open_virtual_file_count(&host), Some(0));
+}
+
+#[test]
 fn failed_mixed_redirections_release_input_and_output_handles() {
     let limits = AnalysisLimits {
         max_open_virtual_files: 1,
