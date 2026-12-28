@@ -3,12 +3,44 @@ use emulator_core::{ArtifactKind, Engine, EventKind, Host, ProcessIntent, TraceE
 
 use crate::{Runbox, RunboxError};
 
+pub(crate) struct BashLaunch {
+    pub script: String,
+    pub name: String,
+    pub arguments: Vec<String>,
+    pub stdin: Vec<u8>,
+    pub stdin_consumed: Option<usize>,
+}
+
 impl Runbox {
     pub(crate) fn dispatch_bash_arguments(
         &mut self,
         shell: &str,
         intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        let Some(launch) = self.prepare_bash_launch(shell, intent)? else {
+            return Ok(());
+        };
+        self.emulate_bash_with_args_and_stdin(
+            &launch.script,
+            &launch.name,
+            &launch.arguments,
+            &intent.current_directory,
+            &launch.stdin,
+            intent.depth,
+        )?;
+        if let Some(consumed) = launch.stdin_consumed {
+            if let Some(frame) = self.process_frames.last_mut() {
+                frame.stdin_consumed = Some(consumed);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_bash_launch(
+        &mut self,
+        shell: &str,
+        intent: &ProcessIntent,
+    ) -> Result<Option<BashLaunch>, RunboxError> {
         let (arguments, depth) = (&intent.args, intent.depth);
         if let Some(index) = arguments.iter().position(|argument| {
             argument == "-c"
@@ -19,17 +51,15 @@ impl Runbox {
             let Some(script) = arguments.get(index + 1) else {
                 self.host
                     .unsupported(Engine::Bash, depth, "shell -c command was empty");
-                return Ok(());
+                return Ok(None);
             };
-            let positional = arguments.get(index + 2..).unwrap_or_default();
-            return self.emulate_bash_with_args_and_stdin(
-                script,
-                shell,
-                positional,
-                &intent.current_directory,
-                &intent.stdin,
-                depth,
-            );
+            return Ok(Some(BashLaunch {
+                script: script.clone(),
+                name: shell.into(),
+                arguments: arguments[index + 2..].to_vec(),
+                stdin: intent.stdin.clone(),
+                stdin_consumed: None,
+            }));
         }
 
         let script_index = arguments
@@ -43,7 +73,7 @@ impl Runbox {
                     depth,
                     &format!("shell script is absent from the virtual filesystem: {path}"),
                 );
-                return Ok(());
+                return Ok(None);
             };
             let script = String::from_utf8_lossy(&bytes);
             self.host.add_artifact(
@@ -54,30 +84,23 @@ impl Runbox {
                 depth,
             );
             self.host.check_analysis_limit()?;
-            return self.emulate_bash_with_args_and_stdin(
-                &script,
-                path,
-                &arguments[index + 1..],
-                &intent.current_directory,
-                &intent.stdin,
-                depth,
-            );
+            return Ok(Some(BashLaunch {
+                script: script.into_owned(),
+                name: path.clone(),
+                arguments: arguments[index + 1..].to_vec(),
+                stdin: intent.stdin.clone(),
+                stdin_consumed: None,
+            }));
         }
 
         if !intent.stdin.is_empty() {
-            let result = self.emulate_bash_with_args(
-                &String::from_utf8_lossy(&intent.stdin),
-                shell,
-                &[] as &[String],
-                &intent.current_directory,
-                depth,
-            );
-            if result.is_ok() {
-                if let Some(frame) = self.process_frames.last_mut() {
-                    frame.stdin_consumed = Some(intent.stdin.len());
-                }
-            }
-            return result;
+            return Ok(Some(BashLaunch {
+                script: String::from_utf8_lossy(&intent.stdin).into_owned(),
+                name: shell.into(),
+                arguments: Vec::new(),
+                stdin: Vec::new(),
+                stdin_consumed: Some(intent.stdin.len()),
+            }));
         }
 
         self.host.unsupported(
@@ -85,7 +108,7 @@ impl Runbox {
             depth,
             "interactive shell launch was not emulated",
         );
-        Ok(())
+        Ok(None)
     }
 
     pub(crate) fn emulate_bash(&mut self, script: &str, depth: usize) -> Result<(), RunboxError> {
