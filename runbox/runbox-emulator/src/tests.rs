@@ -78,6 +78,23 @@ fn host_clock_is_opt_in_and_flagged_in_snapshots() {
 }
 
 #[test]
+fn host_read_errors_are_forwarded_to_interpreters() {
+    let mut runbox = Runbox::from_profile(RunboxProfile::linux());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/read-protected", b"secret")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_mode("/tmp/read-protected", 0o200)
+        .unwrap();
+    assert!(matches!(
+        runbox.try_read_file("/tmp/read-protected", Engine::Bash, 0),
+        Err(emulator_core::HostError::AccessDenied)
+    ));
+}
+
+#[test]
 fn host_randomness_is_opt_in_and_flagged_in_snapshots() {
     fn samples(profile: RunboxProfile) -> (String, String, String, Vec<String>) {
         let mut runbox = Runbox::from_profile(profile);

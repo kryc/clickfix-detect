@@ -192,6 +192,15 @@ impl Host for Runbox {
         self.host.read_file(path, engine, depth)
     }
 
+    fn try_read_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        self.host.try_read_file(path, engine, depth)
+    }
+
     fn inspect_script_signature(
         &mut self,
         name: &str,

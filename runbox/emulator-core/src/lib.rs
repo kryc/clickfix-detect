@@ -1050,6 +1050,20 @@ pub trait Host {
     }
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>>;
 
+    /// Reads a virtual file, distinguishing access errors from missing files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access, resource, or content-storage error when a read fails.
+    fn try_read_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Ok(self.read_file(path, engine, depth))
+    }
+
     /// Open a stable read handle, or return `None` if unavailable.
     ///
     /// # Errors
@@ -4664,16 +4678,25 @@ impl Host for VirtualHost {
     }
 
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>> {
+        self.try_read_file(path, engine, depth).ok().flatten()
+    }
+
+    fn try_read_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
         let normalized = self.normalize_path(path);
         let denied = self.content_read_protected_path(path);
-        let bytes = (!denied)
-            .then(|| self.files.get(&normalized))
-            .flatten()
-            .map(|file| {
-                file.content
-                    .read()
-                    .expect("virtual file decompression failed")
-            });
+        let bytes = if denied {
+            None
+        } else {
+            self.files
+                .get(&normalized)
+                .map(|file| file.content.read())
+                .transpose()?
+        };
         let mut event = TraceEvent::new(
             depth,
             engine,
@@ -4685,7 +4708,11 @@ impl Host for VirtualHost {
             event = event.with_data("access_denied", "true");
         }
         self.emit(event);
-        bytes
+        if denied {
+            Err(HostError::AccessDenied)
+        } else {
+            Ok(bytes)
+        }
     }
 
     fn inspect_script_signature(
@@ -7698,6 +7725,14 @@ mod tests {
             assert!(matches!(
                 host.open_virtual_file_read("/tmp/mode-read-test"),
                 Err(HostError::AccessDenied)
+            ));
+            assert!(matches!(
+                host.try_read_file("/tmp/mode-read-test", Engine::Bash, 0),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(matches!(
+                host.try_read_file("/tmp/missing-read-test", Engine::Bash, 0),
+                Ok(None)
             ));
             assert_eq!(host.read_file("/tmp/mode-read-test", Engine::Bash, 0), None);
             assert_eq!(

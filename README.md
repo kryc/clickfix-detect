@@ -203,9 +203,10 @@ Directories carry independent POSIX mode metadata, defaulting to `0755`; it is
 not yet enforced. For files on POSIX profiles, new reads and writes require the
 corresponding owner bit; existing handles remain valid after a mode change.
 The model currently treats the virtual user as the owner. The legacy `read_file`
-API reports denied reads as absent; handle opens return access denied. PowerShell
-copies preserve file modes and recursive directory copies and moves preserve
-directory modes.
+API reports denied reads as absent; `try_read_file` and handle opens return
+access denied. Bash `cat` reports permission errors separately from missing
+files. PowerShell copies preserve file modes and recursive directory copies and
+moves preserve directory modes.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

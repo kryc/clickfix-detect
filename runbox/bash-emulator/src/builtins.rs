@@ -3,7 +3,8 @@ use crate::stream::InputStream;
 use crate::{BashEmulator, BashError, CommandOutput};
 use base64::Engine as _;
 use emulator_core::{
-    ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, TraceEvent,
+    ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError,
+    TraceEvent,
 };
 use flate2::read::GzDecoder;
 use std::collections::BTreeMap;
@@ -65,7 +66,7 @@ pub(crate) fn execute(
         "rmdir" => rmdir(emulator, arguments, host, depth)?,
         "rm" => rm(emulator, arguments, host, depth)?,
         "touch" => touch(emulator, arguments, host, depth)?,
-        "cat" => cat(emulator, arguments, raw_input, input_causes, host, depth),
+        "cat" => cat(emulator, arguments, raw_input, input_causes, host, depth)?,
         "base64" => base64_command(emulator, arguments, raw_input, input_causes, host, depth),
         "gzip" | "gunzip" => gzip_command(
             emulator,
@@ -626,29 +627,40 @@ fn cat(
     input_causes: &[CausalEntity],
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, BashError> {
     let paths = arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
         .collect::<Vec<_>>();
     if paths.is_empty() {
         let bytes = raw_input.unwrap_or_default().to_vec();
-        return CommandOutput {
+        return Ok(CommandOutput {
             stdout: crate::bytes_to_lines(&bytes),
             raw_stdout: Some(bytes),
             causes: input_causes.to_vec(),
             ..CommandOutput::default()
-        };
+        });
     }
 
     let mut output = CommandOutput::default();
     let mut raw = Vec::new();
     for path in paths {
         let path = emulator.runtime.resolve_path(path);
-        let Some(bytes) = host.read_file(&path, Engine::Bash, depth) else {
-            output.stderr.push(format!("cat: {path}: No such file"));
-            output.code = 1;
-            continue;
+        let bytes = match host.try_read_file(&path, Engine::Bash, depth) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                output.stderr.push(format!("cat: {path}: No such file"));
+                output.code = 1;
+                continue;
+            }
+            Err(HostError::AccessDenied) => {
+                output
+                    .stderr
+                    .push(format!("cat: {path}: Permission denied"));
+                output.code = 1;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
         };
         output
             .stdout
@@ -661,7 +673,7 @@ fn cat(
     output.causes.sort();
     output.causes.dedup();
     output.raw_stdout = Some(raw);
-    output
+    Ok(output)
 }
 
 fn base64_command(

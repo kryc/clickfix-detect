@@ -259,6 +259,7 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
         .unwrap();
     assert_ne!(result.exit_code, 0);
     assert!(result.stdout.is_empty());
+    assert_eq!(result.stderr, ["cat: /tmp/unreadable: Permission denied"]);
 }
 
 #[test]
