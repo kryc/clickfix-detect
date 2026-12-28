@@ -47,7 +47,8 @@ Bash forwards inherited and redirected stdin to external processes.
 Associated shell scripts also inherit their caller's stdin bytes.
 Nested Bash processes report how many stdin bytes they read, so later commands
 can consume the remainder, including through POSIX process wrappers. Other
-process models may still consume all input.
+process models may still consume all input; modeled Linux identity, date and
+process-control utilities leave it unread.
 `ProcessResult::stdout_bytes` and `BashResult::stdout_bytes` retain exact
 stdout when supported by the model, including binary POSIX Base64 decoding;
 other text-oriented output is reconstructed from lines when mixed with exact

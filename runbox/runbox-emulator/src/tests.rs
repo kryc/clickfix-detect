@@ -3812,3 +3812,22 @@ fn posix_wrapper_propagates_child_stdin_consumption() {
         .unwrap();
     assert_eq!(result.stdout, ["foo", "eHl6"]);
 }
+
+#[test]
+fn linux_identity_commands_do_not_consume_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "/usr/bin/whoami; /usr/bin/base64".into()],
+            command_line: "bash -c identity-input".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["analysis", "eHl6"]);
+}
