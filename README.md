@@ -608,6 +608,8 @@ are rejected while cooperative processes remain suspended; finish them with
 the slice, single-process, or drain API first.
 An embedding can interrupt a suspended process with
 `interrupt_suspended_process` without executing its remaining commands.
+Bash background pipelines are still emulated synchronously, with an unsupported
+observation attached to the pipeline preceding `&`.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.

@@ -10,13 +10,13 @@ pub(crate) enum ListOperator {
     Always,
     OnSuccess,
     OnFailure,
-    Background,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ListItem {
     pub operator: ListOperator,
     pub pipeline: Pipeline,
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, Default)]
