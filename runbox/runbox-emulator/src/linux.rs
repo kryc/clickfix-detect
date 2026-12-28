@@ -645,6 +645,9 @@ impl Runbox {
         &mut self,
         intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         let Some(mode) = intent.args.first() else {
             self.emit_utility_result(&[], &["chmod: missing mode".into()], 1, intent.depth);
             return Ok(());
@@ -662,13 +665,21 @@ impl Runbox {
         let mut errors = Vec::new();
         for path in &intent.args[1..] {
             let path = resolve_linux_path(&current_directory, path);
-            match emulator_core::permissions::apply_to_path(
+            let update = match emulator_core::permissions::apply_to_path(
                 &mut self.host,
                 &path,
                 mode,
                 Engine::Bash,
                 intent.depth,
-            )? {
+            ) {
+                Ok(update) => update,
+                Err(HostError::AccessDenied) => {
+                    errors.push(format!("chmod: {path}: Permission denied"));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            match update {
                 emulator_core::permissions::ModeUpdate::Applied => {}
                 emulator_core::permissions::ModeUpdate::Invalid => {
                     errors.push(format!("chmod: invalid mode: {mode}"));

@@ -109,6 +109,7 @@ Linux external `find` reports inaccessible directories without traversing them.
 Bash `touch` reports denied operands and continues with subsequent operands.
 Bash `cp` reports denied destinations as command failures.
 Bash `tee` reports denied destinations while preserving stdout and other writes.
+External POSIX `chmod` reports denied operands without consuming stdin.
 `ProcessResult::stdout` and `stderr` are byte streams, with lossy
 `stdout_lines()` and `stderr_lines()` helpers for text consumers.
 `BashResult` exposes `stdout_bytes` and `stderr_bytes` when available.

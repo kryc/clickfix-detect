@@ -1962,6 +1962,55 @@ fn posix_direct_execution_requires_owner_execute_permission() {
 }
 
 #[test]
+fn posix_external_chmod_reports_denied_operands_and_continues() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/private/file", b"private")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/public", b"public")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/private", 0o400)
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "/usr/bin/chmod".into(),
+                args: vec![
+                    "600".into(),
+                    "/tmp/private/file".into(),
+                    "/tmp/public".into(),
+                ],
+                command_line: "chmod 600 /tmp/private/file /tmp/public".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"unread".to_vec(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.exit_code, 1);
+        assert_eq!(result.stdin_consumed, Some(0));
+        assert_eq!(
+            result.stderr_lines(),
+            ["chmod: /tmp/private/file: Permission denied"]
+        );
+        assert_eq!(
+            runbox.host().virtual_file_mode("/tmp/private/file"),
+            Some(0o644)
+        );
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/public"), Some(0o600));
+    }
+}
+
+#[test]
 fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),

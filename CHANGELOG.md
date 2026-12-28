@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report denied external POSIX `chmod` operands and preserve stdin.
 - Preserve Bash `tee` output when a destination denies writes.
 - Report denied Bash `cp` destinations as command failures.
 - Report denied Bash `touch` operands without aborting emulation.
