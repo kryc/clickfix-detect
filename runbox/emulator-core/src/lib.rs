@@ -1780,6 +1780,38 @@ impl VirtualHost {
         true
     }
 
+    /// Suspend the innermost active process without completing it.
+    pub fn suspend_process(&mut self, id: ProcessId) -> bool {
+        if self.active_processes.last() != Some(&id) {
+            return false;
+        }
+        let Some(record) = self.process_record_mut(id) else {
+            return false;
+        };
+        if record.state != ProcessState::Running {
+            return false;
+        }
+        record.state = ProcessState::Suspended;
+        self.active_processes.pop();
+        true
+    }
+
+    /// Resume a suspended process as the innermost active process.
+    pub fn resume_process(&mut self, id: ProcessId) -> bool {
+        if self.active_processes.contains(&id) {
+            return false;
+        }
+        let Some(record) = self.process_record_mut(id) else {
+            return false;
+        };
+        if record.state != ProcessState::Suspended {
+            return false;
+        }
+        record.state = ProcessState::Running;
+        self.active_processes.push(id);
+        true
+    }
+
     /// Finish the innermost active process; `None` denotes interruption.
     pub fn finish_process(&mut self, id: ProcessId, exit_code: Option<i32>) -> bool {
         if self.active_processes.last() != Some(&id) {
@@ -5890,6 +5922,60 @@ mod tests {
         assert_eq!(host.process_request(intent.clone()).unwrap(), None);
         assert_eq!(host.take_process_intents().len(), 1);
         assert_eq!(host.snapshot().trace[0].kind, EventKind::ProcessIntent);
+    }
+
+    #[test]
+    fn suspended_processes_resume_with_correct_child_parentage() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let first = host.register_entry_process("first", "first").unwrap();
+        let second = host.register_entry_process("second", "second").unwrap();
+        assert!(host.begin_process(first));
+        assert!(host.suspend_process(first));
+        assert!(!host.finish_process(first, Some(0)));
+        assert!(host.begin_process(second));
+        assert!(host.suspend_process(second));
+        assert!(host.resume_process(first));
+        assert!(!host.resume_process(first));
+        let child = host
+            .register_process_request(&ProcessIntent {
+                program: "child".into(),
+                args: Vec::new(),
+                command_line: "child".into(),
+                origin: "test".into(),
+                depth: 1,
+                stdin: Vec::new(),
+                current_directory: String::new(),
+                causes: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(
+            host.processes()
+                .iter()
+                .find(|record| record.id == child)
+                .unwrap()
+                .parent,
+            Some(first)
+        );
+        assert!(host.finish_process(first, Some(0)));
+        assert!(!host.resume_process(first));
+        assert!(host.resume_process(second));
+        assert!(host.finish_process(second, None));
+        assert_eq!(
+            host.processes()
+                .iter()
+                .find(|record| record.id == first)
+                .unwrap()
+                .state,
+            ProcessState::Exited(0)
+        );
+        assert_eq!(
+            host.processes()
+                .iter()
+                .find(|record| record.id == second)
+                .unwrap()
+                .state,
+            ProcessState::Interrupted
+        );
     }
 
     #[test]
