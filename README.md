@@ -112,6 +112,7 @@ encountered before `..`, even when normalization removes those components.
 Bash file utilities, predicates, `cd`, `source`, and redirections preserve those
 components for access checks.
 Bash glob expansion likewise checks search access before normalizing `..`.
+Unreadable directories do not produce Bash glob matches.
 Runbox preserves parent components when checking relative POSIX launches.
 POSIX utility file access also checks parent components before normalization.
 Bash `touch` reports denied operands and continues with subsequent operands.

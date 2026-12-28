@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Respect directory read permission during Bash glob expansion.
 - Check parent traversal permissions in POSIX file utilities.
 - Check parent traversal permissions for relative POSIX process launches.
 - Check directory search access before expanding Bash glob paths.

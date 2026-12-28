@@ -1,7 +1,7 @@
 use crate::ast::Word;
 use crate::parser::ParsedDocument;
 use crate::{BashEmulator, BashError};
-use emulator_core::{Engine, EventKind, Host, TraceEvent};
+use emulator_core::{Engine, EventKind, Host, HostError, TraceEvent};
 
 impl BashEmulator {
     pub(crate) fn expand_word_values(
@@ -31,7 +31,7 @@ impl BashEmulator {
                 if quoted {
                     expanded.push(value);
                 } else {
-                    expanded.extend(self.expand_glob(&value, host, depth));
+                    expanded.extend(self.expand_glob(&value, host, depth)?);
                 }
             }
         }
@@ -518,9 +518,14 @@ impl BashEmulator {
         fields
     }
 
-    fn expand_glob(&self, pattern: &str, host: &mut dyn Host, depth: usize) -> Vec<String> {
+    fn expand_glob(
+        &self,
+        pattern: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Vec<String>, BashError> {
         if !pattern.contains(['*', '?']) {
-            return vec![pattern.into()];
+            return Ok(vec![pattern.into()]);
         }
         let (parent, name_pattern, absolute) = match pattern.rsplit_once('/') {
             Some(("", name)) => ("/".into(), name, true),
@@ -528,7 +533,12 @@ impl BashEmulator {
             None => (self.runtime.current_directory.clone(), pattern, false),
         };
         if !host.can_search_path(&parent) {
-            return vec![pattern.into()];
+            return Ok(vec![pattern.into()]);
+        }
+        match host.check_directory_access(&parent, true, false) {
+            Ok(_) => {}
+            Err(HostError::AccessDenied) => return Ok(vec![pattern.into()]),
+            Err(error) => return Err(error.into()),
         }
         let parent = emulator_core::normalize_posix_path(&parent);
         let include_hidden = name_pattern.starts_with('.');
@@ -552,11 +562,11 @@ impl BashEmulator {
             .collect::<Vec<_>>();
         matches.sort();
         matches.dedup();
-        if matches.is_empty() {
+        Ok(if matches.is_empty() {
             vec![pattern.into()]
         } else {
             matches
-        }
+        })
     }
 
     fn ifs(&self, host: &dyn Host) -> String {

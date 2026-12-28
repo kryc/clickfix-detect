@@ -684,6 +684,22 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn bash_globs_require_directory_read_access() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/private/example.txt", b"data")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o100)
+        .unwrap();
+    let command = "echo /tmp/private/*.txt";
+    let denied = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+    assert_eq!(denied.stdout, ["/tmp/private/*.txt"]);
+    host.set_virtual_directory_mode("/tmp/private", 0o700)
+        .unwrap();
+    let allowed = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+    assert_eq!(allowed.stdout, ["/tmp/private/example.txt"]);
+}
+
+#[test]
 fn bash_globs_do_not_cross_unsearchable_parent_components() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/locked").unwrap();
