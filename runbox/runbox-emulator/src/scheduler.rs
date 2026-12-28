@@ -282,6 +282,7 @@ impl Runbox {
             if !self.host.begin_process(id) || !self.host.suspend_process(id) {
                 return Err(RunboxError::SchedulerState);
             }
+            execution.set_last_background_pid(id.0);
             self.scheduler.suspended.push_back(SuspendedProcess {
                 id,
                 intent,

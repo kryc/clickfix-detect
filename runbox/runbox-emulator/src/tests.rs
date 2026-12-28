@@ -3981,6 +3981,49 @@ fn background_failure_does_not_change_parent_launch_status() {
 }
 
 #[test]
+fn background_pid_expands_to_the_registered_process_id() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("true & echo \"${!}:$!suffix\""))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let child = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_ne!(child.id, parent);
+    let expected = format!("{}:{}suffix\n", child.id.0, child.id.0);
+    let parent = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(parent.result.unwrap().stdout, expected.as_bytes());
+}
+
+#[test]
+fn background_pid_is_initially_unset_and_tracks_the_latest_job() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "echo \"${!}\"; true & echo \"$!\"; false & echo \"$!\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let children: Vec<_> = runbox
+        .host()
+        .processes()
+        .iter()
+        .filter(|process| process.parent == Some(parent))
+        .map(|process| process.id.0)
+        .collect();
+    assert_eq!(children.len(), 2);
+    assert_eq!(
+        result.unwrap().stdout,
+        format!("\n{}\n{}\n", children[0], children[1]).as_bytes()
+    );
+}
+
+#[test]
 fn background_launch_limit_stops_parent_and_preserves_pending_work() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_child_processes: 2,

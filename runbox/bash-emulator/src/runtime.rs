@@ -30,6 +30,7 @@ pub(crate) struct Runtime {
     pub current_directory: String,
     pub directory_stack: Vec<String>,
     pub last_status: i32,
+    pub last_background_pid: Option<u64>,
     pub flow: FlowControl,
     pub pid: u32,
     pub temporary_file_counter: usize,
@@ -49,6 +50,7 @@ impl Default for Runtime {
             current_directory: "/Users/analysis".into(),
             directory_stack: Vec::new(),
             last_status: 0,
+            last_background_pid: None,
             flow: FlowControl::None,
             pid: 4_242,
             temporary_file_counter: 0,
@@ -90,6 +92,9 @@ impl Runtime {
         }
         match name {
             "?" => self.last_status.to_string(),
+            "!" => self
+                .last_background_pid
+                .map_or_else(String::new, |pid| pid.to_string()),
             "$" => self.pid.to_string(),
             "#" => self.positional.len().to_string(),
             "@" | "*" => self.positional.join(" "),
