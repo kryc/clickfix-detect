@@ -5,7 +5,7 @@ use script_signature_inspector::extension_supported as script_extension_supporte
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -1128,7 +1128,16 @@ impl Clone for ExecutionIdentity {
 #[derive(Debug)]
 pub struct SuspendedExecution {
     identity: Arc<()>,
-    steps: usize,
+    steps: Arc<AtomicUsize>,
+}
+
+#[derive(Debug, Default)]
+struct ExecutionCounter(Arc<AtomicUsize>);
+
+impl Clone for ExecutionCounter {
+    fn clone(&self) -> Self {
+        Self(Arc::new(AtomicUsize::new(self.0.load(Ordering::Relaxed))))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1174,7 +1183,7 @@ pub struct VirtualHost {
     active_processes: Vec<ProcessId>,
     warnings: Vec<String>,
     steps_used: usize,
-    execution_steps: usize,
+    execution_steps: ExecutionCounter,
     execution_depth: usize,
     execution_identity: ExecutionIdentity,
     unsupported_operations: usize,
@@ -1212,6 +1221,17 @@ impl VirtualHost {
         self.execution_depth != 0 || !self.active_processes.is_empty()
     }
 
+    /// Create a suspended child scope that shares the active execution budget.
+    ///
+    /// Returns `None` unless exactly one outer execution scope is active.
+    #[must_use]
+    pub fn fork_execution_scope(&self) -> Option<SuspendedExecution> {
+        (self.execution_depth == 1).then(|| SuspendedExecution {
+            identity: Arc::clone(&self.execution_identity.0),
+            steps: Arc::clone(&self.execution_steps.0),
+        })
+    }
+
     /// Suspend an outer execution scope, retaining its consumed step budget.
     ///
     /// Returns `None` if the scope is not outermost or a process is active.
@@ -1223,7 +1243,7 @@ impl VirtualHost {
         self.execution_depth = 0;
         Some(SuspendedExecution {
             identity: Arc::clone(&self.execution_identity.0),
-            steps: self.execution_steps,
+            steps: Arc::clone(&self.execution_steps.0),
         })
     }
 
@@ -1243,7 +1263,7 @@ impl VirtualHost {
         {
             return Err(suspended);
         }
-        self.execution_steps = suspended.steps;
+        self.execution_steps = ExecutionCounter(suspended.steps);
         self.execution_depth = 1;
         Ok(())
     }
@@ -1358,7 +1378,7 @@ impl VirtualHost {
             active_processes: Vec::new(),
             warnings: Vec::new(),
             steps_used: 0,
-            execution_steps: 0,
+            execution_steps: ExecutionCounter::default(),
             execution_depth: 0,
             execution_identity: ExecutionIdentity(Arc::new(())),
             unsupported_operations: 0,
@@ -3732,7 +3752,7 @@ impl Host for VirtualHost {
 
     fn begin_execution(&mut self) {
         if self.execution_depth == 0 {
-            self.execution_steps = 0;
+            self.execution_steps = ExecutionCounter::default();
         }
         self.execution_depth = self.execution_depth.saturating_add(1);
     }
@@ -3785,7 +3805,7 @@ impl Host for VirtualHost {
             && self
                 .limits
                 .max_execution_steps
-                .is_some_and(|limit| self.execution_steps >= limit)
+                .is_some_and(|limit| self.execution_steps.0.load(Ordering::Relaxed) >= limit)
         {
             self.record_limit(
                 engine,
@@ -3796,7 +3816,7 @@ impl Host for VirtualHost {
         }
         self.steps_used += 1;
         if self.execution_depth > 0 {
-            self.execution_steps += 1;
+            self.execution_steps.0.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -6071,6 +6091,45 @@ mod tests {
             .unwrap();
         assert!(matches!(
             host.consume_step(Engine::Runbox, 0, "over budget"),
+            Err(HostError::ExecutionStepLimit)
+        ));
+        host.end_execution();
+    }
+
+    #[test]
+    fn forked_execution_scopes_share_the_parent_budget() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_execution_steps: Some(3),
+            ..AnalysisLimits::default()
+        });
+        assert!(host.fork_execution_scope().is_none());
+        host.begin_execution();
+        host.consume_step(Engine::Runbox, 0, "parent one").unwrap();
+        let child = host.fork_execution_scope().unwrap();
+        let mut cloned_host = host.clone();
+        cloned_host
+            .consume_step(Engine::Runbox, 0, "clone is independent")
+            .unwrap();
+        host.begin_execution();
+        assert!(host.fork_execution_scope().is_none());
+        host.end_execution();
+        host.consume_step(Engine::Runbox, 0, "parent two").unwrap();
+        let parent = host.suspend_execution_scope().unwrap();
+        host.resume_execution_scope(child).unwrap();
+        host.consume_step(Engine::Runbox, 0, "child").unwrap();
+        let child = host.suspend_execution_scope().unwrap();
+        host.resume_execution_scope(parent).unwrap();
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "parent over budget"),
+            Err(HostError::ExecutionStepLimit)
+        ));
+        host.end_execution();
+        host.begin_execution();
+        host.consume_step(Engine::Runbox, 0, "independent").unwrap();
+        host.end_execution();
+        host.resume_execution_scope(child).unwrap();
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "child over budget"),
             Err(HostError::ExecutionStepLimit)
         ));
         host.end_execution();
