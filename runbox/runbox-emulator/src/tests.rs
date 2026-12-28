@@ -3783,6 +3783,45 @@ fn cooperative_shell_file_and_stdin_scripts_yield_between_pipelines() {
     assert_eq!(result.stdout, b"input\n");
     assert_eq!(result.stdin_consumed, Some(stdin.stdin.len()));
 }
+
+#[test]
+fn suspended_process_can_be_interrupted_without_running_remaining_commands() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "echo started; echo never > /tmp/should-not-exist",
+        ))
+        .unwrap();
+    runbox.process_intent(scheduled_bash("echo next")).unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    runbox.host_mut().begin_execution();
+    assert!(matches!(
+        runbox.interrupt_suspended_process(first.id),
+        Err(RunboxError::SchedulerBusy)
+    ));
+    runbox.host_mut().end_execution();
+    assert!(runbox.interrupt_suspended_process(first.id).unwrap());
+    assert!(!runbox.interrupt_suspended_process(first.id).unwrap());
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+    assert!(runbox
+        .host()
+        .virtual_file("/tmp/should-not-exist")
+        .is_none());
+    assert_eq!(
+        runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .unwrap()
+            .stdout,
+        b"next\n"
+    );
+}
 #[test]
 fn bash_external_process_receives_exact_binary_stdin() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
