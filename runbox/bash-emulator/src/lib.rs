@@ -1170,7 +1170,7 @@ impl BashEmulator {
                     "-z" => value.is_empty(),
                     "-e" | "-f" | "-d" | "-x" => builtins::path_test(
                         operator,
-                        &self.runtime.resolve_path(value),
+                        &self.runtime.resolve_access_path(value),
                         host,
                         depth,
                     ),

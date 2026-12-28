@@ -98,7 +98,7 @@ fn read_sources(
             read_stdin = true;
             continue;
         }
-        let path = emulator.runtime.resolve_path(operand);
+        let path = emulator.runtime.resolve_access_path(operand);
         match host.try_read_file(&path, Engine::Bash, depth) {
             Ok(Some(bytes)) => {
                 output.causes.push(CausalEntity::VirtualFile { path });
@@ -170,7 +170,7 @@ pub(super) fn text_tool(
                 } else {
                     format!("{}\n", lines.join("\n")).into_bytes()
                 };
-                let path = emulator.runtime.resolve_path(target);
+                let path = emulator.runtime.resolve_access_path(target);
                 match host.write_file(&path, &bytes, false, Engine::Bash, depth) {
                     Ok(()) => {}
                     Err(HostError::AccessDenied) => {

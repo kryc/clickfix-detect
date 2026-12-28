@@ -284,7 +284,7 @@ fn cd(
             .cloned()
             .unwrap_or_else(|| emulator.runtime.current_directory.clone())
     } else {
-        emulator.runtime.resolve_path(&target)
+        emulator.runtime.resolve_access_path(&target)
     };
     match host.check_directory_access(&path, false, true) {
         Ok(true) => {}
@@ -298,6 +298,7 @@ fn cd(
         }
         Err(error) => return Err(error.into()),
     }
+    let path = emulator_core::normalize_posix_path(&path);
     let previous = std::mem::replace(&mut emulator.runtime.current_directory, path.clone());
     emulator.runtime.directory_stack.push(previous);
     emulator.runtime.variables.insert("PWD".into(), path);
@@ -489,7 +490,7 @@ fn test(
             }
         }
         [operator, value] if matches!(operator.as_str(), "-e" | "-f" | "-d" | "-x" | "-s") => {
-            let path = emulator.runtime.resolve_path(value);
+            let path = emulator.runtime.resolve_access_path(value);
             path_test(operator, &path, host, depth)
         }
         [left, operator, right] => match operator.as_str() {
@@ -569,7 +570,7 @@ fn tee(
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
-        let path = emulator.runtime.resolve_path(path);
+        let path = emulator.runtime.resolve_access_path(path);
         match host.write_file_from(
             &path,
             &bytes,

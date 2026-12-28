@@ -24,7 +24,7 @@ pub(super) fn mkdir(
         return Ok(failure("mkdir: missing operand"));
     }
     for path in paths {
-        let resolved = emulator.runtime.resolve_path(path);
+        let resolved = emulator.runtime.resolve_access_path(path);
         if parents {
             let mut current = String::from("/");
             for part in resolved.split('/').filter(|part| !part.is_empty()) {
@@ -64,7 +64,7 @@ pub(super) fn rmdir(
         .filter(|argument| !argument.starts_with('-'))
     {
         let removed = match host.try_delete_directory(
-            &emulator.runtime.resolve_path(path),
+            &emulator.runtime.resolve_access_path(path),
             false,
             Engine::Bash,
             depth,
@@ -99,7 +99,7 @@ pub(super) fn rm(
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
-        let path = emulator.runtime.resolve_path(path);
+        let path = emulator.runtime.resolve_access_path(path);
         if host.directory_exists(&path) {
             let removed = match host.try_delete_directory(&path, recursive, Engine::Bash, depth) {
                 Ok(removed) => removed,
@@ -140,7 +140,7 @@ pub(super) fn touch(
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
-        let path = emulator.runtime.resolve_path(path);
+        let path = emulator.runtime.resolve_access_path(path);
         match host.write_file(&path, &[], true, Engine::Bash, depth) {
             Ok(()) => {}
             Err(HostError::AccessDenied) => {
@@ -240,7 +240,7 @@ pub(super) fn base64_command(
         .any(|argument| matches!(argument.as_str(), "-d" | "-D" | "--decode"));
     let file = arguments.iter().find(|argument| !argument.starts_with('-'));
     let bytes = if let Some(path) = file {
-        let path = emulator.runtime.resolve_path(path);
+        let path = emulator.runtime.resolve_access_path(path);
         match read_utility_file(host, "base64", &path, "No such file or directory", depth)? {
             Ok(bytes) => bytes,
             Err(output) => return Ok(output),
@@ -326,7 +326,7 @@ pub(super) fn gzip_command(
     }
     let file = arguments.iter().find(|argument| !argument.starts_with('-'));
     let (compressed, mut causes) = if let Some(path) = file {
-        let path = emulator.runtime.resolve_path(path);
+        let path = emulator.runtime.resolve_access_path(path);
         let bytes =
             match read_utility_file(host, "gzip", &path, "No such file or directory", depth)? {
                 Ok(bytes) => bytes,
@@ -454,7 +454,7 @@ pub(super) fn ls(
     let multiple_targets = targets.len() > 1;
     let mut output = CommandOutput::default();
     for (index, target) in targets.iter().enumerate() {
-        let path = emulator.runtime.resolve_path(target);
+        let path = emulator.runtime.resolve_access_path(target);
         if !host.can_search_path(&path) {
             output
                 .stderr
@@ -462,6 +462,7 @@ pub(super) fn ls(
             output.code = 2;
             continue;
         }
+        let path = emulator_core::normalize_posix_path(&path);
         if host.directory_exists(&path) {
             match host.check_directory_access(&path, true, false) {
                 Ok(true) => {}
@@ -611,8 +612,8 @@ pub(super) fn copy(
     let [source, target] = paths.as_slice() else {
         return Ok(failure("cp: expected source and destination"));
     };
-    let source = emulator.runtime.resolve_path(source);
-    let target = emulator.runtime.resolve_path(target);
+    let source = emulator.runtime.resolve_access_path(source);
+    let target = emulator.runtime.resolve_access_path(target);
     let bytes = match read_utility_file(host, "cp", &source, "No such file", depth)? {
         Ok(bytes) => bytes,
         Err(output) => return Ok(output),
@@ -650,8 +651,8 @@ pub(super) fn move_file(
     let [source, target] = paths.as_slice() else {
         return Ok(failure("mv: expected source and destination"));
     };
-    let source = emulator.runtime.resolve_path(source);
-    let target = emulator.runtime.resolve_path(target);
+    let source = emulator.runtime.resolve_access_path(source);
+    let target = emulator.runtime.resolve_access_path(target);
     match host.move_file(&source, &target, Engine::Bash, depth) {
         Ok(true) => {}
         Ok(false) => return Ok(failure(format!("mv: unable to move {source}"))),
@@ -685,7 +686,7 @@ pub(super) fn chmod(
     }
     let mut errors = Vec::new();
     for path in &arguments[1..] {
-        let path = emulator.runtime.resolve_path(path);
+        let path = emulator.runtime.resolve_access_path(path);
         let update =
             match emulator_core::permissions::apply_to_path(host, &path, mode, Engine::Bash, depth)
             {

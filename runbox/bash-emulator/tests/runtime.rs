@@ -684,6 +684,53 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn bash_file_utilities_check_search_before_parent_components() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/data", b"evidence").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o400)
+        .unwrap();
+    for script in [
+        "head /tmp/locked/../data",
+        "base64 /tmp/locked/../data",
+        "cp /tmp/locked/../data /tmp/copied",
+        "mv /tmp/locked/../data /tmp/moved",
+        "touch /tmp/locked/../new",
+        "mkdir /tmp/locked/../newdir",
+        "rm /tmp/locked/../data",
+        "chmod 600 /tmp/locked/../data",
+        "ls /tmp/locked/../data",
+        "test -e /tmp/locked/../data",
+        "cd /tmp/locked/..",
+    ] {
+        let output = BashEmulator::new().emulate(script, &mut host, 0).unwrap();
+        assert_ne!(output.exit_code, 0, "{script}");
+        assert_eq!(
+            host.virtual_file("/tmp/data"),
+            Some(&b"evidence"[..]),
+            "{script}"
+        );
+        assert!(host.virtual_file("/tmp/copied").is_none());
+        assert!(host.virtual_file("/tmp/moved").is_none());
+        assert!(host.virtual_file("/tmp/new").is_none());
+        assert!(!host.directory_exists("/tmp/newdir"));
+        assert_eq!(host.virtual_file_mode("/tmp/data"), Some(0o644));
+    }
+    host.set_virtual_directory_mode("/tmp/locked", 0o700)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate(
+            "cd /tmp/locked/..; pwd; ls /tmp/locked/../data; cp /tmp/locked/../data /tmp/copied",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(output.stdout, ["/tmp", "/tmp/locked/../data"]);
+    assert_eq!(host.virtual_file("/tmp/copied"), Some(&b"evidence"[..]));
+}
+
+#[test]
 fn bash_reads_and_redirects_check_search_before_parent_components() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/locked").unwrap();
