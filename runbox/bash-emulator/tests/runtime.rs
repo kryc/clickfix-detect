@@ -324,6 +324,19 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn move_does_not_require_read_permission_on_source() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/no-read", b"secret").unwrap();
+    host.set_virtual_file_mode("/tmp/no-read", 0o200).unwrap();
+    let output = BashEmulator::new()
+        .emulate("mv /tmp/no-read /tmp/moved", &mut host, 0)
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/moved"), Some(&b"secret"[..]));
+    assert!(host.virtual_file("/tmp/no-read").is_none());
+}
+
+#[test]
 fn directory_write_permission_blocks_new_redirect_targets_but_not_existing_files() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-create/existing", b"before")

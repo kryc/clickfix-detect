@@ -4791,11 +4791,19 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        let Some(bytes) = self.read_file(source, engine, depth) else {
-            return Ok(false);
-        };
         let source_key = self.normalize_path(source);
         let destination_key = self.normalize_path(destination);
+        if self.parent_search_denied(source) || self.parent_search_denied(destination) {
+            return Err(HostError::AccessDenied);
+        }
+        let Some(bytes) = self
+            .files
+            .get(&source_key)
+            .map(|file| file.content.read())
+            .transpose()?
+        else {
+            return Ok(false);
+        };
         if source_key == destination_key {
             return Ok(self.finish_file_move(source, destination, engine, depth));
         }
@@ -7757,6 +7765,34 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_move_does_not_require_read_permission_on_the_file() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/unreadable-source", b"secret")
+                .unwrap();
+            host.set_virtual_file_mode("/tmp/unreadable-source", 0o200)
+                .unwrap();
+            assert!(host
+                .move_file(
+                    "/tmp/unreadable-source",
+                    "/tmp/unreadable-target",
+                    Engine::Bash,
+                    0
+                )
+                .unwrap());
+            assert!(host.virtual_file("/tmp/unreadable-source").is_none());
+            assert_eq!(
+                host.virtual_file("/tmp/unreadable-target"),
+                Some(&b"secret"[..])
+            );
+            assert_eq!(
+                host.virtual_file_mode("/tmp/unreadable-target"),
+                Some(0o200)
+            );
+        }
     }
 
     #[test]

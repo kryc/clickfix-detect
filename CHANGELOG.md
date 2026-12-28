@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Allow POSIX virtual files to be moved without read permission.
 - Enforce POSIX parent-directory write permission when creating virtual files.
 - Enforce POSIX parent-directory search permission for virtual file access.
 - Release replaced Bash output handles while preserving duplicated descriptors.
