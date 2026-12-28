@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Open Bash output redirects before execution and keep their virtual write handles.
 - Report permission denial for unreadable Bash `base64`, `gzip`, and `cp` operands.
 - Report permission denial when sourcing an unreadable Bash script.
 - Report unreadable file operands accurately in Bash text tools.

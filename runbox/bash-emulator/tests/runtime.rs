@@ -371,18 +371,57 @@ fn chmod_readonly_blocks_redirected_writes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/protected", b"original")
         .unwrap();
-    let error = BashEmulator::new()
+    let output = BashEmulator::new()
         .emulate(
-            "chmod 444 /tmp/protected; echo changed > /tmp/protected",
+            "chmod 444 /tmp/protected; touch /tmp/should-not-exist > /tmp/protected",
             &mut host,
             0,
         )
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(output.stderr, ["bash: /tmp/protected: Permission denied"]);
+    assert_eq!(host.virtual_file("/tmp/protected"), Some(&b"original"[..]));
+    assert!(host.virtual_file("/tmp/should-not-exist").is_none());
+}
+
+#[test]
+fn output_redirection_opens_before_execution_and_keeps_its_handle() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/same", b"before").unwrap();
+    let output = BashEmulator::new()
+        .emulate("cat /tmp/same > /tmp/same", &mut host, 0)
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/same"), Some(&b""[..]));
+
+    let output = BashEmulator::new()
+        .emulate(
+            "{ chmod 400 /tmp/same; echo after; } > /tmp/same",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/same"), Some(&b"after\n"[..]));
+    assert_eq!(emulator_core::Host::open_virtual_file_count(&host), Some(0));
+}
+
+#[test]
+fn failed_output_redirection_releases_previously_opened_handles() {
+    let limits = AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::linux(limits);
+    let error = BashEmulator::new()
+        .emulate("echo x > /tmp/one 2> /tmp/two", &mut host, 0)
         .unwrap_err();
     assert!(matches!(
         error,
-        bash_emulator::BashError::Host(emulator_core::HostError::AccessDenied)
+        bash_emulator::BashError::Host(emulator_core::HostError::FileHandleLimit)
     ));
-    assert_eq!(host.virtual_file("/tmp/protected"), Some(&b"original"[..]));
+    assert_eq!(emulator_core::Host::open_virtual_file_count(&host), Some(0));
+    assert_eq!(host.virtual_file("/tmp/one"), Some(&b""[..]));
 }
 
 #[test]

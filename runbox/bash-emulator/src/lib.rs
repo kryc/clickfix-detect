@@ -12,7 +12,7 @@ use ast::{
 };
 use emulator_core::{
     CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, ProcessId,
-    ProcessIntent, ProcessState, TraceEvent,
+    ProcessIntent, ProcessState, TraceEvent, VirtualWriteLease,
 };
 use parser::ParsedDocument;
 use runtime::{BashFunction, FlowControl, Runtime};
@@ -63,6 +63,8 @@ pub enum BashError {
     LoopLimit { limit: usize },
     #[error("bash execution has stopped after an error")]
     ExecutionStopped,
+    #[error("bash output redirection handle was closed")]
+    ClosedRedirectionHandle,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -117,6 +119,35 @@ pub(crate) struct CommandOutput {
     pub raw_stderr: Option<Vec<u8>>,
     pub code: i32,
     pub causes: Vec<CausalEntity>,
+}
+
+#[derive(Clone, Copy)]
+enum RedirectDestination {
+    Stdout,
+    Stderr,
+    File(usize),
+}
+
+struct RedirectFile {
+    path: String,
+    lease: Option<VirtualWriteLease>,
+    bytes: Vec<u8>,
+}
+
+struct OutputRedirections {
+    destinations: [RedirectDestination; 2],
+    files: Vec<RedirectFile>,
+    redirected: bool,
+}
+
+impl OutputRedirections {
+    fn close(&self, host: &mut dyn Host) {
+        for file in &self.files {
+            if let Some(lease) = &file.lease {
+                host.close_virtual_file_write_handle(lease.handle());
+            }
+        }
+    }
 }
 
 impl CommandOutput {
@@ -1057,13 +1088,24 @@ impl BashEmulator {
                         Ok(input) => input,
                         Err(output) => return Ok(output),
                     };
+                let output_redirections =
+                    match self.prepare_output_redirections(document, redirections, host, depth)? {
+                        Ok(redirections) => redirections,
+                        Err(output) => return Ok(output),
+                    };
                 let previous_input = redirected.map(|input| self.stdin.replace(input));
                 let result = self.execute_command(document, command, host, depth + 1);
                 if let Some(previous_input) = previous_input {
                     self.stdin = previous_input;
                 }
-                let mut output = result?;
-                self.apply_output_redirections(document, redirections, &mut output, host, depth)?;
+                let mut output = match result {
+                    Ok(output) => output,
+                    Err(error) => {
+                        output_redirections.close(host);
+                        return Err(error);
+                    }
+                };
+                Self::apply_output_redirections(output_redirections, &mut output, host, depth)?;
                 output
             }
         };
@@ -1167,6 +1209,11 @@ impl BashEmulator {
                 Ok(input) => input,
                 Err(output) => return Ok(output),
             };
+        let output_redirections =
+            match self.prepare_output_redirections(document, &command.redirections, host, depth)? {
+                Ok(redirections) => redirections,
+                Err(output) => return Ok(output),
+            };
         let previous_input = redirected.map(|input| self.stdin.replace(input));
         let input = self
             .stdin
@@ -1241,9 +1288,17 @@ impl BashEmulator {
         if let Some(previous_input) = previous_input {
             self.stdin = previous_input;
         }
-        let mut output = result?;
-        host.check_analysis_limit()?;
-        self.apply_output_redirections(document, &command.redirections, &mut output, host, depth)?;
+        let mut output = match result.and_then(|output| {
+            host.check_analysis_limit()?;
+            Ok(output)
+        }) {
+            Ok(output) => output,
+            Err(error) => {
+                output_redirections.close(host);
+                return Err(error);
+            }
+        };
+        Self::apply_output_redirections(output_redirections, &mut output, host, depth)?;
         self.flush_output_process_substitutions(&mut output, host, depth)?;
         for line in &output.stdout {
             host.emit(
@@ -1396,36 +1451,24 @@ impl BashEmulator {
         body
     }
 
-    fn apply_output_redirections(
+    fn prepare_output_redirections(
         &mut self,
         document: &ParsedDocument,
         redirections: &[Redirection],
-        output: &mut CommandOutput,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Result<(), BashError> {
-        #[derive(Clone, Copy)]
-        enum Destination {
-            Stdout,
-            Stderr,
-            File(usize),
-        }
-
-        struct RedirectFile {
-            path: String,
-            append: bool,
-            bytes: Vec<u8>,
-        }
-
-        let mut destinations = [Destination::Stdout, Destination::Stderr];
-        let mut files = Vec::<RedirectFile>::new();
-        let mut redirected = false;
+    ) -> Result<Result<OutputRedirections, CommandOutput>, BashError> {
+        let mut prepared = OutputRedirections {
+            destinations: [RedirectDestination::Stdout, RedirectDestination::Stderr],
+            files: Vec::new(),
+            redirected: false,
+        };
         for redirection in redirections {
             if redirection.kind == RedirectKind::Merge {
                 if let (1..=2, Some(source @ 1..=2)) = (redirection.fd, redirection.merge_fd) {
-                    destinations[usize::from(redirection.fd - 1)] =
-                        destinations[usize::from(source - 1)];
-                    redirected = true;
+                    prepared.destinations[usize::from(redirection.fd - 1)] =
+                        prepared.destinations[usize::from(source - 1)];
+                    prepared.redirected = true;
                 }
                 continue;
             }
@@ -1441,25 +1484,66 @@ impl BashEmulator {
             if !matches!(redirection.fd, 1..=2) {
                 continue;
             }
-            let target = self.expand_word(document, target, host, depth)?;
-            destinations[usize::from(redirection.fd - 1)] = Destination::File(files.len());
-            files.push(RedirectFile {
-                path: self.runtime.resolve_path(&target),
-                append: redirection.kind == RedirectKind::Append,
+            let target = match self.expand_word(document, target, host, depth) {
+                Ok(target) => target,
+                Err(error) => {
+                    prepared.close(host);
+                    return Err(error);
+                }
+            };
+            let path = self.runtime.resolve_path(&target);
+            let append = redirection.kind == RedirectKind::Append;
+            let opened =
+                host.lease_virtual_file_write(&path, append, !append, true, Engine::Bash, depth);
+            let opened = opened.and_then(|lease| {
+                if lease.is_none() {
+                    host.write_file(&path, &[], append, Engine::Bash, depth)?;
+                }
+                Ok(lease)
+            });
+            let lease = match opened {
+                Ok(lease) => lease,
+                Err(HostError::AccessDenied) => {
+                    prepared.close(host);
+                    return Ok(Err(CommandOutput {
+                        stderr: vec![format!("bash: {path}: Permission denied")],
+                        code: 1,
+                        ..CommandOutput::default()
+                    }));
+                }
+                Err(error) => {
+                    prepared.close(host);
+                    return Err(error.into());
+                }
+            };
+            prepared.destinations[usize::from(redirection.fd - 1)] =
+                RedirectDestination::File(prepared.files.len());
+            prepared.files.push(RedirectFile {
+                path,
+                lease,
                 bytes: Vec::new(),
             });
-            redirected = true;
+            prepared.redirected = true;
         }
+        Ok(Ok(prepared))
+    }
 
-        if !redirected {
+    fn apply_output_redirections(
+        mut prepared: OutputRedirections,
+        output: &mut CommandOutput,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(), BashError> {
+        if !prepared.redirected {
             return Ok(());
         }
 
         let stdout = (std::mem::take(&mut output.stdout), output.raw_stdout.take());
         let stderr = (std::mem::take(&mut output.stderr), output.raw_stderr.take());
-        for (destination, (lines, bytes)) in destinations.into_iter().zip([stdout, stderr]) {
+        for (destination, (lines, bytes)) in prepared.destinations.into_iter().zip([stdout, stderr])
+        {
             match destination {
-                Destination::Stdout => {
+                RedirectDestination::Stdout => {
                     let mut stream = CommandOutput {
                         stdout: lines,
                         raw_stdout: bytes,
@@ -1467,7 +1551,7 @@ impl BashEmulator {
                     };
                     output.append_stdout(&mut stream);
                 }
-                Destination::Stderr => {
+                RedirectDestination::Stderr => {
                     let mut stream = CommandOutput {
                         stderr: lines,
                         raw_stderr: bytes,
@@ -1475,34 +1559,51 @@ impl BashEmulator {
                     };
                     output.append_stderr(&mut stream);
                 }
-                Destination::File(index) => {
-                    files[index]
+                RedirectDestination::File(index) => {
+                    prepared.files[index]
                         .bytes
                         .extend(bytes.unwrap_or_else(|| lines_to_bytes(&lines)));
                 }
             }
         }
 
-        for file in files {
-            host.write_file(&file.path, &file.bytes, file.append, Engine::Bash, depth)?;
-            let target = CausalEntity::VirtualFile { path: file.path };
-            for source in &output.causes {
-                host.add_causal_edge(CausalEdge {
-                    from: source.clone(),
-                    to: target.clone(),
-                    relation: match source {
-                        CausalEntity::NetworkActivity { .. } => CausalRelation::Downloaded,
-                        CausalEntity::Artifact { .. } => CausalRelation::Decoded,
-                        CausalEntity::VirtualFile { .. } => CausalRelation::Copied,
-                        CausalEntity::Process { .. } | CausalEntity::TraceEvent { .. } => {
-                            CausalRelation::Written
-                        }
-                    },
-                    depth,
-                });
+        let result = (|| -> Result<(), BashError> {
+            for file in &prepared.files {
+                if let Some(lease) = &file.lease {
+                    if !host.write_virtual_file_handle(
+                        lease.handle(),
+                        &file.bytes,
+                        Engine::Bash,
+                        depth,
+                    )? {
+                        return Err(BashError::ClosedRedirectionHandle);
+                    }
+                } else {
+                    host.write_file(&file.path, &file.bytes, true, Engine::Bash, depth)?;
+                }
+                let target = CausalEntity::VirtualFile {
+                    path: file.path.clone(),
+                };
+                for source in &output.causes {
+                    host.add_causal_edge(CausalEdge {
+                        from: source.clone(),
+                        to: target.clone(),
+                        relation: match source {
+                            CausalEntity::NetworkActivity { .. } => CausalRelation::Downloaded,
+                            CausalEntity::Artifact { .. } => CausalRelation::Decoded,
+                            CausalEntity::VirtualFile { .. } => CausalRelation::Copied,
+                            CausalEntity::Process { .. } | CausalEntity::TraceEvent { .. } => {
+                                CausalRelation::Written
+                            }
+                        },
+                        depth,
+                    });
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        prepared.close(host);
+        result
     }
 
     fn execute_external(
