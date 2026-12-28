@@ -12,6 +12,10 @@ pub enum Value {
     String(String),
     Bytes(Vec<u8>),
     Array(Vec<Value>),
+    TypedArray {
+        type_name: String,
+        values: Vec<Value>,
+    },
     Map(BTreeMap<String, Value>),
     Object(String),
 }
@@ -32,7 +36,7 @@ impl Value {
             Self::Float(value) => value.to_string(),
             Self::String(value) | Self::Object(value) => value.clone(),
             Self::Bytes(value) => String::from_utf8_lossy(value).into_owned(),
-            Self::Array(values) => values
+            Self::Array(values) | Self::TypedArray { values, .. } => values
                 .iter()
                 .map(Self::as_string)
                 .collect::<Vec<_>>()
@@ -50,7 +54,7 @@ impl Value {
     pub fn as_bytes(&self) -> Vec<u8> {
         match self {
             Self::Bytes(value) => value.clone(),
-            Self::Array(values) => values
+            Self::Array(values) | Self::TypedArray { values, .. } => values
                 .iter()
                 .filter_map(|value| match value {
                     Self::Number(number) | Self::Int64(number) => u8::try_from(*number).ok(),
@@ -74,7 +78,7 @@ impl Value {
             Self::Float(value) => *value != 0.0,
             Self::String(value) | Self::Object(value) => !value.is_empty(),
             Self::Bytes(value) => !value.is_empty(),
-            Self::Array(value) => !value.is_empty(),
+            Self::Array(value) | Self::TypedArray { values: value, .. } => !value.is_empty(),
             Self::Map(value) => !value.is_empty(),
         }
     }
@@ -109,7 +113,7 @@ impl Value {
             Self::Null => 0,
             Self::String(value) | Self::Object(value) => value.chars().count(),
             Self::Bytes(value) => value.len(),
-            Self::Array(value) => value.len(),
+            Self::Array(value) | Self::TypedArray { values: value, .. } => value.len(),
             Self::Map(value) => value.len(),
             Self::Bool(_) | Self::Number(_) | Self::Int64(_) | Self::Float(_) => 1,
         }
@@ -121,7 +125,7 @@ impl Value {
     }
 
     #[must_use]
-    pub fn type_name(&self) -> &'static str {
+    pub fn type_name(&self) -> &str {
         match self {
             Self::Null => "null",
             Self::Bool(_) => "bool",
@@ -131,6 +135,7 @@ impl Value {
             Self::String(_) => "string",
             Self::Bytes(_) => "byte[]",
             Self::Array(_) => "object[]",
+            Self::TypedArray { type_name, .. } => type_name,
             Self::Map(_) => "hashtable",
             Self::Object(_) => "object",
         }
@@ -168,9 +173,10 @@ pub(crate) fn normalize_type_name(name: &str) -> String {
 pub(crate) fn value_is_type(value: &Value, type_name: &str) -> bool {
     match (type_name, value) {
         (_, Value::Null) => false,
-        ("object", _) | ("array" | "object[]", Value::Array(_)) | ("array", Value::Bytes(_)) => {
-            true
-        }
+        ("object", _)
+        | ("array" | "object[]", Value::Array(_))
+        | ("array", Value::Bytes(_) | Value::TypedArray { .. }) => true,
+        ("object[]", Value::TypedArray { type_name, .. }) if type_name == "string[]" => true,
         ("type" | "runtimetype", Value::Object(name)) => name.starts_with("Type:"),
         (_, Value::Map(values)) if type_name != "hashtable" => values
             .get("__type")
@@ -178,6 +184,9 @@ pub(crate) fn value_is_type(value: &Value, type_name: &str) -> bool {
         _ => match type_name.strip_suffix("[]") {
             Some(element) => match value {
                 Value::Bytes(_) => element == "byte",
+                Value::TypedArray {
+                    type_name: actual, ..
+                } => actual == type_name,
                 _ => false,
             },
             None => value.type_name() == type_name,

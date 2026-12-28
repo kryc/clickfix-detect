@@ -447,7 +447,7 @@ fn parse_simple_xml(input: &str) -> Value {
 
 fn index_value(base: Value, index: Value) -> Value {
     let indexes = match index {
-        Value::Array(values) => values,
+        Value::Array(values) | Value::TypedArray { values, .. } => values,
         other => vec![other],
     };
     if let Value::Map(values) = &base {
@@ -476,7 +476,7 @@ fn index_value(base: Value, index: Value) -> Value {
             .into_iter()
             .map(|byte| Value::Number(i64::from(byte)))
             .collect(),
-        Value::Array(values) => values,
+        Value::Array(values) | Value::TypedArray { values, .. } => values,
         other => vec![other],
     };
     let selected = indexes
@@ -502,11 +502,20 @@ fn index_value(base: Value, index: Value) -> Value {
 
 fn assign_index(target: &mut Value, index: &Value, value: &Value) {
     let indexes = match index {
-        Value::Array(values) => values,
+        Value::Array(values) | Value::TypedArray { values, .. } => values,
         value => std::slice::from_ref(value),
     };
+    let converted = match target {
+        Value::TypedArray { type_name, .. } => {
+            PowerShellEmulator::apply_ast_cast(type_name.trim_end_matches("[]"), value.clone())
+        }
+        _ => value.clone(),
+    };
+    if matches!(converted, Value::Null) && !matches!(value, Value::Null) {
+        return;
+    }
     match target {
-        Value::Array(values) => {
+        Value::Array(values) | Value::TypedArray { values, .. } => {
             for index in indexes {
                 let Some(index) = index.as_i64() else {
                     continue;
@@ -520,7 +529,7 @@ fn assign_index(target: &mut Value, index: &Value, value: &Value) {
                 };
                 if let Some(actual) = actual.and_then(|value| usize::try_from(value).ok()) {
                     if let Some(slot) = values.get_mut(actual) {
-                        *slot = value.clone();
+                        *slot = converted.clone();
                     }
                 }
             }

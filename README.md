@@ -343,7 +343,9 @@ claim complete Windows PowerShell, JScript, VBScript, COM, DOM, or Win32
 compatibility yet.
 
 PowerShell generic arrays are modeled as `object[]`; their contents do not
-make them instances of a more specific typed-array type.
+make them instances of a more specific typed-array type. Casts preserve the
+element type for modeled byte, character, integer, string, Boolean and double
+arrays, including empty arrays.
 
 Runbox profiles use a fixed clock by default. Set `"clock": "host"` to use
 the host's UTC clock for modeled date/time operations; snapshots record the

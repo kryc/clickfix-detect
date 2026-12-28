@@ -216,7 +216,7 @@ impl PowerShellEmulator {
                 let separator = args.first().map_or_else(String::new, Value::as_string);
                 let values = args.get(1).cloned().unwrap_or(Value::Null);
                 let values = match values {
-                    Value::Array(values) => values,
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
                     value => vec![value],
                 };
                 Value::String(
@@ -230,7 +230,7 @@ impl PowerShellEmulator {
             ("string", "concat") => Value::String(args.iter().map(Value::as_string).collect()),
             ("array", "reverse") => {
                 let mut values = match args.first().cloned().unwrap_or(Value::Null) {
-                    Value::Array(values) => values,
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
                     Value::Bytes(bytes) => bytes
                         .into_iter()
                         .map(|byte| Value::Number(i64::from(byte)))
@@ -877,6 +877,14 @@ impl PowerShellEmulator {
                 let mut values = values.clone();
                 values.reverse();
                 Value::Array(values)
+            }
+            (Value::TypedArray { type_name, values }, "reverse") => {
+                let mut values = values.clone();
+                values.reverse();
+                Value::TypedArray {
+                    type_name: type_name.clone(),
+                    values,
+                }
             }
             (Value::Bytes(bytes), "reverse") => Value::Bytes(reverse_bytes(bytes)),
             (Value::Bytes(bytes), "toarray") => Value::Bytes(bytes.clone()),

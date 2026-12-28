@@ -318,7 +318,9 @@ impl PowerShellEmulator {
 
 fn bits_references(value: &Value) -> Vec<String> {
     match value {
-        Value::Array(values) => values.iter().flat_map(bits_references).collect(),
+        Value::Array(values) | Value::TypedArray { values, .. } => {
+            values.iter().flat_map(bits_references).collect()
+        }
         Value::Map(values) => member(values, "JobId")
             .or_else(|| member(values, "DisplayName"))
             .into_iter()

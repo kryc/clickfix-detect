@@ -205,7 +205,9 @@ fn evaluate_interactive(
 
 fn format_interactive_value(value: &Value) -> Option<String> {
     let values = match value {
-        Value::Array(values) if !values.is_empty() => values.as_slice(),
+        Value::Array(values) | Value::TypedArray { values, .. } if !values.is_empty() => {
+            values.as_slice()
+        }
         Value::Map(_) => std::slice::from_ref(value),
         _ => return None,
     };

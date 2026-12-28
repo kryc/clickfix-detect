@@ -151,7 +151,9 @@ impl PowerShellEmulator {
 
 fn content_records(value: &Value, no_newline: bool) -> String {
     let records = match value {
-        Value::Array(values) => values.iter().map(Value::as_string).collect::<Vec<_>>(),
+        Value::Array(values) | Value::TypedArray { values, .. } => {
+            values.iter().map(Value::as_string).collect::<Vec<_>>()
+        }
         value => vec![value.as_string()],
     };
     let mut text = records.join("\r\n");

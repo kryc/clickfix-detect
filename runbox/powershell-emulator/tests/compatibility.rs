@@ -585,6 +585,49 @@ fn integer_type_checks_distinguish_int32_from_int64() {
 }
 
 #[test]
+fn typed_array_casts_preserve_element_type_and_array_behavior() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for (expression, expected) in [
+        ("[int[]](1, 2) -is [int[]]", true),
+        ("[int[]]@() -is [int[]]", true),
+        ("[int[]]@() -is [string[]]", false),
+        ("[int[]]('invalid') -is [int[]]", false),
+        ("[long[]](1, 2) -is [int[]]", false),
+        ("[System.Int32[]](1, 2) -is [int[]]", true),
+        ("[char[]]'abc' -is [char[]]", true),
+        ("([char[]]('a', 'b') -join '') -eq 'ab'", true),
+        ("([char[]]65 -join '') -eq 'A'", true),
+        ("[string[]]('a', 'b') -is [string[]]", true),
+        ("[string[]]('a', 'b') -is [object[]]", true),
+        ("[int[]](1, 2) -is [object[]]", false),
+        ("[int[]](1, 2) -is [array]", true),
+        ("([int[]](1, 2))[1] -eq 2", true),
+        ("([int[]](1, 2)).Count -eq 2", true),
+        ("([int[]](1, 2) -join ',') -eq '1,2'", true),
+    ] {
+        let result = emulator.emulate(expression, &mut host, 0).unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::Bool(expected)),
+            "{expression}"
+        );
+    }
+
+    let (stdout, _) = emulate(
+        r"
+        $values = [int[]](3, 1, 2)
+        Write-Output (($values | Sort-Object) -join ',')
+        foreach ($value in $values) { Write-Output $value }
+        $values[0] = '4'
+        Write-Output ($values -join ',')
+        Write-Output ($values[0] -is [int])
+        ",
+    );
+    assert_eq!(stdout, ["1,2,3", "3", "1", "2", "4,1,2", "True"]);
+}
+
+#[test]
 fn cast_expressions_bind_before_binary_operators() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve PowerShell typed-array identities across casts and array operations.
 - Distinguish PowerShell `int32` and `int64` values in type checks.
 - Add opt-in host randomness to Runbox profiles and record its source in snapshots.
 - Add an opt-in host clock to Runbox profiles and record its source in snapshots.

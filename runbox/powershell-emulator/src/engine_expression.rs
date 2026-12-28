@@ -183,7 +183,9 @@ impl PowerShellEmulator {
                 let value = self.eval_parsed_expression(parser, value, host, depth)?;
                 if operator.eq_ignore_ascii_case("-join") {
                     Ok(Value::String(match value {
-                        Value::Array(values) => values.iter().map(Value::as_string).collect(),
+                        Value::Array(values) | Value::TypedArray { values, .. } => {
+                            values.iter().map(Value::as_string).collect()
+                        }
                         other => other.as_string(),
                     }))
                 } else {
@@ -340,28 +342,74 @@ impl PowerShellEmulator {
             })
     }
 
-    fn apply_ast_cast(type_name: &str, value: Value) -> Value {
+    pub(crate) fn apply_ast_cast(type_name: &str, value: Value) -> Value {
         match type_name.to_ascii_lowercase().as_str() {
-            "char" => value
-                .as_i64()
-                .and_then(|value| u32::try_from(value).ok())
-                .and_then(char::from_u32)
-                .map_or(Value::Null, |character| {
+            "char" => {
+                let character = match &value {
+                    Value::String(text) if text.chars().count() == 1 => text.chars().next(),
+                    _ => value
+                        .as_i64()
+                        .and_then(|value| u32::try_from(value).ok())
+                        .and_then(char::from_u32),
+                };
+                character.map_or(Value::Null, |character| {
                     Value::String(character.to_string())
-                }),
-            "char[]" => Value::Array(
-                value
-                    .as_string()
-                    .chars()
-                    .map(|character| Value::String(character.to_string()))
-                    .collect(),
-            ),
+                })
+            }
+            "char[]" => {
+                let values = match value {
+                    Value::Array(values) | Value::TypedArray { values, .. } => values
+                        .into_iter()
+                        .map(|value| Self::apply_ast_cast("char", value))
+                        .collect(),
+                    Value::String(value) => value
+                        .chars()
+                        .map(|character| Value::String(character.to_string()))
+                        .collect(),
+                    value => vec![Self::apply_ast_cast("char", value)],
+                };
+                if values.iter().any(|value| matches!(value, Value::Null)) {
+                    return Value::Null;
+                }
+                Value::TypedArray {
+                    type_name: "char[]".into(),
+                    values,
+                }
+            }
             "byte[]" => Value::Bytes(value.as_bytes()),
+            "int32[]" | "int64[]" | "string[]" | "bool[]" | "double[]" | "object[]" => {
+                let element = type_name.trim_end_matches("[]");
+                let values = match value {
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
+                    Value::Bytes(bytes) => bytes
+                        .into_iter()
+                        .map(|byte| Value::Number(i64::from(byte)))
+                        .collect(),
+                    value => vec![value],
+                };
+                let values: Vec<_> = values
+                    .into_iter()
+                    .map(|value| Self::apply_ast_cast(element, value))
+                    .collect();
+                if element != "object" && values.iter().any(|value| matches!(value, Value::Null)) {
+                    return Value::Null;
+                }
+                if element == "object" {
+                    Value::Array(values)
+                } else {
+                    Value::TypedArray {
+                        type_name: type_name.to_ascii_lowercase(),
+                        values,
+                    }
+                }
+            }
             "int" | "int32" | "system.int32" => value
                 .as_i64()
                 .and_then(|value| i32::try_from(value).ok())
                 .map_or(Value::Null, |value| Value::Number(i64::from(value))),
             "int64" | "long" | "system.int64" => value.as_i64().map_or(Value::Null, Value::Int64),
+            "bool" => Value::Bool(value.truthy()),
+            "double" => value.as_f64().map_or(Value::Null, Value::Float),
             "string" => Value::String(value.as_string()),
             "xml" => parse_simple_xml(&value.as_string()),
             "regex" => Value::Object(format!("Regex:{}", value.as_string())),

@@ -50,10 +50,12 @@ impl PowerShellEmulator {
             Value::Bytes(value) if matches!(normalized.as_str(), "length" | "count") => {
                 Value::Number(i64::try_from(value.len()).unwrap_or(i64::MAX))
             }
-            Value::Array(value) if matches!(normalized.as_str(), "length" | "count") => {
+            Value::Array(value) | Value::TypedArray { values: value, .. }
+                if matches!(normalized.as_str(), "length" | "count") =>
+            {
                 Value::Number(i64::try_from(value.len()).unwrap_or(i64::MAX))
             }
-            Value::Array(values) => Value::Array(
+            Value::Array(values) | Value::TypedArray { values, .. } => Value::Array(
                 values
                     .into_iter()
                     .map(|value| Self::read_member(value, member))
@@ -107,15 +109,33 @@ impl PowerShellEmulator {
                     left.extend(right);
                     Value::Bytes(left)
                 }
-                (Value::Array(mut left), Value::Array(right)) => {
+                (
+                    Value::Array(mut left)
+                    | Value::TypedArray {
+                        values: mut left, ..
+                    },
+                    Value::Array(right) | Value::TypedArray { values: right, .. },
+                ) => {
                     left.extend(right);
                     Value::Array(left)
                 }
-                (Value::Array(mut left), right) => {
+                (
+                    Value::Array(mut left)
+                    | Value::TypedArray {
+                        values: mut left, ..
+                    },
+                    right,
+                ) => {
                     left.push(right);
                     Value::Array(left)
                 }
-                (left, Value::Array(mut right)) => {
+                (
+                    left,
+                    Value::Array(mut right)
+                    | Value::TypedArray {
+                        values: mut right, ..
+                    },
+                ) => {
                     right.insert(0, left);
                     Value::Array(right)
                 }
@@ -147,9 +167,10 @@ impl PowerShellEmulator {
                     }
                     Value::String(value.repeat(accepted))
                 }
-                (Value::Array(values), Value::Number(count) | Value::Int64(count))
-                    if *count >= 0 =>
-                {
+                (
+                    Value::Array(values) | Value::TypedArray { values, .. },
+                    Value::Number(count) | Value::Int64(count),
+                ) if *count >= 0 => {
                     let requested = usize::try_from(*count).unwrap_or(usize::MAX);
                     let by_items = if values.is_empty() {
                         host.limits().max_loop_iterations
@@ -209,7 +230,7 @@ impl PowerShellEmulator {
             "-join" => {
                 let separator = right.as_string();
                 let values = match left {
-                    Value::Array(values) => values,
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
                     other => vec![other],
                 };
                 Value::String(
@@ -222,7 +243,7 @@ impl PowerShellEmulator {
             }
             "-replace" | "-ireplace" | "-creplace" => {
                 let replacement_parts = match right {
-                    Value::Array(parts) => parts,
+                    Value::Array(parts) | Value::TypedArray { values: parts, .. } => parts,
                     other => vec![other],
                 };
                 let pattern = replacement_parts
@@ -263,7 +284,7 @@ impl PowerShellEmulator {
             }
             "-f" => {
                 let arguments = match right {
-                    Value::Array(values) => values,
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
                     other => vec![other],
                 };
                 let mut output = left.as_string();
@@ -341,7 +362,7 @@ impl PowerShellEmulator {
             | "-cnotcontains" => {
                 let case_sensitive = normalized.starts_with("-c");
                 let values = match left {
-                    Value::Array(values) => values,
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
                     other => vec![other],
                 };
                 let contains = values
@@ -355,7 +376,7 @@ impl PowerShellEmulator {
             }
             "-in" | "-notin" => {
                 let values = match right {
-                    Value::Array(values) => values,
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
                     other => vec![other],
                 };
                 let contains = values.iter().any(|value| values_equal(&left, value, false));

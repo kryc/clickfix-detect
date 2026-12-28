@@ -22,7 +22,7 @@ fn value_from_outputs(mut output: Vec<Value>) -> Value {
 fn append_stdout(stdout: &mut Vec<String>, value: Value) {
     match value {
         Value::Null => {}
-        Value::Array(values) => {
+        Value::Array(values) | Value::TypedArray { values, .. } => {
             for value in values {
                 append_stdout(stdout, value);
             }
@@ -489,7 +489,7 @@ impl PowerShellEmulator {
         let values =
             self.eval_expression(parser, parser.text(statement.values.range), host, depth)?;
         let values = match values {
-            Value::Array(values) => values,
+            Value::Array(values) | Value::TypedArray { values, .. } => values,
             value => vec![value],
         };
         let mut last = None;
@@ -611,10 +611,11 @@ impl PowerShellEmulator {
                             .collect()
                     },
                 )
-        } else if let Value::Array(values) = value {
-            values
         } else {
-            vec![value]
+            match value {
+                Value::Array(values) | Value::TypedArray { values, .. } => values,
+                value => vec![value],
+            }
         };
         let mut last = None;
         let mut matched_any = false;
@@ -777,7 +778,7 @@ impl PowerShellEmulator {
     fn emit_value(&mut self, value: Value) {
         match value {
             Value::Null => {}
-            Value::Array(values) => {
+            Value::Array(values) | Value::TypedArray { values, .. } => {
                 for value in values {
                     self.emit_value(value);
                 }

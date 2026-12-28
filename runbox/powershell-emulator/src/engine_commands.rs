@@ -36,7 +36,7 @@ fn powershell_argument(value: &Value) -> String {
             .map(u8::to_string)
             .collect::<Vec<_>>()
             .join(","),
-        Value::Array(_) | Value::Map(_) => {
+        Value::Array(_) | Value::TypedArray { .. } | Value::Map(_) => {
             format!("'{}'", value.as_string().replace('\'', "''"))
         }
     }
@@ -200,9 +200,15 @@ impl PowerShellEmulator {
                 for expression in expressions {
                     let value = self.eval_command_argument(parser, expression, host, depth)?;
                     if !no_enumerate {
-                        if let Value::Array(items) = value {
-                            values.extend(items);
-                            continue;
+                        match value {
+                            Value::Array(items) | Value::TypedArray { values: items, .. } => {
+                                values.extend(items);
+                                continue;
+                            }
+                            value => {
+                                values.push(value);
+                                continue;
+                            }
                         }
                     }
                     values.push(value);
@@ -494,7 +500,7 @@ impl PowerShellEmulator {
                     named_or_positional(arguments, &["-argumentlist"], 1).unwrap_or_default();
                 let args_value = self.eval_expression(parser, argument_list, host, depth)?;
                 let args = match args_value {
-                    Value::Array(values) => {
+                    Value::Array(values) | Value::TypedArray { values, .. } => {
                         values.into_iter().map(|value| value.as_string()).collect()
                     }
                     Value::Null => Vec::new(),
@@ -745,7 +751,7 @@ impl PowerShellEmulator {
                 continue;
             };
             match self.variables.get(&name) {
-                Some(Value::Array(values)) => {
+                Some(Value::Array(values) | Value::TypedArray { values, .. }) => {
                     expanded.extend(values.iter().map(powershell_argument));
                 }
                 Some(Value::Map(values)) => {

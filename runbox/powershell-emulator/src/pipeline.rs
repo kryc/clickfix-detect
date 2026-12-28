@@ -465,7 +465,7 @@ fn named_script_block<'a>(
 
 fn pipeline_values(value: Option<Value>) -> Vec<Value> {
     match value.unwrap_or(Value::Null) {
-        Value::Array(values) => values,
+        Value::Array(values) | Value::TypedArray { values, .. } => values,
         Value::Null => Vec::new(),
         value => vec![value],
     }

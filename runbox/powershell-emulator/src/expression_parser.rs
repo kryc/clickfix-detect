@@ -98,6 +98,28 @@ fn parse_expression_kind(parser: &ParsedSource, expression: &str) -> Option<Expr
         }
     }
 
+    if let Some((type_name, rest)) = extract_delimited(parser, expression, '[', ']') {
+        let normalized = crate::value::normalize_type_name(type_name);
+        if matches!(
+            normalized.as_str(),
+            "int32[]"
+                | "int64[]"
+                | "string[]"
+                | "bool[]"
+                | "double[]"
+                | "object[]"
+                | "char[]"
+                | "byte[]"
+        ) && !rest.trim_start().is_empty()
+            && !rest.trim_start().starts_with(['.', ':'])
+        {
+            return Some(ExpressionKind::Cast {
+                type_name: normalized,
+                value: Box::new(parse_expression(parser, rest.trim_start())?),
+            });
+        }
+    }
+
     for type_name in [
         "char",
         "char[]",

@@ -611,7 +611,7 @@ impl PowerShellEmulator {
 
 fn pipeline_values(value: Option<Value>) -> Vec<Value> {
     match value.unwrap_or(Value::Null) {
-        Value::Array(values) => values,
+        Value::Array(values) | Value::TypedArray { values, .. } => values,
         Value::Null => Vec::new(),
         value => vec![value],
     }
@@ -722,7 +722,7 @@ fn value_to_json(value: &Value) -> serde_json::Value {
                 .map(|byte| serde_json::Value::from(*byte))
                 .collect(),
         ),
-        Value::Array(values) => {
+        Value::Array(values) | Value::TypedArray { values, .. } => {
             serde_json::Value::Array(values.iter().map(value_to_json).collect())
         }
         Value::Map(values) => serde_json::Value::Object(
