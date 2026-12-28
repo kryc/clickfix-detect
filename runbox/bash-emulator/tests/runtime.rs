@@ -324,6 +324,31 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn directory_write_permission_blocks_new_redirect_targets_but_not_existing_files() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/no-create/existing", b"before")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/no-create", 0o500)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate("echo data > /tmp/no-create/new", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["bash: /tmp/no-create/new: Permission denied"]
+    );
+    let output = BashEmulator::new()
+        .emulate("echo data > /tmp/no-create/existing", &mut host, 0)
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(
+        host.virtual_file("/tmp/no-create/existing"),
+        Some(&b"data\n"[..])
+    );
+}
+
+#[test]
 fn inaccessible_parent_directory_blocks_file_reads_and_writes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/private/file", b"secret")

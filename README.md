@@ -220,6 +220,8 @@ Sourcing an unreadable Bash script reports permission denial without executing i
 Bash `base64`, `gzip`, and `cp` report unreadable operands as permission errors.
 On Linux and macOS, virtual file path access requires search permission on each
 existing parent directory; previously opened handles remain usable.
+Creating a virtual file also requires owner-write permission on its nearest
+existing parent directory.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

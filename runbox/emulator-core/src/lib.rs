@@ -2434,6 +2434,28 @@ impl VirtualHost {
         false
     }
 
+    fn file_creation_denied(&self, path: &str) -> bool {
+        if self.platform == HostPlatform::Windows {
+            return false;
+        }
+        let normalized = self.normalize_path(path);
+        if self.files.contains_key(&normalized) {
+            return false;
+        }
+        let mut current = normalized.as_str();
+        while let Some((parent, _)) = current.rsplit_once('/') {
+            let directory = if parent.is_empty() { "/" } else { parent };
+            if let Some(entry) = self.directories.get(directory) {
+                return entry.posix_mode & 0o200 == 0;
+            }
+            if parent.is_empty() {
+                break;
+            }
+            current = parent;
+        }
+        false
+    }
+
     fn content_write_protected_path(&self, path: &str) -> bool {
         self.parent_search_denied(path)
             || self.write_protected_path(path)
@@ -4154,7 +4176,9 @@ impl VirtualHost {
         depth: usize,
         existing_handle: bool,
     ) -> Result<(), HostError> {
-        if !existing_handle && self.content_write_protected_path(path) {
+        if !existing_handle
+            && (self.content_write_protected_path(path) || self.file_creation_denied(path))
+        {
             return Err(HostError::AccessDenied);
         }
         let normalized = self.normalize_path(path);
@@ -7733,6 +7757,34 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_directory_write_permission_controls_file_creation_not_existing_file_writes() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/no-create/existing", b"before")
+                .unwrap();
+            host.set_virtual_directory_mode("/tmp/no-create", 0o500)
+                .unwrap();
+            assert!(matches!(
+                host.open_virtual_file_write("/tmp/no-create/missing", false),
+                Ok(None)
+            ));
+            for path in ["/tmp/no-create/new", "/tmp/no-create/nested/new"] {
+                assert!(matches!(
+                    host.write_file(path, b"x", false, Engine::Bash, 0),
+                    Err(HostError::AccessDenied)
+                ));
+                assert!(host.virtual_file(path).is_none());
+            }
+            host.write_file("/tmp/no-create/existing", b"after", false, Engine::Bash, 0)
+                .unwrap();
+            assert_eq!(
+                host.virtual_file("/tmp/no-create/existing"),
+                Some(&b"after"[..])
+            );
+        }
     }
 
     #[test]
