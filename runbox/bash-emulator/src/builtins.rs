@@ -681,6 +681,9 @@ fn base64_command(
         raw_input.unwrap_or_default().to_vec()
     };
     if !decode {
+        if bytes.is_empty() {
+            return success();
+        }
         return line(base64::engine::general_purpose::STANDARD.encode(bytes));
     }
     let encoded = String::from_utf8_lossy(&bytes)

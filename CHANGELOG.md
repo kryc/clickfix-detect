@@ -17,6 +17,7 @@ move the relevant entries into a dated section.
 - Keep stdin unread for modeled Linux identity, date, and process-control utilities.
 - Preserve stdin when modeled POSIX Base64 reads a file operand.
 - Avoid emitting a newline when POSIX Base64 encodes empty input.
+- Avoid emitting a newline when Bash's Base64 builtin encodes empty input.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
