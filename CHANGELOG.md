@@ -31,6 +31,7 @@ move the relevant entries into a dated section.
 - Preserve per-execution step budgets when suspending host execution scopes.
 - Cooperatively schedule queued Bash command pipelines with per-process budgets.
 - Cooperatively schedule Bash scripts launched from virtual files or stdin.
+- Allow suspended cooperative processes to be interrupted.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.

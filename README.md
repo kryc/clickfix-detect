@@ -606,6 +606,8 @@ Each suspended process retains
 its own execution budget and parent context. New submissions through `emulate`
 are rejected while cooperative processes remain suspended; finish them with
 the slice, single-process, or drain API first.
+An embedding can interrupt a suspended process with
+`interrupt_suspended_process` without executing its remaining commands.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.

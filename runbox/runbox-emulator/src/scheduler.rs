@@ -44,6 +44,51 @@ impl Scheduler {
 }
 
 impl Runbox {
+    /// Interrupt a suspended process without executing its remaining commands.
+    ///
+    /// Returns `false` if the process is not owned by the scheduler.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if another execution owns the host context or the
+    /// process lifecycle state has been changed externally.
+    pub fn interrupt_suspended_process(&mut self, id: ProcessId) -> Result<bool, RunboxError> {
+        if self.host.execution_context_active() {
+            return Err(RunboxError::SchedulerBusy);
+        }
+        let Some(index) = self
+            .scheduler
+            .suspended
+            .iter()
+            .position(|process| process.id == id)
+        else {
+            return Ok(false);
+        };
+        let Some(mut process) = self.scheduler.suspended.remove(index) else {
+            return Err(RunboxError::SchedulerState);
+        };
+        if let Err(scope) = self.host.resume_execution_scope(process.scope) {
+            process.scope = scope;
+            self.scheduler.suspended.insert(index, process);
+            return Err(RunboxError::SchedulerBusy);
+        }
+        if !self.host.resume_process(id) {
+            if let Some(scope) = self.host.suspend_execution_scope() {
+                process.scope = scope;
+                self.scheduler.suspended.insert(index, process);
+            } else {
+                self.host.end_execution();
+            }
+            return Err(RunboxError::SchedulerState);
+        }
+        let finished = self.host.finish_process(id, None);
+        self.host.end_execution();
+        if !finished {
+            return Err(RunboxError::SchedulerState);
+        }
+        Ok(true)
+    }
+
     /// Execute one cooperative slice of queued work.
     ///
     /// Bash submissions yield between top-level pipelines. Compound
