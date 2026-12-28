@@ -30,9 +30,8 @@ let report = inspect(bytes, &BinaryInspectionLimits::default());
 ```
 
 Corpus calibration with benign and suspicious labels belongs to ClickFix, not
-the binary inspector. The legacy `high_entropy_sections` and `capabilities`
-fields are left empty; ClickFix derives these classifications from section
-measurements, imports, and dependencies.
+the binary inspector. ClickFix derives its high-entropy and capability
+classifications from section measurements, imports, and dependencies.
 
 Limits are independent from virtual-file and artifact retention limits so a
 caller can inspect original downloaded bytes before retaining a smaller virtual

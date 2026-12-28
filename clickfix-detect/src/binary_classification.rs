@@ -1,6 +1,44 @@
-use binary_inspector::{BinaryCapability, BinaryImport, BinarySection};
-use emulator_core::BinaryInspectionRecord;
+use binary_inspector::{BinaryImport, BinarySection};
+use emulator_core::{
+    BinaryInspectionRecord as RunboxBinaryInspectionRecord, BinaryInspectionSource,
+};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::ops::Deref;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BinaryCapability {
+    CredentialAccess,
+    DynamicLoading,
+    MemoryInjection,
+    Network,
+    Persistence,
+    ProcessExecution,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BinaryInspection {
+    #[serde(flatten)]
+    pub facts: binary_inspector::BinaryInspection,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub high_entropy_sections: Vec<String>,
+    pub capabilities: Vec<BinaryCapability>,
+}
+
+impl Deref for BinaryInspection {
+    type Target = binary_inspector::BinaryInspection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.facts
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BinaryInspectionRecord {
+    pub inspection: BinaryInspection,
+    pub sources: Vec<BinaryInspectionSource>,
+}
 
 #[derive(Clone, Copy)]
 enum Symbol {
@@ -144,15 +182,22 @@ pub(crate) fn high_entropy_sections(sections: &[BinarySection]) -> Vec<String> {
 }
 
 pub(crate) fn classify_inspections(
-    records: Vec<BinaryInspectionRecord>,
+    records: Vec<RunboxBinaryInspectionRecord>,
 ) -> Vec<BinaryInspectionRecord> {
     records
         .into_iter()
-        .map(|mut record| {
-            let inspection = &mut record.inspection;
-            inspection.high_entropy_sections = high_entropy_sections(&inspection.sections);
-            inspection.capabilities = infer(&inspection.imports, &inspection.dependencies);
-            record
+        .map(|record| {
+            let facts = record.inspection;
+            let high_entropy_sections = high_entropy_sections(&facts.sections);
+            let capabilities = infer(&facts.imports, &facts.dependencies);
+            BinaryInspectionRecord {
+                inspection: BinaryInspection {
+                    facts,
+                    high_entropy_sections,
+                    capabilities,
+                },
+                sources: record.sources,
+            }
         })
         .collect()
 }
@@ -182,7 +227,7 @@ mod tests {
         )
         .unwrap();
         inspection.imports.push(import("libc.so.6", "system"));
-        let records = classify_inspections(vec![BinaryInspectionRecord {
+        let records = classify_inspections(vec![RunboxBinaryInspectionRecord {
             inspection,
             sources: Vec::new(),
         }]);

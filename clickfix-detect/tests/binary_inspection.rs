@@ -37,7 +37,9 @@ fn detector_classifies_section_entropy_from_neutral_binary_facts() {
     let inspection =
         binary_inspector::inspect(&bytes, &binary_inspector::BinaryInspectionLimits::default())
             .unwrap();
-    assert!(inspection.high_entropy_sections.is_empty());
+    let facts = serde_json::to_value(&inspection).unwrap();
+    assert!(facts.get("high_entropy_sections").is_none());
+    assert!(facts.get("capabilities").is_none());
 
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     let report = Detector::default()
@@ -51,6 +53,11 @@ fn detector_classifies_section_entropy_from_neutral_binary_facts() {
             .high_entropy_sections,
         ["PT_LOAD[0]"]
     );
+    let serialized = serde_json::to_value(&report).unwrap();
+    let inspection = &serialized["binary_inspections"][0]["inspection"];
+    assert_eq!(inspection["high_entropy_sections"][0], "PT_LOAD[0]");
+    assert_eq!(inspection["capabilities"], serde_json::json!([]));
+    let _: clickfix_detect::AnalysisReport = serde_json::from_value(serialized).unwrap();
 }
 
 fn minimal_elf64() -> Vec<u8> {

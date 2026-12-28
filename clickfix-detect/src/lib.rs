@@ -3,15 +3,16 @@ mod calibration;
 mod rules;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
+pub use binary_classification::{BinaryCapability, BinaryInspection, BinaryInspectionRecord};
 pub use calibration::{
     calibrate, CalibrationClass, CalibrationFeature, CalibrationFrequency, CalibrationInput,
     CalibrationReport, CalibrationSummary,
 };
 use emulator_core::{
-    sha256_hex, AnalysisLimits, Artifact, BinaryInspectionRecord, CausalEdge, Engine, EventKind,
-    HostPlatform, HostSnapshot, InspectionStatus, NetworkActivity, NetworkPolicy, Observable,
-    ObservableKind, ScriptSignatureRecord, ScriptSignatureStatus, TraceEvent,
-    VirtualDirectorySnapshot, VirtualFileSnapshot,
+    sha256_hex, AnalysisLimits, Artifact, CausalEdge, Engine, EventKind, HostPlatform,
+    HostSnapshot, InspectionStatus, NetworkActivity, NetworkPolicy, Observable, ObservableKind,
+    ScriptSignatureRecord, ScriptSignatureStatus, TraceEvent, VirtualDirectorySnapshot,
+    VirtualFileSnapshot,
 };
 #[cfg(test)]
 use rules::add_script_signature_findings;

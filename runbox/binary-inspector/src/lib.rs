@@ -10,9 +10,9 @@ mod strings;
 
 pub use limits::BinaryInspectionLimits;
 pub use model::{
-    BinaryCapability, BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator,
-    BinaryIndicatorKind, BinaryInspection, BinaryKind, BinarySection, InspectionStatus,
-    SignatureValidation, SignatureValidationStatus,
+    BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator, BinaryIndicatorKind,
+    BinaryInspection, BinaryKind, BinarySection, InspectionStatus, SignatureValidation,
+    SignatureValidationStatus,
 };
 pub use probe::probe_format;
 

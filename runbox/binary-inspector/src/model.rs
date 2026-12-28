@@ -96,17 +96,6 @@ pub struct BinaryHardening {
     pub relro: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BinaryCapability {
-    CredentialAccess,
-    DynamicLoading,
-    MemoryInjection,
-    Network,
-    Persistence,
-    ProcessExecution,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BinaryIndicatorKind {
@@ -156,13 +145,8 @@ pub struct BinaryInspection {
     pub entitlement_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packer_markers: Vec<String>,
-    /// Reserved for downstream classification; the inspector leaves this empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub high_entropy_sections: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gnu_properties: Vec<String>,
-    /// Reserved for downstream classification; the inspector leaves this empty.
-    pub capabilities: Vec<BinaryCapability>,
     pub indicators: Vec<BinaryIndicator>,
     pub warnings: Vec<String>,
     pub truncated: bool,
@@ -202,9 +186,7 @@ impl BinaryInspection {
             signature_validation: None,
             entitlement_keys: Vec::new(),
             packer_markers: Vec::new(),
-            high_entropy_sections: Vec::new(),
             gnu_properties: Vec::new(),
-            capabilities: Vec::new(),
             indicators: Vec::new(),
             warnings: vec![warning],
             truncated,

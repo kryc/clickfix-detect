@@ -27,8 +27,8 @@ pub mod process;
 pub mod windows;
 
 pub use binary_inspector::{
-    BinaryCapability, BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator,
-    BinaryIndicatorKind, BinaryKind, BinarySection, InspectionStatus,
+    BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator, BinaryIndicatorKind, BinaryKind,
+    BinarySection, InspectionStatus,
 };
 pub use network::{NetworkPolicy, NetworkResponder};
 pub use process::{ProcessId, ProcessRecord, ProcessState};
