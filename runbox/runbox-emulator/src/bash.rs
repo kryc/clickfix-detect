@@ -73,7 +73,9 @@ impl Runbox {
             .position(|argument| !argument.starts_with('-'));
         if let Some(index) = script_index {
             let path = &self.resolve_launch_path(&intent.current_directory, &arguments[index]);
-            let bytes = match self.host.try_read_file(path, Engine::Bash, depth) {
+            let access_path =
+                self.resolve_launch_access_path(&intent.current_directory, &arguments[index]);
+            let bytes = match self.host.try_read_file(&access_path, Engine::Bash, depth) {
                 Ok(Some(bytes)) => bytes,
                 Ok(None) => {
                     self.host.unsupported(

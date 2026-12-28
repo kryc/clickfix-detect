@@ -675,7 +675,7 @@ impl Runbox {
         }
         let denied_parent = intent.program.contains('/')
             && !self.host.can_search_path(
-                &self.resolve_launch_path(&intent.current_directory, &intent.program),
+                &self.resolve_launch_access_path(&intent.current_directory, &intent.program),
             );
         let denied_file = self
             .virtual_program_path(intent)
@@ -741,6 +741,17 @@ impl Runbox {
             }
         }
         parts.join(&separator.to_string())
+    }
+
+    pub(crate) fn resolve_launch_access_path(&self, current_directory: &str, path: &str) -> String {
+        let path = path.trim_matches('"');
+        if self.host.platform() == HostPlatform::Windows
+            || current_directory.is_empty()
+            || is_absolute_path(path)
+        {
+            return self.resolve_launch_path(current_directory, path);
+        }
+        format!("{}/{}", current_directory.trim_end_matches('/'), path)
     }
 
     fn virtual_program_path(&self, intent: &ProcessIntent) -> Option<String> {

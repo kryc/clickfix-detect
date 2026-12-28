@@ -1864,6 +1864,70 @@ fn unreadable_shell_scripts_report_permission_failure() {
 }
 
 #[test]
+fn posix_relative_launches_check_search_before_parent_components() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_directory("/tmp/locked")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tool.sh", b"echo ran > /tmp/ran")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/tool.sh", 0o700)
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/locked", 0o400)
+            .unwrap();
+        for program in ["locked/../tool.sh", "locked/../bash", "bash"] {
+            for scheduled in [false, true] {
+                let mut intent = scheduled_bash("");
+                intent.program = program.into();
+                intent.args = match program {
+                    "bash" => vec!["locked/../tool.sh".into()],
+                    "locked/../bash" => vec!["-c".into(), "echo ran > /tmp/ran".into()],
+                    _ => Vec::new(),
+                };
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .unwrap()
+                        .unwrap()
+                        .result
+                        .unwrap()
+                } else {
+                    runbox.process_request(intent).unwrap().unwrap()
+                };
+                assert_eq!(result.exit_code, 126, "{program}, {scheduled}");
+                assert!(result
+                    .stderr_lines()
+                    .iter()
+                    .any(|line| line.contains("Permission denied")));
+                assert!(runbox.host().virtual_file("/tmp/ran").is_none());
+            }
+        }
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/locked", 0o700)
+            .unwrap();
+        let mut allowed = scheduled_bash("");
+        allowed.args = vec!["locked/../tool.sh".into()];
+        assert_eq!(
+            runbox.process_request(allowed).unwrap().unwrap().exit_code,
+            0
+        );
+        assert_eq!(runbox.host().virtual_file("/tmp/ran"), Some(&b"ran\n"[..]));
+    }
+}
+
+#[test]
 fn posix_explicit_launch_checks_search_permission_even_when_file_is_missing() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),
