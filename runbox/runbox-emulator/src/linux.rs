@@ -62,6 +62,23 @@ impl Runbox {
             }
             _ => return Ok(false),
         }
+        if matches!(
+            program,
+            "uname"
+                | "whoami"
+                | "id"
+                | "hostname"
+                | "hostnamectl"
+                | "date"
+                | "sleep"
+                | "kill"
+                | "killall"
+                | "pkill"
+        ) {
+            if let Some(frame) = self.process_frames.last_mut() {
+                frame.stdin_consumed = Some(0);
+            }
+        }
         Ok(true)
     }
 
