@@ -342,15 +342,21 @@ impl Runbox {
             .args
             .iter()
             .find(|argument| !argument.starts_with('-'));
-        let bytes = file
-            .and_then(|path| {
-                self.host.read_file(
-                    &resolve_linux_path(&intent.current_directory, path),
-                    Engine::Runbox,
-                    intent.depth,
-                )
-            })
-            .unwrap_or_else(|| intent.stdin.clone());
+        let file_bytes = file.and_then(|path| {
+            self.host.read_file(
+                &resolve_linux_path(&intent.current_directory, path),
+                Engine::Runbox,
+                intent.depth,
+            )
+        });
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(if file_bytes.is_some() {
+                0
+            } else {
+                intent.stdin.len()
+            });
+        }
+        let bytes = file_bytes.unwrap_or_else(|| intent.stdin.clone());
         if decode {
             match base64::engine::general_purpose::STANDARD.decode(
                 String::from_utf8_lossy(&bytes)
