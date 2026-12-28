@@ -673,10 +673,14 @@ impl Runbox {
         if self.host.platform() == HostPlatform::Windows {
             return false;
         }
-        let Some(path) = self.virtual_program_path(intent) else {
-            return false;
-        };
-        if self.host.can_execute_path(&path) {
+        let denied_parent = intent.program.contains('/')
+            && !self.host.can_search_path(
+                &self.resolve_launch_path(&intent.current_directory, &intent.program),
+            );
+        let denied_file = self
+            .virtual_program_path(intent)
+            .is_some_and(|path| !self.host.can_execute_path(&path));
+        if !denied_parent && !denied_file {
             return false;
         }
         let message = format!("{}: Permission denied", intent.program);

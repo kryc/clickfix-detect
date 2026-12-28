@@ -1864,6 +1864,50 @@ fn unreadable_shell_scripts_report_permission_failure() {
 }
 
 #[test]
+fn posix_explicit_launch_checks_search_permission_even_when_file_is_missing() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_directory("/tmp/locked")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/locked", 0o400)
+            .unwrap();
+        for program in ["/tmp/locked/bash", "locked/bash"] {
+            for scheduled in [false, true] {
+                let mut intent = scheduled_bash("echo ran > /tmp/ran");
+                intent.program = program.into();
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .unwrap()
+                        .unwrap()
+                        .result
+                        .unwrap()
+                } else {
+                    runbox.process_request(intent).unwrap().unwrap()
+                };
+                assert_eq!(result.exit_code, 126, "{program}, {scheduled}");
+                assert!(
+                    result
+                        .stderr_lines()
+                        .iter()
+                        .any(|line| line.contains("Permission denied")),
+                    "{program}, {scheduled}: {:?}",
+                    result.stderr_lines()
+                );
+                assert!(runbox.host().virtual_file("/tmp/ran").is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn posix_direct_execution_requires_owner_execute_permission() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject explicit POSIX process paths beneath unsearchable directories.
 - Report failed Bash launches when a script or `-c` argument is missing.
 - Report permission failure when launching an unreadable virtual shell script.
 - Enforce virtual owner execute permission for direct POSIX process launches.
