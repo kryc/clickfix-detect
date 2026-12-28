@@ -177,18 +177,16 @@ impl BashExecution {
             if !matches!(self.emulator.runtime.flow, FlowControl::None) {
                 break;
             }
-            self.next_item += 1;
-            if item.background
-                && self.cooperative_background
-                && matches!(item.operator, ListOperator::Always)
-            {
+            if let Some(end) = self.background_list_end() {
                 if let Err(error) =
                     host.consume_step(Engine::Bash, self.depth, "scheduling background pipeline")
                 {
                     self.failed = true;
                     return Err(error.into());
                 }
-                self.spawn_background(item.clone());
+                let items = self.document.program().items[self.next_item..=end].to_vec();
+                self.next_item = end + 1;
+                self.spawn_background(items);
                 self.aggregate.code = 0;
                 self.emulator.runtime.last_status = 0;
                 if self.next_item < self.document.program().items.len() {
@@ -196,6 +194,7 @@ impl BashExecution {
                 }
                 break;
             }
+            self.next_item += 1;
             if item.background {
                 host.unsupported(
                     Engine::Bash,
@@ -262,16 +261,37 @@ impl BashExecution {
         Ok(Some(result))
     }
 
-    fn spawn_background(&mut self, mut item: ListItem) {
-        let command = item
-            .pipeline
-            .span
-            .and_then(|span| self.document.source().get(span.start..span.end))
+    fn background_list_end(&self) -> Option<usize> {
+        let items = &self.document.program().items;
+        if !self.cooperative_background
+            || !matches!(items.get(self.next_item)?.operator, ListOperator::Always)
+        {
+            return None;
+        }
+        let mut end = self.next_item;
+        while items
+            .get(end + 1)
+            .is_some_and(|item| !matches!(item.operator, ListOperator::Always))
+        {
+            end += 1;
+        }
+        items[end].background.then_some(end)
+    }
+
+    fn spawn_background(&mut self, mut items: Vec<ListItem>) {
+        let span = items
+            .first()
+            .and_then(|item| item.pipeline.span)
+            .zip(items.last().and_then(|item| item.pipeline.span));
+        let command = span
+            .and_then(|(first, last)| self.document.source().get(first.start..last.end))
             .unwrap_or("<background pipeline>")
             .trim()
             .to_owned();
-        item.background = false;
-        let document = self.document.with_program(Program { items: vec![item] });
+        if let Some(item) = items.last_mut() {
+            item.background = false;
+        }
+        let document = self.document.with_program(Program { items });
         let mut emulator = self.emulator.clone();
         emulator.set_stdin(Vec::new());
         self.background.push(BashBackground {
