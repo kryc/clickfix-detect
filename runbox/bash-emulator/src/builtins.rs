@@ -1139,8 +1139,7 @@ fn text_operands<'a>(name: &str, arguments: &'a [String]) -> Vec<&'a String> {
     operands(arguments, with_value)
 }
 
-/// Read file operands (or stdin for `-` or no operands), reporting missing
-/// files on stderr and marking the output as failed.
+/// Read file operands (or stdin for `-` or no operands), reporting access errors.
 fn read_sources(
     emulator: &BashEmulator,
     command: &str,
@@ -1149,7 +1148,7 @@ fn read_sources(
     output: &mut CommandOutput,
     host: &mut dyn Host,
     depth: usize,
-) -> Vec<Source> {
+) -> Result<Vec<Source>, BashError> {
     let stdin_bytes = || {
         stdin.raw.map_or_else(
             || {
@@ -1164,10 +1163,10 @@ fn read_sources(
     };
     if operands.is_empty() {
         output.causes.extend_from_slice(stdin.causes);
-        return vec![Source {
+        return Ok(vec![Source {
             name: "-".into(),
             bytes: stdin_bytes(),
-        }];
+        }]);
     }
     let mut sources = Vec::new();
     let mut read_stdin = false;
@@ -1186,27 +1185,32 @@ fn read_sources(
             continue;
         }
         let path = emulator.runtime.resolve_path(operand);
-        if let Some(bytes) = host.read_file(&path, Engine::Bash, depth) {
-            output.causes.push(CausalEntity::VirtualFile { path });
-            sources.push(Source {
-                name: (*operand).clone(),
-                bytes,
-            });
-        } else {
-            let reason = if host.directory_exists(&path) {
-                "Is a directory"
-            } else {
-                "No such file or directory"
-            };
-            output
-                .stderr
-                .push(format!("{command}: {operand}: {reason}"));
-            output.code = 1;
+        match host.try_read_file(&path, Engine::Bash, depth) {
+            Ok(Some(bytes)) => {
+                output.causes.push(CausalEntity::VirtualFile { path });
+                sources.push(Source {
+                    name: (*operand).clone(),
+                    bytes,
+                });
+            }
+            result => {
+                let reason = match result {
+                    Ok(None) if host.directory_exists(&path) => "Is a directory",
+                    Ok(None) => "No such file or directory",
+                    Err(HostError::AccessDenied) => "Permission denied",
+                    Err(error) => return Err(error.into()),
+                    Ok(Some(_)) => unreachable!(),
+                };
+                output
+                    .stderr
+                    .push(format!("{command}: {operand}: {reason}"));
+                output.code = 1;
+            }
         }
     }
     output.causes.sort();
     output.causes.dedup();
-    sources
+    Ok(sources)
 }
 
 fn text_tool(
@@ -1228,7 +1232,7 @@ fn text_tool(
         None
     };
     let uniq_output = (name == "uniq" && operands.len() > 1).then(|| operands.split_off(1));
-    let sources = read_sources(emulator, name, &operands, stdin, &mut output, host, depth);
+    let sources = read_sources(emulator, name, &operands, stdin, &mut output, host, depth)?;
     match name {
         "grep" => grep(
             arguments,

@@ -263,6 +263,31 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn text_tools_report_unreadable_operands_and_continue() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/no-read", b"secret").unwrap();
+    host.add_virtual_file("/tmp/readable", b"visible\n")
+        .unwrap();
+    host.set_virtual_file_mode("/tmp/no-read", 0o200).unwrap();
+    for command in ["head", "tail", "sort", "uniq", "wc"] {
+        let script = format!("{command} /tmp/no-read");
+        let output = BashEmulator::new().emulate(&script, &mut host, 0).unwrap();
+        assert_ne!(output.exit_code, 0, "{script}");
+        assert_eq!(
+            output.stderr,
+            [format!("{command}: /tmp/no-read: Permission denied")],
+            "{script}"
+        );
+    }
+    let output = BashEmulator::new()
+        .emulate("grep visible /tmp/no-read /tmp/readable", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(output.stderr, ["grep: /tmp/no-read: Permission denied"]);
+    assert_eq!(output.stdout, ["/tmp/readable:visible"]);
+}
+
+#[test]
 fn failed_input_redirections_do_not_execute_commands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-read", b"secret").unwrap();

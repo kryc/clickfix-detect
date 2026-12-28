@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report unreadable file operands accurately in Bash text tools.
 - Fail Bash input redirection before execution when the file is missing or unreadable.
 - Preserve unreadable virtual-file contents when Bash touches them.
 - Expose fallible virtual reads and report denied Bash `cat` operands accurately.
