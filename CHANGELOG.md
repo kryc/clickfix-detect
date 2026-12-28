@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move virtual-host regression tests into a dedicated module.
 - Report permission denial for unreadable POSIX Base64 and crontab operands.
 - Reject explicit POSIX process paths beneath unsearchable directories.
 - Report failed Bash launches when a script or `-c` argument is missing.

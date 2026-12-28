@@ -1,0 +1,2669 @@
+use super::*;
+
+fn minimal_elf64() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 120];
+    bytes[0..4].copy_from_slice(b"\x7fELF");
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[24..32].copy_from_slice(&0x0040_0078_u64.to_le_bytes());
+    bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    bytes[58..60].copy_from_slice(&64_u16.to_le_bytes());
+    bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[68..72].copy_from_slice(&5_u32.to_le_bytes());
+    bytes[80..88].copy_from_slice(&0x0040_0000_u64.to_le_bytes());
+    bytes[88..96].copy_from_slice(&0x0040_0000_u64.to_le_bytes());
+    bytes[96..104].copy_from_slice(&120_u64.to_le_bytes());
+    bytes[104..112].copy_from_slice(&120_u64.to_le_bytes());
+    bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn virtual_host_records_but_does_not_execute_network_intents() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.network_intent(NetworkIntent {
+        method: "GET".into(),
+        url: "https://example.invalid/payload".into(),
+        origin: "unit test".into(),
+        depth: 0,
+    });
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.observables.len(), 2);
+    assert_eq!(snapshot.trace[0].kind, EventKind::NetworkIntent);
+    assert_eq!(snapshot.network_activity.len(), 1);
+    assert_eq!(
+        snapshot.network_activity[0].outcome,
+        NetworkOutcome::Blocked
+    );
+}
+
+#[test]
+fn aggregate_retention_limits_bound_host_state() {
+    let limits = AnalysisLimits {
+        max_artifact_bytes: 8,
+        max_artifacts: 1,
+        max_total_artifact_bytes: 4,
+        max_virtual_files: 4,
+        max_total_virtual_file_bytes: 5,
+        max_trace_events: 1,
+        max_observables: 1,
+        max_warnings: 4,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::new(limits);
+
+    host.add_artifact(
+        ArtifactKind::DecodedText,
+        "first",
+        "text/plain",
+        b"abcdefgh",
+        0,
+    );
+    host.add_artifact(
+        ArtifactKind::DecodedText,
+        "second",
+        "text/plain",
+        b"ignored",
+        0,
+    );
+    host.add_virtual_file(r"C:\one.bin", b"1234").unwrap();
+    assert!(matches!(
+        host.add_virtual_file(r"C:\two.bin", b"5678"),
+        Err(HostError::DiskFull)
+    ));
+    host.add_observable(Observable {
+        kind: ObservableKind::Domain,
+        value: "one.invalid".into(),
+        source: "test".into(),
+        depth: 0,
+    });
+    host.add_observable(Observable {
+        kind: ObservableKind::Domain,
+        value: "two.invalid".into(),
+        source: "test".into(),
+        depth: 0,
+    });
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.artifacts.len(), 1);
+    assert_eq!(snapshot.artifacts[0].text.as_deref(), Some("abcd"));
+    assert!(snapshot.artifacts[0].truncated);
+    assert_eq!(
+        snapshot
+            .virtual_files
+            .iter()
+            .map(|file| file.size)
+            .sum::<usize>(),
+        4
+    );
+    assert_eq!(snapshot.trace.len(), 1);
+    assert_eq!(snapshot.observables.len(), 1);
+    assert!(snapshot.limits_reached >= 3);
+    assert_ne!(snapshot.warnings, [] as [std::string::String; 0]);
+}
+
+#[test]
+fn artifacts_keep_complete_binary_bytes_when_previews_are_limited() {
+    let limits = AnalysisLimits {
+        max_artifact_bytes: 3,
+        max_total_artifact_bytes: 3,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::new(limits);
+    let bytes = [0, 0xff, 2, 3, 4, 5];
+    let id = host.add_artifact(
+        ArtifactKind::Binary,
+        "binary",
+        "application/octet-stream",
+        &bytes,
+        0,
+    );
+
+    assert_eq!(host.artifact_content(id).unwrap(), Some(bytes.to_vec()));
+    assert_eq!(
+        host.artifact_content_range(id, 2, 3).unwrap(),
+        Some(vec![2, 3, 4])
+    );
+    assert_eq!(host.artifact_content(0).unwrap(), None);
+    assert_eq!(host.artifact_content(id + 1).unwrap(), None);
+    let snapshot = host.snapshot();
+    assert!(snapshot.artifacts[0].truncated);
+    assert!(snapshot.artifacts[0].text.is_none());
+}
+
+#[test]
+fn artifact_content_is_compressed_and_queryable_across_chunks() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let bytes = vec![0x80; content::CHUNK_SIZE * 2 + 5];
+    let id = host.add_artifact(
+        ArtifactKind::Binary,
+        "large.bin",
+        "application/octet-stream",
+        &bytes,
+        0,
+    );
+
+    assert!(host.evidence.stored_bytes() < bytes.len());
+    assert_eq!(host.artifact_content(id).unwrap(), Some(bytes.clone()));
+    assert_eq!(
+        host.artifact_content_range(id, content::CHUNK_SIZE - 2, 5)
+            .unwrap(),
+        Some(bytes[content::CHUNK_SIZE - 2..content::CHUNK_SIZE + 3].to_vec())
+    );
+    assert_eq!(host.clone().artifact_content(id).unwrap(), Some(bytes));
+}
+
+#[test]
+fn artifact_that_fills_evidence_budget_is_retained_before_execution_stops() {
+    for limit in [3, 4] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_evidence_bytes: limit,
+            ..AnalysisLimits::default()
+        });
+        let id = host.add_artifact(ArtifactKind::DecodedText, "first", "text/plain", b"abcd", 0);
+        assert_eq!(host.artifact_content(id).unwrap(), Some(b"abcd".to_vec()));
+        assert!(matches!(
+            host.check_analysis_limit(),
+            Err(HostError::EvidenceLimit)
+        ));
+        assert!(matches!(
+            host.consume_step(Engine::Runbox, 0, "continuing"),
+            Err(HostError::EvidenceLimit)
+        ));
+        assert_eq!(
+            host.add_artifact(ArtifactKind::Binary, "later", "", b"x", 0),
+            0
+        );
+        assert_eq!(host.snapshot().artifacts.len(), 1);
+        assert_eq!(host.snapshot().limits_reached, 1);
+    }
+}
+
+#[test]
+fn zero_evidence_budget_stops_before_emulation() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 0,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "starting"),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert_eq!(host.snapshot().limits_reached, 1);
+}
+
+#[test]
+fn deleting_files_frees_capacity_and_retains_each_complete_version() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_virtual_file_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\test.bin", b"abcd").unwrap();
+    assert!(host.remove_virtual_file(r"C:\test.bin"));
+    assert!(host.virtual_file(r"C:\test.bin").is_none());
+    host.add_virtual_file(r"C:\test.bin", &[0, 0xff, 2, 3])
+        .unwrap();
+    assert!(host.remove_virtual_file(r"C:\test.bin"));
+
+    assert_eq!(host.deleted_files().len(), 2);
+    assert_eq!(host.deleted_files()[0].path, r"c:\test.bin");
+    assert_eq!(host.deleted_files()[0].size, 4);
+    assert_eq!(
+        host.deleted_file_content(1).unwrap(),
+        Some(b"abcd".to_vec())
+    );
+    assert_eq!(
+        host.deleted_file_content(2).unwrap(),
+        Some(vec![0, 0xff, 2, 3])
+    );
+    assert_eq!(
+        host.deleted_file_content_range(2, 1, 2).unwrap(),
+        Some(vec![0xff, 2])
+    );
+    assert_eq!(host.deleted_file_content(0).unwrap(), None);
+    assert_eq!(host.deleted_file_content(3).unwrap(), None);
+}
+
+#[test]
+fn recursive_delete_retains_triggering_file_and_stops_before_later_files() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/dir/a", b"aa").unwrap();
+    host.add_virtual_file("/tmp/dir/b", b"bbbb").unwrap();
+    host.add_virtual_file("/tmp/dir/c", b"ccc").unwrap();
+    host.add_virtual_file("/tmp/dir-sibling/d", b"d").unwrap();
+
+    assert!(!host.remove_virtual_directory("/tmp/dir", true));
+    assert_eq!(host.deleted_files().len(), 2);
+    assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"aa".to_vec()));
+    assert_eq!(
+        host.deleted_file_content(2).unwrap(),
+        Some(b"bbbb".to_vec())
+    );
+    assert!(host.virtual_file("/tmp/dir/a").is_none());
+    assert!(host.virtual_file("/tmp/dir/b").is_none());
+    assert_eq!(host.virtual_file("/tmp/dir/c"), Some(b"ccc".as_slice()));
+    assert_eq!(
+        host.virtual_file("/tmp/dir-sibling/d"),
+        Some(b"d".as_slice())
+    );
+    assert!(host.directory_exists("/tmp/dir"));
+    assert!(matches!(
+        host.check_analysis_limit(),
+        Err(HostError::EvidenceLimit)
+    ));
+}
+
+#[test]
+fn artifacts_and_deleted_files_share_the_logical_evidence_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\test.bin", b"bbbb").unwrap();
+    let id = host.add_artifact(ArtifactKind::Binary, "decoded", "", b"aa", 0);
+    assert!(host.remove_virtual_file(r"C:\test.bin"));
+
+    assert_eq!(host.artifact_content(id).unwrap(), Some(b"aa".to_vec()));
+    assert_eq!(
+        host.deleted_file_content(1).unwrap(),
+        Some(b"bbbb".to_vec())
+    );
+    assert!(matches!(
+        host.check_analysis_limit(),
+        Err(HostError::EvidenceLimit)
+    ));
+}
+
+#[test]
+fn binary_inspection_uses_original_bytes_and_caches_by_hash() {
+    let bytes = minimal_elf64();
+    let limits = AnalysisLimits {
+        max_artifact_bytes: bytes.len(),
+        max_total_virtual_file_bytes: bytes.len() * 2,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::linux(limits);
+
+    host.add_virtual_file("/tmp/payload", &bytes).unwrap();
+    host.add_virtual_file("/tmp/copy", &bytes).unwrap();
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.binary_inspections.len(), 1);
+    assert_eq!(snapshot.binary_inspections[0].inspection.original_size, 120);
+    assert_eq!(
+        snapshot.binary_inspections[0].inspection.inspected_bytes,
+        120
+    );
+    assert_eq!(snapshot.binary_inspections[0].sources.len(), 2);
+    assert_eq!(
+        snapshot
+            .virtual_files
+            .iter()
+            .find(|file| file.path == "/tmp/payload")
+            .map(|file| file.size),
+        Some(bytes.len())
+    );
+    let expected_sha256 = sha256_hex(&bytes);
+    assert!(snapshot
+        .virtual_files
+        .iter()
+        .all(|file| file.binary_inspection_sha256.as_deref() == Some(expected_sha256.as_str())));
+}
+
+#[test]
+fn script_signature_inspection_uses_original_bytes_and_caches_by_hash() {
+    let bytes = include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");
+    let limits = AnalysisLimits {
+        max_artifact_bytes: bytes.len(),
+        max_total_virtual_file_bytes: bytes.len() * 2,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::new(limits);
+
+    host.add_virtual_file(r"C:\Temp\signed.ps1", bytes).unwrap();
+    host.add_virtual_file(r"C:\Temp\copy.ps1", bytes).unwrap();
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.script_signatures.len(), 1);
+    assert_eq!(
+        snapshot.script_signatures[0].inspection.status,
+        ScriptSignatureStatus::CryptographicallyValid
+    );
+    assert_eq!(snapshot.script_signatures[0].sources.len(), 2);
+    let expected_sha256 = sha256_hex(bytes);
+    assert!(snapshot
+        .virtual_files
+        .iter()
+        .all(|file| file.script_signature_sha256.as_deref() == Some(expected_sha256.as_str())));
+}
+
+#[test]
+fn malformed_binary_magic_is_retained_as_partial_inspection() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+
+    host.add_virtual_file(r"C:\Temp\broken.exe", b"MZ-broken")
+        .unwrap();
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.binary_inspections.len(), 1);
+    assert_eq!(
+        snapshot.binary_inspections[0].inspection.status,
+        InspectionStatus::Partial
+    );
+    assert_ne!(
+        snapshot.binary_inspections[0].inspection.warnings,
+        [] as [std::string::String; 0]
+    );
+}
+
+#[test]
+fn virtual_host_uses_windows_11_environment_defaults() {
+    let host = VirtualHost::new(AnalysisLimits::default());
+
+    assert_eq!(host.environment("OS"), Some("Windows_NT"));
+    assert_eq!(host.environment("COMPUTERNAME"), Some("ANALYSIS-HOST"));
+    assert_eq!(host.environment("USERNAME"), Some("analysis"));
+    assert_eq!(host.environment("USERDOMAIN"), Some("ANALYSIS"));
+    assert_eq!(host.environment("PROCESSOR_ARCHITECTURE"), Some("AMD64"));
+    assert_eq!(host.environment("ProgramFiles"), Some(r"C:\Program Files"));
+    assert_eq!(
+        host.environment("LOCALAPPDATA"),
+        Some(r"C:\Users\analysis\AppData\Local")
+    );
+    assert!(host
+        .environment("PATH")
+        .is_some_and(|path| path.contains("WindowsPowerShell")));
+    assert!(host.environment_entries().len() >= 35);
+    assert!(host.directory_exists(r"C:\Users\analysis\Desktop"));
+    assert!(host.is_executable(r"C:\Windows\System32\cmd.exe"));
+    assert!(host.is_executable(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"));
+    assert!(host.snapshot().virtual_files.is_empty());
+    assert!(host.snapshot().virtual_directories.is_empty());
+}
+
+#[test]
+fn virtual_host_supports_macos_paths_and_case_sensitive_environment() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+
+    assert_eq!(host.platform(), HostPlatform::MacOs);
+    assert_eq!(host.environment("HOME"), Some("/Users/analysis"));
+    assert_eq!(host.environment("home"), None);
+    assert!(host.directory_exists("/Users/analysis/Downloads"));
+    assert!(host.is_executable("/bin/bash"));
+    host.add_virtual_file("/Users/analysis/Test.sh", b"echo safe")
+        .unwrap();
+    assert_eq!(
+        host.virtual_file("/Users/analysis/Test.sh"),
+        Some(&b"echo safe"[..])
+    );
+    assert!(host.virtual_file("/users/analysis/test.sh").is_none());
+}
+
+#[test]
+fn virtual_host_supports_linux_paths_environment_and_executables() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+
+    assert_eq!(host.platform(), HostPlatform::Linux);
+    assert_eq!(host.environment("HOME"), Some("/home/analysis"));
+    assert_eq!(host.environment("home"), None);
+    assert!(host.directory_exists("/etc/systemd/system"));
+    assert!(host.directory_exists("/home/analysis/.config/systemd/user"));
+    assert!(host.is_executable("/bin/bash"));
+    assert!(host.is_executable("/usr/bin/systemctl"));
+    assert!(host
+        .virtual_file("/etc/os-release")
+        .is_some_and(|bytes| bytes.starts_with(b"NAME=\"Analysis Linux\"")));
+    host.add_virtual_file("/etc/systemd/system/example.service", b"[Service]\n")
+        .unwrap();
+    assert_eq!(
+        host.virtual_file("/etc/systemd/system/example.service"),
+        Some(&b"[Service]\n"[..])
+    );
+}
+
+#[test]
+fn posix_normalization_preserves_unresolved_parents() {
+    for (input, expected) in [
+        ("../../a/../b", "../../b"),
+        ("a/../../b", "../b"),
+        ("/../../a", "/a"),
+        ("a/..", "."),
+        ("/a/..", "/"),
+    ] {
+        assert_eq!(normalize_posix_path(input), expected, "{input}");
+    }
+}
+
+#[test]
+fn posix_relative_paths_round_trip_through_create_list_and_remove() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        let engine = Engine::Bash;
+
+        host.write_file("notes/./day/a.txt", b"one", false, engine, 0)
+            .unwrap();
+        host.create_directory("notes/new", engine, 0).unwrap();
+        assert!(host.directory_exists("notes"), "{platform:?}");
+        assert!(host.directory_exists("./notes/day"), "{platform:?}");
+        assert!(host.directory_exists("notes/new"), "{platform:?}");
+        assert!(!host.directory_exists("/notes"), "{platform:?}");
+        let directories = host.list_directories("notes/", engine, 0);
+        assert!(
+            ["notes/day", "notes/new"]
+                .iter()
+                .all(|expected| directories.iter().any(|path| path == expected)),
+            "{platform:?}: {directories:?}"
+        );
+        assert!(directories.iter().all(|path| !path.starts_with('/')));
+        assert_eq!(
+            host.list_files("notes/day/", engine, 0),
+            ["notes/day/a.txt"]
+        );
+
+        host.write_file("../shared/b.txt", b"two", false, engine, 0)
+            .unwrap();
+        assert_eq!(
+            host.list_files("../shared/", engine, 0),
+            ["../shared/b.txt"]
+        );
+        assert!(host.directory_exists("../shared"), "{platform:?}");
+        assert!(host.virtual_file("shared/b.txt").is_none(), "{platform:?}");
+        assert!(host.delete_directory("../shared", true, engine, 0));
+        assert_eq!(
+            host.list_files("../shared/", engine, 0),
+            [] as [std::string::String; 0]
+        );
+
+        assert!(!host.delete_directory("notes", false, engine, 0));
+        assert!(
+            host.delete_directory("notes", true, engine, 0),
+            "{platform:?}"
+        );
+        assert_eq!(
+            host.list_files("notes/", engine, 0),
+            [] as [std::string::String; 0]
+        );
+        assert_eq!(
+            host.list_directories("notes", engine, 0),
+            [] as [std::string::String; 0]
+        );
+        assert!(!host.directory_exists("notes/day"));
+    }
+}
+
+#[test]
+fn virtual_environment_mutation_api_adds_and_removes_entries() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Tools").unwrap();
+    host.add_virtual_file(r"C:\Tools\config.txt", b"safe")
+        .unwrap();
+    host.add_virtual_executable(r"C:\Tools\tool.exe").unwrap();
+    host.set_environment_variable("TOOL_HOME", r"C:\Tools");
+    host.set_registry_value(r"HKCU\Software\Example\Path", r"C:\Tools");
+
+    assert_eq!(
+        host.virtual_file(r"C:\Tools\config.txt"),
+        Some(&b"safe"[..])
+    );
+    assert!(host
+        .virtual_directory_paths()
+        .contains(&r"c:\tools".to_owned()));
+    assert!(host
+        .virtual_executable_paths()
+        .contains(&r"c:\tools\tool.exe".to_owned()));
+    assert_eq!(host.environment_variable("tool_home"), Some(r"C:\Tools"));
+    assert_eq!(
+        host.registry_value(r"HKCU\Software\Example\Path"),
+        Some(r"C:\Tools")
+    );
+
+    assert!(host.remove_virtual_executable(r"C:\Tools\tool.exe"));
+    assert!(host.remove_virtual_file(r"C:\Tools\config.txt"));
+    assert!(host.remove_virtual_directory(r"C:\Tools", false));
+    assert!(host.remove_environment_variable("TOOL_HOME"));
+    assert_eq!(
+        host.remove_registry_value(r"HKCU\Software\Example\Path", false),
+        1
+    );
+}
+
+#[test]
+fn enabled_network_rejects_private_destinations() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_network_policy(NetworkPolicy::public_http());
+    let response = host.network_request(NetworkIntent {
+        method: "GET".into(),
+        url: "http://127.0.0.1/private".into(),
+        origin: "unit test".into(),
+        depth: 0,
+    });
+
+    assert!(response.is_none());
+    let snapshot = host.snapshot();
+    assert!(snapshot
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::Unsupported
+            && event.message.contains("destination is not public")));
+    assert_eq!(snapshot.network_activity[0].outcome, NetworkOutcome::Failed);
+    assert!(snapshot.network_activity[0]
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("destination is not public")));
+}
+
+#[test]
+fn exact_network_fixtures_override_enabled_network() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_network_policy(NetworkPolicy::public_http());
+    host.register_network_response(
+        "GET",
+        "http://127.0.0.1/fixture",
+        NetworkResponse::text("fixture"),
+    );
+
+    let response = host.network_request(NetworkIntent {
+        method: "GET".into(),
+        url: "http://127.0.0.1/fixture".into(),
+        origin: "unit test".into(),
+        depth: 0,
+    });
+
+    assert_eq!(response, Some(NetworkResponse::text("fixture")));
+    let activity = &host.snapshot().network_activity[0];
+    assert_eq!(activity.outcome, NetworkOutcome::Fixture);
+    assert_eq!(activity.status, Some(200));
+    assert_eq!(activity.response_bytes, Some(7));
+}
+
+#[test]
+fn file_accounting_and_digests_follow_every_mutation() {
+    fn check(host: &VirtualHost) {
+        let retained: Vec<_> = host.files.values().filter(|file| !file.baseline).collect();
+        assert_eq!(host.retained_file_count, retained.len());
+        assert_eq!(host.file_paths_by_id.len(), host.files.len());
+        for (path, file) in &host.files {
+            assert_eq!(host.file_paths_by_id.get(&file.id), Some(path));
+        }
+        assert_eq!(
+            host.retained_file_bytes,
+            retained
+                .iter()
+                .map(|file| file.content.len())
+                .sum::<usize>()
+        );
+        assert_eq!(
+            host.virtual_volume().used_bytes,
+            host.files
+                .values()
+                .map(|file| u64::try_from(file.content.len()).unwrap())
+                .sum::<u64>()
+        );
+        for file in host.files.values() {
+            assert_eq!(file.sha256(), sha256_hex(&file.content.read().unwrap()));
+        }
+    }
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_artifact_bytes: 256,
+        ..AnalysisLimits::default()
+    });
+    check(&host);
+    host.add_virtual_file("/tmp/work/a", b"first").unwrap();
+    host.write_file("/tmp/work/a", b"second", true, Engine::Bash, 0)
+        .unwrap();
+    host.add_virtual_executable("/tmp/work/a").unwrap();
+    host.add_virtual_executable("/etc/os-release").unwrap();
+    check(&host);
+
+    let mut cloned = host.clone();
+    host.add_virtual_file("/tmp/work/a", b"replacement")
+        .unwrap();
+    assert!(host.add_virtual_file("/tmp/work/a", &[0; 257]).is_err());
+    check(&host);
+    check(&cloned);
+    assert!(host.remove_virtual_directory("/tmp/work", true));
+    assert!(host.remove_virtual_file("/etc/os-release"));
+    assert!(cloned.remove_virtual_file("/tmp/work/a"));
+    check(&host);
+    check(&cloned);
+}
+
+#[test]
+fn each_inspectable_append_keeps_its_own_evidence() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let script = r"C:\Temp\sample.ps1";
+    host.add_virtual_file(script, b"Write-Output 1").unwrap();
+    host.write_file(script, b"\n", true, Engine::Runbox, 0)
+        .unwrap();
+
+    let binary = r"C:\Temp\sample.bin";
+    let elf = minimal_elf64();
+    host.add_virtual_file(binary, &elf).unwrap();
+    host.write_file(binary, b"x", true, Engine::Runbox, 0)
+        .unwrap();
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.script_signatures.len(), 2);
+    assert_eq!(snapshot.binary_inspections.len(), 2);
+    let script_file = snapshot
+        .virtual_files
+        .iter()
+        .find(|file| file.path.ends_with("sample.ps1"))
+        .unwrap();
+    assert_eq!(
+        script_file.script_signature_sha256.as_deref(),
+        Some(sha256_hex(b"Write-Output 1\n").as_str())
+    );
+    let binary_file = snapshot
+        .virtual_files
+        .iter()
+        .find(|file| file.path.ends_with("sample.bin"))
+        .unwrap();
+    let mut appended = elf;
+    appended.push(b'x');
+    assert_eq!(
+        binary_file.binary_inspection_sha256.as_deref(),
+        Some(sha256_hex(&appended).as_str())
+    );
+}
+
+#[test]
+fn oversized_virtual_file_appends_and_replacements_preserve_existing_content() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 5,
+        max_total_virtual_file_bytes: 10,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\one.txt", b"1234").unwrap();
+    let before = host.snapshot();
+    assert!(matches!(
+        host.write_file(r"C:\one.txt", b"56", true, Engine::Cmd, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(host.virtual_file(r"C:\one.txt"), Some(b"1234".as_slice()));
+    assert!(matches!(
+        host.add_virtual_file(r"C:\one.txt", b"abcdef"),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(host.virtual_file(r"C:\one.txt"), Some(b"1234".as_slice()));
+    let after = host.snapshot();
+    assert_eq!(
+        after.virtual_files[0].sha256,
+        before.virtual_files[0].sha256
+    );
+    assert_eq!(after.limits_reached, before.limits_reached + 2);
+    assert_eq!(
+        after
+            .trace
+            .iter()
+            .filter(|event| event.kind == EventKind::FileWrite)
+            .count(),
+        before
+            .trace
+            .iter()
+            .filter(|event| event.kind == EventKind::FileWrite)
+            .count()
+    );
+    host.write_file(r"C:\one.txt", b"5", true, Engine::Cmd, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\one.txt"), Some(b"12345".as_slice()));
+    assert!(!host.snapshot().virtual_files[0].truncated);
+}
+
+#[test]
+fn oversized_virtual_file_creation_preserves_aggregate_budget_and_baselines() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_artifact_bytes: 5,
+        max_total_virtual_file_bytes: 6,
+        ..AnalysisLimits::default()
+    });
+    let baseline = host.virtual_file("/etc/os-release").unwrap().to_vec();
+    host.add_virtual_file("/tmp/one", b"1234").unwrap();
+    assert!(matches!(
+        host.add_virtual_file("/new-dir/two", b"567"),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(host.virtual_file("/new-dir/two"), None);
+    assert!(!host.directory_exists("/new-dir"));
+    assert!(matches!(
+        host.add_virtual_file("/etc/os-release", b"123456"),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(
+        host.virtual_file("/etc/os-release"),
+        Some(baseline.as_slice())
+    );
+    host.add_virtual_file("/tmp/one", b"12").unwrap();
+    host.add_virtual_file("/new-dir/two", b"567").unwrap();
+    assert_eq!(host.virtual_file("/new-dir/two"), Some(b"567".as_slice()));
+    assert!(host.remove_virtual_file("/tmp/one"));
+    host.add_virtual_file("/third", b"123").unwrap();
+}
+
+#[test]
+fn baseline_promotion_counts_existing_bytes_against_the_budget() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_virtual_file_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    let host_api: &mut dyn Host = &mut host;
+    assert!(matches!(
+        host_api.write_file("/etc/os-release", b"x", true, Engine::Bash, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert!(matches!(
+        host_api.register_executable("/etc/os-release", Engine::Bash, 0),
+        Err(HostError::DiskFull)
+    ));
+    let snapshot = host.snapshot();
+    assert!(snapshot.virtual_files.is_empty());
+    assert!(snapshot.trace.iter().any(|event| {
+        event.kind == EventKind::LimitReached
+            && event
+                .message
+                .contains("exceeds the remaining virtual file budget")
+    }));
+
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let original = host.snapshot();
+    let host_api: &mut dyn Host = &mut host;
+    let baseline = host_api
+        .read_file("/etc/os-release", Engine::Bash, 0)
+        .unwrap();
+    host_api
+        .write_file("/etc/os-release", b"x", true, Engine::Bash, 0)
+        .unwrap();
+    let snapshot = host.snapshot();
+    assert!(original.virtual_files.is_empty());
+    assert_eq!(snapshot.virtual_files.len(), 1);
+    assert_eq!(snapshot.virtual_files[0].size, baseline.len() + 1);
+    assert!(!snapshot.virtual_files[0].truncated);
+}
+
+#[test]
+fn full_trace_does_not_attach_network_metadata_to_earlier_events() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_trace_events: 1,
+        ..AnalysisLimits::default()
+    });
+    host.register_network_response(
+        "GET",
+        "https://example.invalid/payload",
+        NetworkResponse::text("ok"),
+    );
+    let host_api: &mut dyn Host = &mut host;
+    host_api.emit(TraceEvent::new(0, Engine::Cmd, EventKind::Input, "input"));
+    let retained = host.snapshot().trace;
+    let host_api: &mut dyn Host = &mut host;
+    let response = host_api.network_request(NetworkIntent {
+        method: "GET".into(),
+        url: "https://example.invalid/payload".into(),
+        origin: "unit test".into(),
+        depth: 1,
+    });
+
+    assert_eq!(response, Some(NetworkResponse::text("ok")));
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.trace.len(), 1);
+    assert_eq!(snapshot.trace[0].message, retained[0].message);
+    assert_eq!(snapshot.trace[0].data, retained[0].data);
+    assert_eq!(snapshot.network_activity[0].status, Some(200));
+    assert_eq!(snapshot.network_activity[0].response_bytes, Some(2));
+}
+
+#[test]
+fn event_log_retains_recent_observations_without_changing_report_trace() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_trace_events: 2,
+        ..AnalysisLimits::default()
+    });
+    for message in ["one", "two", "three"] {
+        host.emit(TraceEvent::new(
+            0,
+            Engine::Runbox,
+            EventKind::Command,
+            message,
+        ));
+    }
+    let page = host
+        .event_log()
+        .read(event_log::EventCursor::default(), 10)
+        .unwrap();
+    assert_eq!(page.missed, 1);
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|event| event.message.as_str())
+            .collect::<Vec<_>>(),
+        ["two", "three"]
+    );
+    assert_eq!(
+        host.trace_events()
+            .iter()
+            .map(|event| event.message.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two"]
+    );
+    assert_eq!(host.snapshot().limits_reached, 1);
+}
+
+#[test]
+fn host_subscribers_receive_observations_even_when_retention_is_disabled() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_trace_events: 0,
+        max_event_subscribers: 1,
+        max_event_subscriber_queue: 1,
+        ..AnalysisLimits::default()
+    });
+    let subscriber = host.event_log_mut().subscribe(1).unwrap();
+    host.emit(TraceEvent::new(
+        0,
+        Engine::Runbox,
+        EventKind::Command,
+        "one",
+    ));
+    assert_eq!(subscriber.try_recv().unwrap().message, "one");
+    assert!(host.trace_events().is_empty());
+    assert_eq!(
+        host.event_log()
+            .read(event_log::EventCursor::default(), 10)
+            .unwrap()
+            .missed,
+        1
+    );
+}
+
+#[test]
+fn execution_steps_reset_for_each_outer_scope_but_share_the_session_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_steps: 3,
+        max_execution_steps: Some(2),
+        ..AnalysisLimits::default()
+    });
+    host.begin_execution();
+    host.consume_step(Engine::Runbox, 0, "test").unwrap();
+    host.begin_execution();
+    host.consume_step(Engine::Runbox, 0, "nested").unwrap();
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "nested"),
+        Err(HostError::ExecutionStepLimit)
+    ));
+    host.end_execution();
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "outer"),
+        Err(HostError::ExecutionStepLimit)
+    ));
+    host.end_execution();
+    host.begin_execution();
+    host.consume_step(Engine::Runbox, 0, "next execution")
+        .unwrap();
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "session"),
+        Err(HostError::StepLimit)
+    ));
+    host.end_execution();
+    assert_eq!(host.snapshot().steps_used, 3);
+}
+
+#[test]
+fn virtual_host_returns_cloned_registered_network_responses() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let response = NetworkResponse {
+        status: 200,
+        headers: BTreeMap::from([("content-type".into(), "text/plain".into())]),
+        body: b"fixture body".to_vec(),
+    };
+    host.register_network_response("GET", "https://example.invalid/payload", response.clone());
+
+    let intent = NetworkIntent {
+        method: "GET".into(),
+        url: "https://example.invalid/payload".into(),
+        origin: "unit test".into(),
+        depth: 2,
+    };
+    let host_api: &mut dyn Host = &mut host;
+    let mut first = host_api.network_request(intent.clone()).unwrap();
+    first.body.clear();
+    assert_eq!(host_api.network_request(intent), Some(response));
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.trace.len(), 2);
+    assert!(snapshot
+        .trace
+        .iter()
+        .all(|event| event.kind == EventKind::NetworkIntent));
+    assert_eq!(snapshot.trace[0].data["method"], "GET");
+    assert_eq!(
+        snapshot.trace[0].data["url"],
+        "https://example.invalid/payload"
+    );
+    assert_eq!(snapshot.trace[0].data["response_status"], "200");
+    let observations = host
+        .event_log()
+        .read(event_log::EventCursor::default(), 10)
+        .unwrap();
+    assert_eq!(observations.events.len(), 2);
+    assert!(!observations.events[0].data.contains_key("response_status"));
+    assert_eq!(snapshot.observables.len(), 2);
+}
+
+#[test]
+fn virtual_host_requires_an_exact_method_and_url_fixture_match() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.clear_default_network_response();
+    host.register_network_response(
+        "GET",
+        "https://example.invalid/payload",
+        NetworkResponse {
+            status: 204,
+            headers: BTreeMap::new(),
+            body: Vec::new(),
+        },
+    );
+
+    assert!(host
+        .network_request(NetworkIntent {
+            method: "POST".into(),
+            url: "https://example.invalid/payload".into(),
+            origin: "unit test".into(),
+            depth: 0,
+        })
+        .is_none());
+    assert!(host
+        .network_request(NetworkIntent {
+            method: "GET".into(),
+            url: "https://example.invalid/other".into(),
+            origin: "unit test".into(),
+            depth: 0,
+        })
+        .is_none());
+
+    assert_eq!(host.snapshot().trace.len(), 2);
+}
+
+#[test]
+fn virtual_host_blocks_unconfigured_requests_without_synthetic_responses() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    assert!(host
+        .network_request(NetworkIntent {
+            method: "GET".into(),
+            url: "https://example.invalid/default".into(),
+            origin: "unit test".into(),
+            depth: 0,
+        })
+        .is_none());
+    assert!(host
+        .network_request_detailed(NetworkRequest {
+            method: "POST".into(),
+            url: "https://example.invalid/default".into(),
+            headers: BTreeMap::new(),
+            body: b"body".to_vec(),
+            origin: "unit test".into(),
+            depth: 0,
+        })
+        .is_none());
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.network_activity.len(), 2);
+    assert!(snapshot
+        .network_activity
+        .iter()
+        .all(|activity| activity.outcome == NetworkOutcome::Blocked && activity.status.is_none()));
+}
+
+#[test]
+fn default_process_requests_remain_deferred() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let intent = ProcessIntent {
+        program: "tool.exe".into(),
+        args: vec!["safe".into()],
+        command_line: "tool.exe safe".into(),
+        origin: "unit test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: r"C:\Users\analysis".into(),
+        causes: Vec::new(),
+    };
+
+    assert_eq!(host.process_request(intent.clone()).unwrap(), None);
+    assert_eq!(host.take_process_intents().len(), 1);
+    assert_eq!(host.snapshot().trace[0].kind, EventKind::ProcessIntent);
+}
+
+#[test]
+fn suspended_processes_resume_with_correct_child_parentage() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let first = host.register_entry_process("first", "first").unwrap();
+    let second = host.register_entry_process("second", "second").unwrap();
+    assert!(host.begin_process(first));
+    assert!(host.suspend_process(first));
+    assert!(!host.finish_process(first, Some(0)));
+    assert!(host.begin_process(second));
+    assert!(host.suspend_process(second));
+    assert!(host.resume_process(first));
+    assert!(!host.resume_process(first));
+    let child = host
+        .register_process_request(&ProcessIntent {
+            program: "child".into(),
+            args: Vec::new(),
+            command_line: "child".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        host.processes()
+            .iter()
+            .find(|record| record.id == child)
+            .unwrap()
+            .parent,
+        Some(first)
+    );
+    assert!(host.finish_process(first, Some(0)));
+    assert!(!host.resume_process(first));
+    assert!(host.resume_process(second));
+    assert!(host.finish_process(second, None));
+    assert_eq!(
+        host.processes()
+            .iter()
+            .find(|record| record.id == first)
+            .unwrap()
+            .state,
+        ProcessState::Exited(0)
+    );
+    assert_eq!(
+        host.processes()
+            .iter()
+            .find(|record| record.id == second)
+            .unwrap()
+            .state,
+        ProcessState::Interrupted
+    );
+}
+
+#[test]
+fn suspended_execution_scopes_keep_budgets_and_host_identity() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_execution_steps: Some(2),
+        ..AnalysisLimits::default()
+    });
+    host.begin_execution();
+    host.consume_step(Engine::Runbox, 0, "first slice").unwrap();
+    let process = host.register_entry_process("test", "test").unwrap();
+    assert!(host.begin_process(process));
+    assert!(host.suspend_execution_scope().is_none());
+    assert!(host.suspend_process(process));
+    host.begin_execution();
+    assert!(host.suspend_execution_scope().is_none());
+    host.end_execution();
+    let suspended = host.suspend_execution_scope().unwrap();
+
+    let mut other = host.clone();
+    let suspended = other.resume_execution_scope(suspended).unwrap_err();
+    host.begin_execution();
+    host.consume_step(Engine::Runbox, 0, "independent execution")
+        .unwrap();
+    let suspended = host.resume_execution_scope(suspended).unwrap_err();
+    host.end_execution();
+
+    assert!(host.resume_process(process));
+    let suspended = host.resume_execution_scope(suspended).unwrap_err();
+    assert!(host.suspend_process(process));
+    host.resume_execution_scope(suspended).unwrap();
+    host.consume_step(Engine::Runbox, 0, "second slice")
+        .unwrap();
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "over budget"),
+        Err(HostError::ExecutionStepLimit)
+    ));
+    host.end_execution();
+}
+
+#[test]
+fn forked_execution_scopes_share_the_parent_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_execution_steps: Some(3),
+        ..AnalysisLimits::default()
+    });
+    assert!(host.fork_execution_scope().is_none());
+    host.begin_execution();
+    host.consume_step(Engine::Runbox, 0, "parent one").unwrap();
+    let child = host.fork_execution_scope().unwrap();
+    let mut cloned_host = host.clone();
+    cloned_host
+        .consume_step(Engine::Runbox, 0, "clone is independent")
+        .unwrap();
+    host.begin_execution();
+    assert!(host.fork_execution_scope().is_none());
+    host.end_execution();
+    host.consume_step(Engine::Runbox, 0, "parent two").unwrap();
+    let parent = host.suspend_execution_scope().unwrap();
+    host.resume_execution_scope(child).unwrap();
+    host.consume_step(Engine::Runbox, 0, "child").unwrap();
+    let child = host.suspend_execution_scope().unwrap();
+    host.resume_execution_scope(parent).unwrap();
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "parent over budget"),
+        Err(HostError::ExecutionStepLimit)
+    ));
+    host.end_execution();
+    host.begin_execution();
+    host.consume_step(Engine::Runbox, 0, "independent").unwrap();
+    host.end_execution();
+    host.resume_execution_scope(child).unwrap();
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "child over budget"),
+        Err(HostError::ExecutionStepLimit)
+    ));
+    host.end_execution();
+}
+
+#[test]
+fn exact_network_fixture_overrides_default_response() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_default_network_response_text("fallback");
+    host.register_network_response(
+        "GET",
+        "https://example.invalid/exact",
+        NetworkResponse::text("exact"),
+    );
+
+    let exact = host
+        .network_request(NetworkIntent {
+            method: "GET".into(),
+            url: "https://example.invalid/exact".into(),
+            origin: "unit test".into(),
+            depth: 0,
+        })
+        .unwrap();
+    let fallback = host
+        .network_request(NetworkIntent {
+            method: "GET".into(),
+            url: "https://example.invalid/other".into(),
+            origin: "unit test".into(),
+            depth: 0,
+        })
+        .unwrap();
+
+    assert_eq!(exact.body, b"exact");
+    assert_eq!(fallback.body, b"fallback");
+}
+
+#[test]
+fn network_responder_receives_requests_and_respects_fixture_precedence() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_default_network_response_text("fallback");
+    host.register_network_response(
+        "POST",
+        "https://example.invalid/exact",
+        NetworkResponse::text("exact"),
+    );
+    host.set_network_responder(|request: &NetworkRequest| {
+        assert_ne!(request.url, "https://example.invalid/exact");
+        if request.url.ends_with("/respond") {
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.headers["x-test"], "header");
+            assert_eq!(request.body, b"request body");
+            Ok(Some(NetworkResponse::text("responded")))
+        } else {
+            Ok(None)
+        }
+    });
+    let request = |url: &str| NetworkRequest {
+        method: "POST".into(),
+        url: format!("https://example.invalid/{url}"),
+        headers: BTreeMap::from([("x-test".into(), "header".into())]),
+        body: b"request body".to_vec(),
+        origin: "test".into(),
+        depth: 1,
+    };
+    assert_eq!(
+        host.network_request_detailed(request("exact"))
+            .unwrap()
+            .body,
+        b"exact"
+    );
+    assert_eq!(
+        host.network_request_detailed(request("respond"))
+            .unwrap()
+            .body,
+        b"responded"
+    );
+    assert_eq!(
+        host.network_request_detailed(request("other"))
+            .unwrap()
+            .body,
+        b"fallback"
+    );
+    let snapshot = host.snapshot();
+    assert_eq!(
+        snapshot.network_activity[0].outcome,
+        NetworkOutcome::Fixture
+    );
+    assert_eq!(
+        snapshot.network_activity[1].outcome,
+        NetworkOutcome::Responded
+    );
+    assert_eq!(
+        snapshot.network_activity[2].outcome,
+        NetworkOutcome::Blocked
+    );
+    assert_eq!(snapshot.trace[1].data["request_body_bytes"], "12");
+    assert_eq!(snapshot.trace[1].data["network_access"], "responder");
+
+    let mut cloned = host.clone();
+    assert_eq!(
+        cloned
+            .network_request_detailed(request("respond"))
+            .unwrap()
+            .body,
+        b"responded"
+    );
+    cloned.clear_network_responder();
+    assert_eq!(
+        cloned
+            .network_request_detailed(request("respond"))
+            .unwrap()
+            .body,
+        b"fallback"
+    );
+}
+
+#[test]
+fn network_responder_errors_stop_fallback_and_are_recorded() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_default_network_response_text("fallback");
+    host.set_network_responder(|_: &NetworkRequest| Err("fixture failure".into()));
+    assert!(host
+        .network_request(NetworkIntent {
+            method: "GET".into(),
+            url: "https://example.invalid/failure".into(),
+            origin: "test".into(),
+            depth: 0,
+        })
+        .is_none());
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.network_activity[0].outcome, NetworkOutcome::Failed);
+    assert_eq!(
+        snapshot.network_activity[0].error.as_deref(),
+        Some("fixture failure")
+    );
+}
+
+#[test]
+fn virtual_files_are_case_insensitive() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.write_file(
+        r"C:\Temp\Drop.txt",
+        b"payload",
+        false,
+        Engine::PowerShell,
+        0,
+    )
+    .unwrap();
+
+    assert_eq!(
+        host.read_file(r"c:\temp\drop.txt", Engine::PowerShell, 0),
+        Some(b"payload".to_vec())
+    );
+}
+
+#[test]
+fn moves_replace_without_spare_capacity_and_keep_source_metadata() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_files: 2,
+        max_total_virtual_file_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    host.add_virtual_file(r"C:\b", b"xy").unwrap();
+    host.register_executable(r"C:\a", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert!(host.virtual_file(r"C:\a").is_none());
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"abc".as_slice()));
+    assert!(host.is_executable(r"C:\b"));
+    assert!(host.deleted_files().is_empty());
+    host.add_virtual_file(r"C:\c", b"xy").unwrap();
+    assert!(host.move_file(r"C:\b", r"c:\B", Engine::Runbox, 0).unwrap());
+    assert_eq!(host.virtual_file_display_path(r"C:\b"), Some(r"C:\B"));
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"abc".as_slice()));
+}
+
+#[test]
+fn failed_move_of_baseline_file_preserves_source_and_destination() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 1,
+        max_total_virtual_file_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/b", b"xy").unwrap();
+    let source = host.virtual_file("/etc/os-release").unwrap().to_vec();
+    assert!(matches!(
+        host.move_file("/etc/os-release", "/tmp/b", Engine::Runbox, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(
+        host.virtual_file("/etc/os-release"),
+        Some(source.as_slice())
+    );
+    assert_eq!(host.virtual_file("/tmp/b"), Some(b"xy".as_slice()));
+    assert!(host.deleted_files().is_empty());
+}
+
+#[test]
+fn same_path_move_does_not_promote_or_rewrite_a_baseline_file() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 0,
+        max_total_virtual_file_bytes: 0,
+        ..AnalysisLimits::default()
+    });
+    let original = host.virtual_file("/etc/os-release").unwrap().to_vec();
+    let original_volume = host.virtual_volume();
+    assert!(host
+        .move_file("/etc/os-release", "/etc/os-release", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file("/etc/os-release"),
+        Some(original.as_slice())
+    );
+    assert_eq!(host.virtual_volume(), original_volume);
+    assert!(host.deleted_files().is_empty());
+    assert!(host.snapshot().virtual_files.is_empty());
+}
+
+#[test]
+fn virtual_volume_capacity_tracks_writes_moves_and_deletions() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    assert_eq!(host.virtual_volume().used_bytes, 0);
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    host.add_virtual_file(r"C:\b", b"xy").unwrap();
+    assert_eq!(host.virtual_volume().available_bytes(), 0);
+    assert!(matches!(
+        host.write_file(r"C:\b", b"z", true, Engine::Runbox, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"xy".as_slice()));
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert_eq!(host.virtual_volume().used_bytes, 3);
+    assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+    assert_eq!(host.virtual_volume().used_bytes, 0);
+    assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"abc".to_vec()));
+}
+
+#[test]
+fn virtual_volume_accounts_for_baseline_files() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_volume_bytes: 0,
+        ..AnalysisLimits::default()
+    });
+    let baseline_len = u64::try_from(host.virtual_file("/etc/os-release").unwrap().len()).unwrap();
+    let initial_used = host.virtual_volume().used_bytes;
+    assert!(initial_used >= baseline_len);
+    assert!(matches!(
+        host.add_virtual_file("/tmp/a", b"x"),
+        Err(HostError::DiskFull)
+    ));
+    assert!(host.delete_file("/etc/os-release", Engine::Runbox, 0));
+    assert_eq!(
+        host.virtual_volume().used_bytes,
+        initial_used - baseline_len
+    );
+}
+
+#[test]
+fn virtual_volume_accepts_capacities_larger_than_wasm_address_space() {
+    let capacity = 8 * 1024 * 1024 * 1024_u64;
+    let host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: capacity,
+        ..AnalysisLimits::default()
+    });
+    assert_eq!(host.virtual_volume().capacity_bytes, capacity);
+}
+
+#[test]
+fn virtual_file_identity_survives_moves_but_not_recreation() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"one").unwrap();
+    host.add_virtual_file(r"C:\b", b"two").unwrap();
+    let source = host.virtual_file_id(r"C:\a").unwrap();
+    let target = host.virtual_file_id(r"C:\b").unwrap();
+    assert_ne!(source, target);
+    host.add_virtual_file(r"C:\a", b"updated").unwrap();
+    assert_eq!(host.virtual_file_id(r"C:\a"), Some(source));
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert_eq!(host.virtual_file_id(r"C:\b"), Some(source));
+    assert_eq!(host.virtual_file_id(r"C:\a"), None);
+    host.add_virtual_file(r"C:\a", b"new").unwrap();
+    assert_ne!(host.virtual_file_id(r"C:\a"), Some(source));
+    assert_ne!(host.virtual_file_id(r"C:\a"), Some(target));
+    let recreated = host.virtual_file_id(r"C:\a").unwrap();
+    host.add_virtual_file(r"C:\c", b"new").unwrap();
+    assert!(host.finish_file_move(r"C:\a", r"C:\c", Engine::Runbox, 0));
+    assert_eq!(host.virtual_file_id(r"C:\c"), Some(recreated));
+}
+
+#[test]
+fn read_handles_survive_moves_deletion_and_path_reuse() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"abcdef").unwrap();
+    let first = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let second = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    assert_eq!(
+        host.read_virtual_file_handle(first, 2).unwrap(),
+        Some(b"ab".to_vec())
+    );
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert_eq!(
+        host.read_virtual_file_handle(first, 2).unwrap(),
+        Some(b"cd".to_vec())
+    );
+    assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+    host.add_virtual_file(r"C:\b", b"replacement").unwrap();
+    assert_eq!(
+        host.read_virtual_file_handle(first, 9).unwrap(),
+        Some(b"ef".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(second, 9).unwrap(),
+        Some(b"abcdef".to_vec())
+    );
+    assert!(host.seek_virtual_file_handle(first, 1));
+    assert_eq!(
+        host.read_virtual_file_handle(first, 2).unwrap(),
+        Some(b"bc".to_vec())
+    );
+    assert!(host.seek_virtual_file_handle(first, usize::MAX));
+    assert_eq!(
+        host.read_virtual_file_handle(first, 1).unwrap(),
+        Some(Vec::new())
+    );
+    assert!(host.close_virtual_file_handle(first));
+    assert!(!host.close_virtual_file_handle(first));
+    assert!(host.close_virtual_file_handle(second));
+    assert!(host.read_virtual_file_handle(first, 1).unwrap().is_none());
+}
+
+#[test]
+fn cloned_hosts_keep_independent_handle_positions_and_content() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"abcdef").unwrap();
+    let handle = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    assert_eq!(
+        host.read_virtual_file_handle(handle, 2).unwrap(),
+        Some(b"ab".to_vec())
+    );
+    let mut cloned = host.clone();
+    host.add_virtual_file(r"C:\a", b"XYZ").unwrap();
+    assert_eq!(
+        host.read_virtual_file_handle(handle, 5).unwrap(),
+        Some(b"Z".to_vec())
+    );
+    assert_eq!(
+        cloned.read_virtual_file_handle(handle, 5).unwrap(),
+        Some(b"cdef".to_vec())
+    );
+}
+
+#[test]
+fn handles_from_another_host_cannot_access_or_close_local_files() {
+    let mut first = VirtualHost::new(AnalysisLimits::default());
+    let mut second = VirtualHost::new(AnalysisLimits::default());
+    first.add_virtual_file(r"C:\a", b"first").unwrap();
+    second.add_virtual_file(r"C:\a", b"second").unwrap();
+    let foreign_read = first.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let foreign_write = first
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    let local_read = second.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let local_write = second
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        second.read_virtual_file_handle(foreign_read, 3).unwrap(),
+        None
+    );
+    assert!(!second.seek_virtual_file_handle(foreign_read, 0));
+    assert!(!second.close_virtual_file_handle(foreign_read));
+    assert!(!second
+        .write_virtual_file_handle(foreign_write, b"x")
+        .unwrap());
+    assert!(!second.seek_virtual_file_write_handle(foreign_write, 0));
+    assert!(!second.close_virtual_file_write_handle(foreign_write));
+    assert_eq!(
+        second.read_virtual_file_handle(local_read, 6).unwrap(),
+        Some(b"second".to_vec())
+    );
+    assert!(second.write_virtual_file_handle(local_write, b"S").unwrap());
+    assert_eq!(second.virtual_file(r"C:\a"), Some(b"Second".as_slice()));
+}
+
+#[test]
+fn handles_opened_after_cloning_are_not_shared_between_hosts() {
+    let mut first = VirtualHost::new(AnalysisLimits::default());
+    first.add_virtual_file(r"C:\a", b"first").unwrap();
+    let mut second = first.clone();
+    second.add_virtual_file(r"C:\a", b"second").unwrap();
+    let first_handle = first.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let second_handle = second.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    assert_eq!(
+        second.read_virtual_file_handle(first_handle, 3).unwrap(),
+        None
+    );
+    assert_eq!(
+        second.read_virtual_file_handle(second_handle, 6).unwrap(),
+        Some(b"second".to_vec())
+    );
+}
+
+#[test]
+fn write_handles_follow_moves_and_preserve_unlinked_writes() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"abcdef").unwrap();
+    let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.seek_virtual_file_write_handle(writer, 2));
+    assert!(host.write_virtual_file_handle(writer, b"XY").unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abXYef".as_slice()));
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert!(host.write_virtual_file_handle(writer, b"!").unwrap());
+    assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+    assert!(host.write_virtual_file_handle(writer, b"?").unwrap());
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 20).unwrap(),
+        Some(b"abXY!?".to_vec())
+    );
+    assert_eq!(host.virtual_volume().used_bytes, 0);
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"abXY!?".to_vec())
+    );
+    assert!(host.close_virtual_file_write_handle(writer));
+    assert!(host.close_virtual_file_handle(reader));
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"abXY!?".to_vec())
+    );
+}
+
+#[test]
+fn write_handles_append_and_fill_sparse_gaps_without_extending_empty_writes() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"ab").unwrap();
+    let positioned = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    let append = host
+        .open_virtual_file_write(r"C:\a", true)
+        .unwrap()
+        .unwrap();
+    assert!(host.seek_virtual_file_write_handle(positioned, 5));
+    assert!(host.write_virtual_file_handle(positioned, b"").unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"ab".as_slice()));
+    assert!(host.write_virtual_file_handle(positioned, b"x").unwrap());
+    assert!(host.seek_virtual_file_write_handle(append, 0));
+    assert!(host.write_virtual_file_handle(append, b"y").unwrap());
+    assert!(host.write_virtual_file_handle(positioned, b"z").unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"ab\0\0\0xz".as_slice()));
+}
+
+#[test]
+fn read_and_write_handles_share_the_limit() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 2,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        host.open_virtual_file_write(r"C:\a", false),
+        Err(HostError::FileHandleLimit)
+    ));
+    assert!(matches!(
+        host.open_virtual_file_read(r"C:\a"),
+        Err(HostError::FileHandleLimit)
+    ));
+    assert!(host.close_virtual_file_handle(reader));
+    assert!(host.open_virtual_file_read(r"C:\a").unwrap().is_some());
+    assert!(host.close_virtual_file_write_handle(writer));
+}
+
+#[test]
+fn failed_positioned_writes_do_not_modify_live_files_or_advance_handles() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.seek_virtual_file_write_handle(writer, 2));
+    assert!(matches!(
+        host.write_virtual_file_handle(writer, b"xyz"),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abc".as_slice()));
+    assert!(host.write_virtual_file_handle(writer, b"x").unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abx".as_slice()));
+}
+
+#[test]
+fn write_handle_to_displaced_file_does_not_change_replacement() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"source").unwrap();
+    host.add_virtual_file(r"C:\b", b"target").unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\b", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert!(host.write_virtual_file_handle(writer, b"T").unwrap());
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"source".as_slice()));
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(b"target".to_vec())
+    );
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"Target".to_vec())
+    );
+    assert!(host.deleted_files().is_empty());
+}
+
+#[test]
+fn unlinked_writes_retain_each_complete_version_at_evidence_limit() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 8,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+    host.add_virtual_file(r"C:\a", b"new").unwrap();
+    assert!(host.write_virtual_file_handle(writer, b"x").unwrap());
+    assert!(matches!(
+        host.write_virtual_file_handle(writer, b"y"),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"new".as_slice()));
+    assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"abc".to_vec()));
+    assert_eq!(host.unlinked_file_writes().len(), 2);
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"xbc".to_vec())
+    );
+    assert_eq!(
+        host.unlinked_file_write_content(2).unwrap(),
+        Some(b"xyc".to_vec())
+    );
+    assert_eq!(
+        host.unlinked_file_write_content_range(2, 1, 1).unwrap(),
+        Some(b"y".to_vec())
+    );
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
+fn read_handles_keep_replaced_destination_content() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"source").unwrap();
+    host.add_virtual_file(r"C:\b", b"target").unwrap();
+    let source = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let target = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert_eq!(
+        host.read_virtual_file_handle(source, 20).unwrap(),
+        Some(b"source".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(target, 20).unwrap(),
+        Some(b"target".to_vec())
+    );
+    assert!(host.deleted_files().is_empty());
+    assert_eq!(host.virtual_volume().used_bytes, 6);
+    assert!(host.close_virtual_file_handle(target));
+    assert!(host.orphaned_file_content.is_empty());
+    assert_eq!(host.displaced_files()[0].path, r"c:\b");
+    assert!(host.displaced_files()[0].move_completed);
+    assert_eq!(
+        host.displaced_file_content_range(1, 0, usize::MAX).unwrap(),
+        Some(b"target".to_vec())
+    );
+}
+
+#[test]
+fn open_target_evidence_limit_stops_move_without_losing_files() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"source").unwrap();
+    host.add_virtual_file(r"C:\b", b"old").unwrap();
+    let handle = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+    assert!(matches!(
+        host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"source".as_slice()));
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"old".as_slice()));
+    assert_eq!(
+        host.read_virtual_file_handle(handle, 8).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(host.displaced_files().len(), 1);
+    assert!(!host.displaced_files()[0].move_completed);
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
+fn legacy_move_retains_triggering_target_evidence_when_budget_fills() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"old").unwrap();
+    host.add_virtual_file(r"C:\b", b"old").unwrap();
+    let handle = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+    assert!(!host.finish_file_move(r"C:\a", r"C:\b", Engine::Runbox, 0));
+    assert!(!host.displaced_files()[0].move_completed);
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(handle, 3).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"old".as_slice()));
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"old".as_slice()));
+}
+
+#[test]
+fn legacy_finish_move_preserves_both_open_file_identities() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"same").unwrap();
+    host.add_virtual_file(r"C:\b", b"same").unwrap();
+    let source = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let target = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+    assert!(host.finish_file_move(r"C:\a", r"C:\b", Engine::Runbox, 0));
+    assert_eq!(
+        host.read_virtual_file_handle(source, 5).unwrap(),
+        Some(b"same".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(target, 5).unwrap(),
+        Some(b"same".to_vec())
+    );
+    assert_eq!(host.displaced_files().len(), 1);
+}
+
+#[test]
+fn legacy_move_preserves_source_executable_status() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"same").unwrap();
+    host.add_virtual_file(r"C:\b", b"same").unwrap();
+    host.register_executable(r"C:\a", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.finish_file_move(r"C:\a", r"C:\b", Engine::Runbox, 0));
+    assert!(host.is_executable(r"C:\b"));
+    host.add_virtual_file(r"C:\c", b"same").unwrap();
+    assert!(host.finish_file_move(r"C:\c", r"C:\b", Engine::Runbox, 0));
+    assert!(!host.is_executable(r"C:\b"));
+}
+
+#[test]
+fn file_attributes_follow_identity_through_writes_moves_and_deletion() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let attributes = VirtualFileAttributes {
+        read_only: true,
+        hidden: true,
+        system: false,
+        archive: true,
+    };
+    assert!(!host
+        .set_virtual_file_attributes(r"C:\missing", attributes)
+        .unwrap());
+    host.add_virtual_file(r"C:\a", b"first").unwrap();
+    host.add_virtual_file(r"C:\a", b"same").unwrap();
+    assert!(host
+        .set_virtual_file_attributes(r"C:\a", attributes)
+        .unwrap());
+    assert_eq!(host.virtual_file_attributes(r"C:\a"), Some(attributes));
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    host.add_virtual_file(r"C:\c", b"same").unwrap();
+    assert!(host.finish_file_move(r"C:\b", r"C:\c", Engine::Runbox, 0));
+    assert_eq!(host.virtual_file_attributes(r"C:\c"), Some(attributes));
+    assert!(host.delete_file_force(r"C:\c", Engine::Runbox, 0));
+    assert_eq!(host.deleted_files()[0].attributes, attributes);
+    host.add_virtual_file(r"C:\c", b"new").unwrap();
+    assert_eq!(
+        host.virtual_file_attributes(r"C:\c"),
+        Some(VirtualFileAttributes::default())
+    );
+}
+
+#[test]
+fn windows_readonly_rejects_new_writes_and_write_handles() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"original").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\a",
+        VirtualFileAttributes {
+            read_only: true,
+            ..VirtualFileAttributes::default()
+        },
+    )
+    .unwrap();
+    assert!(host.add_virtual_file(r"C:\a", b"new").is_err());
+    assert!(host
+        .write_file(r"C:\a", b"new", true, Engine::Runbox, 0)
+        .is_err());
+    assert!(host.open_virtual_file_write(r"C:\a", false).is_err());
+    assert!(host
+        .lease_virtual_file_write(r"C:\a", false, false, false, Engine::Runbox, 0)
+        .is_err());
+    assert!(host
+        .lease_virtual_file_write(r"C:\a", false, true, true, Engine::Runbox, 0)
+        .is_err());
+    let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 8).unwrap(),
+        Some(b"original".to_vec())
+    );
+    assert!(host.close_virtual_file_handle(reader));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(&b"original"[..]));
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn write_handles_opened_before_readonly_remain_writable() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let append = host
+        .open_virtual_file_write(r"C:\a", true)
+        .unwrap()
+        .unwrap();
+    let positioned = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\a",
+        VirtualFileAttributes {
+            read_only: true,
+            ..VirtualFileAttributes::default()
+        },
+    )
+    .unwrap();
+    assert!(host.write_virtual_file_handle(append, b"d").unwrap());
+    assert!(host.write_virtual_file_handle(positioned, b"z").unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(&b"zbcd"[..]));
+}
+
+#[test]
+fn posix_writes_ignore_windows_readonly_attribute() {
+    for mut host in [
+        VirtualHost::linux(AnalysisLimits::default()),
+        VirtualHost::macos(AnalysisLimits::default()),
+    ] {
+        host.add_virtual_file("/tmp/a", b"old").unwrap();
+        host.set_virtual_file_attributes(
+            "/tmp/a",
+            VirtualFileAttributes {
+                read_only: true,
+                ..VirtualFileAttributes::default()
+            },
+        )
+        .unwrap();
+        host.add_virtual_file("/tmp/a", b"new").unwrap();
+        assert_eq!(host.virtual_file("/tmp/a"), Some(&b"new"[..]));
+    }
+}
+
+#[test]
+fn windows_readonly_move_destination_cannot_be_replaced() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"source").unwrap();
+    host.add_virtual_file(r"C:\target", b"target").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\target",
+        VirtualFileAttributes {
+            read_only: true,
+            ..VirtualFileAttributes::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        host.move_file(r"C:\source", r"C:\target", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert_eq!(host.virtual_file(r"C:\source"), Some(&b"source"[..]));
+    assert_eq!(host.virtual_file(r"C:\target"), Some(&b"target"[..]));
+    assert!(host
+        .move_file(r"C:\target", r"c:\TARGET", Engine::Runbox, 0)
+        .unwrap());
+
+    host.add_virtual_file(r"C:\equal", b"target").unwrap();
+    assert!(!host.finish_file_move(r"C:\equal", r"C:\target", Engine::Runbox, 0));
+    assert_eq!(host.virtual_file(r"C:\equal"), Some(&b"target"[..]));
+    assert_eq!(host.virtual_file(r"C:\target"), Some(&b"target"[..]));
+}
+
+#[test]
+fn readonly_deletion_preserves_file_and_parent_directories() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\dir\sub\file", b"evidence")
+        .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\dir\sub\file",
+        VirtualFileAttributes {
+            read_only: true,
+            ..VirtualFileAttributes::default()
+        },
+    )
+    .unwrap();
+    assert!(!host.delete_file(r"C:\dir\sub\file", Engine::Runbox, 0));
+    assert!(!host.delete_directory(r"C:\dir", true, Engine::Runbox, 0));
+    assert!(host.directory_exists(r"C:\dir\sub"));
+    assert_eq!(
+        host.virtual_file(r"C:\dir\sub\file"),
+        Some(&b"evidence"[..])
+    );
+    assert!(host.deleted_files().is_empty());
+}
+
+#[test]
+fn file_attribute_changes_respect_baseline_promotion_limits() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    let attributes = VirtualFileAttributes {
+        hidden: true,
+        ..VirtualFileAttributes::default()
+    };
+    assert!(host
+        .set_virtual_file_attributes("/etc/os-release", VirtualFileAttributes::default())
+        .unwrap());
+    assert!(matches!(
+        host.set_virtual_file_attributes("/etc/os-release", attributes),
+        Err(HostError::FileLimit)
+    ));
+    assert_eq!(
+        host.virtual_file_attributes("/etc/os-release"),
+        Some(VirtualFileAttributes::default())
+    );
+    assert!(host.snapshot().virtual_files.is_empty());
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_virtual_file_bytes: 0,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.set_virtual_file_attributes("/etc/os-release", attributes),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(
+        host.virtual_file_attributes("/etc/os-release"),
+        Some(VirtualFileAttributes::default())
+    );
+}
+
+#[test]
+fn displaced_file_evidence_preserves_target_attributes() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let attributes = VirtualFileAttributes {
+        hidden: true,
+        ..VirtualFileAttributes::default()
+    };
+    host.add_virtual_file(r"C:\a", b"source").unwrap();
+    host.add_virtual_file(r"C:\b", b"target").unwrap();
+    host.set_virtual_file_attributes(r"C:\b", attributes)
+        .unwrap();
+    let _handle = host.open_virtual_file_read(r"C:\b").unwrap().unwrap();
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert_eq!(host.displaced_files()[0].attributes, attributes);
+    assert_eq!(
+        host.virtual_file_attributes(r"C:\b"),
+        Some(VirtualFileAttributes::default())
+    );
+}
+
+#[test]
+fn attribute_change_trace_records_each_resulting_flag_and_origin() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"data").unwrap();
+    let attributes = VirtualFileAttributes {
+        read_only: true,
+        hidden: false,
+        system: true,
+        archive: false,
+    };
+    assert!(host
+        .set_virtual_file_attributes_from(r"C:\a", attributes, Engine::Cmd, 7)
+        .unwrap());
+    let snapshot = host.snapshot();
+    let event = snapshot.trace.last().unwrap();
+    assert_eq!(event.engine, Engine::Cmd);
+    assert_eq!(event.depth, 7);
+    assert_eq!(
+        event.data.get("read_only").map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(event.data.get("hidden").map(String::as_str), Some("false"));
+    assert_eq!(event.data.get("system").map(String::as_str), Some("true"));
+    assert_eq!(event.data.get("archive").map(String::as_str), Some("false"));
+}
+
+#[test]
+fn directory_attributes_are_independent_and_reset_after_recreation() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Parent\Child").unwrap();
+    let attributes = VirtualDirectoryAttributes {
+        hidden: true,
+        system: true,
+        ..VirtualDirectoryAttributes::default()
+    };
+    assert!(!host
+        .set_virtual_directory_attributes(r"C:\missing", attributes)
+        .unwrap());
+    assert!(host
+        .set_virtual_directory_attributes(r"c:\PARENT\CHILD", attributes)
+        .unwrap());
+    assert_eq!(
+        host.virtual_directory_attributes(r"C:\Parent\Child"),
+        Some(attributes)
+    );
+    assert_eq!(
+        host.virtual_directory_attributes(r"C:\Parent"),
+        Some(VirtualDirectoryAttributes::default())
+    );
+    assert!(host.remove_virtual_directory(r"C:\Parent\Child", false));
+    host.add_virtual_directory(r"C:\Parent\Child").unwrap();
+    assert_eq!(
+        host.virtual_directory_attributes(r"C:\Parent\Child"),
+        Some(VirtualDirectoryAttributes::default())
+    );
+}
+
+#[test]
+fn directory_modes_are_independent_and_reset_after_recreation() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/parent/child").unwrap();
+    assert_eq!(host.virtual_directory_mode("/tmp/parent"), Some(0o755));
+    assert_eq!(
+        host.virtual_directory_mode("/tmp/parent/child"),
+        Some(0o755)
+    );
+    assert!(!host
+        .set_virtual_directory_mode("/tmp/missing", 0o700)
+        .unwrap());
+    assert!(host
+        .set_virtual_directory_mode_from("/tmp/parent/child", 0o1750, Engine::Bash, 3)
+        .unwrap());
+    assert_eq!(host.virtual_directory_mode("/tmp/parent"), Some(0o755));
+    assert_eq!(
+        host.virtual_directory_mode("/tmp/parent/child"),
+        Some(0o1750)
+    );
+    let cloned = host.clone();
+    assert_eq!(
+        cloned.virtual_directory_mode("/tmp/parent/child"),
+        Some(0o1750)
+    );
+    let snapshot = host.snapshot();
+    let event = snapshot.trace.last().unwrap();
+    assert_eq!(event.engine, Engine::Bash);
+    assert_eq!(event.depth, 3);
+    assert_eq!(event.data.get("mode").map(String::as_str), Some("1750"));
+    assert!(matches!(
+        host.set_virtual_directory_mode("/tmp/parent/child", 0o10000),
+        Err(HostError::InvalidFileMode)
+    ));
+    assert!(host.remove_virtual_directory("/tmp/parent/child", false));
+    host.add_virtual_directory("/tmp/parent/child").unwrap();
+    assert_eq!(
+        host.virtual_directory_mode("/tmp/parent/child"),
+        Some(0o755)
+    );
+}
+
+#[test]
+fn posix_mode_changes_require_searchable_ancestors() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/private/file", b"evidence")
+            .unwrap();
+        host.add_virtual_directory("/tmp/private/child").unwrap();
+        host.set_virtual_directory_mode("/tmp/private", 0o400)
+            .unwrap();
+        assert!(matches!(
+            host.set_virtual_file_mode("/tmp/private/file", 0o777),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(matches!(
+            host.set_virtual_directory_mode("/tmp/private/child", 0o777),
+            Err(HostError::AccessDenied)
+        ));
+        assert_eq!(host.virtual_file_mode("/tmp/private/file"), Some(0o644));
+        assert_eq!(
+            host.virtual_directory_mode("/tmp/private/child"),
+            Some(0o755)
+        );
+    }
+}
+
+#[test]
+fn posix_directory_removal_checks_parent_and_recursive_permissions() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_directory("/tmp/locked/empty").unwrap();
+        host.set_virtual_directory_mode("/tmp/locked", 0o500)
+            .unwrap();
+        assert!(!host.delete_directory("/tmp/locked/empty", false, Engine::Bash, 0));
+        assert!(host.directory_exists("/tmp/locked/empty"));
+
+        host.set_virtual_directory_mode("/tmp/locked", 0o700)
+            .unwrap();
+        host.add_virtual_directory("/tmp/locked/empty/nested")
+            .unwrap();
+        host.set_virtual_directory_mode("/tmp/locked/empty", 0o500)
+            .unwrap();
+        assert!(!host.delete_directory("/tmp/locked/empty", true, Engine::Bash, 0));
+        assert!(host.directory_exists("/tmp/locked/empty"));
+        assert!(host.directory_exists("/tmp/locked/empty/nested"));
+    }
+}
+
+#[test]
+fn posix_directory_creation_requires_parent_write_and_search() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        for mode in [0o500, 0o600] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_directory("/tmp/no-create").unwrap();
+            host.set_virtual_directory_mode("/tmp/no-create", mode)
+                .unwrap();
+            assert!(matches!(
+                host.add_virtual_directory("/tmp/no-create/nested/child"),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(!host.directory_exists("/tmp/no-create/nested"));
+            assert!(!host.directory_exists("/tmp/no-create/nested/child"));
+        }
+    }
+}
+
+#[test]
+fn posix_file_unlink_requires_parent_write_and_search_even_when_forced() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        for mode in [0o500, 0o600] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/no-delete/file", b"evidence")
+                .unwrap();
+            host.set_virtual_file_mode("/tmp/no-delete/file", 0o400)
+                .unwrap();
+            host.set_virtual_directory_mode("/tmp/no-delete", mode)
+                .unwrap();
+            assert!(matches!(
+                host.try_delete_file("/tmp/no-delete/file", Engine::Bash, 0),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(!host.delete_file("/tmp/no-delete/file", Engine::Bash, 0));
+            assert!(!host.delete_file_force("/tmp/no-delete/file", Engine::Bash, 0));
+            assert_eq!(
+                host.virtual_file("/tmp/no-delete/file"),
+                Some(&b"evidence"[..])
+            );
+            assert!(host.deleted_files().is_empty());
+            host.set_virtual_directory_mode("/tmp/no-delete", 0o700)
+                .unwrap();
+            assert!(host.delete_file("/tmp/no-delete/file", Engine::Bash, 0));
+            assert_eq!(host.deleted_files().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn posix_move_requires_write_permission_on_both_parent_directories() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        for denied in ["/tmp/from", "/tmp/to"] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/from/file", b"source").unwrap();
+            host.add_virtual_file("/tmp/to/file", b"source").unwrap();
+            host.set_virtual_directory_mode(denied, 0o500).unwrap();
+            assert!(matches!(
+                host.move_file("/tmp/from/file", "/tmp/to/file", Engine::Bash, 0),
+                Err(HostError::AccessDenied)
+            ));
+            assert_eq!(host.virtual_file("/tmp/from/file"), Some(&b"source"[..]));
+            assert_eq!(host.virtual_file("/tmp/to/file"), Some(&b"source"[..]));
+            assert!(!host.finish_file_move("/tmp/from/file", "/tmp/to/file", Engine::Bash, 0));
+            assert!(host.deleted_files().is_empty());
+        }
+    }
+}
+
+#[test]
+fn posix_move_does_not_require_read_permission_on_the_file() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/unreadable-source", b"secret")
+            .unwrap();
+        host.set_virtual_file_mode("/tmp/unreadable-source", 0o200)
+            .unwrap();
+        assert!(host
+            .move_file(
+                "/tmp/unreadable-source",
+                "/tmp/unreadable-target",
+                Engine::Bash,
+                0
+            )
+            .unwrap());
+        assert!(host.virtual_file("/tmp/unreadable-source").is_none());
+        assert_eq!(
+            host.virtual_file("/tmp/unreadable-target"),
+            Some(&b"secret"[..])
+        );
+        assert_eq!(
+            host.virtual_file_mode("/tmp/unreadable-target"),
+            Some(0o200)
+        );
+    }
+}
+
+#[test]
+fn posix_directory_write_permission_controls_file_creation_not_existing_file_writes() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/no-create/existing", b"before")
+            .unwrap();
+        host.set_virtual_directory_mode("/tmp/no-create", 0o500)
+            .unwrap();
+        assert!(matches!(
+            host.open_virtual_file_write("/tmp/no-create/missing", false),
+            Ok(None)
+        ));
+        for path in ["/tmp/no-create/new", "/tmp/no-create/nested/new"] {
+            assert!(matches!(
+                host.write_file(path, b"x", false, Engine::Bash, 0),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(host.virtual_file(path).is_none());
+        }
+        host.write_file("/tmp/no-create/existing", b"after", false, Engine::Bash, 0)
+            .unwrap();
+        assert_eq!(
+            host.virtual_file("/tmp/no-create/existing"),
+            Some(&b"after"[..])
+        );
+    }
+}
+
+#[test]
+fn posix_directory_search_permission_blocks_new_path_access_not_open_handles() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/private/nested/file", b"secret")
+            .unwrap();
+        let reader = host
+            .open_virtual_file_read("/tmp/private/nested/file")
+            .unwrap()
+            .unwrap();
+        let writer = host
+            .open_virtual_file_write("/tmp/private/nested/file", true)
+            .unwrap()
+            .unwrap();
+        host.set_virtual_directory_mode("/tmp/private", 0o600)
+            .unwrap();
+        for path in ["/tmp/private/nested/file", "/tmp/private/nested/missing"] {
+            assert!(matches!(
+                host.try_read_file(path, Engine::Bash, 0),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(matches!(
+                host.write_file(path, b"x", false, Engine::Bash, 0),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(matches!(
+                host.open_virtual_file_read(path),
+                Err(HostError::AccessDenied)
+            ));
+        }
+        assert_eq!(
+            host.read_virtual_file_handle(reader, 6).unwrap(),
+            Some(b"secret".to_vec())
+        );
+        assert!(host.write_virtual_file_handle(writer, b"!").unwrap());
+        assert_eq!(
+            host.virtual_file("/tmp/private/nested/file"),
+            Some(&b"secret!"[..])
+        );
+    }
+}
+
+#[test]
+fn posix_file_read_mode_blocks_new_reads_but_preserves_open_handles_and_evidence() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/mode-read-test", b"secret")
+            .unwrap();
+        let handle = host
+            .open_virtual_file_read("/tmp/mode-read-test")
+            .unwrap()
+            .unwrap();
+        host.set_virtual_file_mode("/tmp/mode-read-test", 0o200)
+            .unwrap();
+        assert!(matches!(
+            host.open_virtual_file_read("/tmp/mode-read-test"),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(matches!(
+            host.try_read_file("/tmp/mode-read-test", Engine::Bash, 0),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(matches!(
+            host.try_read_file("/tmp/missing-read-test", Engine::Bash, 0),
+            Ok(None)
+        ));
+        assert_eq!(host.read_file("/tmp/mode-read-test", Engine::Bash, 0), None);
+        assert_eq!(
+            host.read_virtual_file_handle(handle, 6).unwrap(),
+            Some(b"secret".to_vec())
+        );
+        assert_eq!(
+            host.virtual_file("/tmp/mode-read-test"),
+            Some(&b"secret"[..])
+        );
+    }
+}
+
+#[test]
+fn posix_file_write_mode_blocks_new_writes_but_not_existing_handles_or_unlink() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/mode-test", b"original")
+            .unwrap();
+        let handle = host
+            .open_virtual_file_write("/tmp/mode-test", false)
+            .unwrap()
+            .unwrap();
+        host.set_virtual_file_mode("/tmp/mode-test", 0o444).unwrap();
+        assert!(matches!(
+            host.write_file("/tmp/mode-test", b"denied", false, Engine::Bash, 0),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(matches!(
+            host.open_virtual_file_write("/tmp/mode-test", false),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(matches!(
+            host.lease_virtual_file_write("/tmp/mode-test", true, false, false, Engine::Bash, 0,),
+            Err(HostError::AccessDenied)
+        ));
+        assert_eq!(host.virtual_file("/tmp/mode-test"), Some(&b"original"[..]));
+        assert!(host.write_virtual_file_handle(handle, b"changed").unwrap());
+        assert_eq!(host.virtual_file("/tmp/mode-test"), Some(&b"changedl"[..]));
+        assert!(host.remove_virtual_file("/tmp/mode-test"));
+    }
+}
+
+#[test]
+fn file_modes_follow_files_and_update_executable_status() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/a", b"data").unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/a"), Some(0o644));
+    assert!(host.set_virtual_file_mode("/tmp/a", 0o750).unwrap());
+    assert!(host.is_executable("/tmp/a"));
+    host.add_virtual_file("/tmp/a", b"new").unwrap();
+    assert!(host
+        .move_file("/tmp/a", "/tmp/b", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.virtual_file_mode("/tmp/b"), Some(0o750));
+    assert!(host.set_virtual_file_mode("/tmp/b", 0o640).unwrap());
+    assert!(!host.is_executable("/tmp/b"));
+    assert!(matches!(
+        host.set_virtual_file_mode("/tmp/b", 0o10000),
+        Err(HostError::InvalidFileMode)
+    ));
+    assert_eq!(host.virtual_file_mode("/tmp/b"), Some(0o640));
+    host.register_executable("/tmp/b", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/b"), Some(0o751));
+    host.add_virtual_file("/tmp/c", b"new").unwrap();
+    assert!(host.finish_file_move("/tmp/b", "/tmp/c", Engine::Runbox, 0));
+    assert_eq!(host.virtual_file_mode("/tmp/c"), Some(0o751));
+    assert!(host.delete_file("/tmp/c", Engine::Runbox, 0));
+    assert_eq!(host.deleted_files()[0].posix_mode, Some(0o751));
+}
+
+#[test]
+fn file_mode_changes_respect_baseline_limits() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.set_virtual_file_mode("/etc/os-release", 0o600),
+        Err(HostError::FileLimit)
+    ));
+    assert_eq!(host.virtual_file_mode("/etc/os-release"), Some(0o644));
+}
+
+#[test]
+fn read_handle_limit_and_exhausted_deletion_keep_evidence_queryable() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let handle = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    assert!(matches!(
+        host.open_virtual_file_read(r"C:\a"),
+        Err(HostError::FileHandleLimit)
+    ));
+    assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+    assert_eq!(host.virtual_volume().used_bytes, 0);
+    assert_eq!(
+        host.read_virtual_file_handle(handle, 5).unwrap(),
+        Some(b"abc".to_vec())
+    );
+    assert!(host.close_virtual_file_handle(handle));
+    assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"abc".to_vec()));
+}
+
+#[test]
+fn windows_paths_preserve_creation_case_and_parent_spelling() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\MiXeD\Sub").unwrap();
+    host.add_virtual_file(r"c:\mixed\sUB\Notes.TXT", b"first")
+        .unwrap();
+    host.add_virtual_file(r"C:\MIXED\sub\notes.txt", b"second")
+        .unwrap();
+
+    assert_eq!(
+        host.virtual_directory_display_path(r"c:\MIXED\SUB"),
+        Some(r"C:\MiXeD\Sub")
+    );
+    assert_eq!(
+        host.virtual_file_display_path(r"C:\mixed\sub\NOTES.txt"),
+        Some(r"C:\MiXeD\Sub\Notes.TXT")
+    );
+    assert_eq!(
+        host.virtual_file(r"c:\MIXED\sub\notes.TXT"),
+        Some(b"second".as_slice())
+    );
+    assert!(host.finish_file_move(
+        r"c:\mixed\sub\notes.txt",
+        r"C:\MIXED\SUB\NOTES.txt",
+        Engine::Runbox,
+        0,
+    ));
+    assert_eq!(
+        host.virtual_file_display_path(r"c:\mixed\sub\notes.txt"),
+        Some(r"C:\MiXeD\Sub\NOTES.txt")
+    );
+    assert!(host.deleted_files().is_empty());
+}
+
+#[test]
+fn posix_paths_remain_case_sensitive_and_preserve_relative_parents() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("../Work/Note", b"one").unwrap();
+    host.add_virtual_file("../work/note", b"two").unwrap();
+    assert_eq!(
+        host.virtual_directory_display_path("../Work"),
+        Some("../Work")
+    );
+    assert_eq!(
+        host.virtual_file_display_path("../Work/Note"),
+        Some("../Work/Note")
+    );
+    assert_eq!(
+        host.virtual_file_display_path("../work/note"),
+        Some("../work/note")
+    );
+    assert_eq!(host.virtual_file_display_path("../WORK/note"), None);
+}
+
+#[test]
+fn live_files_are_compressed_and_support_borrowed_and_ranged_reads() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<VirtualHost>();
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let bytes = vec![b'x'; content::CHUNK_SIZE + 8192];
+    host.add_virtual_file(r"C:\large", &bytes).unwrap();
+    let file = &host.files[&host.normalize_path(r"C:\large")];
+    assert!(file.content.stored_bytes() < bytes.len() / 4);
+    assert!(file.borrowed_bytes.get().is_none());
+    assert_eq!(
+        host.virtual_file_content_range(r"C:\large", content::CHUNK_SIZE - 3, 10)
+            .unwrap(),
+        Some(vec![b'x'; 10])
+    );
+    assert!(file.borrowed_bytes.get().is_none());
+    assert_eq!(host.virtual_file(r"C:\large"), Some(bytes.as_slice()));
+    assert!(file.borrowed_bytes.get().is_some());
+
+    let cloned = host.clone();
+    assert!(cloned.files[&cloned.normalize_path(r"C:\large")]
+        .borrowed_bytes
+        .get()
+        .is_none());
+    host.write_file(r"C:\large", b"tail", true, Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.virtual_file_content_range(r"C:\large", bytes.len(), 10)
+            .unwrap(),
+        Some(b"tail".to_vec())
+    );
+    assert_eq!(cloned.virtual_file(r"C:\large"), Some(bytes.as_slice()));
+    assert_eq!(
+        host.virtual_file(r"C:\large").unwrap().len(),
+        bytes.len() + 4
+    );
+    assert_eq!(
+        host.virtual_file_content_range(r"C:\missing", 0, 1)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn replacing_and_deleting_live_files_reclaims_obsolete_chunks() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for value in 1..=4 {
+        host.add_virtual_file(r"C:\large", &vec![value; content::CHUNK_SIZE])
+            .unwrap();
+        assert_eq!(host.live_chunks.len(), 1);
+    }
+    host.add_virtual_file(r"C:\copy", &vec![4; content::CHUNK_SIZE])
+        .unwrap();
+    assert_eq!(host.live_chunks.len(), 1);
+    assert!(host.remove_virtual_file(r"C:\large"));
+    assert_eq!(host.live_chunks.len(), 1);
+    assert!(host.remove_virtual_file(r"C:\copy"));
+    assert_eq!(host.live_chunks.len(), 0);
+}
+
+#[test]
+fn finish_move_checks_destinations_and_preserves_same_path_aliases() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"source").unwrap();
+    host.add_virtual_file(r"C:\Temp\other", b"other").unwrap();
+
+    assert!(!host.finish_file_move(r"C:\Temp\source", r"C:\Temp\missing", Engine::Runbox, 0));
+    assert!(!host.finish_file_move(r"C:\Temp\source", r"C:\Temp\other", Engine::Runbox, 0));
+    assert!(host.finish_file_move(r"C:\Temp\source", r"c:\temp\SOURCE", Engine::Runbox, 0));
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\source"),
+        Some(b"source".as_slice())
+    );
+    assert!(host.deleted_files().is_empty());
+}
+
+#[test]
+fn virtual_host_enumerates_and_removes_provider_state() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_environment("Demo", "safe");
+    host.write_registry(r"HKCU\Software\Demo\Name", "safe", Engine::PowerShell, 0);
+    host.write_registry(r"HKCU\Software\Demo2\Name", "other", Engine::PowerShell, 0);
+
+    assert!(host
+        .environment_entries()
+        .contains(&("demo".into(), "safe".into())));
+    assert_eq!(
+        host.list_registry(r"hkcu\software\demo", Engine::PowerShell, 0),
+        [(r"hkcu\software\demo\name".into(), "safe".into())]
+    );
+    assert!(host.remove_environment("DEMO"));
+    assert_eq!(
+        host.delete_registry(r"HKCU\Software\Demo", true, Engine::PowerShell, 0),
+        1
+    );
+    assert!(host.environment("demo").is_none());
+    assert!(host
+        .read_registry(r"HKCU\Software\Demo\Name", Engine::PowerShell, 0)
+        .is_none());
+    assert_eq!(
+        host.read_registry(r"HKCU\Software\Demo2\Name", Engine::PowerShell, 0),
+        Some("other".into())
+    );
+}
