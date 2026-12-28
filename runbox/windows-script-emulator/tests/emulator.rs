@@ -38,6 +38,37 @@ fn custom_hosts_can_allocate_independent_virtual_file_leases() {
 }
 
 #[test]
+fn jscript_cannot_open_readonly_file_for_writing() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", b"original").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\file.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for mode in [2, 8] {
+        let script = format!(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); f.OpenTextFile("C:\\file.txt", {mode});"#
+        );
+        assert!(matches!(
+            WindowsScriptEmulator::new().emulate(
+                &script,
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            ),
+            Err(ScriptError::Host(emulator_core::HostError::AccessDenied))
+        ));
+        assert_eq!(host.virtual_file(r"C:\file.txt"), Some(&b"original"[..]));
+    }
+}
+
+#[test]
 fn jscript_text_file_streams_preserve_positions() {
     let mut host = host();
     host.add_virtual_file(r"C:\test.txt", b"old").unwrap();

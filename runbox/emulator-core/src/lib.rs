@@ -839,6 +839,8 @@ pub enum HostError {
     FileHandleLimit,
     #[error("virtual disk full")]
     DiskFull,
+    #[error("access denied")]
+    AccessDenied,
     #[error("child process limit reached")]
     ChildProcessLimit,
     #[error("process record limit reached")]
@@ -2283,6 +2285,14 @@ impl VirtualHost {
         self.write_file(path, bytes, false, Engine::Runbox, 0)
     }
 
+    fn write_protected_path(&self, path: &str) -> bool {
+        self.platform == HostPlatform::Windows
+            && self
+                .files
+                .get(&self.normalize_path(path))
+                .is_some_and(|file| file.attributes.read_only)
+    }
+
     /// Returns logical disk usage, including baseline files.
     #[must_use]
     pub fn virtual_volume(&self) -> VirtualVolume {
@@ -2640,6 +2650,9 @@ impl VirtualHost {
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
+        if self.write_protected_path(path) {
+            return Err(HostError::AccessDenied);
+        }
         let next = self.reserve_virtual_file_handle_id()?;
         let handle = VirtualWriteHandle(next);
         self.open_write_handles.insert(
@@ -2721,7 +2734,7 @@ impl VirtualHost {
                     self.record_limit(engine, depth, "positioned write exceeds virtual file limit");
                     return Err(HostError::DiskFull);
                 };
-                self.write_file(path, bytes, true, engine, depth)?;
+                self.write_file_internal(path, bytes, true, engine, depth, true)?;
                 if let Some(state) = self.open_write_handles.get_mut(&handle) {
                     state.position = end;
                 }
@@ -2798,7 +2811,7 @@ impl VirtualHost {
         current.resize(new_len, 0);
         current[offset..end].copy_from_slice(bytes);
         if let Some(path) = &path {
-            self.write_file(path, &current, false, engine, depth)?;
+            self.write_file_internal(path, &current, false, engine, depth, true)?;
         } else if let Some(path) = orphan_path {
             let content_id = self
                 .evidence
@@ -3965,6 +3978,138 @@ impl VirtualHost {
     }
 }
 
+impl VirtualHost {
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn write_file_internal(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        append: bool,
+        engine: Engine,
+        depth: usize,
+        existing_handle: bool,
+    ) -> Result<(), HostError> {
+        if !existing_handle && self.write_protected_path(path) {
+            return Err(HostError::AccessDenied);
+        }
+        let normalized = self.normalize_path(path);
+        let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
+        if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+
+        let existing = self.files.get(&normalized);
+        let prune_replaced =
+            !append && existing.is_some_and(|file| file.content.has_shared_chunks());
+        let retained_without_target = self.retained_file_bytes.saturating_sub(
+            existing
+                .filter(|file| !file.baseline)
+                .map_or(0, |file| file.content.len()),
+        );
+        let previous_len = if append {
+            existing.map_or(0, |file| file.content.len())
+        } else {
+            0
+        };
+        let total_remaining = self
+            .limits
+            .max_total_virtual_file_bytes
+            .saturating_sub(retained_without_target);
+        let Some(new_len) = previous_len.checked_add(bytes.len()).filter(|&length| {
+            length <= self.limits.max_artifact_bytes && length <= total_remaining
+        }) else {
+            self.record_limit(
+                engine,
+                depth,
+                format!("virtual file {normalized} exceeds the remaining virtual file budget"),
+            );
+            return Err(HostError::DiskFull);
+        };
+        let old_len = existing.map_or(0, |file| file.content.len());
+        let volume_used = self.volume_after_write(old_len, new_len, engine, depth)?;
+        let new_id = if self.files.contains_key(&normalized) {
+            None
+        } else {
+            Some(self.allocate_file_id(engine, depth)?)
+        };
+        let display = display_path_for(self.platform, path);
+        self.ensure_parent_directories(&display);
+        let display = self.display_path(&display);
+        let file = self.files.entry(normalized.clone()).or_insert_with(|| {
+            VirtualFile::new(
+                new_id.expect("new file identity"),
+                Vec::new(),
+                false,
+                false,
+                display,
+            )
+        });
+        if let Some(id) = new_id {
+            self.file_paths_by_id.insert(id, normalized.clone());
+        }
+        file.baseline = false;
+        if !append {
+            file.content = content::ContentBuilder::new(true);
+            file.prefix.clear();
+            file.truncated = false;
+            file.binary_inspection_sha256 = None;
+            file.script_signature_sha256 = None;
+        }
+        file.borrowed_bytes.take();
+        file.prefix
+            .extend(bytes.iter().copied().take(4 - file.prefix.len()));
+        file.content.append_shared(bytes, &mut self.live_chunks);
+        let final_sha256 = file.sha256();
+        let needs_inspection = probe_format(&file.prefix).is_some()
+            || normalized
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| script_extension_supported(extension));
+        let inspection_bytes = needs_inspection.then(|| {
+            file.content
+                .read()
+                .expect("virtual file decompression failed")
+        });
+        if prune_replaced {
+            self.live_chunks.prune();
+        }
+        self.retained_file_count += usize::from(consumes_slot);
+        self.retained_file_bytes = retained_without_target + new_len;
+        self.volume_used_bytes = volume_used;
+        let binary_inspection_sha256 = inspection_bytes
+            .as_deref()
+            .and_then(|bytes| self.inspect_binary_bytes(&normalized, bytes, engine, depth));
+        let script_signature_sha256 = inspection_bytes.as_deref().and_then(|bytes| {
+            self.inspect_script_signature_bytes(&normalized, bytes, engine, depth)
+        });
+        if let Some(file) = self.files.get_mut(&normalized) {
+            file.binary_inspection_sha256 =
+                binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
+            file.script_signature_sha256 =
+                script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
+        }
+        self.add_ioc(Ioc {
+            kind: IocKind::FilePath,
+            value: normalized.clone(),
+            source: format!("{engine:?} file write"),
+            depth,
+        });
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                format!("wrote virtual file {normalized}"),
+            )
+            .with_data("path", &normalized)
+            .with_data("bytes", bytes.len().to_string())
+            .with_data("append", append.to_string())
+            .with_data("sha256", final_sha256),
+        );
+        Ok(())
+    }
+}
+
 impl Host for VirtualHost {
     fn open_virtual_file_count(&self) -> Option<usize> {
         Some(self.open_read_handles.len() + self.open_write_handles.len())
@@ -3986,6 +4131,9 @@ impl Host for VirtualHost {
         let exists = self.virtual_file_id(path).is_some();
         if !exists && !create {
             return Ok(None);
+        }
+        if self.write_protected_path(path) {
+            return Err(HostError::AccessDenied);
         }
         let handle = VirtualWriteHandle(self.reserve_virtual_file_handle_id()?);
         if !exists || truncate {
@@ -4272,7 +4420,6 @@ impl Host for VirtualHost {
         id
     }
 
-    #[allow(clippy::too_many_lines)]
     fn write_file(
         &mut self,
         path: &str,
@@ -4281,121 +4428,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError> {
-        let normalized = self.normalize_path(path);
-        let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
-        if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
-            self.record_limit(engine, depth, "virtual file limit reached");
-            return Err(HostError::FileLimit);
-        }
-
-        let existing = self.files.get(&normalized);
-        let prune_replaced =
-            !append && existing.is_some_and(|file| file.content.has_shared_chunks());
-        let retained_without_target = self.retained_file_bytes.saturating_sub(
-            existing
-                .filter(|file| !file.baseline)
-                .map_or(0, |file| file.content.len()),
-        );
-        let previous_len = if append {
-            existing.map_or(0, |file| file.content.len())
-        } else {
-            0
-        };
-        let total_remaining = self
-            .limits
-            .max_total_virtual_file_bytes
-            .saturating_sub(retained_without_target);
-        let Some(new_len) = previous_len.checked_add(bytes.len()).filter(|&length| {
-            length <= self.limits.max_artifact_bytes && length <= total_remaining
-        }) else {
-            self.record_limit(
-                engine,
-                depth,
-                format!("virtual file {normalized} exceeds the remaining virtual file budget"),
-            );
-            return Err(HostError::DiskFull);
-        };
-        let old_len = existing.map_or(0, |file| file.content.len());
-        let volume_used = self.volume_after_write(old_len, new_len, engine, depth)?;
-        let new_id = if self.files.contains_key(&normalized) {
-            None
-        } else {
-            Some(self.allocate_file_id(engine, depth)?)
-        };
-        let display = display_path_for(self.platform, path);
-        self.ensure_parent_directories(&display);
-        let display = self.display_path(&display);
-        let file = self.files.entry(normalized.clone()).or_insert_with(|| {
-            VirtualFile::new(
-                new_id.expect("new file identity"),
-                Vec::new(),
-                false,
-                false,
-                display,
-            )
-        });
-        if let Some(id) = new_id {
-            self.file_paths_by_id.insert(id, normalized.clone());
-        }
-        file.baseline = false;
-        if !append {
-            file.content = content::ContentBuilder::new(true);
-            file.prefix.clear();
-            file.truncated = false;
-            file.binary_inspection_sha256 = None;
-            file.script_signature_sha256 = None;
-        }
-        file.borrowed_bytes.take();
-        file.prefix
-            .extend(bytes.iter().copied().take(4 - file.prefix.len()));
-        file.content.append_shared(bytes, &mut self.live_chunks);
-        let final_sha256 = file.sha256();
-        let needs_inspection = probe_format(&file.prefix).is_some()
-            || normalized
-                .rsplit_once('.')
-                .is_some_and(|(_, extension)| script_extension_supported(extension));
-        let inspection_bytes = needs_inspection.then(|| {
-            file.content
-                .read()
-                .expect("virtual file decompression failed")
-        });
-        if prune_replaced {
-            self.live_chunks.prune();
-        }
-        self.retained_file_count += usize::from(consumes_slot);
-        self.retained_file_bytes = retained_without_target + new_len;
-        self.volume_used_bytes = volume_used;
-        let binary_inspection_sha256 = inspection_bytes
-            .as_deref()
-            .and_then(|bytes| self.inspect_binary_bytes(&normalized, bytes, engine, depth));
-        let script_signature_sha256 = inspection_bytes.as_deref().and_then(|bytes| {
-            self.inspect_script_signature_bytes(&normalized, bytes, engine, depth)
-        });
-        if let Some(file) = self.files.get_mut(&normalized) {
-            file.binary_inspection_sha256 =
-                binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
-            file.script_signature_sha256 =
-                script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
-        }
-        self.add_ioc(Ioc {
-            kind: IocKind::FilePath,
-            value: normalized.clone(),
-            source: format!("{engine:?} file write"),
-            depth,
-        });
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::FileWrite,
-                format!("wrote virtual file {normalized}"),
-            )
-            .with_data("path", &normalized)
-            .with_data("bytes", bytes.len().to_string())
-            .with_data("append", append.to_string())
-            .with_data("sha256", final_sha256),
-        );
-        Ok(())
+        self.write_file_internal(path, bytes, append, engine, depth, false)
     }
 
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>> {
@@ -7170,10 +7203,10 @@ mod tests {
             .set_virtual_file_attributes(r"C:\missing", attributes)
             .unwrap());
         host.add_virtual_file(r"C:\a", b"first").unwrap();
+        host.add_virtual_file(r"C:\a", b"same").unwrap();
         assert!(host
             .set_virtual_file_attributes(r"C:\a", attributes)
             .unwrap());
-        host.add_virtual_file(r"C:\a", b"same").unwrap();
         assert_eq!(host.virtual_file_attributes(r"C:\a"), Some(attributes));
         assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
         host.add_virtual_file(r"C:\c", b"same").unwrap();
@@ -7186,6 +7219,84 @@ mod tests {
             host.virtual_file_attributes(r"C:\c"),
             Some(VirtualFileAttributes::default())
         );
+    }
+
+    #[test]
+    fn windows_readonly_rejects_new_writes_and_write_handles() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"original").unwrap();
+        host.set_virtual_file_attributes(
+            r"C:\a",
+            VirtualFileAttributes {
+                read_only: true,
+                ..VirtualFileAttributes::default()
+            },
+        )
+        .unwrap();
+        assert!(host.add_virtual_file(r"C:\a", b"new").is_err());
+        assert!(host
+            .write_file(r"C:\a", b"new", true, Engine::Runbox, 0)
+            .is_err());
+        assert!(host.open_virtual_file_write(r"C:\a", false).is_err());
+        assert!(host
+            .lease_virtual_file_write(r"C:\a", false, false, false, Engine::Runbox, 0)
+            .is_err());
+        assert!(host
+            .lease_virtual_file_write(r"C:\a", false, true, true, Engine::Runbox, 0)
+            .is_err());
+        let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        assert_eq!(
+            host.read_virtual_file_handle(reader, 8).unwrap(),
+            Some(b"original".to_vec())
+        );
+        assert!(host.close_virtual_file_handle(reader));
+        assert_eq!(host.virtual_file(r"C:\a"), Some(&b"original"[..]));
+        assert_eq!(host.open_virtual_file_count(), Some(0));
+    }
+
+    #[test]
+    fn write_handles_opened_before_readonly_remain_writable() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\a", b"abc").unwrap();
+        let append = host
+            .open_virtual_file_write(r"C:\a", true)
+            .unwrap()
+            .unwrap();
+        let positioned = host
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        host.set_virtual_file_attributes(
+            r"C:\a",
+            VirtualFileAttributes {
+                read_only: true,
+                ..VirtualFileAttributes::default()
+            },
+        )
+        .unwrap();
+        assert!(host.write_virtual_file_handle(append, b"d").unwrap());
+        assert!(host.write_virtual_file_handle(positioned, b"z").unwrap());
+        assert_eq!(host.virtual_file(r"C:\a"), Some(&b"zbcd"[..]));
+    }
+
+    #[test]
+    fn posix_writes_ignore_windows_readonly_attribute() {
+        for mut host in [
+            VirtualHost::linux(AnalysisLimits::default()),
+            VirtualHost::macos(AnalysisLimits::default()),
+        ] {
+            host.add_virtual_file("/tmp/a", b"old").unwrap();
+            host.set_virtual_file_attributes(
+                "/tmp/a",
+                VirtualFileAttributes {
+                    read_only: true,
+                    ..VirtualFileAttributes::default()
+                },
+            )
+            .unwrap();
+            host.add_virtual_file("/tmp/a", b"new").unwrap();
+            assert_eq!(host.virtual_file("/tmp/a"), Some(&b"new"[..]));
+        }
     }
 
     #[test]
