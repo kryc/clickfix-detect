@@ -41,6 +41,10 @@ Cross-emulator Windows primitives live under `emulator_core::windows`. Every
 package uses the contracts in `emulator-core`; external commands return typed
 synchronous results when runbox has a model and remain deferred intents
 otherwise.
+`ProcessIntent::stdin` carries exact bytes, including binary data and final
+newlines; text-oriented models can use `stdin_lines()` for a lossy line view.
+Bash forwards inherited and redirected stdin to external processes. Process
+stdout and stderr remain line-oriented for now.
 Synchronous child dispatch propagates exhausted analysis budgets to the
 caller instead of treating them as an ordinary child exit failure.
 Bash, cmd, and PowerShell child commands and scripts start in the caller's

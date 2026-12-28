@@ -22,11 +22,12 @@ impl Runbox {
                 return Ok(());
             };
             let positional = arguments.get(index + 2..).unwrap_or_default();
-            return self.emulate_bash_with_args(
+            return self.emulate_bash_with_args_and_stdin(
                 script,
                 shell,
                 positional,
                 &intent.current_directory,
+                &intent.stdin,
                 depth,
             );
         }
@@ -53,18 +54,19 @@ impl Runbox {
                 depth,
             );
             self.host.check_analysis_limit()?;
-            return self.emulate_bash_with_args(
+            return self.emulate_bash_with_args_and_stdin(
                 &script,
                 path,
                 &arguments[index + 1..],
                 &intent.current_directory,
+                &intent.stdin,
                 depth,
             );
         }
 
         if !intent.stdin.is_empty() {
             return self.emulate_bash_with_args(
-                &intent.stdin.join("\n"),
+                &String::from_utf8_lossy(&intent.stdin),
                 shell,
                 &[] as &[String],
                 &intent.current_directory,
@@ -92,10 +94,30 @@ impl Runbox {
         current_directory: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
+        self.emulate_bash_with_args_and_stdin(
+            script,
+            script_name,
+            arguments,
+            current_directory,
+            &[],
+            depth,
+        )
+    }
+
+    fn emulate_bash_with_args_and_stdin(
+        &mut self,
+        script: &str,
+        script_name: &str,
+        arguments: &[String],
+        current_directory: &str,
+        stdin: &[u8],
+        depth: usize,
+    ) -> Result<(), RunboxError> {
         let mut emulator = BashEmulator::new();
         if !current_directory.is_empty() {
             emulator.set_current_directory(current_directory);
         }
+        emulator.set_stdin(stdin.to_vec());
         let result = emulator.emulate_with_args(script, script_name, arguments, self, depth)?;
         self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
         self.host.emit(

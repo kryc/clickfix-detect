@@ -191,10 +191,7 @@ impl Runbox {
                             .join(" "),
                         origin: format!("runbox {program} pipeline"),
                         depth: depth + 1,
-                        stdin: String::from_utf8_lossy(&response.body)
-                            .lines()
-                            .map(str::to_owned)
-                            .collect(),
+                        stdin: response.body.clone(),
                         current_directory: String::new(),
                         causes: self.latest_network_source(),
                     })?;
@@ -293,7 +290,7 @@ impl Runbox {
             );
             return;
         };
-        let mut input = intent.stdin.clone();
+        let mut input = intent.stdin_lines();
         for file in values.iter().skip(1) {
             let path = resolve_process_path(&intent.current_directory, file);
             if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
@@ -340,7 +337,7 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_more(&mut self, intent: &ProcessIntent) {
-        let mut stdout = intent.stdin.clone();
+        let mut stdout = intent.stdin_lines();
         for argument in intent
             .args
             .iter()
@@ -360,7 +357,7 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_sort(&mut self, intent: &ProcessIntent) {
-        let mut stdout = intent.stdin.clone();
+        let mut stdout = intent.stdin_lines();
         if stdout.is_empty() {
             for argument in intent
                 .args
