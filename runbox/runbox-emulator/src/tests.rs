@@ -3905,6 +3905,181 @@ fn bash_external_process_receives_exact_binary_stdin() {
 }
 
 #[test]
+fn cooperative_bash_background_pipeline_runs_as_isolated_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "value=child; echo \"$value\" > /tmp/child & value=parent; echo \"$value\" > /tmp/parent",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].parent, Some(parent));
+    assert_eq!(records[1].command_line, "echo \"$value\" > /tmp/child");
+    let child = records[1].id;
+    let child_result = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(child_result.id, child);
+    assert_eq!(child_result.result.unwrap().exit_code, 0);
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/child", Engine::Runbox, 0),
+        Some(b"child\n".to_vec())
+    );
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/parent", Engine::Runbox, 0),
+        Some(b"parent\n".to_vec())
+    );
+}
+
+#[test]
+fn background_child_shares_parent_execution_budget() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_execution_steps: Some(4),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("echo child & echo parent"))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let child = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_ne!(child.id, parent);
+    assert_eq!(child.result.unwrap().stdout, b"child\n");
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::Host(
+            emulator_core::HostError::ExecutionStepLimit
+        ))
+    ));
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+}
+
+#[test]
+fn background_failure_does_not_change_parent_launch_status() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("false & echo \"$?\""))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let child = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_ne!(child.id, parent);
+    assert_eq!(child.result.unwrap().exit_code, 1);
+    let parent_result = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(parent_result.id, parent);
+    assert_eq!(parent_result.result.unwrap().stdout, b"0\n");
+}
+
+#[test]
+fn background_launch_limit_stops_parent_and_preserves_pending_work() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_child_processes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("echo child & echo parent"))
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("echo pending"))
+        .unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::Host(
+            emulator_core::HostError::ChildProcessLimit
+        ))
+    ));
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Queued
+    );
+}
+
+#[test]
+fn background_stdin_is_isolated_and_parent_retains_its_input() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let mut intent = scheduled_bash("read child & read parent; echo \"$parent\"");
+    intent.stdin = b"hello\n".to_vec();
+    runbox.process_intent(intent).unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let child = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_ne!(child.id, parent);
+    assert_ne!(child.result.unwrap().exit_code, 0);
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    let result = runbox.run_next_process_slice().unwrap().unwrap();
+    let result = result.result.unwrap();
+    assert_eq!(result.stdout, b"hello\n");
+    assert_eq!(result.stdin_consumed, Some(6));
+}
+
+#[test]
+fn final_background_pipeline_outlives_completed_parent() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("echo child &"))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(parent.result.unwrap().exit_code, 0);
+    let child = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_ne!(child.id, parent.id);
+    assert_eq!(child.result.unwrap().stdout, b"child\n");
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}
+
+#[test]
+fn background_pipeline_external_process_has_background_parent() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("missing-program &"))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let child = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let records = runbox.host().processes();
+    assert_eq!(records[1].parent, Some(parent));
+    assert_eq!(records[2].program, "missing-program");
+    assert_eq!(records[2].parent, Some(child));
+}
+
+#[test]
+fn conditional_background_list_retains_synchronous_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("false && echo skipped & echo after"))
+        .unwrap();
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"after\n");
+    assert_eq!(runbox.host().processes().len(), 1);
+    assert!(runbox
+        .host()
+        .trace_events()
+        .iter()
+        .any(|event| { event.message == "background command was emulated synchronously" }));
+}
+
+#[test]
 fn bash_child_inherits_stdin_bytes_and_newline_fidelity() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     for input in [&b"abc"[..], &b"abc\n"[..], &b"\0\xff\n"[..], &b""[..]] {

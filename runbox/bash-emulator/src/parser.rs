@@ -43,6 +43,13 @@ impl ParsedDocument {
     pub(crate) fn program(&self) -> &Program {
         &self.program
     }
+
+    pub(crate) fn with_program(&self, program: Program) -> Self {
+        Self {
+            program: Arc::new(program),
+            ..self.clone()
+        }
+    }
 }
 
 struct Parser<'a> {
@@ -123,6 +130,7 @@ impl<'a> Parser<'a> {
 
     fn parse_pipeline(&mut self, stop_words: &[&str]) -> Pipeline {
         self.skip_whitespace();
+        let start = self.tokens.get(self.index).map(|token| token.span.start);
         let mut pipeline = Pipeline::default();
         if self.peek_word("!") {
             self.consume_word();
@@ -143,6 +151,15 @@ impl<'a> Parser<'a> {
             } else {
                 break;
             }
+        }
+        if let (Some(start), Some(end)) = (
+            start,
+            self.index
+                .checked_sub(1)
+                .and_then(|index| self.tokens.get(index))
+                .map(|token| token.span.end),
+        ) {
+            pipeline.span = Some(Span { start, end });
         }
         pipeline
     }

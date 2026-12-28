@@ -612,8 +612,12 @@ are rejected while cooperative processes remain suspended; finish them with
 the slice, single-process, or drain API first.
 An embedding can interrupt a suspended process with
 `interrupt_suspended_process` without executing its remaining commands.
-Bash background pipelines are still emulated synchronously, with an unsupported
-observation attached to the pipeline preceding `&`.
+The cooperative API runs standalone top-level Bash background pipelines as
+separate children with isolated shell state and a shared execution budget;
+their output is returned with the child's result. Background conditional lists,
+nested background commands, and non-cooperative execution remain synchronous
+and produce an unsupported observation. Bash job-control commands such as
+`wait` are not yet modeled.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
 error statuses.
 PowerShell web cmdlets likewise report HTTP errors without writing output files.

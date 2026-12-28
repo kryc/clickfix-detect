@@ -23,6 +23,7 @@ pub(crate) struct ListItem {
 pub(crate) struct Pipeline {
     pub commands: Vec<Command>,
     pub negated: bool,
+    pub span: Option<Span>,
 }
 
 #[derive(Debug, Clone)]
