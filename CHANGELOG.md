@@ -34,6 +34,7 @@ move the relevant entries into a dated section.
 - Allow suspended cooperative processes to be interrupted.
 - Report Bash's synchronous background fallback on the correct pipeline.
 - Stop queued dispatch on interpreter input limits without discarding pending processes.
+- Let related execution scopes share a step budget across cooperative yields.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.

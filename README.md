@@ -52,6 +52,8 @@ The virtual host can suspend and resume process records while preserving the
 active process context for child launches.
 Its outer execution scopes can also be suspended and resumed without resetting
 their step budgets; tokens are specific to their originating host.
+An active outer scope can create child scope tokens that share its execution
+step budget, even when parent and child are resumed in different orders.
 Nested Bash processes report how many stdin bytes they read, so later commands
 can consume the remainder, including through POSIX process wrappers. Other
 process models may still consume all input; modeled Linux identity, date,
