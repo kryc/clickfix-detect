@@ -115,7 +115,7 @@ fn child_dispatch_elapsed() -> Duration {
             })
             .expect("child dispatch succeeds")
             .expect("child produces a result");
-        assert_eq!(result.stdout, ["hi"]);
+        assert_eq!(result.stdout_lines(), ["hi"]);
     }
     started.elapsed()
 }
