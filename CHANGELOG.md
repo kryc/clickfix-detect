@@ -28,6 +28,7 @@ move the relevant entries into a dated section.
 - Expose process stdout and stderr as bytes, with text line helpers.
 - Add resumable Bash execution at top-level pipeline boundaries.
 - Add suspend and resume transitions for virtual process records.
+- Preserve per-execution step budgets when suspending host execution scopes.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
