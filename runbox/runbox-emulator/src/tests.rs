@@ -4059,24 +4059,56 @@ fn background_pipeline_external_process_has_background_parent() {
 }
 
 #[test]
-fn conditional_background_list_retains_synchronous_fallback() {
+fn conditional_background_list_runs_wholly_in_a_cooperative_child() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
-        .process_intent(scheduled_bash("false && echo skipped & echo after"))
+        .process_intent(scheduled_bash(
+            "printf A >> /tmp/order && printf B >> /tmp/order & printf P >> /tmp/order",
+        ))
         .unwrap();
-    let mut result = None;
-    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
-        if slice.result.is_some() {
-            result = slice.result;
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    assert_eq!(runbox.host().processes().len(), 2);
+    assert!(runbox.host().virtual_file("/tmp/order").is_none());
+    let child = runbox.host().processes()[1].id;
+    assert_eq!(runbox.host().processes()[1].parent, Some(parent));
+    assert_eq!(
+        runbox.host().processes()[1].command_line,
+        "printf A >> /tmp/order && printf B >> /tmp/order"
+    );
+    assert_eq!(runbox.run_next_process_slice().unwrap().unwrap().id, child);
+    assert_eq!(runbox.run_next_process_slice().unwrap().unwrap().id, parent);
+    assert_eq!(runbox.run_next_process_slice().unwrap().unwrap().id, child);
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/order", Engine::Runbox, 0),
+        Some(b"APB".to_vec())
+    );
+}
+
+#[test]
+fn conditional_background_lists_short_circuit_in_child() {
+    for (condition, expected_code) in [("false &&", 1), ("true ||", 0)] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .process_intent(scheduled_bash(&format!(
+                "{condition} echo skipped & echo after"
+            )))
+            .unwrap();
+        let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+        let child = runbox.host().processes()[1].id;
+        let mut parent_result = None;
+        let mut child_result = None;
+        while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+            if slice.id == parent {
+                parent_result = slice.result;
+            } else if slice.id == child {
+                child_result = slice.result;
+            }
         }
+        assert_eq!(parent_result.unwrap().stdout, b"after\n");
+        let child_result = child_result.unwrap();
+        assert_eq!(child_result.exit_code, expected_code);
+        assert!(child_result.stdout.is_empty());
     }
-    assert_eq!(result.unwrap().stdout, b"after\n");
-    assert_eq!(runbox.host().processes().len(), 1);
-    assert!(runbox
-        .host()
-        .trace_events()
-        .iter()
-        .any(|event| { event.message == "background command was emulated synchronously" }));
 }
 
 #[test]
