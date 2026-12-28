@@ -88,8 +88,8 @@ pub(crate) fn get(
     member: &str,
     host: &mut dyn Host,
     depth: usize,
-) -> Value {
-    match runtime.com_objects.get(id) {
+) -> Result<Value, ScriptError> {
+    Ok(match runtime.com_objects.get(id) {
         Some(ComObject::TextFile {
             path,
             mode: TextFileMode::Read,
@@ -99,7 +99,14 @@ pub(crate) fn get(
             ..
         }) if member == "atendofstream" => {
             let size = if let Some(lease) = read_lease {
-                host.virtual_read_handle_size(lease.handle())
+                Some(
+                    host.virtual_read_handle_size(lease.handle())
+                        .ok_or_else(|| {
+                            ScriptError::Runtime(
+                                "text stream host changed or handle is invalid".into(),
+                            )
+                        })?,
+                )
             } else {
                 host.virtual_file_size(path).or_else(|| {
                     host.read_file(path, runtime.engine(), depth)
@@ -147,7 +154,7 @@ pub(crate) fn get(
             _ => Value::Undefined,
         },
         _ => Value::Undefined,
-    }
+    })
 }
 
 pub(crate) fn set(
@@ -1021,18 +1028,18 @@ mod tests {
             panic!("expected stream")
         };
         assert_eq!(
-            get(&runtime, reader, "atendofstream", &mut host, 0),
+            get(&runtime, reader, "atendofstream", &mut host, 0).unwrap(),
             Value::Bool(false)
         );
         call(&mut runtime, reader, "readall", &[], &mut host, 0).unwrap();
         assert_eq!(
-            get(&runtime, reader, "atendofstream", &mut host, 0),
+            get(&runtime, reader, "atendofstream", &mut host, 0).unwrap(),
             Value::Bool(true)
         );
         host.write_file(r"C:\test", b"two", true, runtime.engine(), 0)
             .unwrap();
         assert_eq!(
-            get(&runtime, reader, "atendofstream", &mut host, 0),
+            get(&runtime, reader, "atendofstream", &mut host, 0).unwrap(),
             Value::Bool(false)
         );
     }
@@ -1153,7 +1160,7 @@ mod tests {
             );
         }
         assert_eq!(
-            get(&runtime, 0, "atendofstream", &mut host, 0),
+            get(&runtime, 0, "atendofstream", &mut host, 0).unwrap(),
             Value::Bool(false)
         );
         call(&mut runtime, 0, "skipline", &[], &mut host, 0).unwrap();
@@ -1162,7 +1169,7 @@ mod tests {
             Value::String(lines[2_046..].join("\r\n"))
         );
         assert_eq!(
-            get(&runtime, 0, "atendofstream", &mut host, 0),
+            get(&runtime, 0, "atendofstream", &mut host, 0).unwrap(),
             Value::Bool(true)
         );
         assert_eq!(

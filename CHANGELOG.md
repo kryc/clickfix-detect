@@ -11,6 +11,7 @@ move the relevant entries into a dated section.
 
 - Keep Windows Script read streams attached to virtual files across moves and deletion.
 - Keep Windows Script write streams attached to moved or unlinked virtual files.
+- Reject Windows Script EOF checks on handles belonging to a different host.
 - Preserve binary and newline-sensitive stdin across Bash process launches.
 - Preserve binary stdout from modeled POSIX Base64 and nested Bash processes.
 - Forward inherited stdin bytes to associated shell scripts.
