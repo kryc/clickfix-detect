@@ -1053,7 +1053,10 @@ impl BashEmulator {
                 redirections,
             } => {
                 let redirected =
-                    self.apply_input_redirections(document, redirections, host, depth)?;
+                    match self.apply_input_redirections(document, redirections, host, depth)? {
+                        Ok(input) => input,
+                        Err(output) => return Ok(output),
+                    };
                 let previous_input = redirected.map(|input| self.stdin.replace(input));
                 let result = self.execute_command(document, command, host, depth + 1);
                 if let Some(previous_input) = previous_input {
@@ -1160,7 +1163,10 @@ impl BashEmulator {
         let arguments = words.as_slice();
         let input_causes = std::mem::take(&mut self.pipe_causes);
         let redirected =
-            self.apply_input_redirections(document, &command.redirections, host, depth)?;
+            match self.apply_input_redirections(document, &command.redirections, host, depth)? {
+                Ok(input) => input,
+                Err(output) => return Ok(output),
+            };
         let previous_input = redirected.map(|input| self.stdin.replace(input));
         let input = self
             .stdin
@@ -1314,7 +1320,7 @@ impl BashEmulator {
         redirections: &[Redirection],
         host: &mut dyn Host,
         depth: usize,
-    ) -> Result<Option<InputStream>, BashError> {
+    ) -> Result<Result<Option<InputStream>, CommandOutput>, BashError> {
         let mut input = None;
         for redirection in redirections {
             if redirection.fd != 0 {
@@ -1327,9 +1333,20 @@ impl BashEmulator {
                     };
                     let target = self.expand_word(document, target, host, depth)?;
                     let path = self.runtime.resolve_path(&target);
-                    if let Some(bytes) = host.read_file(&path, Engine::Bash, depth) {
-                        input = Some(InputStream::new(bytes));
-                    }
+                    let reason = match host.try_read_file(&path, Engine::Bash, depth) {
+                        Ok(Some(bytes)) => {
+                            input = Some(InputStream::new(bytes));
+                            continue;
+                        }
+                        Ok(None) => "No such file or directory",
+                        Err(HostError::AccessDenied) => "Permission denied",
+                        Err(error) => return Err(error.into()),
+                    };
+                    return Ok(Err(CommandOutput {
+                        stderr: vec![format!("bash: {path}: {reason}")],
+                        code: 1,
+                        ..CommandOutput::default()
+                    }));
                 }
                 RedirectKind::HereString => {
                     let Some(target) = &redirection.target else {
@@ -1351,7 +1368,7 @@ impl BashEmulator {
                 _ => {}
             }
         }
-        Ok(input)
+        Ok(Ok(input))
     }
 
     fn extract_heredoc_body(source: &str, here_doc: &ast::HereDoc) -> String {

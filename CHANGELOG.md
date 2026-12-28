@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Fail Bash input redirection before execution when the file is missing or unreadable.
 - Preserve unreadable virtual-file contents when Bash touches them.
 - Expose fallible virtual reads and report denied Bash `cat` operands accurately.
 - Enforce owner-read permissions for new reads of POSIX virtual files.

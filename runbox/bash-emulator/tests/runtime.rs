@@ -263,6 +263,32 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn failed_input_redirections_do_not_execute_commands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/no-read", b"secret").unwrap();
+    host.set_virtual_file_mode("/tmp/no-read", 0o200).unwrap();
+    for (script, message) in [
+        (
+            "echo ran < /tmp/missing",
+            "bash: /tmp/missing: No such file or directory",
+        ),
+        (
+            "echo ran < /tmp/no-read",
+            "bash: /tmp/no-read: Permission denied",
+        ),
+        (
+            "{ echo ran; } < /tmp/no-read",
+            "bash: /tmp/no-read: Permission denied",
+        ),
+    ] {
+        let output = BashEmulator::new().emulate(script, &mut host, 0).unwrap();
+        assert_ne!(output.exit_code, 0, "{script}");
+        assert!(output.stdout.is_empty(), "{script}");
+        assert_eq!(output.stderr, [message], "{script}");
+    }
+}
+
+#[test]
 fn touching_unreadable_files_preserves_their_contents() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/unreadable-touch", b"keep me")
