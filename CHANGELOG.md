@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Allow platform profiles to override or remove virtual environment variables.
 - Expand cmd FOR loop redirection targets separately for each iteration.
 - Evaluate parenthesized PowerShell pipelines without leaking intermediate output.
 - Parse PowerShell casts before binary operators without swallowing comparisons.

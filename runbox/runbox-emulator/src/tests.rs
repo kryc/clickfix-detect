@@ -40,6 +40,37 @@ fn profiles_select_platform_and_deserialize_limit_overrides() {
 }
 
 #[test]
+fn profiles_apply_platform_sensitive_environment_overrides() {
+    let profile: RunboxProfile = serde_json::from_str(
+        r#"{"platform":"windows","environment":{"USERNAME":"custom","ComSpec":null,"CUSTOM":"value"}}"#,
+    )
+    .unwrap();
+    let runbox = Runbox::from_profile(profile);
+    assert_eq!(runbox.host().environment("username"), Some("custom"));
+    assert_eq!(runbox.host().environment("COMSPEC"), None);
+    assert_eq!(runbox.host().environment("custom"), Some("value"));
+
+    let profile: RunboxProfile = serde_json::from_str(
+        r#"{"platform":"linux","environment":{"USER":"other","user":"lower","HOME":null}}"#,
+    )
+    .unwrap();
+    let runbox = Runbox::from_profile(profile);
+    assert_eq!(runbox.host().environment("USER"), Some("other"));
+    assert_eq!(runbox.host().environment("user"), Some("lower"));
+    assert_eq!(runbox.host().environment("HOME"), None);
+    assert_eq!(runbox.host().environment("SHELL"), Some("/bin/bash"));
+
+    let profile: RunboxProfile = serde_json::from_str(
+        r#"{"platform":"mac_os","environment":{"USER":"mac-user","HOME":null}}"#,
+    )
+    .unwrap();
+    let runbox = Runbox::from_profile(profile);
+    assert_eq!(runbox.host().environment("USER"), Some("mac-user"));
+    assert_eq!(runbox.host().environment("HOME"), None);
+    assert_eq!(runbox.host().environment("SHELL"), Some("/bin/zsh"));
+}
+
+#[test]
 fn configured_input_limit_applies_to_runbox_and_individual_interpreters() {
     let limits = AnalysisLimits {
         max_input_bytes: 4,

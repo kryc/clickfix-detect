@@ -100,6 +100,10 @@ modeled COM launch paths.
 `RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;
 `Runbox::from_profile` accepts a profile with runtime limit overrides. Profiles
 are serializable and accept partial `limits` overrides when deserialized.
+Profiles also accept an `environment` map of string values or `null` to remove
+a preset variable. Windows environment names match case-insensitively;
+Linux and macOS names are case-sensitive. Overrides are applied in sorted
+key order.
 `limits.max_input_bytes` bounds Runbox and interpreter input in bytes, defaults
 to 1 MiB, and can be raised or lowered per instance. Oversized child input
 records a resource limit and stops analysis.

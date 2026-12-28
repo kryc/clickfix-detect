@@ -133,6 +133,8 @@ pub enum HostPlatform {
 pub struct RunboxProfile {
     pub platform: HostPlatform,
     pub limits: AnalysisLimits,
+    /// Environment overrides; `None` removes a preset variable.
+    pub environment: BTreeMap<String, Option<String>>,
 }
 
 impl Default for RunboxProfile {
@@ -147,6 +149,7 @@ impl RunboxProfile {
         Self {
             platform: HostPlatform::Windows,
             limits: AnalysisLimits::default(),
+            environment: BTreeMap::new(),
         }
     }
 
@@ -155,6 +158,7 @@ impl RunboxProfile {
         Self {
             platform: HostPlatform::MacOs,
             limits: AnalysisLimits::default(),
+            environment: BTreeMap::new(),
         }
     }
 
@@ -163,6 +167,7 @@ impl RunboxProfile {
         Self {
             platform: HostPlatform::Linux,
             limits: AnalysisLimits::default(),
+            environment: BTreeMap::new(),
         }
     }
 }
@@ -1398,7 +1403,15 @@ pub struct VirtualHost {
 impl VirtualHost {
     #[must_use]
     pub fn from_profile(profile: RunboxProfile) -> Self {
-        Self::with_platform(profile.limits, profile.platform)
+        let mut host = Self::with_platform(profile.limits, profile.platform);
+        for (name, value) in profile.environment {
+            if let Some(value) = value {
+                host.set_environment(&name, &value);
+            } else {
+                host.remove_environment(&name);
+            }
+        }
+        host
     }
 
     #[must_use]
