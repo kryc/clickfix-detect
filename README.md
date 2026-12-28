@@ -58,6 +58,8 @@ Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches
 to `powershell-emulator`, `cmd-emulator`, `bash-emulator`, and
 `windows-script-emulator`.
 Virtual-host regression tests live in `runbox/emulator-core/src/tests.rs`.
+Signature verification is isolated from script decoding and block parsing in
+`runbox/script-signature-inspector/src/verification.rs`.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every
 package uses the contracts in `emulator-core`; external commands return typed
 synchronous results when runbox has a model and remain deferred intents
