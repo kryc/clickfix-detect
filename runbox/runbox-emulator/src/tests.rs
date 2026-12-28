@@ -4155,6 +4155,125 @@ fn conditional_background_lists_short_circuit_in_child() {
 }
 
 #[test]
+fn cooperative_bash_waits_for_child_and_returns_its_exit_status() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false && echo skipped & wait \"$!\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut parent_result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            parent_result = slice.result;
+        }
+    }
+    assert_eq!(parent_result.unwrap().stdout, b"1\n");
+    assert_eq!(runbox.host().processes().len(), 2);
+}
+
+#[test]
+fn cooperative_bash_wait_without_arguments_waits_for_all_children() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "printf A >> /tmp/order && printf B >> /tmp/order && printf C >> /tmp/order & wait; printf P >> /tmp/order",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/order", Engine::Runbox, 0),
+        Some(b"ABCP".to_vec())
+    );
+}
+
+#[test]
+fn cooperative_bash_wait_reports_invalid_and_completed_jobs() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "wait 999; echo \"$?\"; wait nope; echo \"$?\"; false & echo started; wait \"$!\"; echo \"$?\"; wait \"$!\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let mut parent_result = None;
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            parent_result = slice.result;
+        }
+    }
+    let result = parent_result.unwrap();
+    assert_eq!(result.stdout, b"127\n1\nstarted\n1\n1\n");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("not a child of this shell"));
+    assert!(stderr.contains("numeric argument required"));
+}
+
+#[test]
+fn cooperative_bash_wait_honors_user_defined_function() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("wait() { echo custom; }; wait"))
+        .unwrap();
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"custom\n");
+    assert_eq!(runbox.host().processes().len(), 1);
+}
+
+#[test]
+fn cooperative_bash_wait_reports_unsupported_options_without_spawning() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("wait -n; echo \"$?\""))
+        .unwrap();
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"2\n");
+    assert_eq!(runbox.host().processes().len(), 1);
+    assert!(runbox
+        .host()
+        .trace_events()
+        .iter()
+        .any(|event| { event.message == "wait options and multiple operands are not modeled" }));
+}
+
+#[test]
+fn interrupted_background_child_unblocks_wait() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "echo first && echo second && echo third & wait \"$!\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let child = runbox.run_next_process_slice().unwrap().unwrap().id;
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(runbox.interrupt_suspended_process(child).unwrap());
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"1\n");
+}
+
+#[test]
 fn bash_child_inherits_stdin_bytes_and_newline_fidelity() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     for input in [&b"abc"[..], &b"abc\n"[..], &b"\0\xff\n"[..], &b""[..]] {
