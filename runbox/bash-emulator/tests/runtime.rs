@@ -324,6 +324,26 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn mkdir_reports_parent_directory_permission_failure() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/no-create").unwrap();
+    host.set_virtual_directory_mode("/tmp/no-create", 0o500)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate("mkdir -p /tmp/no-create/child/grandchild", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["mkdir: /tmp/no-create/child: Permission denied"]
+    );
+    assert!(!emulator_core::Host::directory_exists(
+        &host,
+        "/tmp/no-create/child"
+    ));
+}
+
+#[test]
 fn forced_remove_reports_directory_permission_denial() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-delete/file", b"evidence")

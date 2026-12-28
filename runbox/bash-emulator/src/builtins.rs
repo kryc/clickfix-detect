@@ -534,10 +534,22 @@ fn mkdir(
                     current.push('/');
                 }
                 current.push_str(part);
-                host.create_directory(&current, Engine::Bash, depth)?;
+                match host.create_directory(&current, Engine::Bash, depth) {
+                    Ok(()) => {}
+                    Err(HostError::AccessDenied) => {
+                        return Ok(failure(format!("mkdir: {current}: Permission denied")));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             }
         } else {
-            host.create_directory(&resolved, Engine::Bash, depth)?;
+            match host.create_directory(&resolved, Engine::Bash, depth) {
+                Ok(()) => {}
+                Err(HostError::AccessDenied) => {
+                    return Ok(failure(format!("mkdir: {resolved}: Permission denied")));
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
     }
     Ok(success())

@@ -227,6 +227,8 @@ On POSIX platforms, moving a file requires owner-write permission on both
 parent directories.
 Removing a POSIX virtual file requires owner-write and search permission on its
 parent; forcing removal does not bypass directory permissions.
+Creating a POSIX virtual directory requires write and search access on the
+nearest existing parent.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

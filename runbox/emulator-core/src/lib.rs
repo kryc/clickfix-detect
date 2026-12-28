@@ -5184,6 +5184,11 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
+        if self.parent_search_denied(path)
+            || (!self.directories.contains_key(&normalized) && self.parent_write_denied(path))
+        {
+            return Err(HostError::AccessDenied);
+        }
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
@@ -7809,6 +7814,24 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_directory_creation_requires_parent_write_and_search() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            for mode in [0o500, 0o600] {
+                let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+                host.add_virtual_directory("/tmp/no-create").unwrap();
+                host.set_virtual_directory_mode("/tmp/no-create", mode)
+                    .unwrap();
+                assert!(matches!(
+                    host.add_virtual_directory("/tmp/no-create/nested/child"),
+                    Err(HostError::AccessDenied)
+                ));
+                assert!(!host.directory_exists("/tmp/no-create/nested"));
+                assert!(!host.directory_exists("/tmp/no-create/nested/child"));
+            }
+        }
     }
 
     #[test]
