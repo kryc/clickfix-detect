@@ -111,6 +111,7 @@ Direct virtual-host path access checks search permission on directories
 encountered before `..`, even when normalization removes those components.
 Bash file utilities, predicates, `cd`, `source`, and redirections preserve those
 components for access checks.
+Bash glob expansion likewise checks search access before normalizing `..`.
 Bash `touch` reports denied operands and continues with subsequent operands.
 Bash `cp` reports denied destinations as command failures.
 Bash `tee` reports denied destinations while preserving stdout and other writes.

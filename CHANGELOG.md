@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Check directory search access before expanding Bash glob paths.
 - Preserve parent path components for Bash filesystem access checks.
 - Preserve parent path components for Bash reads and redirection access checks.
 - Check directory search permission before resolving parent path components.

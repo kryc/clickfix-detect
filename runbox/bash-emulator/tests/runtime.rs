@@ -684,6 +684,22 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn bash_globs_do_not_cross_unsearchable_parent_components() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/example.txt", b"data").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o400)
+        .unwrap();
+    let command = "echo /tmp/locked/../*.txt";
+    let denied = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+    assert_eq!(denied.stdout, ["/tmp/locked/../*.txt"]);
+    host.set_virtual_directory_mode("/tmp/locked", 0o700)
+        .unwrap();
+    let allowed = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+    assert_eq!(allowed.stdout, ["/tmp/example.txt"]);
+}
+
+#[test]
 fn bash_file_utilities_check_search_before_parent_components() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/locked").unwrap();

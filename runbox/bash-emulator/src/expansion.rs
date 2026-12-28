@@ -524,9 +524,13 @@ impl BashEmulator {
         }
         let (parent, name_pattern, absolute) = match pattern.rsplit_once('/') {
             Some(("", name)) => ("/".into(), name, true),
-            Some((parent, name)) => (self.runtime.resolve_path(parent), name, true),
+            Some((parent, name)) => (self.runtime.resolve_access_path(parent), name, true),
             None => (self.runtime.current_directory.clone(), pattern, false),
         };
+        if !host.can_search_path(&parent) {
+            return vec![pattern.into()];
+        }
+        let parent = emulator_core::normalize_posix_path(&parent);
         let include_hidden = name_pattern.starts_with('.');
         let mut matches = host
             .list_files(&parent, Engine::Bash, depth)
