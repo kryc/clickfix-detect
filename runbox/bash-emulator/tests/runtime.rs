@@ -647,7 +647,7 @@ fn base64_empty_input_writes_no_bytes() {
 fn binary_stdout_redirected_to_stderr_preserves_bytes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     BashEmulator::new()
-        .emulate("printf AP8= | base64 -d 1>&2 2>/tmp/err", &mut host, 0)
+        .emulate("printf AP8= | base64 -d 2>/tmp/err 1>&2", &mut host, 0)
         .unwrap();
     assert_eq!(host.virtual_file("/tmp/err"), Some(&b"\0\xff"[..]));
 }
@@ -657,10 +657,39 @@ fn binary_stderr_can_be_merged_back_into_stdout() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     BashEmulator::new()
         .emulate(
-            "printf AP8= | base64 -d 1>&2 2>&1 | base64 > /tmp/encoded",
+            "{ printf AP8= | base64 -d 1>&2; } 2>&1 | base64 > /tmp/encoded",
             &mut host,
             0,
         )
         .unwrap();
     assert_eq!(host.virtual_file("/tmp/encoded"), Some(&b"AP8=\n"[..]));
+}
+
+#[test]
+fn descriptor_duplication_uses_destination_at_redirection_time() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate("printf hi 1>&2 2>/tmp/err", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/err"), Some(&b""[..]));
+    assert_eq!(result.stderr_bytes, Some(b"hi".to_vec()));
+
+    let result = BashEmulator::new()
+        .emulate(
+            "{ printf hi; echo error 1>&2; } 2>&1 > /tmp/out",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/out"), Some(&b"hi"[..]));
+    assert_eq!(result.stdout, ["error"]);
+
+    BashEmulator::new()
+        .emulate(
+            "{ printf hi; echo error 1>&2; } > /tmp/both 2>&1",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/both"), Some(&b"hierror\n"[..]));
 }

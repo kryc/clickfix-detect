@@ -56,6 +56,8 @@ stderr redirection. Text-oriented output is reconstructed from lines when
 mixed with exact bytes; other output models remain line-oriented.
 The Bash and POSIX Base64 models produce no output for empty input. Within
 Bash, stderr redirections retain binary bytes and final-newline fidelity.
+Output descriptor duplication follows redirection order; the model does not
+preserve interleaving between independently collected stdout and stderr.
 Synchronous child dispatch propagates exhausted analysis budgets to the
 caller instead of treating them as an ordinary child exit failure.
 Bash, cmd, and PowerShell child commands and scripts start in the caller's
