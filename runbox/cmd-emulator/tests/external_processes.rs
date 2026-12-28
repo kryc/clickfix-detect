@@ -14,7 +14,7 @@ fn pipeline_stdout_is_attached_to_external_process_intents() {
     assert_eq!(result.stdout, [] as [std::string::String; 0]);
     assert_eq!(intents.len(), 1);
     assert_eq!(intents[0].program, "findstr");
-    assert_eq!(intents[0].stdin, ["Alpha", "beta"]);
+    assert_eq!(intents[0].stdin, b"Alpha\r\nbeta\r\n");
     assert_eq!(intents[0].current_directory, r"C:\Users\analysis");
 }
 

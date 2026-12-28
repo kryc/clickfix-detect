@@ -204,9 +204,9 @@ impl Runbox {
                         intent.depth,
                     )
                 })
-                .unwrap_or_else(|| intent.stdin.join("\n").into_bytes())
+                .unwrap_or_else(|| intent.stdin.clone())
         } else {
-            intent.stdin.join("\n").into_bytes()
+            intent.stdin.clone()
         };
         if !content.is_empty() {
             self.host.add_artifact(
@@ -329,7 +329,7 @@ impl Runbox {
                     intent.depth,
                 )
             })
-            .unwrap_or_else(|| intent.stdin.join("\n").into_bytes());
+            .unwrap_or_else(|| intent.stdin.clone());
         if decode {
             match base64::engine::general_purpose::STANDARD.decode(
                 String::from_utf8_lossy(&bytes)

@@ -3594,3 +3594,77 @@ fn queued_processes_can_be_dispatched_one_at_a_time_in_fifo_order() {
     );
     assert!(!runbox.run_next_process().unwrap());
 }
+#[test]
+fn bash_external_process_receives_exact_binary_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file(
+            "/tmp/input.bin",
+            &[0, 0xff, b'\n', b'x'],
+            false,
+            Engine::Bash,
+            0,
+        )
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "/usr/bin/base64 < /tmp/input.bin".into()],
+            command_line: "bash -c '/usr/bin/base64 < /tmp/input.bin'".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["AP8KeA=="]);
+}
+
+#[test]
+fn bash_child_inherits_stdin_bytes_and_newline_fidelity() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    for input in [&b"abc"[..], &b"abc\n"[..], &b"\0\xff\n"[..], &b""[..]] {
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "bash".into(),
+                args: vec!["-c".into(), "command /usr/bin/base64".into()],
+                command_line: "bash -c 'command /usr/bin/base64'".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: input.to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result.stdout,
+            [base64::engine::general_purpose::STANDARD.encode(input)]
+        );
+    }
+}
+
+#[test]
+fn bash_external_pipeline_and_command_consume_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "printf 'hi\\n' | /usr/bin/base64; command /usr/bin/base64; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c pipeline".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["aGkK", "eHl6", ""]);
+}

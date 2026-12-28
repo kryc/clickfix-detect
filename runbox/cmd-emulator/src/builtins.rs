@@ -838,7 +838,13 @@ fn external(
             emulator.runtime.current_directory
         ),
         depth,
-        stdin: emulator.pipe_input.clone().unwrap_or_default(),
+        stdin: emulator.pipe_input.as_ref().map_or_else(Vec::new, |lines| {
+            if lines.is_empty() {
+                Vec::new()
+            } else {
+                format!("{}\r\n", lines.join("\r\n")).into_bytes()
+            }
+        }),
         current_directory: emulator.runtime.current_directory.clone(),
         causes: Vec::new(),
     })?;

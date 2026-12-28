@@ -428,11 +428,22 @@ pub struct ProcessIntent {
     pub origin: String,
     pub depth: usize,
     #[serde(default)]
-    pub stdin: Vec<String>,
+    pub stdin: Vec<u8>,
     #[serde(default)]
     pub current_directory: String,
     #[serde(default)]
     pub causes: Vec<CausalEntity>,
+}
+
+impl ProcessIntent {
+    /// Decode stdin as lines for text-oriented process models.
+    #[must_use]
+    pub fn stdin_lines(&self) -> Vec<String> {
+        String::from_utf8_lossy(&self.stdin)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

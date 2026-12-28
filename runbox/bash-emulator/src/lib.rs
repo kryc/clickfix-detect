@@ -111,6 +111,11 @@ impl BashEmulator {
         self.runtime.initialized_from_host = true;
     }
 
+    /// Set the bytes available to commands reading standard input.
+    pub fn set_stdin(&mut self, input: Vec<u8>) {
+        self.stdin = Some(InputStream::new(input));
+    }
+
     #[must_use]
     pub fn last_status(&self) -> i32 {
         self.runtime.last_status
@@ -718,7 +723,14 @@ impl BashEmulator {
                     if let Some(stdin) = self.stdin.as_mut() {
                         stdin.consume_all();
                     }
-                    self.execute_external(name, arguments, input, input_causes, host, depth)?
+                    self.execute_external(
+                        name,
+                        arguments,
+                        raw_input.unwrap_or_default(),
+                        input_causes,
+                        host,
+                        depth,
+                    )?
                 }
             } else {
                 CommandOutput::default()
@@ -948,7 +960,7 @@ impl BashEmulator {
         &mut self,
         program: &str,
         arguments: &[String],
-        input: Vec<String>,
+        input: Vec<u8>,
         causes: Vec<CausalEntity>,
         host: &mut dyn Host,
         depth: usize,

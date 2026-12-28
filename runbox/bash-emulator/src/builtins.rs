@@ -110,11 +110,14 @@ pub(crate) fn execute(
             )? {
                 return Ok(Some(output));
             }
+            if let Some(stdin) = emulator.stdin.as_mut() {
+                stdin.consume_all();
+            }
             return emulator
                 .execute_external(
                     nested,
                     arguments,
-                    input.to_vec(),
+                    raw_input.unwrap_or_default().to_vec(),
                     input_causes.to_vec(),
                     host,
                     depth,
