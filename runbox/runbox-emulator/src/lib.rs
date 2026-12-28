@@ -3,6 +3,7 @@ mod artifacts;
 mod bash;
 mod cmd;
 mod command_line;
+mod extensions;
 mod launcher_utilities;
 mod linux;
 mod lolbins;
@@ -25,7 +26,11 @@ use thiserror::Error;
 use windows_script_emulator::ScriptError;
 
 pub use emulator_core::RunboxProfile;
+pub use extensions::CommandHandler;
 pub use scheduler::ProcessSlice;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use command_line::{
     basename, expand_environment_variables, has_script_extension, limited,
@@ -70,6 +75,7 @@ pub struct Runbox {
     /// Results of in-progress synchronous child processes, innermost last.
     process_frames: Vec<ProcessResult>,
     scheduler: scheduler::Scheduler,
+    command_handlers: BTreeMap<String, extensions::CommandHandlerHandle>,
 }
 
 impl Default for Runbox {
@@ -85,6 +91,7 @@ impl Runbox {
             host: VirtualHost::from_profile(profile),
             process_frames: Vec::new(),
             scheduler: scheduler::Scheduler::default(),
+            command_handlers: BTreeMap::new(),
         }
     }
 
@@ -94,6 +101,7 @@ impl Runbox {
             host: VirtualHost::new(limits),
             process_frames: Vec::new(),
             scheduler: scheduler::Scheduler::default(),
+            command_handlers: BTreeMap::new(),
         }
     }
 
@@ -103,6 +111,7 @@ impl Runbox {
             host: VirtualHost::macos(limits),
             process_frames: Vec::new(),
             scheduler: scheduler::Scheduler::default(),
+            command_handlers: BTreeMap::new(),
         }
     }
 
@@ -112,6 +121,7 @@ impl Runbox {
             host: VirtualHost::linux(limits),
             process_frames: Vec::new(),
             scheduler: scheduler::Scheduler::default(),
+            command_handlers: BTreeMap::new(),
         }
     }
 
@@ -122,6 +132,25 @@ impl Runbox {
 
     pub fn host_mut(&mut self) -> &mut VirtualHost {
         &mut self.host
+    }
+
+    /// Register a command or interpreter model, replacing any previous handler.
+    ///
+    /// Names use the dispatcher's ASCII-insensitive basename matching, on all
+    /// platforms. A handler takes precedence over built-in models, but does not
+    /// bypass the virtual native-binary execution check.
+    pub fn register_command<H: CommandHandler + 'static>(&mut self, name: &str, handler: H) {
+        self.command_handlers.insert(
+            basename(name).to_ascii_lowercase(),
+            extensions::CommandHandlerHandle(Arc::new(handler)),
+        );
+    }
+
+    /// Remove a registered model and restore normal dispatch for its name.
+    pub fn unregister_command(&mut self, name: &str) -> bool {
+        self.command_handlers
+            .remove(&basename(name).to_ascii_lowercase())
+            .is_some()
     }
 
     /// Dispatch process intents queued by nested emulator activity.
@@ -438,6 +467,43 @@ impl Runbox {
             .with_data("command_line", limited(&intent.command_line, 2_048)),
         );
         if self.block_virtual_binary_execution(intent) {
+            return Ok(None);
+        }
+        if let Some(handler) = self.command_handlers.get(&program).cloned() {
+            let result = handler.0.execute(intent, self)?;
+            self.host.check_analysis_limit()?;
+            self.record_process_result_with_stream_bytes(
+                &[],
+                Some(&result.stdout),
+                &[],
+                Some(&result.stderr),
+                result.exit_code,
+            );
+            if let Some(frame) = self.process_frames.last_mut() {
+                frame.stdin_consumed = result.stdin_consumed;
+                frame.causes.extend(result.causes);
+                frame.causes.extend(intent.causes.iter().cloned());
+                frame.causes.sort();
+                frame.causes.dedup();
+            }
+            for (stream, bytes) in [("stdout", &result.stdout), ("stderr", &result.stderr)] {
+                for line in String::from_utf8_lossy(bytes).lines() {
+                    self.host.emit(
+                        TraceEvent::new(intent.depth, Engine::Runbox, EventKind::Output, line)
+                            .with_data("stream", stream)
+                            .with_data("exit_code", result.exit_code.to_string()),
+                    );
+                }
+            }
+            self.host.emit(
+                TraceEvent::new(
+                    intent.depth,
+                    Engine::Runbox,
+                    EventKind::Command,
+                    "registered command completed",
+                )
+                .with_data("exit_code", result.exit_code.to_string()),
+            );
             return Ok(None);
         }
         if let Some(result) = self.dispatch_extended_utility(&program, intent) {

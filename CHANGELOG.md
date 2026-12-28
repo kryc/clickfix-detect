@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Allow embedders to register virtual command and interpreter handlers.
 - Keep Windows Script read streams attached to virtual files across moves and deletion.
 - Keep Windows Script write streams attached to moved or unlinked virtual files.
 - Reject Windows Script EOF checks on handles belonging to a different host.
