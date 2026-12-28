@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enforce virtual owner execute permission for direct POSIX process launches.
 - Make Bash `-x` tests honor virtual owner execute and directory-search bits.
 - Require searchable parents for virtual file and directory mode changes.
 - Render virtual POSIX permission and special bits in Bash long listings.

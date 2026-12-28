@@ -1672,6 +1672,10 @@ fn bash_children_start_in_the_callers_directory() {
         .host_mut()
         .add_virtual_file("/tmp/work/script.sh", b"cat data\n")
         .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_mode("/tmp/work/script.sh", 0o755)
+        .unwrap();
     let request = |program: &str, args: &[&str]| ProcessIntent {
         program: program.into(),
         args: args.iter().map(|arg| (*arg).into()).collect(),
@@ -1776,6 +1780,60 @@ fn powershell_launched_children_inherit_the_current_directory() {
         .trace
         .iter()
         .any(|event| { event.kind == EventKind::Output && event.message == "from work" }));
+}
+
+#[test]
+fn posix_direct_execution_requires_owner_execute_permission() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tool.sh", b"echo ran > /tmp/ran")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/tool.sh", 0o600)
+            .unwrap();
+        let intent = |program: &str, args: Vec<String>| ProcessIntent {
+            program: program.into(),
+            args,
+            command_line: program.into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let denied = runbox
+            .process_request(intent("/tmp/tool.sh", vec![]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(denied.exit_code, 126);
+        assert!(denied
+            .stderr_lines()
+            .iter()
+            .any(|line| line.contains("Permission denied")));
+        assert!(runbox.host().virtual_file("/tmp/ran").is_none());
+        let interpreted = runbox
+            .process_request(intent("bash", vec!["/tmp/tool.sh".into()]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(interpreted.exit_code, 0);
+        assert_eq!(runbox.host().virtual_file("/tmp/ran"), Some(&b"ran\n"[..]));
+        assert!(runbox.host_mut().remove_virtual_file("/tmp/ran"));
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/tool.sh", 0o700)
+            .unwrap();
+        let allowed = runbox
+            .process_request(intent("/tmp/tool.sh", vec![]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(allowed.exit_code, 0);
+        assert_eq!(runbox.host().virtual_file("/tmp/ran"), Some(&b"ran\n"[..]));
+    }
 }
 
 #[test]
@@ -4623,6 +4681,10 @@ fn associated_shell_script_inherits_binary_stdin() {
     runbox
         .host_mut()
         .write_file("/tmp/read.sh", b"/usr/bin/base64", false, Engine::Bash, 0)
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_mode("/tmp/read.sh", 0o755)
         .unwrap();
     let result = runbox
         .process_request(ProcessIntent {

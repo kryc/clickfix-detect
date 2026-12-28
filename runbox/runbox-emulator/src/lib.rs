@@ -466,7 +466,9 @@ impl Runbox {
             .with_data("origin", &intent.origin)
             .with_data("command_line", limited(&intent.command_line, 2_048)),
         );
-        if self.block_virtual_binary_execution(intent) {
+        if self.block_inaccessible_virtual_execution(intent)
+            || self.block_virtual_binary_execution(intent)
+        {
             return Ok(None);
         }
         if let Some(handler) = self.command_handlers.get(&program).cloned() {
@@ -656,6 +658,26 @@ impl Runbox {
     fn unsupported_executable(&mut self, depth: usize, message: &str) {
         self.record_process_result(&[], &[message.to_owned()], 1);
         self.host.unsupported(Engine::Runbox, depth, message);
+    }
+
+    fn block_inaccessible_virtual_execution(&mut self, intent: &ProcessIntent) -> bool {
+        if self.host.platform() == HostPlatform::Windows {
+            return false;
+        }
+        let Some(path) = self.virtual_program_path(intent) else {
+            return false;
+        };
+        if self.host.can_execute_path(&path) {
+            return false;
+        }
+        let message = format!("{}: Permission denied", intent.program);
+        self.record_process_result(&[], std::slice::from_ref(&message), 126);
+        self.host.emit(
+            TraceEvent::new(intent.depth, Engine::Runbox, EventKind::Output, message)
+                .with_data("stream", "stderr")
+                .with_data("exit_code", "126"),
+        );
+        true
     }
 
     fn block_virtual_binary_execution(&mut self, intent: &ProcessIntent) -> bool {
