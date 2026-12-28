@@ -107,6 +107,7 @@ Linux external `ls` checks directory access and reports explicit file operands.
 Listing the root directory does not include an empty entry for the root itself.
 Linux external `find` reports inaccessible directories without traversing them.
 Bash `touch` reports denied operands and continues with subsequent operands.
+Bash `cp` reports denied destinations as command failures.
 `ProcessResult::stdout` and `stderr` are byte streams, with lossy
 `stdout_lines()` and `stderr_lines()` helpers for text consumers.
 `BashResult` exposes `stdout_bytes` and `stderr_bytes` when available.

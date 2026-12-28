@@ -617,7 +617,7 @@ pub(super) fn copy(
         Ok(bytes) => bytes,
         Err(output) => return Ok(output),
     };
-    host.write_file_from(
+    match host.write_file_from(
         &target,
         &bytes,
         false,
@@ -627,7 +627,13 @@ pub(super) fn copy(
             path: source.clone(),
         }],
         CausalRelation::Copied,
-    )?;
+    ) {
+        Ok(()) => {}
+        Err(HostError::AccessDenied) => {
+            return Ok(failure(format!("cp: {target}: Permission denied")));
+        }
+        Err(error) => return Err(error.into()),
+    }
     Ok(success())
 }
 

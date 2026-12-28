@@ -684,6 +684,20 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn copy_reports_denied_destination_without_aborting() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"source").unwrap();
+    host.add_virtual_file("/tmp/target", b"keep").unwrap();
+    host.set_virtual_file_mode("/tmp/target", 0o400).unwrap();
+    let result = BashEmulator::new()
+        .emulate("cp /tmp/source /tmp/target || echo failed", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["failed"]);
+    assert_eq!(result.stderr, ["cp: /tmp/target: Permission denied"]);
+    assert_eq!(host.virtual_file("/tmp/target"), Some(&b"keep"[..]));
+}
+
+#[test]
 fn touch_reports_denied_creation_and_continues_other_operands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/locked").unwrap();
