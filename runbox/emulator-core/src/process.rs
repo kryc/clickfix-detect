@@ -8,6 +8,7 @@ pub struct ProcessId(pub u64);
 pub enum ProcessState {
     Queued,
     Running,
+    Suspended,
     Exited(i32),
     Interrupted,
     HandedOff,

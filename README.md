@@ -49,6 +49,8 @@ Associated shell scripts also inherit their caller's stdin bytes.
 between top-level pipelines. Callers must keep one host execution scope open
 across all steps. Compound commands and pipeline stages remain synchronous;
 this is not yet a Runbox process scheduler.
+The virtual host can suspend and resume process records while preserving the
+active process context for child launches.
 Nested Bash processes report how many stdin bytes they read, so later commands
 can consume the remainder, including through POSIX process wrappers. Other
 process models may still consume all input; modeled Linux identity, date,

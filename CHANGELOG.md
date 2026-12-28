@@ -27,6 +27,7 @@ move the relevant entries into a dated section.
 - Report a missing crontab input file without consuming stdin.
 - Expose process stdout and stderr as bytes, with text line helpers.
 - Add resumable Bash execution at top-level pipeline boundaries.
+- Add suspend and resume transitions for virtual process records.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
