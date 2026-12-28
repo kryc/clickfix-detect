@@ -8,6 +8,36 @@ fn host() -> VirtualHost {
 }
 
 #[test]
+fn custom_hosts_can_allocate_independent_virtual_file_leases() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let host_read = host
+        .open_virtual_file_read(r"C:\file.txt")
+        .unwrap()
+        .unwrap();
+    let custom_read = emulator_core::VirtualReadLease::allocate().unwrap();
+    assert_ne!(custom_read.handle(), host_read);
+    let read_lifetime = custom_read.downgrade();
+    let read_copy = custom_read.clone();
+    drop(custom_read);
+    assert!(read_lifetime.upgrade().is_some());
+    drop(read_copy);
+    assert!(read_lifetime.upgrade().is_none());
+    assert!(host.close_virtual_file_handle(host_read));
+
+    let host_write = host
+        .open_virtual_file_write(r"C:\file.txt", false)
+        .unwrap()
+        .unwrap();
+    let custom_write = emulator_core::VirtualWriteLease::allocate().unwrap();
+    assert_ne!(custom_write.handle(), host_write);
+    let write_lifetime = custom_write.downgrade();
+    drop(custom_write);
+    assert!(write_lifetime.upgrade().is_none());
+    assert!(host.close_virtual_file_write_handle(host_write));
+}
+
+#[test]
 fn jscript_text_file_streams_preserve_positions() {
     let mut host = host();
     host.add_virtual_file(r"C:\test.txt", b"old").unwrap();

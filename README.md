@@ -196,6 +196,9 @@ open-handle limit is configured by `AnalysisLimits::max_open_virtual_files`
 and shared by read and write handles. Handles cannot be used with an unrelated
 host. Cloning a host copies its existing handles and their positions; handles
 opened independently after cloning are not shared.
+Custom `Host` implementations can allocate read and write leases with
+`VirtualReadLease::allocate` and `VirtualWriteLease::allocate`, enforce their
+own limits, and use `downgrade` to reclaim state after the last lease is dropped.
 
 ## Safety model
 
