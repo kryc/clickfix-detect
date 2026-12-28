@@ -1,5 +1,6 @@
 mod binary_classification;
 mod calibration;
+mod report_binary;
 mod report_causal;
 mod report_files;
 mod report_network;
@@ -9,7 +10,7 @@ mod report_trace;
 mod rules;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
-pub use binary_classification::{BinaryCapability, BinaryInspection, BinaryInspectionRecord};
+pub use binary_classification::BinaryCapability;
 pub use calibration::{
     calibrate, CalibrationClass, CalibrationFeature, CalibrationFrequency, CalibrationInput,
     CalibrationReport, CalibrationSummary,
@@ -17,6 +18,12 @@ pub use calibration::{
 use emulator_core::{
     sha256_hex, AnalysisLimits, Engine, EventKind, HostSnapshot, InspectionStatus, NetworkActivity,
     NetworkPolicy, Observable, ObservableKind, ScriptSignatureStatus,
+};
+pub use report_binary::{
+    BinaryInspection, BinaryInspectionRecord, ReportBinaryFormat, ReportBinaryHardening,
+    ReportBinaryImport, ReportBinaryIndicator, ReportBinaryIndicatorKind,
+    ReportBinaryInspectionSource, ReportBinaryKind, ReportBinarySection, ReportInspectionStatus,
+    ReportSignatureValidation, ReportSignatureValidationStatus,
 };
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 pub use report_files::{
@@ -1328,7 +1335,7 @@ pub fn render_human(report: &AnalysisReport) -> String {
                 write!(output, " [{}]", inspection.architectures.join(", "))
                     .expect("writing to a String cannot fail");
             }
-            if inspection.status == InspectionStatus::Partial {
+            if inspection.status == ReportInspectionStatus::Partial {
                 output.push_str(" (partial)");
             }
             output.push('\n');

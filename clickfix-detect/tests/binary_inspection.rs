@@ -1,6 +1,7 @@
 use base64::Engine as _;
-use clickfix_detect::{Detector, DetectorInput, REPORT_SCHEMA_VERSION};
-use emulator_core::{BinaryFormat, InspectionStatus};
+use clickfix_detect::{
+    Detector, DetectorInput, ReportBinaryFormat, ReportInspectionStatus, REPORT_SCHEMA_VERSION,
+};
 
 #[test]
 fn decoded_linux_binary_is_exposed_in_detector_report() {
@@ -15,11 +16,11 @@ fn decoded_linux_binary_is_exposed_in_detector_report() {
     assert_eq!(report.binary_inspections.len(), 1);
     assert_eq!(
         report.binary_inspections[0].inspection.format,
-        BinaryFormat::Elf
+        ReportBinaryFormat::Elf
     );
     assert_eq!(
         report.binary_inspections[0].inspection.status,
-        InspectionStatus::Complete
+        ReportInspectionStatus::Complete
     );
     assert!(report.artifacts.iter().any(|artifact| {
         artifact.binary_inspection_sha256.as_deref()
@@ -57,6 +58,11 @@ fn detector_classifies_section_entropy_from_neutral_binary_facts() {
     let inspection = &serialized["binary_inspections"][0]["inspection"];
     assert_eq!(inspection["high_entropy_sections"][0], "PT_LOAD[0]");
     assert_eq!(inspection["capabilities"], serde_json::json!([]));
+    let mut mapped_facts = inspection.clone();
+    let fields = mapped_facts.as_object_mut().unwrap();
+    fields.remove("high_entropy_sections");
+    fields.remove("capabilities");
+    assert_eq!(mapped_facts, facts);
     let _: clickfix_detect::AnalysisReport = serde_json::from_value(serialized).unwrap();
 }
 
