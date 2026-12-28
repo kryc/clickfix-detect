@@ -49,6 +49,14 @@ Cross-emulator Windows primitives live under `emulator_core::windows`. Every
 package uses the contracts in `emulator-core`; external commands return typed
 synchronous results when runbox has a model and remain deferred intents
 otherwise.
+Embedders can register a `CommandHandler` with `Runbox::register_command` to
+model commands or interpreters using the virtual `Host`. Matching uses an
+ASCII-insensitive executable basename on every platform; registered handlers
+override built-in models but do not bypass virtual native-binary checks.
+`unregister_command` restores normal dispatch. Handlers receive the launch
+context and return byte streams, exit status, stdin consumption, and causes;
+their output is also represented as lossy text in trace events. Handler code
+is trusted embedder code, not sandboxed by Runbox.
 `ProcessIntent::stdin` carries exact bytes, including binary data and final
 newlines; text-oriented models can use `stdin_lines()` for a lossy line view.
 Bash forwards inherited and redirected stdin to external processes.

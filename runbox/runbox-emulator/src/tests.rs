@@ -4777,3 +4777,159 @@ fn process_results_expose_primary_byte_streams() {
     assert_eq!(result.stderr, b"xyz");
     assert_eq!(result.stderr_lines(), ["xyz"]);
 }
+
+struct TestCommand;
+
+impl crate::CommandHandler for TestCommand {
+    fn execute(
+        &self,
+        intent: &ProcessIntent,
+        host: &mut dyn Host,
+    ) -> Result<ProcessResult, emulator_core::HostError> {
+        assert_eq!(intent.args, ["argument"]);
+        assert_eq!(intent.current_directory, "/tmp");
+        host.write_file(
+            "/tmp/extension",
+            &intent.stdin,
+            false,
+            Engine::Runbox,
+            intent.depth,
+        )?;
+        Ok(ProcessResult {
+            stdout: vec![0, 0xff],
+            stderr: b"error".to_vec(),
+            exit_code: 17,
+            stdin_consumed: Some(1),
+            causes: vec![emulator_core::CausalEntity::VirtualFile {
+                path: "/tmp/extension".into(),
+            }],
+        })
+    }
+}
+
+fn extension_intent() -> ProcessIntent {
+    ProcessIntent {
+        program: "/usr/bin/CUSTOM".into(),
+        args: vec!["argument".into()],
+        command_line: "CUSTOM argument".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: b"input".to_vec(),
+        current_directory: "/tmp".into(),
+        causes: vec![emulator_core::CausalEntity::VirtualFile {
+            path: "/tmp/source".into(),
+        }],
+    }
+}
+
+#[test]
+fn registered_command_preserves_context_bytes_and_causality() {
+    for max_trace_events in [0, 100] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_trace_events,
+            ..AnalysisLimits::default()
+        });
+        runbox.register_command("custom", TestCommand);
+        let result = runbox.process_request(extension_intent()).unwrap().unwrap();
+        assert_eq!(result.stdout, b"\0\xff");
+        assert_eq!(result.stderr, b"error");
+        assert_eq!(result.exit_code, 17);
+        assert_eq!(result.stdin_consumed, Some(1));
+        assert_eq!(result.causes.len(), 2);
+        assert_eq!(
+            runbox
+                .host_mut()
+                .read_file("/tmp/extension", Engine::Runbox, 0),
+            Some(b"input".to_vec())
+        );
+    }
+}
+
+#[test]
+fn registered_command_runs_in_scheduled_dispatch_and_can_be_removed() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.register_command("/somewhere/custom", TestCommand);
+    runbox.process_intent(extension_intent()).unwrap();
+    let result = runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .unwrap();
+    assert_eq!(result.stdout, b"\0\xff");
+    assert_eq!(result.exit_code, 17);
+    assert_eq!(result.causes.len(), 2);
+    assert!(runbox.unregister_command("CUSTOM"));
+    assert!(!runbox.unregister_command("custom"));
+    assert_eq!(
+        runbox
+            .process_request(extension_intent())
+            .unwrap()
+            .unwrap()
+            .exit_code,
+        1
+    );
+}
+
+struct TextCommand;
+
+impl crate::CommandHandler for TextCommand {
+    fn execute(
+        &self,
+        _intent: &ProcessIntent,
+        _host: &mut dyn Host,
+    ) -> Result<ProcessResult, emulator_core::HostError> {
+        Ok(ProcessResult {
+            stdout: b"custom output\n".to_vec(),
+            stderr: b"custom error\n".to_vec(),
+            ..ProcessResult::default()
+        })
+    }
+}
+
+#[test]
+fn registered_command_overrides_builtin_and_exposes_output_in_snapshot() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.register_command("whoami", TextCommand);
+    let result = runbox
+        .emulate(RunboxInput::RawCommand("whoami".into()))
+        .unwrap();
+    for (stream, message) in [("stdout", "custom output"), ("stderr", "custom error")] {
+        assert!(result.snapshot.trace.iter().any(|event| {
+            event.kind == EventKind::Output
+                && event.message == message
+                && event.data.get("stream").map(String::as_str) == Some(stream)
+        }));
+    }
+    assert!(runbox.unregister_command("whoami"));
+    let result = runbox
+        .emulate(RunboxInput::RawCommand("whoami".into()))
+        .unwrap();
+    assert!(result
+        .snapshot
+        .trace
+        .iter()
+        .any(|event| event.message == "analysis"));
+}
+
+struct LimitedCommand;
+
+impl crate::CommandHandler for LimitedCommand {
+    fn execute(
+        &self,
+        _intent: &ProcessIntent,
+        _host: &mut dyn Host,
+    ) -> Result<ProcessResult, emulator_core::HostError> {
+        Err(emulator_core::HostError::StepLimit)
+    }
+}
+
+#[test]
+fn registered_command_propagates_resource_limits() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.register_command("custom", LimitedCommand);
+    assert!(matches!(
+        runbox.process_request(extension_intent()),
+        Err(emulator_core::HostError::StepLimit)
+    ));
+}
