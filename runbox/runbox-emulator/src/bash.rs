@@ -1,5 +1,5 @@
 use bash_emulator::BashEmulator;
-use emulator_core::{ArtifactKind, Engine, EventKind, Host, ProcessIntent, TraceEvent};
+use emulator_core::{ArtifactKind, Engine, EventKind, Host, HostError, ProcessIntent, TraceEvent};
 
 use crate::{Runbox, RunboxError};
 
@@ -67,13 +67,26 @@ impl Runbox {
             .position(|argument| !argument.starts_with('-'));
         if let Some(index) = script_index {
             let path = &self.resolve_launch_path(&intent.current_directory, &arguments[index]);
-            let Some(bytes) = self.host.read_file(path, Engine::Bash, depth) else {
-                self.host.unsupported(
-                    Engine::Bash,
-                    depth,
-                    &format!("shell script is absent from the virtual filesystem: {path}"),
-                );
-                return Ok(None);
+            let bytes = match self.host.try_read_file(path, Engine::Bash, depth) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => {
+                    self.host.unsupported(
+                        Engine::Bash,
+                        depth,
+                        &format!("shell script is absent from the virtual filesystem: {path}"),
+                    );
+                    return Ok(None);
+                }
+                Err(HostError::AccessDenied) => {
+                    self.record_process_error(
+                        Engine::Bash,
+                        depth,
+                        &format!("{shell}: {path}: Permission denied"),
+                        126,
+                    );
+                    return Ok(None);
+                }
+                Err(error) => return Err(error.into()),
             };
             let script = String::from_utf8_lossy(&bytes);
             self.host.add_artifact(

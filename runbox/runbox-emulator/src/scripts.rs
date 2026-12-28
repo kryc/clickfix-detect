@@ -1,6 +1,6 @@
 use cmd_emulator::CmdEmulator;
 use emulator_core::{
-    ArtifactKind, Engine, EventKind, Host, NetworkIntent, ProcessIntent, TraceEvent,
+    ArtifactKind, Engine, EventKind, Host, HostError, NetworkIntent, ProcessIntent, TraceEvent,
 };
 use regex::Regex;
 use std::sync::LazyLock;
@@ -303,13 +303,29 @@ impl Runbox {
             "resolving shell association",
         )?;
         let extension = extension(path);
-        let Some(bytes) = self.host.read_file(path, Engine::ShellAssociation, depth) else {
-            self.host.unsupported(
-                Engine::ShellAssociation,
-                depth,
-                &format!("associated file is absent from the virtual filesystem: {path}"),
-            );
-            return Ok(());
+        let bytes = match self
+            .host
+            .try_read_file(path, Engine::ShellAssociation, depth)
+        {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                self.host.unsupported(
+                    Engine::ShellAssociation,
+                    depth,
+                    &format!("associated file is absent from the virtual filesystem: {path}"),
+                );
+                return Ok(());
+            }
+            Err(HostError::AccessDenied) => {
+                self.record_process_error(
+                    Engine::ShellAssociation,
+                    depth,
+                    &format!("{path}: Permission denied"),
+                    126,
+                );
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
         };
         let content = String::from_utf8_lossy(&bytes);
         if extension == "ps1" {

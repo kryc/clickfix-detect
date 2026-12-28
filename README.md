@@ -240,6 +240,7 @@ Changing virtual modes requires search permission on ancestor directories.
 Bash `-x` tests the virtual owner's execute or directory-search bit.
 Direct POSIX execution of a virtual file requires owner execute permission;
 passing a readable script to an interpreter does not.
+Unreadable virtual shell scripts fail with a permission diagnostic.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

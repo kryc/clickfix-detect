@@ -660,6 +660,15 @@ impl Runbox {
         self.host.unsupported(Engine::Runbox, depth, message);
     }
 
+    fn record_process_error(&mut self, engine: Engine, depth: usize, message: &str, code: i32) {
+        self.record_process_result(&[], &[message.to_owned()], code);
+        self.host.emit(
+            TraceEvent::new(depth, engine, EventKind::Output, message)
+                .with_data("stream", "stderr")
+                .with_data("exit_code", code.to_string()),
+        );
+    }
+
     fn block_inaccessible_virtual_execution(&mut self, intent: &ProcessIntent) -> bool {
         if self.host.platform() == HostPlatform::Windows {
             return false;
@@ -671,12 +680,7 @@ impl Runbox {
             return false;
         }
         let message = format!("{}: Permission denied", intent.program);
-        self.record_process_result(&[], std::slice::from_ref(&message), 126);
-        self.host.emit(
-            TraceEvent::new(intent.depth, Engine::Runbox, EventKind::Output, message)
-                .with_data("stream", "stderr")
-                .with_data("exit_code", "126"),
-        );
+        self.record_process_error(Engine::Runbox, intent.depth, &message, 126);
         true
     }
 

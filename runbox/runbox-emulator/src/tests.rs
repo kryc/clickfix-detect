@@ -1783,6 +1783,51 @@ fn powershell_launched_children_inherit_the_current_directory() {
 }
 
 #[test]
+fn unreadable_shell_scripts_report_permission_failure() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/no-read.sh", b"echo ran > /tmp/ran")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/no-read.sh", 0o100)
+            .unwrap();
+        for (program, args) in [
+            ("/tmp/no-read.sh", vec![]),
+            ("bash", vec!["/tmp/no-read.sh".into()]),
+        ] {
+            let result = runbox
+                .process_request(ProcessIntent {
+                    program: program.into(),
+                    args,
+                    command_line: program.into(),
+                    origin: "test".into(),
+                    depth: 1,
+                    stdin: Vec::new(),
+                    current_directory: "/tmp".into(),
+                    causes: Vec::new(),
+                })
+                .unwrap()
+                .unwrap();
+            assert_ne!(result.exit_code, 0, "{program}");
+            assert!(
+                result
+                    .stderr_lines()
+                    .iter()
+                    .any(|line| line.contains("Permission denied")),
+                "{program}: {:?}",
+                result.stderr_lines()
+            );
+            assert!(runbox.host().virtual_file("/tmp/ran").is_none());
+        }
+    }
+}
+
+#[test]
 fn posix_direct_execution_requires_owner_execute_permission() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),
