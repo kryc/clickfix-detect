@@ -87,6 +87,17 @@ fn parse_expression_kind(parser: &ParsedSource, expression: &str) -> Option<Expr
         )));
     }
 
+    for operators in binary_precedence() {
+        if let Some((left, operator, right)) = find_top_level_binary(parser, expression, operators)
+        {
+            return Some(ExpressionKind::Binary {
+                left: Box::new(parse_expression(parser, left)?),
+                operator: operator.into(),
+                right: Box::new(parse_expression(parser, right)?),
+            });
+        }
+    }
+
     for type_name in [
         "char",
         "char[]",
@@ -126,16 +137,6 @@ fn parse_expression_kind(parser: &ParsedSource, expression: &str) -> Option<Expr
         }
     }
 
-    for operators in binary_precedence() {
-        if let Some((left, operator, right)) = find_top_level_binary(parser, expression, operators)
-        {
-            return Some(ExpressionKind::Binary {
-                left: Box::new(parse_expression(parser, left)?),
-                operator: operator.into(),
-                right: Box::new(parse_expression(parser, right)?),
-            });
-        }
-    }
     for unary in ["-not", "!", "-bnot", "-", "+"] {
         if let Some(rest) = strip_prefix_case_insensitive(expression, unary) {
             if !rest.trim().is_empty() {

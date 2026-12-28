@@ -546,6 +546,25 @@ fn compares_values_with_type_literals() {
 }
 
 #[test]
+fn cast_expressions_bind_before_binary_operators() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for (expression, expected) in [
+        ("[byte[]](1,2) -is [byte[]]", true),
+        ("[byte[]](1,2) -isnot [byte[]]", false),
+        ("[int]2 -eq 3", false),
+        ("[string]'a' -eq 'a'", true),
+    ] {
+        let result = emulator.emulate(expression, &mut host, 0).unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::Bool(expected)),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn short_circuits_logical_operators() {
     let (stdout, _) = emulate(
         r"

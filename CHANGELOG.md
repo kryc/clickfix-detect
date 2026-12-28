@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Parse PowerShell casts before binary operators without swallowing comparisons.
 - Respect read-only Windows virtual files during deletion, including force options.
 - Prevent moves from replacing read-only Windows virtual files.
 - Reject new writes to read-only Windows virtual files while preserving existing handles.
