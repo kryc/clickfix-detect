@@ -37,6 +37,8 @@ Unreachable text streams are collected between submissions and, when handle
 capacity is exhausted, between top-level JScript statements. Nested execution
 is collected after it returns.
 Text streams also support character-counted `Read` and `SkipLine`.
+Handle-backed reads fetch only the requested range or line, rather than the
+entire virtual file.
 `OpenTextFile` requires the create flag for a missing file.
 
 Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches

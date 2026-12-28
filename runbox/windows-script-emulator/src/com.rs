@@ -558,28 +558,26 @@ fn call_text_file(
             if mode != TextFileMode::Read {
                 return Err(ScriptError::Runtime("text stream is not readable".into()));
             }
-            let bytes = if let Some(lease) = read_lease {
-                let handle = lease.handle();
-                if !host.seek_virtual_file_handle(handle, 0) {
-                    return Err(ScriptError::Runtime("text stream host changed".into()));
+            if let Some(lease) = read_lease {
+                let (value, next) = read_leased_text_file(
+                    lease,
+                    position,
+                    member,
+                    arguments,
+                    host,
+                    runtime.engine(),
+                    depth,
+                    path,
+                )?;
+                if let Some(ComObject::TextFile { position, .. }) = runtime.com_objects.get_mut(id)
+                {
+                    *position = next;
                 }
-                let bytes = host
-                    .read_virtual_file_handle(handle, usize::MAX)?
-                    .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
-                host.emit(
-                    TraceEvent::new(
-                        depth,
-                        runtime.engine(),
-                        EventKind::FileRead,
-                        format!("read virtual file {path}"),
-                    )
-                    .with_data("found", "true"),
-                );
-                bytes
-            } else {
-                host.read_file(path, runtime.engine(), depth)
-                    .unwrap_or_default()
-            };
+                return Ok(value);
+            }
+            let bytes = host
+                .read_file(path, runtime.engine(), depth)
+                .unwrap_or_default();
             let start = position.min(bytes.len());
             let (end, next) = if matches!(member, "readline" | "skipline") {
                 let end = bytes[start..]
@@ -646,6 +644,106 @@ fn call_text_file(
         }
         _ => Ok(Value::Undefined),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_leased_text_file(
+    lease: &VirtualReadLease,
+    position: usize,
+    member: &str,
+    arguments: &[Value],
+    host: &mut dyn Host,
+    engine: emulator_core::Engine,
+    depth: usize,
+    path: &str,
+) -> Result<(Value, usize), ScriptError> {
+    let handle = lease.handle();
+    let size = host.virtual_read_handle_size(handle).ok_or_else(|| {
+        ScriptError::Runtime("text stream host changed or handle is invalid".into())
+    })?;
+    let start = position.min(size);
+    if !host.seek_virtual_file_handle(handle, start) {
+        return Err(ScriptError::Runtime("text stream host changed".into()));
+    }
+    host.emit(
+        TraceEvent::new(
+            depth,
+            engine,
+            EventKind::FileRead,
+            format!("read virtual file {path}"),
+        )
+        .with_data("found", "true"),
+    );
+    if matches!(member, "read" | "readall") {
+        let count = if member == "read" {
+            let count = argument(arguments, 0).number();
+            if !count.is_finite() || count < 0.0 {
+                return Err(ScriptError::Runtime("invalid text read length".into()));
+            }
+            count as usize
+        } else {
+            usize::MAX
+        };
+        let bytes = host
+            .read_virtual_file_handle(handle, count.saturating_mul(4))?
+            .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
+        let end = if member == "read" {
+            utf8_prefix_bytes(&bytes, count)
+        } else {
+            bytes.len()
+        };
+        return Ok((
+            Value::String(String::from_utf8_lossy(&bytes[..end]).into_owned()),
+            start + end,
+        ));
+    }
+
+    let mut line = Vec::new();
+    let mut next = start;
+    loop {
+        let bytes = host
+            .read_virtual_file_handle(handle, 4096)?
+            .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
+        if bytes.is_empty() {
+            break;
+        }
+        let end = bytes.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+        let line_end = end.unwrap_or(bytes.len());
+        if member != "skipline" {
+            line.try_reserve(line_end).map_err(|_| {
+                emulator_core::HostError::ContentStorage(
+                    emulator_core::content::ContentStoreError::Allocation,
+                )
+            })?;
+            line.extend_from_slice(&bytes[..line_end]);
+        }
+        next += line_end;
+        if let Some(end) = end {
+            next += 1;
+            if bytes[end] == b'\r' {
+                let following = if let Some(byte) = bytes.get(end + 1) {
+                    Some(*byte)
+                } else {
+                    host.read_virtual_file_handle(handle, 1)?
+                        .ok_or_else(|| {
+                            ScriptError::Runtime("text stream handle is invalid".into())
+                        })?
+                        .first()
+                        .copied()
+                };
+                if following == Some(b'\n') {
+                    next += 1;
+                }
+            }
+            break;
+        }
+    }
+    let value = if member == "skipline" {
+        Value::Undefined
+    } else {
+        Value::String(String::from_utf8_lossy(&line).into_owned())
+    };
+    Ok((value, next))
 }
 
 fn utf8_prefix_bytes(bytes: &[u8], mut count: usize) -> usize {

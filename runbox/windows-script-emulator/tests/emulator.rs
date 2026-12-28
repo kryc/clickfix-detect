@@ -262,6 +262,34 @@ var files = [f.OpenTextFile("C:\\file.txt", 1)];"#,
 }
 
 #[test]
+fn text_stream_reads_across_chunk_and_utf8_boundaries() {
+    let mut host = host();
+    let mut bytes = vec![b'a'; 4095];
+    bytes.extend_from_slice(b"\r\n");
+    bytes.extend_from_slice("é".as_bytes());
+    bytes.extend_from_slice(&[0xff, b'x', b'\n']);
+    host.add_virtual_file(r"C:\file.txt", &bytes).unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\file.txt", 1);
+WScript.Echo(input.ReadLine().length);
+WScript.Echo(input.Read(1));
+WScript.Echo(input.Read(1));
+WScript.Echo(input.ReadLine());
+WScript.Echo(input.AtEndOfStream);
+input.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["4095", "é", "�", "x", "true"]);
+}
+
+#[test]
 fn text_stream_eof_rejects_a_different_host() {
     let mut host = host();
     host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
