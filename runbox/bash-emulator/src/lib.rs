@@ -91,6 +91,12 @@ pub struct BashExecution {
 #[derive(Debug)]
 enum WaitRequest {
     All(Vec<u64>),
+    Processes(Vec<WaitTarget>),
+    Invalid(i32, String),
+}
+
+#[derive(Debug)]
+enum WaitTarget {
     Process(u64),
     Invalid(i32, String),
 }
@@ -350,27 +356,28 @@ impl BashExecution {
         );
         self.waiting = Some(match arguments.as_slice() {
             [] => WaitRequest::All(self.emulator.runtime.background_jobs.clone()),
-            [argument] if !argument.starts_with('-') => match argument.parse::<u64>() {
-                Ok(pid) if self.emulator.runtime.background_jobs.contains(&pid) => {
-                    WaitRequest::Process(pid)
-                }
-                Ok(_) => WaitRequest::Invalid(
-                    127,
-                    format!("bash: wait: {argument}: not a child of this shell"),
-                ),
-                Err(_) => WaitRequest::Invalid(
-                    1,
-                    format!("bash: wait: {argument}: numeric argument required"),
-                ),
-            },
-            _ => {
-                host.unsupported(
-                    Engine::Bash,
-                    self.depth,
-                    "wait options and multiple operands are not modeled",
-                );
+            arguments if arguments.iter().any(|argument| argument.starts_with('-')) => {
+                host.unsupported(Engine::Bash, self.depth, "wait options are not modeled");
                 WaitRequest::Invalid(2, "bash: wait: unsupported arguments".into())
             }
+            arguments => WaitRequest::Processes(
+                arguments
+                    .iter()
+                    .map(|argument| match argument.parse::<u64>() {
+                        Ok(pid) if self.emulator.runtime.background_jobs.contains(&pid) => {
+                            WaitTarget::Process(pid)
+                        }
+                        Ok(_) => WaitTarget::Invalid(
+                            127,
+                            format!("bash: wait: {argument}: not a child of this shell"),
+                        ),
+                        Err(_) => WaitTarget::Invalid(
+                            1,
+                            format!("bash: wait: {argument}: numeric argument required"),
+                        ),
+                    })
+                    .collect(),
+            ),
         });
         Ok(())
     }
@@ -385,7 +392,7 @@ impl BashExecution {
                 Some(ProcessState::Queued | ProcessState::Running | ProcessState::Suspended)
             )
         };
-        let (code, message) = match waiting {
+        let (code, messages) = match waiting {
             WaitRequest::All(ids) if ids.iter().any(|id| pending(*id)) => return false,
             WaitRequest::All(ids)
                 if ids.iter().any(|id| {
@@ -395,23 +402,45 @@ impl BashExecution {
                     )
                 }) =>
             {
-                (127, Some("bash: wait: process status unavailable".into()))
+                (127, vec!["bash: wait: process status unavailable".into()])
             }
-            WaitRequest::All(_) => (0, None),
-            WaitRequest::Process(id) if pending(*id) => return false,
-            WaitRequest::Process(id) => match host.process_state(ProcessId(*id)) {
-                Some(ProcessState::Exited(code)) => (code, None),
-                Some(ProcessState::Interrupted) => (1, None),
-                _ => (
-                    127,
-                    Some(format!("bash: wait: {id}: process status unavailable")),
-                ),
-            },
-            WaitRequest::Invalid(code, message) => (*code, Some(message.clone())),
+            WaitRequest::All(_) => (0, Vec::new()),
+            WaitRequest::Processes(targets) => {
+                if targets
+                    .iter()
+                    .any(|target| matches!(target, WaitTarget::Process(id) if pending(*id)))
+                {
+                    return false;
+                }
+                let mut code = 0;
+                let mut messages = Vec::new();
+                for target in targets {
+                    match target {
+                        WaitTarget::Process(id) => {
+                            code = match host.process_state(ProcessId(*id)) {
+                                Some(ProcessState::Exited(code)) => code,
+                                Some(ProcessState::Interrupted) => 1,
+                                _ => {
+                                    messages.push(format!(
+                                        "bash: wait: {id}: process status unavailable"
+                                    ));
+                                    127
+                                }
+                            };
+                        }
+                        WaitTarget::Invalid(status, message) => {
+                            code = *status;
+                            messages.push(message.clone());
+                        }
+                    }
+                }
+                (code, messages)
+            }
+            WaitRequest::Invalid(code, message) => (*code, vec![message.clone()]),
         };
-        if let Some(message) = message {
+        if !messages.is_empty() {
             self.aggregate.append_stderr(&mut CommandOutput {
-                stderr: vec![message],
+                stderr: messages,
                 ..CommandOutput::default()
             });
         }

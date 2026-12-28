@@ -4244,7 +4244,50 @@ fn cooperative_bash_wait_reports_unsupported_options_without_spawning() {
         .host()
         .trace_events()
         .iter()
-        .any(|event| { event.message == "wait options and multiple operands are not modeled" }));
+        .any(|event| { event.message == "wait options are not modeled" }));
+}
+
+#[test]
+fn cooperative_bash_wait_handles_multiple_process_ids_in_order() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false && echo skipped & first=$!; true && echo child & second=$!; wait \"$first\" \"$second\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"0\n");
+    assert!(result.stderr.is_empty());
+    assert_eq!(runbox.host().processes().len(), 3);
+}
+
+#[test]
+fn cooperative_bash_wait_reports_invalid_operands_but_returns_last_status() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "true & job=$!; wait 999 \"$job\"; echo \"$?\"; wait \"$job\" 999; echo \"$?\"; wait nope \"$job\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"0\n127\n0\n");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(stderr.matches("not a child of this shell").count(), 2);
+    assert_eq!(stderr.matches("numeric argument required").count(), 1);
 }
 
 #[test]
