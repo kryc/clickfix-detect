@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Group Bash file utility implementations in a dedicated module.
 - Prevent Linux external `find` from traversing inaccessible directories.
 - Enforce virtual permissions and file operands in Linux external `ls`.
 - Separate shared trace and observable models into a core module.
