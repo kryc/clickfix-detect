@@ -642,3 +642,25 @@ fn base64_empty_input_writes_no_bytes() {
         .unwrap();
     assert_eq!(host.virtual_file("/tmp/empty"), Some(&b""[..]));
 }
+
+#[test]
+fn binary_stdout_redirected_to_stderr_preserves_bytes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    BashEmulator::new()
+        .emulate("printf AP8= | base64 -d 1>&2 2>/tmp/err", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/err"), Some(&b"\0\xff"[..]));
+}
+
+#[test]
+fn binary_stderr_can_be_merged_back_into_stdout() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    BashEmulator::new()
+        .emulate(
+            "printf AP8= | base64 -d 1>&2 2>&1 | base64 > /tmp/encoded",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/encoded"), Some(&b"AP8=\n"[..]));
+}

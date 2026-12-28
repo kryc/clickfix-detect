@@ -71,6 +71,7 @@ pub(crate) struct CommandOutput {
     pub stdout: Vec<String>,
     pub raw_stdout: Option<Vec<u8>>,
     pub stderr: Vec<String>,
+    pub raw_stderr: Option<Vec<u8>>,
     pub code: i32,
     pub causes: Vec<CausalEntity>,
 }
@@ -95,6 +96,26 @@ impl CommandOutput {
         other.raw_stdout = None;
         self.stdout = bytes_to_lines(&bytes);
         self.raw_stdout = Some(bytes);
+    }
+
+    pub(crate) fn append_stderr(&mut self, other: &mut CommandOutput) {
+        if self.raw_stderr.is_none() && other.raw_stderr.is_none() {
+            self.stderr.append(&mut other.stderr);
+            return;
+        }
+        let mut bytes = self
+            .raw_stderr
+            .take()
+            .unwrap_or_else(|| lines_to_bytes(&self.stderr));
+        bytes.extend(
+            other
+                .raw_stderr
+                .take()
+                .unwrap_or_else(|| lines_to_bytes(&other.stderr)),
+        );
+        other.stderr.clear();
+        self.stderr = bytes_to_lines(&bytes);
+        self.raw_stderr = Some(bytes);
     }
 }
 
@@ -312,7 +333,7 @@ impl BashEmulator {
             }
             let mut output = self.execute_pipeline(document, &item.pipeline, host, depth)?;
             aggregate.append_stdout(&mut output);
-            aggregate.stderr.append(&mut output.stderr);
+            aggregate.append_stderr(&mut output);
             aggregate.causes.append(&mut output.causes);
             aggregate.causes.sort();
             aggregate.causes.dedup();
@@ -331,7 +352,7 @@ impl BashEmulator {
     ) -> Result<CommandOutput, BashError> {
         let previous_causes = std::mem::take(&mut self.pipe_causes);
         self.pipe_causes.clone_from(&previous_causes);
-        let mut aggregate_stderr = Vec::new();
+        let mut aggregate_stderr = CommandOutput::default();
         let mut output = CommandOutput::default();
         let mut piped = None;
         for (index, command) in pipeline.commands.iter().enumerate() {
@@ -349,7 +370,7 @@ impl BashEmulator {
             } else {
                 self.execute_command(document, command, host, depth)?
             };
-            aggregate_stderr.append(&mut output.stderr);
+            aggregate_stderr.append_stderr(&mut output);
             if index + 1 < pipeline.commands.len() {
                 piped = Some(InputStream::new(output.stdout_bytes()));
                 output.stdout.clear();
@@ -358,7 +379,8 @@ impl BashEmulator {
             }
         }
         self.pipe_causes = previous_causes;
-        output.stderr = aggregate_stderr;
+        output.stderr = aggregate_stderr.stderr;
+        output.raw_stderr = aggregate_stderr.raw_stderr;
         if pipeline.negated {
             output.code = i32::from(output.code == 0);
         }
@@ -386,7 +408,7 @@ impl BashEmulator {
                     let mut condition_output =
                         self.execute_program(document, condition, host, depth + 1)?;
                     aggregate.append_stdout(&mut condition_output);
-                    aggregate.stderr.append(&mut condition_output.stderr);
+                    aggregate.append_stderr(&mut condition_output);
                     if condition_output.code == 0 {
                         selected = Some(body);
                         break;
@@ -395,7 +417,7 @@ impl BashEmulator {
                 if let Some(body) = selected.or(else_body.as_ref()) {
                     let mut body_output = self.execute_program(document, body, host, depth + 1)?;
                     aggregate.append_stdout(&mut body_output);
-                    aggregate.stderr.append(&mut body_output.stderr);
+                    aggregate.append_stderr(&mut body_output);
                     aggregate.code = body_output.code;
                 }
                 aggregate
@@ -443,7 +465,7 @@ impl BashEmulator {
                     self.runtime.variables.insert(name.clone(), value);
                     let mut iteration = self.execute_program(document, body, host, depth + 1)?;
                     aggregate.append_stdout(&mut iteration);
-                    aggregate.stderr.append(&mut iteration.stderr);
+                    aggregate.append_stderr(&mut iteration);
                     aggregate.code = iteration.code;
                     match self.runtime.flow {
                         FlowControl::Break => {
@@ -473,7 +495,7 @@ impl BashEmulator {
                     }
                     let mut iteration = self.execute_program(document, body, host, depth + 1)?;
                     aggregate.append_stdout(&mut iteration);
-                    aggregate.stderr.append(&mut iteration.stderr);
+                    aggregate.append_stderr(&mut iteration);
                     aggregate.code = iteration.code;
                     match self.runtime.flow {
                         FlowControl::Break => {
@@ -503,7 +525,7 @@ impl BashEmulator {
                     let mut condition_output =
                         self.execute_program(document, condition, host, depth + 1)?;
                     aggregate.append_stdout(&mut condition_output);
-                    aggregate.stderr.append(&mut condition_output.stderr);
+                    aggregate.append_stderr(&mut condition_output);
                     let selected = if *until {
                         condition_output.code != 0
                     } else {
@@ -514,7 +536,7 @@ impl BashEmulator {
                     }
                     let mut iteration = self.execute_program(document, body, host, depth + 1)?;
                     aggregate.append_stdout(&mut iteration);
-                    aggregate.stderr.append(&mut iteration.stderr);
+                    aggregate.append_stderr(&mut iteration);
                     aggregate.code = iteration.code;
                     match self.runtime.flow {
                         FlowControl::Break => {
@@ -814,7 +836,7 @@ impl BashEmulator {
             nested.pipe_causes = vec![CausalEntity::VirtualFile { path }];
             let mut result = nested.execute_source(&command, host, depth + 1)?;
             output.append_stdout(&mut result);
-            output.stderr.append(&mut result.stderr);
+            output.append_stderr(&mut result);
             output.causes.append(&mut result.causes);
             output.code = result.code;
         }
@@ -907,12 +929,17 @@ impl BashEmulator {
                 if redirection.fd == 2 && redirection.merge_fd == Some(1) {
                     let mut stderr = CommandOutput {
                         stdout: std::mem::take(&mut output.stderr),
+                        raw_stdout: output.raw_stderr.take(),
                         ..CommandOutput::default()
                     };
                     output.append_stdout(&mut stderr);
                 } else if redirection.fd == 1 && redirection.merge_fd == Some(2) {
-                    output.stderr.append(&mut output.stdout);
-                    output.raw_stdout = None;
+                    let mut stdout = CommandOutput {
+                        stderr: std::mem::take(&mut output.stdout),
+                        raw_stderr: output.raw_stdout.take(),
+                        ..CommandOutput::default()
+                    };
+                    output.append_stderr(&mut stdout);
                 }
                 continue;
             }
@@ -938,7 +965,10 @@ impl BashEmulator {
                     .take()
                     .unwrap_or_else(|| lines_to_bytes(&lines))
             } else {
-                lines_to_bytes(&lines)
+                output
+                    .raw_stderr
+                    .take()
+                    .unwrap_or_else(|| lines_to_bytes(&lines))
             };
             host.write_file(
                 &path,
@@ -1007,6 +1037,7 @@ impl BashEmulator {
                     stdout,
                     raw_stdout: stdout_bytes,
                     stderr,
+                    raw_stderr: None,
                     code: exit_code,
                     causes,
                 })
