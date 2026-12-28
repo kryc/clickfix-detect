@@ -1065,8 +1065,15 @@ fn move_file(
     };
     let source = emulator.runtime.resolve_path(source);
     let target = emulator.runtime.resolve_path(target);
-    if !host.move_file(&source, &target, Engine::Bash, depth)? {
-        return Ok(failure(format!("mv: unable to move {source}")));
+    match host.move_file(&source, &target, Engine::Bash, depth) {
+        Ok(true) => {}
+        Ok(false) => return Ok(failure(format!("mv: unable to move {source}"))),
+        Err(HostError::AccessDenied) => {
+            return Ok(failure(format!(
+                "mv: cannot move {source} to {target}: Permission denied"
+            )));
+        }
+        Err(error) => return Err(error.into()),
     }
     host.add_causal_edge(emulator_core::CausalEdge {
         from: CausalEntity::VirtualFile { path: source },

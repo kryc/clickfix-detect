@@ -324,6 +324,24 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn move_reports_parent_directory_permission_failure() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/from/file", b"source").unwrap();
+    host.add_virtual_directory("/tmp/to").unwrap();
+    host.set_virtual_directory_mode("/tmp/to", 0o500).unwrap();
+    let output = BashEmulator::new()
+        .emulate("mv /tmp/from/file /tmp/to/file", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["mv: cannot move /tmp/from/file to /tmp/to/file: Permission denied"]
+    );
+    assert_eq!(host.virtual_file("/tmp/from/file"), Some(&b"source"[..]));
+    assert!(host.virtual_file("/tmp/to/file").is_none());
+}
+
+#[test]
 fn move_does_not_require_read_permission_on_source() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-read", b"secret").unwrap();

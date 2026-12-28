@@ -223,6 +223,8 @@ existing parent directory; previously opened handles remain usable.
 Creating a virtual file also requires owner-write permission on its nearest
 existing parent directory.
 Moving a virtual file does not require permission to read its contents.
+On POSIX platforms, moving a file requires owner-write permission on both
+parent directories.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

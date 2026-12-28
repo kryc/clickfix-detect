@@ -2434,14 +2434,11 @@ impl VirtualHost {
         false
     }
 
-    fn file_creation_denied(&self, path: &str) -> bool {
+    fn parent_write_denied(&self, path: &str) -> bool {
         if self.platform == HostPlatform::Windows {
             return false;
         }
         let normalized = self.normalize_path(path);
-        if self.files.contains_key(&normalized) {
-            return false;
-        }
         let mut current = normalized.as_str();
         while let Some((parent, _)) = current.rsplit_once('/') {
             let directory = if parent.is_empty() { "/" } else { parent };
@@ -2454,6 +2451,29 @@ impl VirtualHost {
             current = parent;
         }
         false
+    }
+
+    fn move_permission_denied(&self, source: &str, destination: &str) -> bool {
+        self.parent_search_denied(source)
+            || self.parent_search_denied(destination)
+            || self.parent_write_denied(source)
+            || self.parent_write_denied(destination)
+    }
+
+    fn files_have_equal_content(&self, source: &str, destination: &str) -> bool {
+        self.files
+            .get(source)
+            .zip(self.files.get(destination))
+            .is_some_and(|(source, destination)| {
+                source
+                    .content
+                    .read()
+                    .expect("virtual file decompression failed")
+                    == destination
+                        .content
+                        .read()
+                        .expect("virtual file decompression failed")
+            })
     }
 
     fn content_write_protected_path(&self, path: &str) -> bool {
@@ -4177,7 +4197,9 @@ impl VirtualHost {
         existing_handle: bool,
     ) -> Result<(), HostError> {
         if !existing_handle
-            && (self.content_write_protected_path(path) || self.file_creation_denied(path))
+            && (self.content_write_protected_path(path)
+                || (!self.files.contains_key(&self.normalize_path(path))
+                    && self.parent_write_denied(path)))
         {
             return Err(HostError::AccessDenied);
         }
@@ -4793,7 +4815,7 @@ impl Host for VirtualHost {
         self.check_analysis_limit()?;
         let source_key = self.normalize_path(source);
         let destination_key = self.normalize_path(destination);
-        if self.parent_search_denied(source) || self.parent_search_denied(destination) {
+        if self.move_permission_denied(source, destination) {
             return Err(HostError::AccessDenied);
         }
         let Some(bytes) = self
@@ -4979,23 +5001,13 @@ impl Host for VirtualHost {
             self.record_evidence_limit(depth);
             return false;
         }
+        if self.move_permission_denied(source, destination) {
+            return false;
+        }
         let destination_display = self.display_path(destination);
         let source = self.normalize_path(source);
         let destination = self.normalize_path(destination);
-        let same_bytes = self
-            .files
-            .get(&source)
-            .zip(self.files.get(&destination))
-            .is_some_and(|(source, destination)| {
-                source
-                    .content
-                    .read()
-                    .expect("virtual file decompression failed")
-                    == destination
-                        .content
-                        .read()
-                        .expect("virtual file decompression failed")
-            });
+        let same_bytes = self.files_have_equal_content(&source, &destination);
         if !same_bytes || (source != destination && self.write_protected_path(&destination)) {
             return false;
         }
@@ -7765,6 +7777,26 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_move_requires_write_permission_on_both_parent_directories() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            for denied in ["/tmp/from", "/tmp/to"] {
+                let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+                host.add_virtual_file("/tmp/from/file", b"source").unwrap();
+                host.add_virtual_file("/tmp/to/file", b"source").unwrap();
+                host.set_virtual_directory_mode(denied, 0o500).unwrap();
+                assert!(matches!(
+                    host.move_file("/tmp/from/file", "/tmp/to/file", Engine::Bash, 0),
+                    Err(HostError::AccessDenied)
+                ));
+                assert_eq!(host.virtual_file("/tmp/from/file"), Some(&b"source"[..]));
+                assert_eq!(host.virtual_file("/tmp/to/file"), Some(&b"source"[..]));
+                assert!(!host.finish_file_move("/tmp/from/file", "/tmp/to/file", Engine::Bash, 0));
+                assert!(host.deleted_files().is_empty());
+            }
+        }
     }
 
     #[test]
