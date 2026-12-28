@@ -63,6 +63,13 @@ pub(crate) struct CommandOutput {
     pub exited: bool,
 }
 
+struct PendingBatchCall {
+    call_depth: usize,
+    execution_depth: usize,
+    stdout_start: usize,
+    stderr_start: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OutputSink {
     Stdout,
@@ -295,6 +302,7 @@ impl CmdEmulator {
             },
             ..CommandOutput::default()
         };
+        let mut pending = Vec::new();
         while let Some(context) = self.batch.as_ref() {
             if context.call_depth() < floor {
                 break;
@@ -307,6 +315,7 @@ impl CmdEmulator {
                     .as_mut()
                     .expect("batch context exists")
                     .return_from_call();
+                self.finish_plain_batch_calls(&mut pending, &result, host)?;
                 continue;
             }
             let execution_depth = context.depth.saturating_add(context.call_depth());
@@ -321,6 +330,9 @@ impl CmdEmulator {
             if trimmed.is_empty() || line.is_non_executable() {
                 continue;
             }
+            if self.start_plain_batch_call(&line, execution_depth, &result, &mut pending, host)? {
+                continue;
+            }
             let line_output = self.execute_program(&line, line.program(), host, execution_depth)?;
             result.stdout.extend(line_output.stdout);
             result.stderr.extend(line_output.stderr);
@@ -333,11 +345,121 @@ impl CmdEmulator {
                 .action
                 .take();
             self.apply_batch_action(action, &mut result);
+            self.finish_plain_batch_calls(&mut pending, &result, host)?;
             if result.exited {
                 break;
             }
         }
         Ok(result)
+    }
+
+    fn start_plain_batch_call(
+        &mut self,
+        document: &ParsedDocument,
+        depth: usize,
+        result: &CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<bool, CmdError> {
+        let [part] = document.program().parts.as_slice() else {
+            return Ok(false);
+        };
+        let command = &part.command;
+        if command.group.is_some() || !command.redirections.is_empty() {
+            return Ok(false);
+        }
+        let CommandKind::Simple {
+            command: name,
+            arguments,
+        } = &command.kind
+        else {
+            return Ok(false);
+        };
+        if !unquote_and_unescape(document.text(*name)).eq_ignore_ascii_case("call") {
+            return Ok(false);
+        }
+        let raw = render_core(document, command);
+        if raw.contains(['%', '!']) {
+            return Ok(false);
+        }
+        let rest = arguments
+            .iter()
+            .map(|argument| document.text(*argument))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let Some(label_call) = rest.trim().strip_prefix(':') else {
+            return Ok(false);
+        };
+        let words = syntax::split_words(label_call);
+        let Some(label) = words.first() else {
+            return Ok(false);
+        };
+        let batch = self.batch.as_ref().expect("batch context exists");
+        if !batch.labels.contains_key(&label.to_ascii_lowercase()) {
+            return Ok(false);
+        }
+        let call_depth = batch.call_depth() + 1;
+        let call_step_depth = batch.depth.saturating_add(call_depth);
+        host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
+        host.emit(
+            TraceEvent::new(
+                depth,
+                Engine::Cmd,
+                EventKind::Command,
+                "emulated cmd command",
+            )
+            .with_data("command", raw),
+        );
+        host.consume_step(Engine::Cmd, call_step_depth, "calling batch subroutine")?;
+        self.batch
+            .as_mut()
+            .expect("batch context exists")
+            .call(label, words[1..].to_vec());
+        pending.push(PendingBatchCall {
+            call_depth,
+            execution_depth: depth,
+            stdout_start: result.stdout.len(),
+            stderr_start: result.stderr.len(),
+        });
+        Ok(true)
+    }
+
+    fn finish_plain_batch_calls(
+        &self,
+        pending: &mut Vec<PendingBatchCall>,
+        result: &CommandOutput,
+        host: &mut dyn Host,
+    ) -> Result<(), CmdError> {
+        let depth = self
+            .batch
+            .as_ref()
+            .expect("batch context exists")
+            .call_depth();
+        while pending
+            .last()
+            .is_some_and(|call| result.exited || call.call_depth > depth)
+        {
+            let call = pending.pop().expect("pending call exists");
+            host.check_analysis_limit()?;
+            for (stream, lines) in [
+                ("stdout", &result.stdout[call.stdout_start..]),
+                ("stderr", &result.stderr[call.stderr_start..]),
+            ] {
+                for line in lines {
+                    host.emit(
+                        TraceEvent::new(
+                            call.execution_depth,
+                            Engine::Cmd,
+                            EventKind::Output,
+                            line.clone(),
+                        )
+                        .with_data("stream", stream)
+                        .with_data("exit_code", result.code.to_string()),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     fn apply_batch_action(&mut self, action: Option<BatchAction>, result: &mut CommandOutput) {

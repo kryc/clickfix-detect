@@ -96,6 +96,84 @@ echo unreachable
 }
 
 #[test]
+fn nested_calls_preserve_output_trace() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :first\ngoto :eof\n:first\necho before\ncall :second\necho after\nexit /b\n:second\necho inner\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["before", "inner", "after"]);
+    let output_events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        output_events,
+        [
+            (1, "before".into()),
+            (2, "inner".into()),
+            (1, "inner".into()),
+            (1, "after".into()),
+            (0, "before".into()),
+            (0, "inner".into()),
+            (0, "after".into()),
+        ]
+    );
+}
+
+#[test]
+fn deeply_nested_plain_calls_use_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_DEEP_PLAIN_CALLS";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("call :level0\necho after\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\ncall :level{}\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho inner\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout, ["inner", "after"]);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "deeply_nested_plain_calls_use_bounded_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn environment_replacement_and_substring_expansion_work() {
     let mut host = host();
     host.set_environment("VALUE", "abcdefabc");
