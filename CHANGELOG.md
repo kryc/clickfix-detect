@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enforce POSIX parent-directory search permission for virtual file access.
 - Release replaced Bash output handles while preserving duplicated descriptors.
 - Route Bash redirect errors through earlier stderr redirects.
 - Open mixed Bash input and output redirects in their specified order.

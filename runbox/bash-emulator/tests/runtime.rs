@@ -324,6 +324,26 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn inaccessible_parent_directory_blocks_file_reads_and_writes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/private/file", b"secret")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o600)
+        .unwrap();
+    for script in [
+        "cat /tmp/private/file",
+        "echo ignored > /tmp/private/new",
+        "echo ignored < /tmp/private/missing",
+    ] {
+        let output = BashEmulator::new().emulate(script, &mut host, 0).unwrap();
+        assert_ne!(output.exit_code, 0, "{script}");
+        assert!(output.stdout.is_empty(), "{script}");
+        assert!(output.stderr[0].ends_with("Permission denied"), "{script}");
+    }
+    assert!(host.virtual_file("/tmp/private/new").is_none());
+}
+
+#[test]
 fn failed_input_redirections_do_not_execute_commands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-read", b"secret").unwrap();

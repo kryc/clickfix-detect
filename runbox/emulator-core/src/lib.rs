@@ -2411,8 +2411,32 @@ impl VirtualHost {
                 .is_some_and(|file| file.attributes.read_only)
     }
 
+    fn parent_search_denied(&self, path: &str) -> bool {
+        if self.platform == HostPlatform::Windows {
+            return false;
+        }
+        let normalized = self.normalize_path(path);
+        let mut current = normalized.as_str();
+        while let Some((parent, _)) = current.rsplit_once('/') {
+            let directory = if parent.is_empty() { "/" } else { parent };
+            if self
+                .directories
+                .get(directory)
+                .is_some_and(|entry| entry.posix_mode & 0o100 == 0)
+            {
+                return true;
+            }
+            if parent.is_empty() {
+                break;
+            }
+            current = parent;
+        }
+        false
+    }
+
     fn content_write_protected_path(&self, path: &str) -> bool {
-        self.write_protected_path(path)
+        self.parent_search_denied(path)
+            || self.write_protected_path(path)
             || (self.platform != HostPlatform::Windows
                 && self
                     .files
@@ -2421,11 +2445,12 @@ impl VirtualHost {
     }
 
     fn content_read_protected_path(&self, path: &str) -> bool {
-        self.platform != HostPlatform::Windows
-            && self
-                .files
-                .get(&self.normalize_path(path))
-                .is_some_and(|file| file.posix_mode & 0o400 == 0)
+        self.parent_search_denied(path)
+            || (self.platform != HostPlatform::Windows
+                && self
+                    .files
+                    .get(&self.normalize_path(path))
+                    .is_some_and(|file| file.posix_mode & 0o400 == 0))
     }
 
     /// Returns logical disk usage, including baseline files.
@@ -2646,12 +2671,12 @@ impl VirtualHost {
         path: &str,
     ) -> Result<Option<VirtualReadHandle>, HostError> {
         self.check_analysis_limit()?;
-        let Some(file_id) = self.virtual_file_id(path) else {
-            return Ok(None);
-        };
         if self.content_read_protected_path(path) {
             return Err(HostError::AccessDenied);
         }
+        let Some(file_id) = self.virtual_file_id(path) else {
+            return Ok(None);
+        };
         let next = self.reserve_virtual_file_handle_id()?;
         let handle = VirtualReadHandle(next);
         self.open_read_handles.insert(
@@ -2785,12 +2810,12 @@ impl VirtualHost {
         append: bool,
     ) -> Result<Option<VirtualWriteHandle>, HostError> {
         self.check_analysis_limit()?;
-        let Some(file_id) = self.virtual_file_id(path) else {
-            return Ok(None);
-        };
         if self.content_write_protected_path(path) {
             return Err(HostError::AccessDenied);
         }
+        let Some(file_id) = self.virtual_file_id(path) else {
+            return Ok(None);
+        };
         let next = self.reserve_virtual_file_handle_id()?;
         let handle = VirtualWriteHandle(next);
         self.open_write_handles.insert(
@@ -4371,12 +4396,12 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualWriteLease>, HostError> {
+        if self.content_write_protected_path(path) {
+            return Err(HostError::AccessDenied);
+        }
         let exists = self.virtual_file_id(path).is_some();
         if !exists && !create {
             return Ok(None);
-        }
-        if self.content_write_protected_path(path) {
-            return Err(HostError::AccessDenied);
         }
         let handle = VirtualWriteHandle(self.reserve_virtual_file_handle_id()?);
         if !exists || truncate {
@@ -7708,6 +7733,48 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_directory_search_permission_blocks_new_path_access_not_open_handles() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/private/nested/file", b"secret")
+                .unwrap();
+            let reader = host
+                .open_virtual_file_read("/tmp/private/nested/file")
+                .unwrap()
+                .unwrap();
+            let writer = host
+                .open_virtual_file_write("/tmp/private/nested/file", true)
+                .unwrap()
+                .unwrap();
+            host.set_virtual_directory_mode("/tmp/private", 0o600)
+                .unwrap();
+            for path in ["/tmp/private/nested/file", "/tmp/private/nested/missing"] {
+                assert!(matches!(
+                    host.try_read_file(path, Engine::Bash, 0),
+                    Err(HostError::AccessDenied)
+                ));
+                assert!(matches!(
+                    host.write_file(path, b"x", false, Engine::Bash, 0),
+                    Err(HostError::AccessDenied)
+                ));
+                assert!(matches!(
+                    host.open_virtual_file_read(path),
+                    Err(HostError::AccessDenied)
+                ));
+            }
+            assert_eq!(
+                host.read_virtual_file_handle(reader, 6).unwrap(),
+                Some(b"secret".to_vec())
+            );
+            assert!(host.write_virtual_file_handle(writer, b"!").unwrap());
+            assert_eq!(
+                host.virtual_file("/tmp/private/nested/file"),
+                Some(&b"secret!"[..])
+            );
+        }
     }
 
     #[test]

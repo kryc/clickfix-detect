@@ -218,6 +218,8 @@ Bash releases replaced output handles unless another descriptor still shares the
 Bash text tools report unreadable file operands while continuing with readable ones.
 Sourcing an unreadable Bash script reports permission denial without executing it.
 Bash `base64`, `gzip`, and `cp` report unreadable operands as permission errors.
+On Linux and macOS, virtual file path access requires search permission on each
+existing parent directory; previously opened handles remain usable.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are
