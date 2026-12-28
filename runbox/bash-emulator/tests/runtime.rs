@@ -693,3 +693,90 @@ fn descriptor_duplication_uses_destination_at_redirection_time() {
         .unwrap();
     assert_eq!(host.virtual_file("/tmp/both"), Some(&b"hierror\n"[..]));
 }
+
+#[test]
+fn resumable_bash_submissions_interleave_at_pipeline_boundaries() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.begin_execution();
+    let mut first = BashEmulator::new()
+        .start_execution(
+            "printf a >> /tmp/order; printf b >> /tmp/order",
+            "bash",
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let mut second = BashEmulator::new()
+        .start_execution(
+            "printf x >> /tmp/order; printf y >> /tmp/order",
+            "bash",
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(first.step(&mut host).unwrap().is_none());
+    assert!(second.step(&mut host).unwrap().is_none());
+    assert!(first.step(&mut host).unwrap().is_some());
+    assert!(second.step(&mut host).unwrap().is_some());
+    host.end_execution();
+    assert_eq!(host.virtual_file("/tmp/order"), Some(&b"axby"[..]));
+}
+
+#[test]
+fn resumable_bash_preserves_control_flow_and_emulator_state() {
+    let script = "value=hello; false && echo wrong || echo \"$value\"; exit 7; echo wrong";
+    let mut expected_host = VirtualHost::linux(AnalysisLimits::default());
+    let expected = BashEmulator::new()
+        .emulate(script, &mut expected_host, 0)
+        .unwrap();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.begin_execution();
+    let mut execution = BashEmulator::new()
+        .start_execution(script, "bash", &[] as &[String], &mut host, 0)
+        .unwrap();
+    let result = loop {
+        if let Some(result) = execution.step(&mut host).unwrap() {
+            break result;
+        }
+    };
+    host.end_execution();
+    assert_eq!(result, expected);
+    assert_eq!(execution.step(&mut host).unwrap(), Some(expected));
+    let mut emulator = execution.into_emulator();
+    assert_eq!(
+        emulator
+            .emulate("echo \"$value\"", &mut host, 0)
+            .unwrap()
+            .stdout,
+        ["hello"]
+    );
+}
+
+#[test]
+fn resumable_bash_keeps_execution_budget_across_steps() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_execution_steps: Some(3),
+        ..AnalysisLimits::default()
+    });
+    host.begin_execution();
+    let mut execution = BashEmulator::new()
+        .start_execution(
+            "echo one; echo two; echo three",
+            "bash",
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(execution.step(&mut host).unwrap().is_none());
+    assert!(execution.step(&mut host).unwrap().is_none());
+    assert!(execution.step(&mut host).is_err());
+    assert!(matches!(
+        execution.step(&mut host),
+        Err(bash_emulator::BashError::ExecutionStopped)
+    ));
+    host.end_execution();
+    assert!(BashEmulator::new().emulate("echo ok", &mut host, 0).is_ok());
+}
