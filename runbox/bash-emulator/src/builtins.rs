@@ -67,7 +67,7 @@ pub(crate) fn execute(
         "rm" => rm(emulator, arguments, host, depth)?,
         "touch" => touch(emulator, arguments, host, depth)?,
         "cat" => cat(emulator, arguments, raw_input, input_causes, host, depth)?,
-        "base64" => base64_command(emulator, arguments, raw_input, input_causes, host, depth),
+        "base64" => base64_command(emulator, arguments, raw_input, input_causes, host, depth)?,
         "gzip" | "gunzip" => gzip_command(
             emulator,
             name,
@@ -77,7 +77,7 @@ pub(crate) fn execute(
             input_causes,
             host,
             depth,
-        ),
+        )?,
         "ls" => ls(emulator, arguments, host, depth),
         "cp" => copy(emulator, arguments, host, depth)?,
         "mv" => move_file(emulator, arguments, host, depth)?,
@@ -673,6 +673,22 @@ fn cat(
     Ok(output)
 }
 
+fn read_utility_file(
+    host: &mut dyn Host,
+    command: &str,
+    path: &str,
+    missing: &str,
+    depth: usize,
+) -> Result<Result<Vec<u8>, CommandOutput>, BashError> {
+    let reason = match host.try_read_file(path, Engine::Bash, depth) {
+        Ok(Some(bytes)) => return Ok(Ok(bytes)),
+        Ok(None) => missing,
+        Err(HostError::AccessDenied) => "Permission denied",
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Err(failure(format!("{command}: {path}: {reason}"))))
+}
+
 fn base64_command(
     emulator: &BashEmulator,
     arguments: &[String],
@@ -680,25 +696,27 @@ fn base64_command(
     input_causes: &[CausalEntity],
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, BashError> {
     let decode = arguments
         .iter()
         .any(|argument| matches!(argument.as_str(), "-d" | "-D" | "--decode"));
     let file = arguments.iter().find(|argument| !argument.starts_with('-'));
     let bytes = if let Some(path) = file {
         let path = emulator.runtime.resolve_path(path);
-        let Some(bytes) = host.read_file(&path, Engine::Bash, depth) else {
-            return failure(format!("base64: {path}: No such file or directory"));
-        };
-        bytes
+        match read_utility_file(host, "base64", &path, "No such file or directory", depth)? {
+            Ok(bytes) => bytes,
+            Err(output) => return Ok(output),
+        }
     } else {
         raw_input.unwrap_or_default().to_vec()
     };
     if !decode {
         if bytes.is_empty() {
-            return success();
+            return Ok(success());
         }
-        return line(base64::engine::general_purpose::STANDARD.encode(bytes));
+        return Ok(line(
+            base64::engine::general_purpose::STANDARD.encode(bytes),
+        ));
     }
     let encoded = String::from_utf8_lossy(&bytes)
         .chars()
@@ -706,7 +724,7 @@ fn base64_command(
         .collect::<String>();
     let decoded = match base64::engine::general_purpose::STANDARD.decode(encoded) {
         Ok(decoded) => decoded,
-        Err(error) => return failure(format!("base64: invalid input: {error}")),
+        Err(error) => return Ok(failure(format!("base64: invalid input: {error}"))),
     };
     let artifact_id = host.add_artifact(
         if std::str::from_utf8(&decoded).is_ok() {
@@ -737,7 +755,7 @@ fn base64_command(
         )
         .with_data("decoded_bytes", decoded.len().to_string()),
     );
-    CommandOutput {
+    Ok(CommandOutput {
         stdout: String::from_utf8_lossy(&decoded)
             .lines()
             .map(str::to_owned)
@@ -745,7 +763,7 @@ fn base64_command(
         raw_stdout: Some(decoded),
         causes: vec![artifact],
         ..CommandOutput::default()
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -758,20 +776,24 @@ fn gzip_command(
     input_causes: &[CausalEntity],
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, BashError> {
     let decode = arguments
         .iter()
         .any(|argument| matches!(argument.as_str(), "-d" | "-dc" | "-cd" | "--decompress"))
         || name == "gunzip";
     if !decode {
-        return failure("gzip: compression mode is not modeled; use -d for decompression");
+        return Ok(failure(
+            "gzip: compression mode is not modeled; use -d for decompression",
+        ));
     }
     let file = arguments.iter().find(|argument| !argument.starts_with('-'));
     let (compressed, mut causes) = if let Some(path) = file {
         let path = emulator.runtime.resolve_path(path);
-        let Some(bytes) = host.read_file(&path, Engine::Bash, depth) else {
-            return failure(format!("gzip: {path}: No such file or directory"));
-        };
+        let bytes =
+            match read_utility_file(host, "gzip", &path, "No such file or directory", depth)? {
+                Ok(bytes) => bytes,
+                Err(output) => return Ok(output),
+            };
         (bytes, vec![CausalEntity::VirtualFile { path }])
     } else if let Some(raw_input) = raw_input {
         (raw_input.to_vec(), input_causes.to_vec())
@@ -789,9 +811,11 @@ fn gzip_command(
             host.warning(format!(
                 "gzip output exceeded the {limit}-byte artifact limit"
             ));
-            return failure("gzip: decompressed output exceeded analysis limits");
+            return Ok(failure(
+                "gzip: decompressed output exceeded analysis limits",
+            ));
         }
-        Err(error) => return failure(format!("gzip: invalid compressed data: {error}")),
+        Err(error) => return Ok(failure(format!("gzip: invalid compressed data: {error}"))),
     }
     let artifact_id = host.add_artifact(
         if std::str::from_utf8(&decoded).is_ok() {
@@ -824,7 +848,7 @@ fn gzip_command(
         )
         .with_data("decoded_bytes", decoded.len().to_string()),
     );
-    CommandOutput {
+    Ok(CommandOutput {
         stdout: String::from_utf8_lossy(&decoded)
             .lines()
             .map(str::to_owned)
@@ -832,7 +856,7 @@ fn gzip_command(
         raw_stdout: Some(decoded),
         causes,
         ..CommandOutput::default()
-    }
+    })
 }
 
 #[derive(Debug, Default)]
@@ -1008,8 +1032,9 @@ fn copy(
     };
     let source = emulator.runtime.resolve_path(source);
     let target = emulator.runtime.resolve_path(target);
-    let Some(bytes) = host.read_file(&source, Engine::Bash, depth) else {
-        return Ok(failure(format!("cp: {source}: No such file")));
+    let bytes = match read_utility_file(host, "cp", &source, "No such file", depth)? {
+        Ok(bytes) => bytes,
+        Err(output) => return Ok(output),
     };
     host.write_file_from(
         &target,

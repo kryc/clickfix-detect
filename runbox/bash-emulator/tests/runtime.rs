@@ -263,6 +263,28 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn file_utilities_report_unreadable_operands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/no-read", b"secret").unwrap();
+    host.set_virtual_file_mode("/tmp/no-read", 0o200).unwrap();
+    for (script, command) in [
+        ("base64 /tmp/no-read", "base64"),
+        ("gzip -d /tmp/no-read", "gzip"),
+        ("cp /tmp/no-read /tmp/copied", "cp"),
+    ] {
+        let output = BashEmulator::new().emulate(script, &mut host, 0).unwrap();
+        assert_ne!(output.exit_code, 0, "{script}");
+        assert!(output.stdout.is_empty(), "{script}");
+        assert_eq!(
+            output.stderr,
+            [format!("{command}: /tmp/no-read: Permission denied")],
+            "{script}"
+        );
+    }
+    assert!(host.virtual_file("/tmp/copied").is_none());
+}
+
+#[test]
 fn sourcing_unreadable_script_reports_permission_denied() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-source", b"echo should-not-run")
