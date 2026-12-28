@@ -263,6 +263,23 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touching_unreadable_files_preserves_their_contents() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/unreadable-touch", b"keep me")
+        .unwrap();
+    host.set_virtual_file_mode("/tmp/unreadable-touch", 0o200)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("touch /tmp/unreadable-touch", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_file("/tmp/unreadable-touch"),
+        Some(&b"keep me"[..])
+    );
+}
+
+#[test]
 fn chmod_readonly_blocks_redirected_writes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/protected", b"original")

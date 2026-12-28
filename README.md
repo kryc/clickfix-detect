@@ -207,6 +207,8 @@ API reports denied reads as absent; `try_read_file` and handle opens return
 access denied. Bash `cat` reports permission errors separately from missing
 files. PowerShell copies preserve file modes and recursive directory copies and
 moves preserve directory modes.
+Bash `touch` creates missing files without replacing the contents of existing
+files, even when their contents are not readable.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

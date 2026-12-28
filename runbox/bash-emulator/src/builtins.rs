@@ -612,10 +612,7 @@ fn touch(
         .filter(|argument| !argument.starts_with('-'))
     {
         let path = emulator.runtime.resolve_path(path);
-        let bytes = host
-            .read_file(&path, Engine::Bash, depth)
-            .unwrap_or_default();
-        host.write_file(&path, &bytes, false, Engine::Bash, depth)?;
+        host.write_file(&path, &[], true, Engine::Bash, depth)?;
     }
     Ok(success())
 }
