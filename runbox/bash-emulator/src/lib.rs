@@ -927,22 +927,28 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<(), BashError> {
+        #[derive(Clone, Copy)]
+        enum Destination {
+            Stdout,
+            Stderr,
+            File(usize),
+        }
+
+        struct RedirectFile {
+            path: String,
+            append: bool,
+            bytes: Vec<u8>,
+        }
+
+        let mut destinations = [Destination::Stdout, Destination::Stderr];
+        let mut files = Vec::<RedirectFile>::new();
+        let mut redirected = false;
         for redirection in redirections {
             if redirection.kind == RedirectKind::Merge {
-                if redirection.fd == 2 && redirection.merge_fd == Some(1) {
-                    let mut stderr = CommandOutput {
-                        stdout: std::mem::take(&mut output.stderr),
-                        raw_stdout: output.raw_stderr.take(),
-                        ..CommandOutput::default()
-                    };
-                    output.append_stdout(&mut stderr);
-                } else if redirection.fd == 1 && redirection.merge_fd == Some(2) {
-                    let mut stdout = CommandOutput {
-                        stderr: std::mem::take(&mut output.stdout),
-                        raw_stderr: output.raw_stdout.take(),
-                        ..CommandOutput::default()
-                    };
-                    output.append_stderr(&mut stdout);
+                if let (1..=2, Some(source @ 1..=2)) = (redirection.fd, redirection.merge_fd) {
+                    destinations[usize::from(redirection.fd - 1)] =
+                        destinations[usize::from(source - 1)];
+                    redirected = true;
                 }
                 continue;
             }
@@ -955,32 +961,54 @@ impl BashEmulator {
             let Some(target) = &redirection.target else {
                 continue;
             };
+            if !matches!(redirection.fd, 1..=2) {
+                continue;
+            }
             let target = self.expand_word(document, target, host, depth)?;
-            let path = self.runtime.resolve_path(&target);
-            let lines = if redirection.fd == 2 {
-                std::mem::take(&mut output.stderr)
-            } else {
-                std::mem::take(&mut output.stdout)
-            };
-            let bytes = if redirection.fd == 1 {
-                output
-                    .raw_stdout
-                    .take()
-                    .unwrap_or_else(|| lines_to_bytes(&lines))
-            } else {
-                output
-                    .raw_stderr
-                    .take()
-                    .unwrap_or_else(|| lines_to_bytes(&lines))
-            };
-            host.write_file(
-                &path,
-                &bytes,
-                redirection.kind == RedirectKind::Append,
-                Engine::Bash,
-                depth,
-            )?;
-            let target = CausalEntity::VirtualFile { path };
+            destinations[usize::from(redirection.fd - 1)] = Destination::File(files.len());
+            files.push(RedirectFile {
+                path: self.runtime.resolve_path(&target),
+                append: redirection.kind == RedirectKind::Append,
+                bytes: Vec::new(),
+            });
+            redirected = true;
+        }
+
+        if !redirected {
+            return Ok(());
+        }
+
+        let stdout = (std::mem::take(&mut output.stdout), output.raw_stdout.take());
+        let stderr = (std::mem::take(&mut output.stderr), output.raw_stderr.take());
+        for (destination, (lines, bytes)) in destinations.into_iter().zip([stdout, stderr]) {
+            match destination {
+                Destination::Stdout => {
+                    let mut stream = CommandOutput {
+                        stdout: lines,
+                        raw_stdout: bytes,
+                        ..CommandOutput::default()
+                    };
+                    output.append_stdout(&mut stream);
+                }
+                Destination::Stderr => {
+                    let mut stream = CommandOutput {
+                        stderr: lines,
+                        raw_stderr: bytes,
+                        ..CommandOutput::default()
+                    };
+                    output.append_stderr(&mut stream);
+                }
+                Destination::File(index) => {
+                    files[index]
+                        .bytes
+                        .extend(bytes.unwrap_or_else(|| lines_to_bytes(&lines)));
+                }
+            }
+        }
+
+        for file in files {
+            host.write_file(&file.path, &file.bytes, file.append, Engine::Bash, depth)?;
+            let target = CausalEntity::VirtualFile { path: file.path };
             for source in &output.causes {
                 host.add_causal_edge(CausalEdge {
                     from: source.clone(),

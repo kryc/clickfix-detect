@@ -20,6 +20,7 @@ move the relevant entries into a dated section.
 - Avoid emitting a newline when Bash's Base64 builtin encodes empty input.
 - Preserve binary bytes and newline fidelity in Bash stderr redirections.
 - Preserve Bash stderr bytes across process boundaries.
+- Respect Bash output descriptor duplication order.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
