@@ -50,7 +50,8 @@ can consume the remainder, including through POSIX process wrappers. Other
 process models may still consume all input; modeled Linux identity, date,
 process-control and file utilities leave it unread, as does POSIX Base64 when
 it reads a file operand or reports a missing file.
-Modeled crontab likewise leaves stdin unread when it reads an existing file.
+Modeled crontab likewise leaves stdin unread when it reads a file or reports a
+missing file.
 `ProcessResult` and `BashResult` expose `stdout_bytes` and `stderr_bytes`
 when supported by the model, including binary POSIX Base64 decoding and Bash
 stderr redirection. Text-oriented output is reconstructed from lines when
