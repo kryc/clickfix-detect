@@ -4553,6 +4553,9 @@ impl Host for VirtualHost {
         if source_key == destination_key {
             return Ok(self.finish_file_move(source, destination, engine, depth));
         }
+        if self.write_protected_path(destination) {
+            return Err(HostError::AccessDenied);
+        }
 
         let source_file = &self.files[&source_key];
         let target_file = self.files.get(&destination_key);
@@ -4739,7 +4742,7 @@ impl Host for VirtualHost {
                         .read()
                         .expect("virtual file decompression failed")
             });
-        if !same_bytes {
+        if !same_bytes || (source != destination && self.write_protected_path(&destination)) {
             return false;
         }
         if source == destination {
@@ -7297,6 +7300,35 @@ mod tests {
             host.add_virtual_file("/tmp/a", b"new").unwrap();
             assert_eq!(host.virtual_file("/tmp/a"), Some(&b"new"[..]));
         }
+    }
+
+    #[test]
+    fn windows_readonly_move_destination_cannot_be_replaced() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\source", b"source").unwrap();
+        host.add_virtual_file(r"C:\target", b"target").unwrap();
+        host.set_virtual_file_attributes(
+            r"C:\target",
+            VirtualFileAttributes {
+                read_only: true,
+                ..VirtualFileAttributes::default()
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            host.move_file(r"C:\source", r"C:\target", Engine::Runbox, 0),
+            Err(HostError::AccessDenied)
+        ));
+        assert_eq!(host.virtual_file(r"C:\source"), Some(&b"source"[..]));
+        assert_eq!(host.virtual_file(r"C:\target"), Some(&b"target"[..]));
+        assert!(host
+            .move_file(r"C:\target", r"c:\TARGET", Engine::Runbox, 0)
+            .unwrap());
+
+        host.add_virtual_file(r"C:\equal", b"target").unwrap();
+        assert!(!host.finish_file_move(r"C:\equal", r"C:\target", Engine::Runbox, 0));
+        assert_eq!(host.virtual_file(r"C:\equal"), Some(&b"target"[..]));
+        assert_eq!(host.virtual_file(r"C:\target"), Some(&b"target"[..]));
     }
 
     #[test]

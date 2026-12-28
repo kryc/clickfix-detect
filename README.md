@@ -162,9 +162,10 @@ empty directories; PowerShell file copies retain file attributes. Directory
 traversal is bounded by the loop-iteration limit and stops before copying if
 that bound is exceeded. When a recursive file move hits its traversal limit, the
 report is partial and source directories remain available. On Windows,
-read-only files reject new writes and write handles; handles opened before the
-attribute was set retain write access. Other attribute restrictions, including
-read-only deletion, and automatic attribute updates are not yet modeled.
+read-only files reject new writes, write handles, and replacement by a move;
+handles opened before the attribute was set retain write access. Other
+attribute restrictions, including read-only deletion, and automatic attribute
+updates are not yet modeled.
 Attribute-change trace events include the resulting flag values.
 `VirtualHost::event_log()` exposes a bounded ring of immutable event
 observations: read pages with an `EventCursor`, inspect `missed` for overwritten

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Prevent moves from replacing read-only Windows virtual files.
 - Reject new writes to read-only Windows virtual files while preserving existing handles.
 - Allow embedders to register virtual command and interpreter handlers.
 - Keep Windows Script read streams attached to virtual files across moves and deletion.
