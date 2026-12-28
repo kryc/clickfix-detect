@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Map the host platform to a ClickFix-owned report type.
 - Map causal edges to ClickFix-owned report types.
 - Map network activity to ClickFix-owned report types.
 - Map artifact and virtual filesystem evidence to ClickFix-owned report types.

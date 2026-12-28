@@ -3,6 +3,7 @@ mod calibration;
 mod report_causal;
 mod report_files;
 mod report_network;
+mod report_platform;
 mod report_trace;
 mod rules;
 
@@ -13,15 +14,15 @@ pub use calibration::{
     CalibrationReport, CalibrationSummary,
 };
 use emulator_core::{
-    sha256_hex, AnalysisLimits, Engine, EventKind, HostPlatform, HostSnapshot, InspectionStatus,
-    NetworkActivity, NetworkPolicy, Observable, ObservableKind, ScriptSignatureRecord,
-    ScriptSignatureStatus,
+    sha256_hex, AnalysisLimits, Engine, EventKind, HostSnapshot, InspectionStatus, NetworkActivity,
+    NetworkPolicy, Observable, ObservableKind, ScriptSignatureRecord, ScriptSignatureStatus,
 };
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 pub use report_files::{
     ReportArtifact, ReportArtifactKind, ReportVirtualDirectory, ReportVirtualFile,
 };
 pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
+pub use report_platform::ReportHostPlatform;
 pub use report_trace::{ReportEngine, ReportEventKind, ReportTraceEvent};
 #[cfg(test)]
 use rules::add_script_signature_findings;
@@ -281,7 +282,7 @@ pub struct AnalysisReport {
     pub schema_version: String,
     pub analysis_mode: AnalysisMode,
     pub analysis_status: AnalysisStatus,
-    pub host_platform: HostPlatform,
+    pub host_platform: ReportHostPlatform,
     pub input: InputSummary,
     pub verdict: Verdict,
     pub risk: RiskAssessment,
@@ -884,7 +885,7 @@ impl Detector {
             schema_version: REPORT_SCHEMA_VERSION.into(),
             analysis_mode: mode,
             analysis_status,
-            host_platform: snapshot.platform,
+            host_platform: snapshot.platform.into(),
             input: input_summary,
             verdict,
             risk,
@@ -1207,11 +1208,11 @@ fn prefilter_benign_report(
         analysis_mode: mode,
         analysis_status: AnalysisStatus::PrefilterOnly,
         host_platform: if kind == "bash_script" {
-            HostPlatform::MacOs
+            ReportHostPlatform::MacOs
         } else if kind == "linux_shell_script" {
-            HostPlatform::Linux
+            ReportHostPlatform::Linux
         } else {
-            HostPlatform::Windows
+            ReportHostPlatform::Windows
         },
         input: InputSummary {
             kind: kind.into(),
@@ -2036,7 +2037,7 @@ systemctl enable --now /etc/systemd/system/example.service
             .analyze(DetectorInput::linux_shell_script(payload))
             .unwrap();
 
-        assert_eq!(report.host_platform, HostPlatform::Linux);
+        assert_eq!(report.host_platform, ReportHostPlatform::Linux);
         assert_eq!(report.input.kind, "linux_shell_script");
         assert!(report
             .findings

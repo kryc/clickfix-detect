@@ -1,6 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use clickfix_detect::{Detector, DetectorInput, PrefilterDecision, Verdict};
-use emulator_core::HostPlatform;
+use clickfix_detect::{Detector, DetectorInput, PrefilterDecision, ReportHostPlatform, Verdict};
 
 #[derive(Debug, Clone, Copy)]
 enum PublicationCompleteness {
@@ -671,9 +670,9 @@ fn cross_platform_payloads_use_expected_hosts_and_behavioral_rules() {
             .unwrap();
 
         let expected_platform = if case.id.starts_with("macos-") {
-            HostPlatform::MacOs
+            ReportHostPlatform::MacOs
         } else {
-            HostPlatform::Linux
+            ReportHostPlatform::Linux
         };
         assert_eq!(report.host_platform, expected_platform, "{}", case.id);
         assert!(!report.findings.is_empty(), "{}", case.id);
