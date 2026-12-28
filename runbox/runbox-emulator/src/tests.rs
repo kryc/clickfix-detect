@@ -3748,3 +3748,45 @@ fn associated_shell_script_inherits_binary_stdin() {
         .unwrap();
     assert_eq!(result.stdout, ["AP8KeA=="]);
 }
+
+#[test]
+fn nested_bash_consumes_only_stdin_it_actually_reads() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "bash -c 'printf first'; bash -c 'read x; echo \"$x\"'; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c inherited-input".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"foo\nxyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["firstfoo", "eHl6"]);
+}
+
+#[test]
+fn bash_script_read_from_stdin_reports_consumption() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let input = b"printf hi";
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: Vec::new(),
+            command_line: "bash".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: input.to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdin_consumed, Some(input.len()));
+}

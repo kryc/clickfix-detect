@@ -65,13 +65,19 @@ impl Runbox {
         }
 
         if !intent.stdin.is_empty() {
-            return self.emulate_bash_with_args(
+            let result = self.emulate_bash_with_args(
                 &String::from_utf8_lossy(&intent.stdin),
                 shell,
                 &[] as &[String],
                 &intent.current_directory,
                 depth,
             );
+            if result.is_ok() {
+                if let Some(frame) = self.process_frames.last_mut() {
+                    frame.stdin_consumed = Some(intent.stdin.len());
+                }
+            }
+            return result;
         }
 
         self.host.unsupported(
@@ -125,6 +131,9 @@ impl Runbox {
             &result.stderr,
             result.exit_code,
         );
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(result.stdin_consumed);
+        }
         self.host.emit(
             TraceEvent::new(depth, Engine::Bash, EventKind::Command, "Bash completed")
                 .with_data("exit_code", result.exit_code.to_string()),
