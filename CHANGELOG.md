@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enforce owner-write permissions for new writes to POSIX virtual files.
 - Extend stack-safe standalone batch label calls to ordinary expansion.
 - Avoid native stack growth for standalone unexpanded batch label calls.
 - Preserve PowerShell typed-array identities across casts and array operations.

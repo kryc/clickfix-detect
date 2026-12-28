@@ -228,6 +228,25 @@ fn chmod_updates_numeric_and_symbolic_file_permissions() {
 }
 
 #[test]
+fn chmod_readonly_blocks_redirected_writes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/protected", b"original")
+        .unwrap();
+    let error = BashEmulator::new()
+        .emulate(
+            "chmod 444 /tmp/protected; echo changed > /tmp/protected",
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        bash_emulator::BashError::Host(emulator_core::HostError::AccessDenied)
+    ));
+    assert_eq!(host.virtual_file("/tmp/protected"), Some(&b"original"[..]));
+}
+
+#[test]
 fn chmod_updates_directory_permissions() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/dir").unwrap();

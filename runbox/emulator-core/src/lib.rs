@@ -2397,6 +2397,15 @@ impl VirtualHost {
                 .is_some_and(|file| file.attributes.read_only)
     }
 
+    fn content_write_protected_path(&self, path: &str) -> bool {
+        self.write_protected_path(path)
+            || (self.platform != HostPlatform::Windows
+                && self
+                    .files
+                    .get(&self.normalize_path(path))
+                    .is_some_and(|file| file.posix_mode & 0o200 == 0))
+    }
+
     /// Returns logical disk usage, including baseline files.
     #[must_use]
     pub fn virtual_volume(&self) -> VirtualVolume {
@@ -2754,7 +2763,7 @@ impl VirtualHost {
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
-        if self.write_protected_path(path) {
+        if self.content_write_protected_path(path) {
             return Err(HostError::AccessDenied);
         }
         let next = self.reserve_virtual_file_handle_id()?;
@@ -4095,7 +4104,7 @@ impl VirtualHost {
         depth: usize,
         existing_handle: bool,
     ) -> Result<(), HostError> {
-        if !existing_handle && self.write_protected_path(path) {
+        if !existing_handle && self.content_write_protected_path(path) {
             return Err(HostError::AccessDenied);
         }
         let normalized = self.normalize_path(path);
@@ -4341,7 +4350,7 @@ impl Host for VirtualHost {
         if !exists && !create {
             return Ok(None);
         }
-        if self.write_protected_path(path) {
+        if self.content_write_protected_path(path) {
             return Err(HostError::AccessDenied);
         }
         let handle = VirtualWriteHandle(self.reserve_virtual_file_handle_id()?);
@@ -7655,6 +7664,43 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_file_write_mode_blocks_new_writes_but_not_existing_handles_or_unlink() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/mode-test", b"original")
+                .unwrap();
+            let handle = host
+                .open_virtual_file_write("/tmp/mode-test", false)
+                .unwrap()
+                .unwrap();
+            host.set_virtual_file_mode("/tmp/mode-test", 0o444).unwrap();
+            assert!(matches!(
+                host.write_file("/tmp/mode-test", b"denied", false, Engine::Bash, 0),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(matches!(
+                host.open_virtual_file_write("/tmp/mode-test", false),
+                Err(HostError::AccessDenied)
+            ));
+            assert!(matches!(
+                host.lease_virtual_file_write(
+                    "/tmp/mode-test",
+                    true,
+                    false,
+                    false,
+                    Engine::Bash,
+                    0,
+                ),
+                Err(HostError::AccessDenied)
+            ));
+            assert_eq!(host.virtual_file("/tmp/mode-test"), Some(&b"original"[..]));
+            assert!(host.write_virtual_file_handle(handle, b"changed").unwrap());
+            assert_eq!(host.virtual_file("/tmp/mode-test"), Some(&b"changedl"[..]));
+            assert!(host.remove_virtual_file("/tmp/mode-test"));
+        }
     }
 
     #[test]
