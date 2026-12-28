@@ -3951,3 +3951,36 @@ fn posix_base64_missing_file_fails_without_reading_stdin() {
     assert_eq!(result.stdout, ["failed", "eHl6"]);
     assert!(result.stderr.iter().any(|line| line.contains("/tmp/nope")));
 }
+
+#[test]
+fn linux_file_utilities_do_not_consume_stdin() {
+    for command in [
+        "/usr/bin/find /tmp -name nonexistent",
+        "/usr/bin/chmod 600 /tmp/known",
+        "/usr/bin/ls /tmp/known",
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .write_file("/tmp/known", b"data", false, Engine::Bash, 0)
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "bash".into(),
+                args: vec!["-c".into(), format!("{command}; /usr/bin/base64")],
+                command_line: "bash -c file-utility-input".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"xyz".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result.stdout.last().map(String::as_str),
+            Some("eHl6"),
+            "{command}"
+        );
+    }
+}
