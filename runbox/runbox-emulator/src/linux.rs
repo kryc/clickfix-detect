@@ -36,7 +36,7 @@ impl Runbox {
             "uname" | "whoami" | "id" | "hostname" | "hostnamectl" => {
                 self.emulate_linux_identity(program, intent);
             }
-            "ls" => self.emulate_linux_ls(intent),
+            "ls" => self.emulate_linux_ls(intent)?,
             "find" => self.emulate_linux_find(intent),
             "ssh" | "scp" | "nc" | "netcat" => self.emulate_linux_network_tool(program, intent),
             "chmod" => self.emulate_posix_chmod(intent)?,
@@ -472,13 +472,39 @@ impl Runbox {
         self.emit_linux_output(&[line.into()], &[], 0, intent.depth);
     }
 
-    fn emulate_linux_ls(&mut self, intent: &ProcessIntent) {
+    fn emulate_linux_ls(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         let requested = intent
             .args
             .iter()
             .find(|argument| !argument.starts_with('-'))
             .map_or(".", String::as_str);
         let root = resolve_linux_path(&intent.current_directory, requested);
+        match self.host.check_directory_access(&root, true, false) {
+            Ok(true) => {}
+            Ok(false) if self.host.virtual_file_id(&root).is_some() => {
+                self.emit_linux_output(&[requested.into()], &[], 0, intent.depth);
+                return Ok(());
+            }
+            Ok(false) => {
+                self.emit_linux_output(
+                    &[],
+                    &[format!("ls: {requested}: No such file or directory")],
+                    2,
+                    intent.depth,
+                );
+                return Ok(());
+            }
+            Err(HostError::AccessDenied) => {
+                self.emit_linux_output(
+                    &[],
+                    &[format!("ls: {requested}: Permission denied")],
+                    2,
+                    intent.depth,
+                );
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        }
         let prefix = format!("{}/", root.trim_end_matches('/'));
         let mut entries = self
             .host
@@ -493,6 +519,7 @@ impl Runbox {
         entries.sort();
         entries.dedup();
         self.emit_linux_output(&entries, &[], 0, intent.depth);
+        Ok(())
     }
 
     fn emulate_linux_find(&mut self, intent: &ProcessIntent) {

@@ -5073,6 +5073,68 @@ fn posix_base64_missing_file_fails_without_reading_stdin() {
 }
 
 #[test]
+fn linux_external_ls_honors_directory_and_file_access() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/locked/secret", b"secret")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/locked", 0o100)
+        .unwrap();
+    let intent = |path: &str| ProcessIntent {
+        program: "/usr/bin/ls".into(),
+        args: vec![path.into()],
+        command_line: format!("ls {path}"),
+        origin: "test".into(),
+        depth: 0,
+        stdin: b"unread".to_vec(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    let denied = runbox.process_request(intent("locked")).unwrap().unwrap();
+    assert_eq!(denied.exit_code, 2);
+    assert!(denied.stdout.is_empty());
+    assert_eq!(denied.stdin_consumed, Some(0));
+    assert!(denied
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+
+    let file = runbox
+        .process_request(intent("locked/secret"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(file.exit_code, 0);
+    assert_eq!(file.stdout_lines(), ["locked/secret"]);
+
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/locked", 0o400)
+        .unwrap();
+    let listing = runbox.process_request(intent("locked")).unwrap().unwrap();
+    assert_eq!(listing.exit_code, 0);
+    assert_eq!(listing.stdout_lines(), ["secret"]);
+    let denied = runbox
+        .process_request(intent("locked/secret"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(denied.exit_code, 2);
+    assert!(denied
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+
+    let missing = runbox.process_request(intent("missing")).unwrap().unwrap();
+    assert_eq!(missing.exit_code, 2);
+    assert!(missing
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("No such file")));
+}
+
+#[test]
 fn linux_file_utilities_do_not_consume_stdin() {
     for command in [
         "/usr/bin/find /tmp -name nonexistent",

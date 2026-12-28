@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enforce virtual permissions and file operands in Linux external `ls`.
 - Separate shared trace and observable models into a core module.
 - Separate the shared Host contract from its virtual-host implementation.
 - Group Runbox profile and limit definitions in a dedicated core module.
