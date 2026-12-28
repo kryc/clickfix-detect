@@ -599,9 +599,10 @@ Records retain each request's origin and explicit working directory when provide
 Runbox snapshots include the process records and their current lifecycle states.
 Hosts can dispatch one queued process at a time with `run_next_process`.
 Alternatively, `run_next_process_slice` cooperatively interleaves queued Bash
-`-c` processes between top-level pipelines and returns their completed byte
-streams and status. Other process models, Bash compound commands, and
-individual pipeline stages remain synchronous. Each suspended process retains
+commands, virtual script files, and stdin scripts between top-level pipelines
+and returns their completed byte streams and status. Other process models,
+Bash compound commands, and individual pipeline stages remain synchronous.
+Each suspended process retains
 its own execution budget and parent context. New submissions through `emulate`
 are rejected while cooperative processes remain suspended; finish them with
 the slice, single-process, or drain API first.

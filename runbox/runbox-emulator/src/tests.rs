@@ -3746,6 +3746,43 @@ fn cooperative_scheduler_preserves_queued_work_on_error_and_busy_context() {
     let result = runbox.run_next_process_slice().unwrap().unwrap();
     assert_eq!(result.result.unwrap().stdout, b"two\n");
 }
+
+#[test]
+fn cooperative_shell_file_and_stdin_scripts_yield_between_pipelines() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file(
+            "/tmp/script.sh",
+            b"printf A >> /tmp/order; echo \"$1\"",
+            false,
+            Engine::Runbox,
+            0,
+        )
+        .unwrap();
+    let mut file = scheduled_bash("");
+    file.args = vec!["script.sh".into(), "argument".into()];
+    let mut stdin = scheduled_bash("");
+    stdin.args.clear();
+    stdin.stdin = b"printf B >> /tmp/order; echo input".to_vec();
+    runbox.process_intent(file).unwrap();
+    runbox.process_intent(stdin.clone()).unwrap();
+
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    let second = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(second.result.is_none());
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/order", Engine::Runbox, 0),
+        Some(b"AB".to_vec())
+    );
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(first.result.unwrap().stdout, b"argument\n");
+    let second = runbox.run_next_process_slice().unwrap().unwrap();
+    let result = second.result.unwrap();
+    assert_eq!(result.stdout, b"input\n");
+    assert_eq!(result.stdin_consumed, Some(stdin.stdin.len()));
+}
 #[test]
 fn bash_external_process_receives_exact_binary_stdin() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());

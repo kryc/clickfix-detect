@@ -27,13 +27,14 @@ struct SuspendedProcess {
     id: ProcessId,
     intent: ProcessIntent,
     execution: BashExecution,
+    stdin_consumed: Option<usize>,
     frame: ProcessResult,
     scope: SuspendedExecution,
 }
 
 enum Outcome {
     Complete,
-    Yield(BashExecution),
+    Yield(BashExecution, Option<usize>),
 }
 
 impl Scheduler {
@@ -45,7 +46,7 @@ impl Scheduler {
 impl Runbox {
     /// Execute one cooperative slice of queued work.
     ///
-    /// Bash `-c` submissions yield between top-level pipelines. Compound
+    /// Bash submissions yield between top-level pipelines. Compound
     /// commands, pipeline stages, and other process models run synchronously.
     /// Newly queued processes alternate with suspended processes.
     ///
@@ -79,6 +80,7 @@ impl Runbox {
                 id,
                 intent,
                 execution,
+                stdin_consumed,
                 frame,
                 scope,
             } = process;
@@ -87,6 +89,7 @@ impl Runbox {
                     id,
                     intent,
                     execution,
+                    stdin_consumed,
                     frame,
                     scope,
                 });
@@ -97,7 +100,7 @@ impl Runbox {
                 return Err(RunboxError::SchedulerState);
             }
             self.process_frames.push(frame);
-            let outcome = self.step_scheduled_bash(execution, intent.depth);
+            let outcome = self.step_scheduled_bash(execution, stdin_consumed, intent.depth);
             (id, intent, outcome)
         } else {
             return Ok(None);
@@ -105,7 +108,7 @@ impl Runbox {
 
         let frame = self.process_frames.pop().unwrap_or_default();
         match outcome {
-            Ok(Outcome::Yield(execution)) => {
+            Ok(Outcome::Yield(execution, stdin_consumed)) => {
                 if !self.host.suspend_process(id) {
                     self.host.end_execution();
                     return Err(RunboxError::SchedulerState);
@@ -118,6 +121,7 @@ impl Runbox {
                     id,
                     intent,
                     execution,
+                    stdin_consumed,
                     frame,
                     scope,
                 });
@@ -183,30 +187,23 @@ impl Runbox {
         let Some(program) = self.dispatch_preamble(intent)? else {
             return Ok(Outcome::Complete);
         };
-        let command = intent.args.iter().position(|argument| {
-            argument == "-c"
-                || argument.starts_with('-')
-                    && !argument.starts_with("--")
-                    && argument.chars().skip(1).any(|flag| flag == 'c')
-        });
         if matches!(program.as_str(), "bash" | "sh" | "zsh") {
-            if let Some((index, script)) =
-                command.and_then(|index| intent.args.get(index + 1).map(|script| (index, script)))
-            {
+            if let Some(launch) = self.prepare_bash_launch(&program, intent)? {
                 let mut emulator = BashEmulator::new();
                 if !intent.current_directory.is_empty() {
                     emulator.set_current_directory(&intent.current_directory);
                 }
-                emulator.set_stdin(intent.stdin.clone());
+                emulator.set_stdin(launch.stdin);
                 let execution = emulator.start_execution(
-                    script,
-                    &program,
-                    &intent.args[index + 2..],
+                    &launch.script,
+                    &launch.name,
+                    &launch.arguments,
                     self,
                     intent.depth,
                 )?;
-                return self.step_scheduled_bash(execution, intent.depth);
+                return self.step_scheduled_bash(execution, launch.stdin_consumed, intent.depth);
             }
+            return Ok(Outcome::Complete);
         }
         self.dispatch_remaining_process(&program, intent)?;
         Ok(Outcome::Complete)
@@ -215,11 +212,15 @@ impl Runbox {
     fn step_scheduled_bash(
         &mut self,
         mut execution: BashExecution,
+        stdin_consumed: Option<usize>,
         depth: usize,
     ) -> Result<Outcome, RunboxError> {
-        let Some(result) = execution.step(self)? else {
-            return Ok(Outcome::Yield(execution));
+        let Some(mut result) = execution.step(self)? else {
+            return Ok(Outcome::Yield(execution, stdin_consumed));
         };
+        if let Some(consumed) = stdin_consumed {
+            result.stdin_consumed = consumed;
+        }
         self.record_scheduled_bash_result(&result, depth);
         Ok(Outcome::Complete)
     }
