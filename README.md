@@ -212,6 +212,7 @@ files, even when their contents are not readable.
 Missing or unreadable Bash input redirections fail without executing the command.
 Bash opens output redirects before running the command, and preserves opened
 virtual write handles across permission changes.
+Input and output redirects are opened in their specified order.
 Bash text tools report unreadable file operands while continuing with readable ones.
 Sourcing an unreadable Bash script reports permission denial without executing it.
 Bash `base64`, `gzip`, and `cp` report unreadable operands as permission errors.

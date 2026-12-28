@@ -407,6 +407,31 @@ fn output_redirection_opens_before_execution_and_keeps_its_handle() {
 }
 
 #[test]
+fn input_and_output_redirections_are_opened_in_order() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/first", b"before").unwrap();
+    let output = BashEmulator::new()
+        .emulate("echo ran > /tmp/first < /tmp/missing", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/first"), Some(&b""[..]));
+
+    host.add_virtual_file("/tmp/same", b"before").unwrap();
+    let output = BashEmulator::new()
+        .emulate("cat < /tmp/same > /tmp/same", &mut host, 0)
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/same"), Some(&b""[..]));
+    assert_eq!(emulator_core::Host::open_virtual_file_count(&host), Some(0));
+    host.add_virtual_file("/tmp/second", b"before").unwrap();
+    let output = BashEmulator::new()
+        .emulate("echo ran < /tmp/missing > /tmp/second", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/second"), Some(&b"before"[..]));
+}
+
+#[test]
 fn failed_output_redirection_releases_previously_opened_handles() {
     let limits = AnalysisLimits {
         max_open_virtual_files: 1,
@@ -422,6 +447,25 @@ fn failed_output_redirection_releases_previously_opened_handles() {
     ));
     assert_eq!(emulator_core::Host::open_virtual_file_count(&host), Some(0));
     assert_eq!(host.virtual_file("/tmp/one"), Some(&b""[..]));
+}
+
+#[test]
+fn failed_mixed_redirections_release_input_and_output_handles() {
+    let limits = AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::linux(limits);
+    host.add_virtual_file("/tmp/input", b"data").unwrap();
+    let error = BashEmulator::new()
+        .emulate("echo x < /tmp/input > /tmp/output", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        bash_emulator::BashError::Host(emulator_core::HostError::FileHandleLimit)
+    ));
+    assert_eq!(emulator_core::Host::open_virtual_file_count(&host), Some(0));
+    assert!(host.virtual_file("/tmp/output").is_none());
 }
 
 #[test]

@@ -12,7 +12,7 @@ use ast::{
 };
 use emulator_core::{
     CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, ProcessId,
-    ProcessIntent, ProcessState, TraceEvent, VirtualWriteLease,
+    ProcessIntent, ProcessState, TraceEvent, VirtualReadLease, VirtualWriteLease,
 };
 use parser::ParsedDocument;
 use runtime::{BashFunction, FlowControl, Runtime};
@@ -138,6 +138,20 @@ struct OutputRedirections {
     destinations: [RedirectDestination; 2],
     files: Vec<RedirectFile>,
     redirected: bool,
+}
+
+enum RedirectInput {
+    Bytes(InputStream),
+    File(VirtualReadLease),
+    FallbackFile(String),
+}
+
+impl RedirectInput {
+    fn close(&self, host: &mut dyn Host) {
+        if let Self::File(lease) = self {
+            host.close_virtual_file_handle(lease.handle());
+        }
+    }
 }
 
 impl OutputRedirections {
@@ -1083,13 +1097,8 @@ impl BashEmulator {
                 command,
                 redirections,
             } => {
-                let redirected =
-                    match self.apply_input_redirections(document, redirections, host, depth)? {
-                        Ok(input) => input,
-                        Err(output) => return Ok(output),
-                    };
-                let output_redirections =
-                    match self.prepare_output_redirections(document, redirections, host, depth)? {
+                let (redirected, output_redirections) =
+                    match self.prepare_redirections(document, redirections, host, depth)? {
                         Ok(redirections) => redirections,
                         Err(output) => return Ok(output),
                     };
@@ -1204,13 +1213,8 @@ impl BashEmulator {
         }
         let arguments = words.as_slice();
         let input_causes = std::mem::take(&mut self.pipe_causes);
-        let redirected =
-            match self.apply_input_redirections(document, &command.redirections, host, depth)? {
-                Ok(input) => input,
-                Err(output) => return Ok(output),
-            };
-        let output_redirections =
-            match self.prepare_output_redirections(document, &command.redirections, host, depth)? {
+        let (redirected, output_redirections) =
+            match self.prepare_redirections(document, &command.redirections, host, depth)? {
                 Ok(redirections) => redirections,
                 Err(output) => return Ok(output),
             };
@@ -1369,61 +1373,174 @@ impl BashEmulator {
         Ok(())
     }
 
-    fn apply_input_redirections(
+    fn prepare_redirections(
         &mut self,
         document: &ParsedDocument,
         redirections: &[Redirection],
         host: &mut dyn Host,
         depth: usize,
-    ) -> Result<Result<Option<InputStream>, CommandOutput>, BashError> {
-        let mut input = None;
-        for redirection in redirections {
-            if redirection.fd != 0 {
-                continue;
-            }
-            match redirection.kind {
-                RedirectKind::Input => {
-                    let Some(target) = &redirection.target else {
-                        continue;
-                    };
-                    let target = self.expand_word(document, target, host, depth)?;
-                    let path = self.runtime.resolve_path(&target);
-                    let reason = match host.try_read_file(&path, Engine::Bash, depth) {
-                        Ok(Some(bytes)) => {
-                            input = Some(InputStream::new(bytes));
-                            continue;
-                        }
-                        Ok(None) => "No such file or directory",
-                        Err(HostError::AccessDenied) => "Permission denied",
-                        Err(error) => return Err(error.into()),
-                    };
-                    return Ok(Err(CommandOutput {
-                        stderr: vec![format!("bash: {path}: {reason}")],
-                        code: 1,
-                        ..CommandOutput::default()
-                    }));
-                }
-                RedirectKind::HereString => {
-                    let Some(target) = &redirection.target else {
-                        continue;
-                    };
-                    let value = self.expand_word(document, target, host, depth)?;
-                    input = Some(InputStream::new(format!("{value}\n").into_bytes()));
-                }
-                RedirectKind::HereDoc => {
-                    let Some(here_doc) = &redirection.here_doc else {
-                        continue;
-                    };
-                    let mut body = Self::extract_heredoc_body(document.source(), here_doc);
-                    if here_doc.expand {
-                        body = self.expand_text(&body, host, depth)?;
+    ) -> Result<Result<(Option<InputStream>, OutputRedirections), CommandOutput>, BashError> {
+        let mut input: Option<RedirectInput> = None;
+        let mut prepared = OutputRedirections {
+            destinations: [RedirectDestination::Stdout, RedirectDestination::Stderr],
+            files: Vec::new(),
+            redirected: false,
+        };
+        let result = (|| -> Result<Option<CommandOutput>, BashError> {
+            for redirection in redirections {
+                if redirection.fd != 0 {
+                    if let Some(output) = self.prepare_output_redirections(
+                        document,
+                        std::slice::from_ref(redirection),
+                        &mut prepared,
+                        host,
+                        depth,
+                    )? {
+                        return Ok(Some(output));
                     }
-                    input = Some(InputStream::new(body.into_bytes()));
+                    continue;
                 }
-                _ => {}
+                let next_input = match redirection.kind {
+                    RedirectKind::Input => {
+                        let Some(target) = &redirection.target else {
+                            continue;
+                        };
+                        let target = self.expand_word(document, target, host, depth)?;
+                        let path = self.runtime.resolve_path(&target);
+                        match Self::open_input_redirection(&path, host, depth)? {
+                            Ok(input) => Some(input),
+                            Err(output) => return Ok(Some(output)),
+                        }
+                    }
+                    RedirectKind::HereString => {
+                        let Some(target) = &redirection.target else {
+                            continue;
+                        };
+                        let value = self.expand_word(document, target, host, depth)?;
+                        Some(RedirectInput::Bytes(InputStream::new(
+                            format!("{value}\n").into_bytes(),
+                        )))
+                    }
+                    RedirectKind::HereDoc => {
+                        let Some(here_doc) = &redirection.here_doc else {
+                            continue;
+                        };
+                        let mut body = Self::extract_heredoc_body(document.source(), here_doc);
+                        if here_doc.expand {
+                            body = self.expand_text(&body, host, depth)?;
+                        }
+                        Some(RedirectInput::Bytes(InputStream::new(body.into_bytes())))
+                    }
+                    _ => None,
+                };
+                if let Some(next_input) = next_input {
+                    if let Some(previous) = input.replace(next_input) {
+                        previous.close(host);
+                    }
+                }
+            }
+            Ok(None)
+        })();
+        if !matches!(result, Ok(None)) {
+            if let Some(input) = &input {
+                input.close(host);
+            }
+            prepared.close(host);
+            return result.map(|output| Err(output.expect("redirect error output")));
+        }
+        match Self::materialize_redirect_input(input.as_ref(), host, depth) {
+            Ok(input) => Ok(Ok((input, prepared))),
+            Err(error) => {
+                prepared.close(host);
+                Err(error)
             }
         }
-        Ok(Ok(input))
+    }
+
+    fn materialize_redirect_input(
+        input: Option<&RedirectInput>,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<InputStream>, BashError> {
+        let result = match input {
+            None => Ok(None),
+            Some(RedirectInput::Bytes(bytes)) => Ok(Some(bytes.clone())),
+            Some(RedirectInput::FallbackFile(path)) => host
+                .try_read_file(path, Engine::Bash, depth)
+                .map_err(BashError::from)
+                .and_then(|bytes| {
+                    bytes
+                        .map(InputStream::new)
+                        .map(Some)
+                        .ok_or(BashError::ClosedRedirectionHandle)
+                }),
+            Some(RedirectInput::File(lease)) => {
+                let mut bytes = Vec::new();
+                let result = (|| -> Result<(), BashError> {
+                    loop {
+                        let chunk = host
+                            .read_virtual_file_handle(lease.handle(), 64 * 1024)?
+                            .ok_or(BashError::ClosedRedirectionHandle)?;
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        bytes.extend_from_slice(&chunk);
+                    }
+                    Ok(())
+                })();
+                result.map(|()| Some(InputStream::new(bytes)))
+            }
+        };
+        if let Some(input) = input {
+            input.close(host);
+        }
+        result
+    }
+
+    fn open_input_redirection(
+        path: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Result<RedirectInput, CommandOutput>, BashError> {
+        let reason = match host.lease_virtual_file_read(path, false, Engine::Bash, depth) {
+            Ok(Some(lease)) => {
+                host.emit(
+                    TraceEvent::new(
+                        depth,
+                        Engine::Bash,
+                        EventKind::FileRead,
+                        format!("read virtual file {path}"),
+                    )
+                    .with_data("found", "true"),
+                );
+                return Ok(Ok(RedirectInput::File(lease)));
+            }
+            Ok(None) => match host.try_read_file(path, Engine::Bash, depth) {
+                Ok(Some(_)) => return Ok(Ok(RedirectInput::FallbackFile(path.into()))),
+                Ok(None) => "No such file or directory",
+                Err(HostError::AccessDenied) => "Permission denied",
+                Err(error) => return Err(error.into()),
+            },
+            Err(HostError::AccessDenied) => {
+                host.emit(
+                    TraceEvent::new(
+                        depth,
+                        Engine::Bash,
+                        EventKind::FileRead,
+                        format!("read virtual file {path}"),
+                    )
+                    .with_data("found", "false")
+                    .with_data("access_denied", "true"),
+                );
+                "Permission denied"
+            }
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Err(CommandOutput {
+            stderr: vec![format!("bash: {path}: {reason}")],
+            code: 1,
+            ..CommandOutput::default()
+        }))
     }
 
     fn extract_heredoc_body(source: &str, here_doc: &ast::HereDoc) -> String {
@@ -1455,14 +1572,10 @@ impl BashEmulator {
         &mut self,
         document: &ParsedDocument,
         redirections: &[Redirection],
+        prepared: &mut OutputRedirections,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Result<Result<OutputRedirections, CommandOutput>, BashError> {
-        let mut prepared = OutputRedirections {
-            destinations: [RedirectDestination::Stdout, RedirectDestination::Stderr],
-            files: Vec::new(),
-            redirected: false,
-        };
+    ) -> Result<Option<CommandOutput>, BashError> {
         for redirection in redirections {
             if redirection.kind == RedirectKind::Merge {
                 if let (1..=2, Some(source @ 1..=2)) = (redirection.fd, redirection.merge_fd) {
@@ -1484,13 +1597,7 @@ impl BashEmulator {
             if !matches!(redirection.fd, 1..=2) {
                 continue;
             }
-            let target = match self.expand_word(document, target, host, depth) {
-                Ok(target) => target,
-                Err(error) => {
-                    prepared.close(host);
-                    return Err(error);
-                }
-            };
+            let target = self.expand_word(document, target, host, depth)?;
             let path = self.runtime.resolve_path(&target);
             let append = redirection.kind == RedirectKind::Append;
             let opened =
@@ -1504,17 +1611,13 @@ impl BashEmulator {
             let lease = match opened {
                 Ok(lease) => lease,
                 Err(HostError::AccessDenied) => {
-                    prepared.close(host);
-                    return Ok(Err(CommandOutput {
+                    return Ok(Some(CommandOutput {
                         stderr: vec![format!("bash: {path}: Permission denied")],
                         code: 1,
                         ..CommandOutput::default()
                     }));
                 }
-                Err(error) => {
-                    prepared.close(host);
-                    return Err(error.into());
-                }
+                Err(error) => return Err(error.into()),
             };
             prepared.destinations[usize::from(redirection.fd - 1)] =
                 RedirectDestination::File(prepared.files.len());
@@ -1525,7 +1628,7 @@ impl BashEmulator {
             });
             prepared.redirected = true;
         }
-        Ok(Ok(prepared))
+        Ok(None)
     }
 
     fn apply_output_redirections(
