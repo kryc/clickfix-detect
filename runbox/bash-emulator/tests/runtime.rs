@@ -324,6 +324,36 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn executable_file_tests_use_owner_execute_permission() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tool", b"script").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    host.set_virtual_file_mode("/tmp/tool", 0o001).unwrap();
+    host.set_virtual_directory_mode("/tmp/dir", 0o001).unwrap();
+    let mut emulator = BashEmulator::new();
+    let output = emulator
+        .emulate(
+            "if [ -x /tmp/tool ]; then echo leaked; fi; \
+             if [[ -x /tmp/dir ]]; then echo leaked; fi",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(output.stdout.is_empty());
+    host.set_virtual_file_mode("/tmp/tool", 0o100).unwrap();
+    host.set_virtual_directory_mode("/tmp/dir", 0o100).unwrap();
+    let output = emulator
+        .emulate(
+            "if [ -x /tmp/tool ]; then echo file; fi; \
+             if [[ -x /tmp/dir ]]; then echo directory; fi",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.stdout, ["file", "directory"]);
+}
+
+#[test]
 fn chmod_reports_unsearchable_parent_without_changing_modes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/private/file", b"evidence")

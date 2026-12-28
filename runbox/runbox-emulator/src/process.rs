@@ -386,6 +386,10 @@ impl Host for Runbox {
         self.host.is_executable(path)
     }
 
+    fn can_execute_path(&self, path: &str) -> bool {
+        self.host.can_execute_path(path)
+    }
+
     fn set_environment(&mut self, name: &str, value: &str) {
         self.host.set_environment(name, value);
     }

@@ -516,7 +516,7 @@ pub(crate) fn path_test(operator: &str, path: &str, host: &mut dyn Host, depth: 
         "-e" => host.directory_exists(path) || virtual_file_size(host, path, depth).is_some(),
         "-f" => virtual_file_size(host, path, depth).is_some(),
         "-d" => host.directory_exists(path),
-        "-x" => host.is_executable(path),
+        "-x" => host.can_execute_path(path),
         "-s" => virtual_file_size(host, path, depth).is_some_and(|size| size > 0),
         _ => false,
     }

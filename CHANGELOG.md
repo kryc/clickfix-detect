@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Make Bash `-x` tests honor virtual owner execute and directory-search bits.
 - Require searchable parents for virtual file and directory mode changes.
 - Render virtual POSIX permission and special bits in Bash long listings.
 - Enforce parent-directory search permissions for Bash file tests and `ls` targets.

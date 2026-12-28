@@ -237,6 +237,7 @@ Bash `popd` preserves its stack when search permission is denied.
 Bash file tests and explicit `ls` targets require searchable parent directories.
 Long Bash directory listings display the virtual POSIX permission and special bits.
 Changing virtual modes requires search permission on ancestor directories.
+Bash `-x` tests the virtual owner's execute or directory-search bit.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

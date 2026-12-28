@@ -1382,6 +1382,12 @@ pub trait Host {
         depth: usize,
     ) -> Result<(), HostError>;
     fn is_executable(&self, path: &str) -> bool;
+
+    /// Return whether the modeled user can execute a file or search a directory.
+    fn can_execute_path(&self, path: &str) -> bool {
+        self.is_executable(path)
+    }
+
     fn set_environment(&mut self, name: &str, value: &str);
     fn environment(&self, name: &str) -> Option<&str>;
     fn environment_entries(&self) -> Vec<(String, String)>;
@@ -5508,6 +5514,23 @@ impl Host for VirtualHost {
         self.files
             .get(&self.normalize_path(path))
             .is_some_and(|file| file.executable)
+    }
+
+    fn can_execute_path(&self, path: &str) -> bool {
+        if self.parent_search_denied(path) {
+            return false;
+        }
+        if self.platform == HostPlatform::Windows {
+            return self.is_executable(path);
+        }
+        let normalized = self.normalize_path(path);
+        self.files
+            .get(&normalized)
+            .is_some_and(|file| file.posix_mode & 0o100 != 0)
+            || self
+                .directories
+                .get(&normalized)
+                .is_some_and(|directory| directory.posix_mode & 0o100 != 0)
     }
 
     fn set_environment(&mut self, name: &str, value: &str) {
