@@ -3725,3 +3725,26 @@ fn nested_bash_preserves_stdout_bytes_and_binary_redirection() {
         Some(vec![0, 0xff, b'\n', b'x'])
     );
 }
+
+#[test]
+fn associated_shell_script_inherits_binary_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file("/tmp/read.sh", b"/usr/bin/base64", false, Engine::Bash, 0)
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "/tmp/read.sh".into(),
+            args: Vec::new(),
+            command_line: "/tmp/read.sh".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: vec![0, 0xff, b'\n', b'x'],
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["AP8KeA=="]);
+}
