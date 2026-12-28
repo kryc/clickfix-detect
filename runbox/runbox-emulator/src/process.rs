@@ -304,6 +304,15 @@ impl Host for Runbox {
         self.host.directory_exists(path)
     }
 
+    fn check_directory_access(
+        &self,
+        path: &str,
+        read: bool,
+        search: bool,
+    ) -> Result<bool, HostError> {
+        self.host.check_directory_access(path, read, search)
+    }
+
     fn directory_mode(&self, path: &str) -> Option<u16> {
         self.host.directory_mode(path)
     }

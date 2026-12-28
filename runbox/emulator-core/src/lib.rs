@@ -1290,6 +1290,21 @@ pub trait Host {
         depth: usize,
     ) -> Result<(), HostError>;
     fn directory_exists(&self, path: &str) -> bool;
+
+    /// Check directory access without exposing virtual-host internals.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error when a parent or requested directory permission denies access.
+    fn check_directory_access(
+        &self,
+        path: &str,
+        _read: bool,
+        _search: bool,
+    ) -> Result<bool, HostError> {
+        Ok(self.directory_exists(path))
+    }
+
     /// Returns directory attributes if the host supports them.
     fn directory_attributes(&self, _path: &str) -> Option<VirtualDirectoryAttributes> {
         None
@@ -5259,6 +5274,27 @@ impl Host for VirtualHost {
 
     fn directory_exists(&self, path: &str) -> bool {
         self.directories.contains_key(&self.normalize_path(path))
+    }
+
+    fn check_directory_access(
+        &self,
+        path: &str,
+        read: bool,
+        search: bool,
+    ) -> Result<bool, HostError> {
+        if self.parent_search_denied(path) {
+            return Err(HostError::AccessDenied);
+        }
+        let Some(directory) = self.directories.get(&self.normalize_path(path)) else {
+            return Ok(false);
+        };
+        if self.platform != HostPlatform::Windows
+            && ((read && directory.posix_mode & 0o400 == 0)
+                || (search && directory.posix_mode & 0o100 == 0))
+        {
+            return Err(HostError::AccessDenied);
+        }
+        Ok(true)
     }
 
     fn directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {

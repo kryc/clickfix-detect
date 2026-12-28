@@ -324,6 +324,46 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn directory_listing_and_cd_honor_distinct_read_and_search_permissions() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/permissions/file", b"data")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/permissions", 0o300)
+        .unwrap();
+    let mut emulator = BashEmulator::new();
+    let output = emulator
+        .emulate("ls /tmp/permissions", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["ls: cannot open directory '/tmp/permissions': Permission denied"]
+    );
+    assert_eq!(
+        emulator
+            .emulate("cd /tmp/permissions", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    host.set_virtual_directory_mode("/tmp/permissions", 0o400)
+        .unwrap();
+    let output = emulator
+        .emulate("ls /tmp/permissions", &mut host, 0)
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(output.stdout, ["file"]);
+    let output = emulator
+        .emulate("cd /tmp/permissions", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["bash: cd: /tmp/permissions: Permission denied"]
+    );
+}
+
+#[test]
 fn directory_removal_reports_parent_and_recursive_permission_failure() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/locked/empty/nested")

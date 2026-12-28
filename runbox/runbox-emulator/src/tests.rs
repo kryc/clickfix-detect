@@ -2324,6 +2324,28 @@ fn synchronous_child_keeps_disk_full_as_a_process_failure() {
 }
 
 #[test]
+fn bash_directory_access_checks_are_forwarded_through_runbox() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_directory("/tmp/locked")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/locked", 0o400)
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::LinuxShellScript(
+            "cd /tmp/locked || echo denied > /tmp/result".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/result"),
+        Some(&b"denied\n"[..])
+    );
+}
+
+#[test]
 fn evidence_budget_stops_bash_before_writing_redirect_or_running_another_command() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_total_evidence_bytes: 5,

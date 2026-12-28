@@ -27,8 +27,8 @@ pub(crate) fn execute(
         "echo" => echo(arguments),
         "printf" => printf(arguments),
         "pwd" => line(emulator.runtime.current_directory.clone()),
-        "cd" => cd(emulator, arguments, host),
-        "pushd" => pushd(emulator, arguments, host),
+        "cd" => cd(emulator, arguments, host)?,
+        "pushd" => pushd(emulator, arguments, host)?,
         "popd" => popd(emulator),
         "export" => export(emulator, arguments, host, depth),
         "unset" => unset(emulator, arguments, host),
@@ -78,7 +78,7 @@ pub(crate) fn execute(
             host,
             depth,
         )?,
-        "ls" => ls(emulator, arguments, host, depth),
+        "ls" => ls(emulator, arguments, host, depth)?,
         "cp" => copy(emulator, arguments, host, depth)?,
         "mv" => move_file(emulator, arguments, host, depth)?,
         "chmod" => chmod(emulator, arguments, host, depth)?,
@@ -267,7 +267,11 @@ fn interpret_escapes(value: &str) -> String {
         .replace("\\\\", "\\")
 }
 
-fn cd(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> CommandOutput {
+fn cd(
+    emulator: &mut BashEmulator,
+    arguments: &[String],
+    host: &dyn Host,
+) -> Result<CommandOutput, BashError> {
     let target = arguments
         .first()
         .cloned()
@@ -282,23 +286,36 @@ fn cd(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> Com
     } else {
         emulator.runtime.resolve_path(&target)
     };
-    if !host.directory_exists(&path) {
-        return failure(format!("bash: cd: {target}: No such file or directory"));
+    match host.check_directory_access(&path, false, true) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Ok(failure(format!(
+                "bash: cd: {target}: No such file or directory"
+            )))
+        }
+        Err(HostError::AccessDenied) => {
+            return Ok(failure(format!("bash: cd: {target}: Permission denied")));
+        }
+        Err(error) => return Err(error.into()),
     }
     let previous = std::mem::replace(&mut emulator.runtime.current_directory, path.clone());
     emulator.runtime.directory_stack.push(previous);
     emulator.runtime.variables.insert("PWD".into(), path);
-    success()
+    Ok(success())
 }
 
-fn pushd(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> CommandOutput {
-    let result = cd(emulator, arguments, host);
+fn pushd(
+    emulator: &mut BashEmulator,
+    arguments: &[String],
+    host: &dyn Host,
+) -> Result<CommandOutput, BashError> {
+    let result = cd(emulator, arguments, host)?;
     if result.code == 0 {
         let mut paths = vec![emulator.runtime.current_directory.clone()];
         paths.extend(emulator.runtime.directory_stack.iter().rev().cloned());
-        return line(paths.join(" "));
+        return Ok(line(paths.join(" ")));
     }
-    result
+    Ok(result)
 }
 
 fn popd(emulator: &mut BashEmulator) -> CommandOutput {
@@ -907,7 +924,7 @@ fn ls(
     arguments: &[String],
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, BashError> {
     let mut options = LsOptions::default();
     let mut targets = Vec::new();
     let mut parse_options = true;
@@ -921,7 +938,7 @@ fn ls(
                 "--all" => options.all = true,
                 "--almost-all" => options.almost_all = true,
                 "--format=single-column" | "--color" | "--color=auto" | "--color=never" => {}
-                _ => return failure(format!("ls: unrecognized option '{argument}'")),
+                _ => return Ok(failure(format!("ls: unrecognized option '{argument}'"))),
             }
             continue;
         }
@@ -932,7 +949,7 @@ fn ls(
                     'a' => options.all = true,
                     'A' => options.almost_all = true,
                     'l' => options.long = true,
-                    _ => return failure(format!("ls: invalid option -- '{option}'")),
+                    _ => return Ok(failure(format!("ls: invalid option -- '{option}'"))),
                 }
             }
             continue;
@@ -948,6 +965,18 @@ fn ls(
     for (index, target) in targets.iter().enumerate() {
         let path = emulator.runtime.resolve_path(target);
         if host.directory_exists(&path) {
+            match host.check_directory_access(&path, true, false) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(HostError::AccessDenied) => {
+                    output.stderr.push(format!(
+                        "ls: cannot open directory '{target}': Permission denied"
+                    ));
+                    output.code = 2;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            }
             if multiple_targets {
                 if index > 0 {
                     output.stdout.push(String::new());
@@ -973,7 +1002,7 @@ fn ls(
         ));
         output.code = 2;
     }
-    output
+    Ok(output)
 }
 
 fn list_directory(
