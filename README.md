@@ -616,8 +616,10 @@ The cooperative API runs top-level Bash background pipelines and conditional
 lists as separate children with isolated shell state and a shared execution
 budget; their output is returned with the child's result. Nested background
 commands and non-cooperative execution remain synchronous
-and produce an unsupported observation. Bash job-control commands such as
-`wait` are not yet modeled.
+and produce an unsupported observation. Plain cooperative top-level `wait`
+and `wait PID` suspend until the shell's background jobs finish. Wait options,
+multiple operands, pipelines, redirections, and other job-control commands are
+not yet modeled.
 In cooperative Bash execution, `$!` is the most recently launched background
 process's session-local Runbox process ID.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP

@@ -1087,6 +1087,12 @@ pub trait Host {
         self.process_intent(intent)?;
         Ok(None)
     }
+
+    /// Return the state of a registered process, when available.
+    fn process_state(&self, _id: ProcessId) -> Option<ProcessState> {
+        None
+    }
+
     fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str);
     fn warning(&mut self, warning: String);
 }
@@ -4863,6 +4869,11 @@ impl Host for VirtualHost {
         let id = self.register_process_request(&intent)?;
         self.process_intents.push_back((id, intent));
         Ok(())
+    }
+
+    fn process_state(&self, id: ProcessId) -> Option<ProcessState> {
+        let index = usize::try_from(id.0.checked_sub(1)?).ok()?;
+        self.processes.get(index).map(|record| record.state.clone())
     }
 
     fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str) {

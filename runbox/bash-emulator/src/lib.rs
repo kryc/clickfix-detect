@@ -11,8 +11,8 @@ use ast::{
     Command, ListItem, ListOperator, Pipeline, Program, RedirectKind, Redirection, SimpleCommand,
 };
 use emulator_core::{
-    CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, ProcessIntent,
-    TraceEvent,
+    CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, ProcessId,
+    ProcessIntent, ProcessState, TraceEvent,
 };
 use parser::ParsedDocument;
 use runtime::{BashFunction, FlowControl, Runtime};
@@ -85,6 +85,14 @@ pub struct BashExecution {
     failed: bool,
     cooperative_background: bool,
     background: Vec<BashBackground>,
+    waiting: Option<WaitRequest>,
+}
+
+#[derive(Debug)]
+enum WaitRequest {
+    All(Vec<u64>),
+    Process(u64),
+    Invalid(i32, String),
 }
 
 /// A background pipeline and the isolated shell state captured at its launch.
@@ -149,7 +157,10 @@ impl CommandOutput {
 }
 
 impl BashExecution {
-    /// Enable extraction of standalone background pipelines for a scheduler.
+    /// Enable background extraction and cooperative top-level `wait`.
+    ///
+    /// The caller must register extracted jobs, assign their process IDs, and
+    /// provide their states through [`Host::process_state`].
     pub fn enable_cooperative_background(&mut self) {
         self.cooperative_background = true;
     }
@@ -162,6 +173,7 @@ impl BashExecution {
     /// Record the process identifier assigned to the most recent background job.
     pub fn set_last_background_pid(&mut self, pid: u64) {
         self.emulator.runtime.last_background_pid = Some(pid);
+        self.emulator.runtime.background_jobs.push(pid);
     }
 
     /// Run at most one top-level pipeline, returning a result when complete.
@@ -177,6 +189,18 @@ impl BashExecution {
         }
         if let Some(result) = &self.result {
             return Ok(Some(result.clone()));
+        }
+        if self.waiting.is_some() {
+            if let Err(error) = host.check_analysis_limit() {
+                self.failed = true;
+                return Err(error.into());
+            }
+            if !self.poll_wait(host) {
+                return Ok(None);
+            }
+            if self.next_item < self.document.program().items.len() {
+                return Ok(None);
+            }
         }
         while let Some(item) = self.document.program().items.get(self.next_item) {
             if !matches!(self.emulator.runtime.flow, FlowControl::None) {
@@ -215,6 +239,16 @@ impl BashExecution {
             if !should_run {
                 continue;
             }
+            if let Some(command) = self.cooperative_wait_command(&item.pipeline) {
+                if let Err(error) = self.start_wait(&command, host) {
+                    self.failed = true;
+                    return Err(error);
+                }
+                if !self.poll_wait(host) || self.next_item < self.document.program().items.len() {
+                    return Ok(None);
+                }
+                break;
+            }
             let mut output = match self.emulator.execute_pipeline(
                 &self.document,
                 &item.pipeline,
@@ -242,6 +276,12 @@ impl BashExecution {
             break;
         }
 
+        let result = self.finish_result();
+        self.result = Some(result.clone());
+        Ok(Some(result))
+    }
+
+    fn finish_result(&mut self) -> BashResult {
         let exited = matches!(self.emulator.runtime.flow, FlowControl::Exit(_));
         let exit_code = match self.emulator.runtime.flow {
             FlowControl::Exit(code) | FlowControl::Return(code) => code,
@@ -253,7 +293,7 @@ impl BashExecution {
             .stdin
             .as_ref()
             .map_or(0, |input| input.remaining().len());
-        let result = BashResult {
+        BashResult {
             stdout: self.aggregate.stdout.clone(),
             stderr: self.aggregate.stderr.clone(),
             exit_code,
@@ -261,9 +301,124 @@ impl BashExecution {
             stdout_bytes: self.aggregate.raw_stdout.clone(),
             stderr_bytes: self.aggregate.raw_stderr.clone(),
             stdin_consumed: self.stdin_before.saturating_sub(stdin_after),
+        }
+    }
+
+    fn cooperative_wait_command(&self, pipeline: &Pipeline) -> Option<SimpleCommand> {
+        if !self.cooperative_background
+            || pipeline.negated
+            || pipeline.commands.len() != 1
+            || self.emulator.runtime.functions.contains_key("wait")
+        {
+            return None;
+        }
+        let Command::Simple(command) = &pipeline.commands[0] else {
+            return None;
         };
-        self.result = Some(result.clone());
-        Ok(Some(result))
+        if !command.redirections.is_empty() {
+            return None;
+        }
+        let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
+            return None;
+        };
+        (self.document.source().get(span.start..span.end) == Some("wait")).then(|| command.clone())
+    }
+
+    fn start_wait(
+        &mut self,
+        command: &SimpleCommand,
+        host: &mut dyn Host,
+    ) -> Result<(), BashError> {
+        host.consume_step(Engine::Bash, self.depth, "executing Bash command")?;
+        let mut arguments = Vec::new();
+        for word in &command.words[1..] {
+            arguments.extend(self.emulator.expand_word_values(
+                &self.document,
+                word,
+                host,
+                self.depth,
+            )?);
+        }
+        host.emit(
+            TraceEvent::new(
+                self.depth,
+                Engine::Bash,
+                EventKind::Command,
+                "emulating Bash command wait",
+            )
+            .with_data("arguments", arguments.join(" ")),
+        );
+        self.waiting = Some(match arguments.as_slice() {
+            [] => WaitRequest::All(self.emulator.runtime.background_jobs.clone()),
+            [argument] if !argument.starts_with('-') => match argument.parse::<u64>() {
+                Ok(pid) if self.emulator.runtime.background_jobs.contains(&pid) => {
+                    WaitRequest::Process(pid)
+                }
+                Ok(_) => WaitRequest::Invalid(
+                    127,
+                    format!("bash: wait: {argument}: not a child of this shell"),
+                ),
+                Err(_) => WaitRequest::Invalid(
+                    1,
+                    format!("bash: wait: {argument}: numeric argument required"),
+                ),
+            },
+            _ => {
+                host.unsupported(
+                    Engine::Bash,
+                    self.depth,
+                    "wait options and multiple operands are not modeled",
+                );
+                WaitRequest::Invalid(2, "bash: wait: unsupported arguments".into())
+            }
+        });
+        Ok(())
+    }
+
+    fn poll_wait(&mut self, host: &dyn Host) -> bool {
+        let Some(waiting) = &self.waiting else {
+            return true;
+        };
+        let pending = |id| {
+            matches!(
+                host.process_state(ProcessId(id)),
+                Some(ProcessState::Queued | ProcessState::Running | ProcessState::Suspended)
+            )
+        };
+        let (code, message) = match waiting {
+            WaitRequest::All(ids) if ids.iter().any(|id| pending(*id)) => return false,
+            WaitRequest::All(ids)
+                if ids.iter().any(|id| {
+                    matches!(
+                        host.process_state(ProcessId(*id)),
+                        None | Some(ProcessState::HandedOff)
+                    )
+                }) =>
+            {
+                (127, Some("bash: wait: process status unavailable".into()))
+            }
+            WaitRequest::All(_) => (0, None),
+            WaitRequest::Process(id) if pending(*id) => return false,
+            WaitRequest::Process(id) => match host.process_state(ProcessId(*id)) {
+                Some(ProcessState::Exited(code)) => (code, None),
+                Some(ProcessState::Interrupted) => (1, None),
+                _ => (
+                    127,
+                    Some(format!("bash: wait: {id}: process status unavailable")),
+                ),
+            },
+            WaitRequest::Invalid(code, message) => (*code, Some(message.clone())),
+        };
+        if let Some(message) = message {
+            self.aggregate.append_stderr(&mut CommandOutput {
+                stderr: vec![message],
+                ..CommandOutput::default()
+            });
+        }
+        self.waiting = None;
+        self.aggregate.code = code;
+        self.emulator.runtime.last_status = code;
+        true
     }
 
     fn background_list_end(&self) -> Option<usize> {
@@ -299,6 +454,7 @@ impl BashExecution {
         let document = self.document.with_program(Program { items });
         let mut emulator = self.emulator.clone();
         emulator.set_stdin(Vec::new());
+        emulator.runtime.background_jobs.clear();
         self.background.push(BashBackground {
             command,
             current_directory: emulator.current_directory().to_owned(),
@@ -313,6 +469,7 @@ impl BashExecution {
                 failed: false,
                 cooperative_background: true,
                 background: Vec::new(),
+                waiting: None,
             },
         });
     }
@@ -408,6 +565,7 @@ impl BashEmulator {
             failed: false,
             cooperative_background: false,
             background: Vec::new(),
+            waiting: None,
         })
     }
 
