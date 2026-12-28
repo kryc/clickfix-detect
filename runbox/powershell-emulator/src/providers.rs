@@ -80,7 +80,8 @@ impl PowerShellEmulator {
                     depth,
                 )?;
                 let recurse = find_switch(arguments, "-recurse").is_some();
-                let removed = self.remove_provider_item(&path, recurse, host, depth);
+                let force = find_switch(arguments, "-force").is_some();
+                let removed = self.remove_provider_item(&path, recurse, force, host, depth);
                 host.check_analysis_limit()?;
                 Some(Value::Bool(removed))
             }
@@ -531,6 +532,7 @@ impl PowerShellEmulator {
         &mut self,
         path: &str,
         recurse: bool,
+        force: bool,
         host: &mut dyn Host,
         depth: usize,
     ) -> bool {
@@ -568,6 +570,8 @@ impl PowerShellEmulator {
                 }
                 let mut removed = if is_directory {
                     false
+                } else if force {
+                    host.delete_file_force(&target.path, Engine::PowerShell, depth)
                 } else {
                     host.delete_file(&target.path, Engine::PowerShell, depth)
                 };
@@ -588,10 +592,18 @@ impl PowerShellEmulator {
                         );
                     }
                     for child in descendants.into_iter().take(limit) {
-                        removed |= host.delete_file(&child, Engine::PowerShell, depth);
+                        let deleted = if force {
+                            host.delete_file_force(&child, Engine::PowerShell, depth)
+                        } else {
+                            host.delete_file(&child, Engine::PowerShell, depth)
+                        };
                         if host.check_analysis_limit().is_err() {
                             return removed;
                         }
+                        if !deleted {
+                            return false;
+                        }
+                        removed = true;
                     }
                     self.directories
                         .retain(|directory, _| !directory.starts_with(&prefix));

@@ -69,6 +69,46 @@ fn jscript_cannot_open_readonly_file_for_writing() {
 }
 
 #[test]
+fn jscript_readonly_deletion_requires_force() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", b"original").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\file.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    let script = r#"var f = new ActiveXObject("Scripting.FileSystemObject"); WScript.Echo(f.DeleteFile("C:\\file.txt"));"#;
+    let result = emulator
+        .emulate(
+            script,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["false"]);
+    assert_eq!(host.virtual_file(r"C:\file.txt"), Some(&b"original"[..]));
+    let result = emulator
+        .emulate(
+            r#"WScript.Echo(f.DeleteFile("C:\\file.txt", true));"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["true"]);
+    assert!(host.deleted_files()[0].attributes.read_only);
+}
+
+#[test]
 fn jscript_text_file_streams_preserve_positions() {
     let mut host = host();
     host.add_virtual_file(r"C:\test.txt", b"old").unwrap();

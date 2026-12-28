@@ -304,8 +304,11 @@ fn rmdir(
         let mut removed_host = false;
         if recursive {
             for file in files {
-                host.delete_file(&file, Engine::Cmd, depth);
+                let removed = host.delete_file(&file, Engine::Cmd, depth);
                 host.check_analysis_limit()?;
+                if !removed {
+                    return Ok(failure("Access is denied."));
+                }
             }
             for child in children {
                 emulator.runtime.directories.remove(&child);
@@ -605,6 +608,7 @@ fn delete(
 ) -> Result<CommandOutput, CmdError> {
     let words = split_words(rest);
     let recursive = words.iter().any(|word| word.eq_ignore_ascii_case("/s"));
+    let force = words.iter().any(|word| word.eq_ignore_ascii_case("/f"));
     let words = words
         .into_iter()
         .filter(|word| !word.starts_with('/'))
@@ -632,11 +636,22 @@ fn delete(
                 missing = true;
             }
             for file in files {
-                host.delete_file(&file, Engine::Cmd, depth);
+                let removed = if force {
+                    host.delete_file_force(&file, Engine::Cmd, depth)
+                } else {
+                    host.delete_file(&file, Engine::Cmd, depth)
+                };
                 host.check_analysis_limit()?;
+                if !removed {
+                    missing = true;
+                }
             }
         } else {
-            let removed = host.delete_file(&path, Engine::Cmd, depth);
+            let removed = if force {
+                host.delete_file_force(&path, Engine::Cmd, depth)
+            } else {
+                host.delete_file(&path, Engine::Cmd, depth)
+            };
             host.check_analysis_limit()?;
             if !removed {
                 missing = true;

@@ -6,6 +6,80 @@ fn host() -> VirtualHost {
 }
 
 #[test]
+fn readonly_deletion_requires_force() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\file.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = CmdEmulator::new();
+    assert_ne!(
+        emulator
+            .emulate(r"del C:\file.txt", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_file(r"C:\file.txt"), Some(&b"data"[..]));
+    assert_eq!(
+        emulator
+            .emulate(r"del /f C:\file.txt", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert!(host.virtual_file(r"C:\file.txt").is_none());
+    assert!(host.deleted_files()[0].attributes.read_only);
+}
+
+#[test]
+fn readonly_deletion_blocks_recursive_directory_removal_and_wildcards() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\dir\sub\file.txt", b"data")
+        .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\dir\sub\file.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = CmdEmulator::new();
+    assert_ne!(
+        emulator
+            .emulate(r"del C:\dir\sub\*.txt", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_ne!(
+        emulator
+            .emulate(r"rmdir /s C:\dir", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert!(host.directory_exists(r"C:\dir\sub"));
+    assert_eq!(
+        host.virtual_file(r"C:\dir\sub\file.txt"),
+        Some(&b"data"[..])
+    );
+    assert_eq!(
+        emulator
+            .emulate(r"del /f C:\dir\sub\*.txt", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+}
+
+#[test]
 fn explicitly_set_starting_directory_is_used_for_paths_and_cd() {
     let mut host = host();
     host.add_virtual_file(r"D:\work\data", b"from work")

@@ -4933,3 +4933,25 @@ fn registered_command_propagates_resource_limits() {
         Err(emulator_core::HostError::StepLimit)
     ));
 }
+
+#[test]
+fn readonly_deletion_force_passes_through_runbox_host() {
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"data")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_attributes(
+            r"C:\file",
+            emulator_core::VirtualFileAttributes {
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!runbox.delete_file(r"C:\file", Engine::Runbox, 0));
+    assert!(runbox.delete_file_force(r"C:\file", Engine::Runbox, 0));
+    assert!(runbox.host().deleted_files()[0].attributes.read_only);
+}

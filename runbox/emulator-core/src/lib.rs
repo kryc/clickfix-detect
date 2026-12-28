@@ -1073,6 +1073,11 @@ pub trait Host {
     ) -> Option<ScriptSignatureInspection>;
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool;
 
+    /// Delete a file while overriding its read-only attribute when supported.
+    fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        self.delete_file(path, engine, depth)
+    }
+
     /// Moves a virtual file, returning false if the source cannot be moved.
     ///
     /// # Errors
@@ -4110,6 +4115,93 @@ impl VirtualHost {
     }
 }
 
+impl VirtualHost {
+    fn delete_file_internal(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+        force: bool,
+    ) -> bool {
+        if !force && self.write_protected_path(path) {
+            return false;
+        }
+        let normalized = self.normalize_path(path);
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return false;
+        }
+        let content_id = if let Some(file) = self.files.get(&normalized) {
+            let bytes = file
+                .content
+                .read()
+                .expect("virtual file decompression failed");
+            if let Ok(id) = self.evidence.retain(&bytes) {
+                Some(id)
+            } else {
+                self.record_evidence_limit(depth);
+                return false;
+            }
+        } else {
+            None
+        };
+        let removed_file = self.files.remove(&normalized);
+        if let Some(file) = &removed_file {
+            self.file_paths_by_id.remove(&file.id);
+            if self.open_file_counts.contains_key(&file.id) {
+                if let Some(id) = content_id {
+                    self.orphaned_file_content.insert(
+                        file.id,
+                        OrphanedFile {
+                            content_id: id,
+                            path: normalized.clone(),
+                            size: file.content.len(),
+                        },
+                    );
+                }
+            }
+            self.volume_used_bytes -= file.content.len();
+            if !file.baseline {
+                self.retained_file_count -= 1;
+                self.retained_file_bytes -= file.content.len();
+            }
+            self.deleted_files.push(DeletedFile {
+                id: self.deleted_files.len() + 1,
+                path: normalized.clone(),
+                size: file.content.len(),
+                sha256: file.sha256(),
+                executable: file.executable,
+                attributes: file.attributes,
+                posix_mode: Some(file.posix_mode),
+            });
+            if let Some(content_id) = content_id {
+                self.deleted_file_content.push(content_id);
+            }
+        }
+        let removed = removed_file.is_some();
+        let prune_removed = removed_file
+            .as_ref()
+            .is_some_and(|file| file.content.has_shared_chunks());
+        drop(removed_file);
+        if prune_removed {
+            self.live_chunks.prune();
+        }
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileDelete,
+                format!("deleted virtual file {normalized}"),
+            )
+            .with_data("found", removed.to_string()),
+        );
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+        }
+        removed
+    }
+}
+
 impl Host for VirtualHost {
     fn open_virtual_file_count(&self) -> Option<usize> {
         Some(self.open_read_handles.len() + self.open_write_handles.len())
@@ -4461,79 +4553,11 @@ impl Host for VirtualHost {
     }
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
-        let normalized = self.normalize_path(path);
-        if self.evidence.is_exhausted() {
-            self.record_evidence_limit(depth);
-            return false;
-        }
-        let content_id = if let Some(file) = self.files.get(&normalized) {
-            let bytes = file
-                .content
-                .read()
-                .expect("virtual file decompression failed");
-            if let Ok(id) = self.evidence.retain(&bytes) {
-                Some(id)
-            } else {
-                self.record_evidence_limit(depth);
-                return false;
-            }
-        } else {
-            None
-        };
-        let removed_file = self.files.remove(&normalized);
-        if let Some(file) = &removed_file {
-            self.file_paths_by_id.remove(&file.id);
-            if self.open_file_counts.contains_key(&file.id) {
-                if let Some(id) = content_id {
-                    self.orphaned_file_content.insert(
-                        file.id,
-                        OrphanedFile {
-                            content_id: id,
-                            path: normalized.clone(),
-                            size: file.content.len(),
-                        },
-                    );
-                }
-            }
-            self.volume_used_bytes -= file.content.len();
-            if !file.baseline {
-                self.retained_file_count -= 1;
-                self.retained_file_bytes -= file.content.len();
-            }
-            self.deleted_files.push(DeletedFile {
-                id: self.deleted_files.len() + 1,
-                path: normalized.clone(),
-                size: file.content.len(),
-                sha256: file.sha256(),
-                executable: file.executable,
-                attributes: file.attributes,
-                posix_mode: Some(file.posix_mode),
-            });
-            if let Some(content_id) = content_id {
-                self.deleted_file_content.push(content_id);
-            }
-        }
-        let removed = removed_file.is_some();
-        let prune_removed = removed_file
-            .as_ref()
-            .is_some_and(|file| file.content.has_shared_chunks());
-        drop(removed_file);
-        if prune_removed {
-            self.live_chunks.prune();
-        }
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::FileDelete,
-                format!("deleted virtual file {normalized}"),
-            )
-            .with_data("found", removed.to_string()),
-        );
-        if self.evidence.is_exhausted() {
-            self.record_evidence_limit(depth);
-        }
-        removed
+        self.delete_file_internal(path, engine, depth, false)
+    }
+
+    fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        self.delete_file_internal(path, engine, depth, true)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -4996,8 +5020,11 @@ impl Host for VirtualHost {
                 .cloned()
                 .collect::<Vec<_>>();
             for file in files {
-                self.delete_file(&file, engine, depth);
+                let removed = self.delete_file(&file, engine, depth);
                 if self.evidence.is_exhausted() {
+                    return false;
+                }
+                if !removed {
                     return false;
                 }
             }
@@ -7215,7 +7242,7 @@ mod tests {
         host.add_virtual_file(r"C:\c", b"same").unwrap();
         assert!(host.finish_file_move(r"C:\b", r"C:\c", Engine::Runbox, 0));
         assert_eq!(host.virtual_file_attributes(r"C:\c"), Some(attributes));
-        assert!(host.delete_file(r"C:\c", Engine::Runbox, 0));
+        assert!(host.delete_file_force(r"C:\c", Engine::Runbox, 0));
         assert_eq!(host.deleted_files()[0].attributes, attributes);
         host.add_virtual_file(r"C:\c", b"new").unwrap();
         assert_eq!(
@@ -7329,6 +7356,29 @@ mod tests {
         assert!(!host.finish_file_move(r"C:\equal", r"C:\target", Engine::Runbox, 0));
         assert_eq!(host.virtual_file(r"C:\equal"), Some(&b"target"[..]));
         assert_eq!(host.virtual_file(r"C:\target"), Some(&b"target"[..]));
+    }
+
+    #[test]
+    fn readonly_deletion_preserves_file_and_parent_directories() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\dir\sub\file", b"evidence")
+            .unwrap();
+        host.set_virtual_file_attributes(
+            r"C:\dir\sub\file",
+            VirtualFileAttributes {
+                read_only: true,
+                ..VirtualFileAttributes::default()
+            },
+        )
+        .unwrap();
+        assert!(!host.delete_file(r"C:\dir\sub\file", Engine::Runbox, 0));
+        assert!(!host.delete_directory(r"C:\dir", true, Engine::Runbox, 0));
+        assert!(host.directory_exists(r"C:\dir\sub"));
+        assert_eq!(
+            host.virtual_file(r"C:\dir\sub\file"),
+            Some(&b"evidence"[..])
+        );
+        assert!(host.deleted_files().is_empty());
     }
 
     #[test]

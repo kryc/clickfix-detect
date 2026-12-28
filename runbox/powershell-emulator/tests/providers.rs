@@ -6,6 +6,62 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
     emulator.emulate(script, host, 0).unwrap().last_value
 }
 
+#[test]
+fn readonly_deletion_requires_force() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\file.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert!(matches!(
+        run(&mut emulator, &mut host, r"Remove-Item C:\file.txt"),
+        Some(Value::Bool(false))
+    ));
+    assert_eq!(host.virtual_file(r"C:\file.txt"), Some(&b"data"[..]));
+    assert!(matches!(
+        run(&mut emulator, &mut host, r"Remove-Item C:\file.txt -Force"),
+        Some(Value::Bool(true))
+    ));
+    assert!(host.virtual_file(r"C:\file.txt").is_none());
+    assert!(host.deleted_files()[0].attributes.read_only);
+}
+
+#[test]
+fn readonly_deletion_preserves_parent_during_recursive_removal() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\dir\sub\file", b"data").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\dir\sub\file",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert!(matches!(
+        run(&mut emulator, &mut host, r"Remove-Item C:\dir -Recurse"),
+        Some(Value::Bool(false))
+    ));
+    assert!(host.directory_exists(r"C:\dir\sub"));
+    assert_eq!(host.virtual_file(r"C:\dir\sub\file"), Some(&b"data"[..]));
+    assert!(matches!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Remove-Item C:\dir -Recurse -Force"
+        ),
+        Some(Value::Bool(true))
+    ));
+    assert!(!host.directory_exists(r"C:\dir"));
+}
+
 fn property<'a>(value: &'a Value, name: &str) -> &'a Value {
     let Value::Map(properties) = value else {
         panic!("expected a property map, got {value:?}");

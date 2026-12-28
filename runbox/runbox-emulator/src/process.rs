@@ -199,6 +199,10 @@ impl Host for Runbox {
         self.host.delete_file(path, engine, depth)
     }
 
+    fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        self.host.delete_file_force(path, engine, depth)
+    }
+
     fn move_file(
         &mut self,
         source: &str,

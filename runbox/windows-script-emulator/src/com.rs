@@ -457,7 +457,11 @@ fn call_fso(
             host.read_file(&path, runtime.engine(), depth).is_some(),
         )),
         "deletefile" => {
-            let removed = host.delete_file(&path, runtime.engine(), depth);
+            let removed = if argument(arguments, 1).truthy() {
+                host.delete_file_force(&path, runtime.engine(), depth)
+            } else {
+                host.delete_file(&path, runtime.engine(), depth)
+            };
             host.check_analysis_limit()?;
             Ok(Value::Bool(removed))
         }
