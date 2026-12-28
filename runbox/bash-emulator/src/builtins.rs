@@ -721,7 +721,16 @@ fn text_tool(
                     format!("{}\n", lines.join("\n")).into_bytes()
                 };
                 let path = emulator.runtime.resolve_path(target);
-                host.write_file(&path, &bytes, false, Engine::Bash, depth)?;
+                match host.write_file(&path, &bytes, false, Engine::Bash, depth) {
+                    Ok(()) => {}
+                    Err(HostError::AccessDenied) => {
+                        output
+                            .stderr
+                            .push(format!("uniq: {path}: Permission denied"));
+                        output.code = 1;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             } else {
                 output.stdout = lines;
             }

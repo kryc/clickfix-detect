@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report denied Bash `uniq` output files as command failures.
 - Report denied external POSIX `chmod` operands and preserve stdin.
 - Preserve Bash `tee` output when a destination denies writes.
 - Report denied Bash `cp` destinations as command failures.

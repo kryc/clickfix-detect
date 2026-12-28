@@ -684,6 +684,20 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn uniq_reports_denied_output_file() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/input", b"one\none\n").unwrap();
+    host.add_virtual_file("/tmp/output", b"keep").unwrap();
+    host.set_virtual_file_mode("/tmp/output", 0o400).unwrap();
+    let result = BashEmulator::new()
+        .emulate("uniq /tmp/input /tmp/output || echo failed", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["failed"]);
+    assert_eq!(result.stderr, ["uniq: /tmp/output: Permission denied"]);
+    assert_eq!(host.virtual_file("/tmp/output"), Some(&b"keep"[..]));
+}
+
+#[test]
 fn tee_reports_denied_destinations_and_preserves_output() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/protected", b"keep").unwrap();
