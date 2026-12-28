@@ -26,6 +26,8 @@ pub struct BashResult {
     pub exited: bool,
     #[serde(default)]
     pub stdout_bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    pub stdin_consumed: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,7 +211,15 @@ impl BashEmulator {
         }
         self.set_arguments(script_name, arguments);
         self.runtime.flow = FlowControl::None;
+        let stdin_before = self
+            .stdin
+            .as_ref()
+            .map_or(0, |input| input.remaining().len());
         let output = self.execute_source(source, host, depth)?;
+        let stdin_after = self
+            .stdin
+            .as_ref()
+            .map_or(0, |input| input.remaining().len());
         let exited = matches!(self.runtime.flow, FlowControl::Exit(_));
         let exit_code = match self.runtime.flow {
             FlowControl::Exit(code) | FlowControl::Return(code) => code,
@@ -222,6 +232,7 @@ impl BashEmulator {
             exit_code,
             exited,
             stdout_bytes: output.raw_stdout,
+            stdin_consumed: stdin_before.saturating_sub(stdin_after),
         })
     }
 
@@ -723,9 +734,6 @@ impl BashEmulator {
                 )? {
                     output
                 } else {
-                    if let Some(stdin) = self.stdin.as_mut() {
-                        stdin.consume_all();
-                    }
                     self.execute_external(
                         name,
                         arguments,
@@ -972,6 +980,7 @@ impl BashEmulator {
             .chain(arguments.iter().map(|argument| quote_shell(argument)))
             .collect::<Vec<_>>()
             .join(" ");
+        let input_len = input.len();
         let intent = ProcessIntent {
             program: program.into(),
             args: arguments.to_vec(),
@@ -989,13 +998,19 @@ impl BashEmulator {
                 exit_code,
                 causes,
                 stdout_bytes,
-            }) => Ok(CommandOutput {
-                stdout,
-                raw_stdout: stdout_bytes,
-                stderr,
-                code: exit_code,
-                causes,
-            }),
+                stdin_consumed,
+            }) => {
+                if let Some(stdin) = self.stdin.as_mut() {
+                    stdin.consume(stdin_consumed.unwrap_or(input_len));
+                }
+                Ok(CommandOutput {
+                    stdout,
+                    raw_stdout: stdout_bytes,
+                    stderr,
+                    code: exit_code,
+                    causes,
+                })
+            }
             None => Ok(CommandOutput {
                 stderr: vec![format!("bash: {program}: command not found")],
                 code: 127,

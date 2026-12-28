@@ -37,6 +37,10 @@ impl InputStream {
     pub(crate) fn consume_all(&mut self) {
         self.cursor = self.bytes.len();
     }
+
+    pub(crate) fn consume(&mut self, count: usize) {
+        self.cursor = self.cursor.saturating_add(count).min(self.bytes.len());
+    }
 }
 
 /// Bytes written for line-oriented output with no exact byte form.

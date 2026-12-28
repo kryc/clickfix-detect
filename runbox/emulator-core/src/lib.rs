@@ -455,6 +455,9 @@ pub struct ProcessResult {
     /// is reconstructed with newline terminators.
     #[serde(default)]
     pub stdout_bytes: Option<Vec<u8>>,
+    /// Bytes consumed from stdin, or `None` when the model does not report it.
+    #[serde(default)]
+    pub stdin_consumed: Option<usize>,
     #[serde(default)]
     pub causes: Vec<CausalEntity>,
 }
