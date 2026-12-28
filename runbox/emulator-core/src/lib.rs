@@ -1333,6 +1333,22 @@ pub trait Host {
     fn list_directories(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
     fn delete_directory(&mut self, path: &str, recurse: bool, engine: Engine, depth: usize)
         -> bool;
+
+    /// Delete a directory, distinguishing access errors from unsuccessful removal.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error when a directory denies removal.
+    fn try_delete_directory(
+        &mut self,
+        path: &str,
+        recurse: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(self.delete_directory(path, recurse, engine, depth))
+    }
+
     /// Register an executable file in the virtual filesystem.
     ///
     /// # Errors
@@ -2472,6 +2488,34 @@ impl VirtualHost {
             || self.parent_search_denied(destination)
             || self.parent_write_denied(source)
             || self.parent_write_denied(destination)
+    }
+
+    fn directory_removal_denied(&self, path: &str, recurse: bool) -> bool {
+        if self.platform == HostPlatform::Windows {
+            return false;
+        }
+        let normalized = self.normalize_path(path);
+        if self.parent_search_denied(path)
+            || (self.directories.contains_key(&normalized) && self.parent_write_denied(path))
+        {
+            return true;
+        }
+        if !recurse {
+            return false;
+        }
+        let prefix = format!("{}/", normalized.trim_end_matches('/'));
+        self.directories
+            .iter()
+            .filter(|(candidate, _)| *candidate == &normalized || candidate.starts_with(&prefix))
+            .any(|(candidate, directory)| {
+                directory.posix_mode & 0o500 != 0o500
+                    || self.parent_search_denied(candidate)
+                    || self.parent_write_denied(candidate)
+            })
+            || self.files.keys().any(|candidate| {
+                candidate.starts_with(&prefix)
+                    && (self.parent_search_denied(candidate) || self.parent_write_denied(candidate))
+            })
     }
 
     fn files_have_equal_content(&self, source: &str, destination: &str) -> bool {
@@ -5273,6 +5317,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> bool {
+        if self.directory_removal_denied(path, recurse) {
+            return false;
+        }
         if self.evidence.is_exhausted() {
             self.record_evidence_limit(depth);
             return false;
@@ -5322,6 +5369,19 @@ impl Host for VirtualHost {
             .with_data("recurse", recurse.to_string()),
         );
         removed
+    }
+
+    fn try_delete_directory(
+        &mut self,
+        path: &str,
+        recurse: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        if self.directory_removal_denied(path, recurse) {
+            return Err(HostError::AccessDenied);
+        }
+        Ok(self.delete_directory(path, recurse, engine, depth))
     }
 
     fn register_executable(
@@ -7814,6 +7874,28 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_directory_removal_checks_parent_and_recursive_permissions() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_directory("/tmp/locked/empty").unwrap();
+            host.set_virtual_directory_mode("/tmp/locked", 0o500)
+                .unwrap();
+            assert!(!host.delete_directory("/tmp/locked/empty", false, Engine::Bash, 0));
+            assert!(host.directory_exists("/tmp/locked/empty"));
+
+            host.set_virtual_directory_mode("/tmp/locked", 0o700)
+                .unwrap();
+            host.add_virtual_directory("/tmp/locked/empty/nested")
+                .unwrap();
+            host.set_virtual_directory_mode("/tmp/locked/empty", 0o500)
+                .unwrap();
+            assert!(!host.delete_directory("/tmp/locked/empty", true, Engine::Bash, 0));
+            assert!(host.directory_exists("/tmp/locked/empty"));
+            assert!(host.directory_exists("/tmp/locked/empty/nested"));
+        }
     }
 
     #[test]

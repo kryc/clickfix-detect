@@ -324,6 +324,36 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn directory_removal_reports_parent_and_recursive_permission_failure() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked/empty/nested")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o500)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate("rmdir /tmp/locked/empty", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["rmdir: /tmp/locked/empty: Permission denied"]
+    );
+    host.set_virtual_directory_mode("/tmp/locked", 0o700)
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/locked/empty", 0o500)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate("rm -rf /tmp/locked/empty", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(output.stderr, ["rm: /tmp/locked/empty: Permission denied"]);
+    assert!(emulator_core::Host::directory_exists(
+        &host,
+        "/tmp/locked/empty/nested"
+    ));
+}
+
+#[test]
 fn mkdir_reports_parent_directory_permission_failure() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/no-create").unwrap();

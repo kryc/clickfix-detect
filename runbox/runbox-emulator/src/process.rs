@@ -350,6 +350,16 @@ impl Host for Runbox {
         self.host.delete_directory(path, recurse, engine, depth)
     }
 
+    fn try_delete_directory(
+        &mut self,
+        path: &str,
+        recurse: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host.try_delete_directory(path, recurse, engine, depth)
+    }
+
     fn register_executable(
         &mut self,
         path: &str,

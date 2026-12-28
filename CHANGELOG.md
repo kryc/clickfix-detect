@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enforce POSIX permissions for virtual directory removal, including recursion.
 - Enforce POSIX parent-directory permissions when creating virtual directories.
 - Enforce POSIX parent-directory permissions when unlinking virtual files.
 - Enforce POSIX parent-directory write permissions when moving virtual files.

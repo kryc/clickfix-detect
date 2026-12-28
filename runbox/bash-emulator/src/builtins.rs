@@ -565,12 +565,18 @@ fn rmdir(
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
-        let removed = host.delete_directory(
+        let removed = match host.try_delete_directory(
             &emulator.runtime.resolve_path(path),
             false,
             Engine::Bash,
             depth,
-        );
+        ) {
+            Ok(removed) => removed,
+            Err(HostError::AccessDenied) => {
+                return Ok(failure(format!("rmdir: {path}: Permission denied")));
+            }
+            Err(error) => return Err(error.into()),
+        };
         host.check_analysis_limit()?;
         if !removed {
             return Ok(failure(format!(
@@ -597,7 +603,13 @@ fn rm(
     {
         let path = emulator.runtime.resolve_path(path);
         if host.directory_exists(&path) {
-            let removed = host.delete_directory(&path, recursive, Engine::Bash, depth);
+            let removed = match host.try_delete_directory(&path, recursive, Engine::Bash, depth) {
+                Ok(removed) => removed,
+                Err(HostError::AccessDenied) => {
+                    return Ok(failure(format!("rm: {path}: Permission denied")));
+                }
+                Err(error) => return Err(error.into()),
+            };
             host.check_analysis_limit()?;
             if !removed && !force {
                 return Ok(failure(format!("rm: {path}: is a directory")));
