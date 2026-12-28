@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Map Runbox trace events to ClickFix-owned report types.
 - Stop treating PowerShell `object[]` values as typed arrays based on contents.
 - Remove detector-only classification fields from Runbox binary inspection facts.
 - Expose neutral observables in Runbox and map them to ClickFix-owned IOCs.

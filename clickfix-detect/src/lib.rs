@@ -1,5 +1,6 @@
 mod binary_classification;
 mod calibration;
+mod report_trace;
 mod rules;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
@@ -11,9 +12,9 @@ pub use calibration::{
 use emulator_core::{
     sha256_hex, AnalysisLimits, Artifact, CausalEdge, Engine, EventKind, HostPlatform,
     HostSnapshot, InspectionStatus, NetworkActivity, NetworkPolicy, Observable, ObservableKind,
-    ScriptSignatureRecord, ScriptSignatureStatus, TraceEvent, VirtualDirectorySnapshot,
-    VirtualFileSnapshot,
+    ScriptSignatureRecord, ScriptSignatureStatus, VirtualDirectorySnapshot, VirtualFileSnapshot,
 };
+pub use report_trace::{ReportEngine, ReportEventKind, ReportTraceEvent};
 #[cfg(test)]
 use rules::add_script_signature_findings;
 use rules::evaluate_rules;
@@ -278,7 +279,7 @@ pub struct AnalysisReport {
     pub risk: RiskAssessment,
     pub confidence: Confidence,
     pub findings: Vec<Finding>,
-    pub trace: Vec<TraceEvent>,
+    pub trace: Vec<ReportTraceEvent>,
     pub iocs: Vec<Ioc>,
     pub artifacts: Vec<Artifact>,
     pub virtual_files: Vec<VirtualFileSnapshot>,
@@ -881,7 +882,7 @@ impl Detector {
             risk,
             confidence,
             findings,
-            trace: snapshot.trace,
+            trace: report_trace::map_trace(snapshot.trace),
             iocs: snapshot.observables.into_iter().map(Ioc::from).collect(),
             artifacts: snapshot.artifacts,
             virtual_files: snapshot.virtual_files,

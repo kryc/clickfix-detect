@@ -95,7 +95,7 @@ fn direct_input_inspection_shares_the_host_budget() {
         [] as [emulator_core::ScriptSignatureRecord; 0]
     );
     assert!(report.trace.iter().any(|event| {
-        event.kind == emulator_core::EventKind::LimitReached
+        event.kind == clickfix_detect::ReportEventKind::LimitReached
             && event
                 .message
                 .contains("script signature inspection count limit")

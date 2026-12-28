@@ -351,6 +351,8 @@ artifacts, virtual files, extraction and decode operations, executable marking,
 and modeled process launches, plus binary signature-validation and ELF GNU
 property metadata. Detection uses causal edges for staged-execution and
 safe-source correlation instead of relying on trace order.
+Detector trace events and their engine and event-kind enums are ClickFix-owned
+report types, mapped from Runbox observations.
 
 Native binary reports distinguish content-digest integrity, CMS signer
 cryptography, and certificate-chain trust. The first two are validated where

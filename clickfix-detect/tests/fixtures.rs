@@ -1,7 +1,5 @@
-use clickfix_detect::{Detector, DetectorInput, Verdict};
-use emulator_core::{
-    AnalysisLimits, EventKind, Host, HostSnapshot, Observable, ObservableKind, VirtualHost,
-};
+use clickfix_detect::{Detector, DetectorInput, ReportEventKind, Verdict};
+use emulator_core::{AnalysisLimits, Host, HostSnapshot, Observable, ObservableKind, VirtualHost};
 
 const BENIGN_COMMAND: &str = include_str!("fixtures/benign_prompt_command.txt");
 const BENIGN_OBFUSCATED: &str = include_str!("fixtures/benign_obfuscated.ps1");
@@ -43,7 +41,7 @@ fn benign_clickfix_style_prompt_has_no_effects() {
     assert!(!report
         .trace
         .iter()
-        .any(|event| event.kind == EventKind::NetworkIntent));
+        .any(|event| event.kind == ReportEventKind::NetworkIntent));
 }
 
 #[test]
@@ -56,11 +54,11 @@ fn benign_obfuscation_is_explainable_but_not_malicious() {
     assert!(report
         .trace
         .iter()
-        .any(|event| event.kind == EventKind::Decode));
+        .any(|event| event.kind == ReportEventKind::Decode));
     assert!(!report
         .trace
         .iter()
-        .any(|event| event.kind == EventKind::NetworkIntent));
+        .any(|event| event.kind == ReportEventKind::NetworkIntent));
 }
 
 #[test]
