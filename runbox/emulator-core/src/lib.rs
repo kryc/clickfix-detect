@@ -2406,6 +2406,14 @@ impl VirtualHost {
                     .is_some_and(|file| file.posix_mode & 0o200 == 0))
     }
 
+    fn content_read_protected_path(&self, path: &str) -> bool {
+        self.platform != HostPlatform::Windows
+            && self
+                .files
+                .get(&self.normalize_path(path))
+                .is_some_and(|file| file.posix_mode & 0o400 == 0)
+    }
+
     /// Returns logical disk usage, including baseline files.
     #[must_use]
     pub fn virtual_volume(&self) -> VirtualVolume {
@@ -2627,6 +2635,9 @@ impl VirtualHost {
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
+        if self.content_read_protected_path(path) {
+            return Err(HostError::AccessDenied);
+        }
         let next = self.reserve_virtual_file_handle_id()?;
         let handle = VirtualReadHandle(next);
         self.open_read_handles.insert(
@@ -4654,20 +4665,26 @@ impl Host for VirtualHost {
 
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>> {
         let normalized = self.normalize_path(path);
-        let bytes = self.files.get(&normalized).map(|file| {
-            file.content
-                .read()
-                .expect("virtual file decompression failed")
-        });
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::FileRead,
-                format!("read virtual file {normalized}"),
-            )
-            .with_data("found", bytes.is_some().to_string()),
-        );
+        let denied = self.content_read_protected_path(path);
+        let bytes = (!denied)
+            .then(|| self.files.get(&normalized))
+            .flatten()
+            .map(|file| {
+                file.content
+                    .read()
+                    .expect("virtual file decompression failed")
+            });
+        let mut event = TraceEvent::new(
+            depth,
+            engine,
+            EventKind::FileRead,
+            format!("read virtual file {normalized}"),
+        )
+        .with_data("found", bytes.is_some().to_string());
+        if denied {
+            event = event.with_data("access_denied", "true");
+        }
+        self.emit(event);
         bytes
     }
 
@@ -7664,6 +7681,34 @@ mod tests {
             host.virtual_directory_mode("/tmp/parent/child"),
             Some(0o755)
         );
+    }
+
+    #[test]
+    fn posix_file_read_mode_blocks_new_reads_but_preserves_open_handles_and_evidence() {
+        for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+            let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+            host.add_virtual_file("/tmp/mode-read-test", b"secret")
+                .unwrap();
+            let handle = host
+                .open_virtual_file_read("/tmp/mode-read-test")
+                .unwrap()
+                .unwrap();
+            host.set_virtual_file_mode("/tmp/mode-read-test", 0o200)
+                .unwrap();
+            assert!(matches!(
+                host.open_virtual_file_read("/tmp/mode-read-test"),
+                Err(HostError::AccessDenied)
+            ));
+            assert_eq!(host.read_file("/tmp/mode-read-test", Engine::Bash, 0), None);
+            assert_eq!(
+                host.read_virtual_file_handle(handle, 6).unwrap(),
+                Some(b"secret".to_vec())
+            );
+            assert_eq!(
+                host.virtual_file("/tmp/mode-read-test"),
+                Some(&b"secret"[..])
+            );
+        }
     }
 
     #[test]

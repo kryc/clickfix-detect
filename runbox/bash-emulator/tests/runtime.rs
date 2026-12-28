@@ -228,6 +228,40 @@ fn chmod_updates_numeric_and_symbolic_file_permissions() {
 }
 
 #[test]
+fn unreadable_files_still_have_metadata_but_cannot_be_read() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/unreadable", b"secret").unwrap();
+    let mut emulator = BashEmulator::new();
+    let result = emulator
+        .emulate(
+            "chmod 200 /tmp/unreadable; \
+             if [ -e /tmp/unreadable ]; then echo exists; fi; \
+             if [ -f /tmp/unreadable ]; then echo file; fi; \
+             if [ -s /tmp/unreadable ]; then echo nonempty; fi; \
+             if [[ -f /tmp/unreadable ]]; then echo conditional; fi; \
+             ls /tmp/unreadable",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "exists",
+            "file",
+            "nonempty",
+            "conditional",
+            "/tmp/unreadable"
+        ]
+    );
+    let result = emulator
+        .emulate("cat /tmp/unreadable", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
 fn chmod_readonly_blocks_redirected_writes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/protected", b"original")

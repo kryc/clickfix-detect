@@ -200,10 +200,12 @@ predefined executables); execute bits control the modeled executable status.
 Other permission bits are not yet enforced. Modes follow file moves and are
 retained in deleted and displaced file evidence.
 Directories carry independent POSIX mode metadata, defaulting to `0755`; it is
-not yet enforced. For files on POSIX profiles, new writes require the owner
-write bit; existing write handles remain valid after a mode change. The model
-currently treats the virtual user as the owner. PowerShell copies preserve file
-modes and recursive directory copies and moves preserve directory modes.
+not yet enforced. For files on POSIX profiles, new reads and writes require the
+corresponding owner bit; existing handles remain valid after a mode change.
+The model currently treats the virtual user as the owner. The legacy `read_file`
+API reports denied reads as absent; handle opens return access denied. PowerShell
+copies preserve file modes and recursive directory copies and moves preserve
+directory modes.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

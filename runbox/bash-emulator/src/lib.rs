@@ -1094,11 +1094,12 @@ impl BashEmulator {
                     "-e" => {
                         let path = self.runtime.resolve_path(value);
                         host.directory_exists(&path)
-                            || host.read_file(&path, Engine::Bash, depth).is_some()
+                            || builtins::virtual_file_size(host, &path, depth).is_some()
                     }
-                    "-f" => host
-                        .read_file(&self.runtime.resolve_path(value), Engine::Bash, depth)
-                        .is_some(),
+                    "-f" => {
+                        builtins::virtual_file_size(host, &self.runtime.resolve_path(value), depth)
+                            .is_some()
+                    }
                     "-d" => host.directory_exists(&self.runtime.resolve_path(value)),
                     "-x" => host.is_executable(&self.runtime.resolve_path(value)),
                     _ => false,

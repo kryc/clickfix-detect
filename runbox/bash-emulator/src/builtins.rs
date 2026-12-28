@@ -453,15 +453,12 @@ fn test(
             let path = emulator.runtime.resolve_path(value);
             match operator.as_str() {
                 "-e" => {
-                    host.directory_exists(&path)
-                        || host.read_file(&path, Engine::Bash, depth).is_some()
+                    host.directory_exists(&path) || virtual_file_size(host, &path, depth).is_some()
                 }
-                "-f" => host.read_file(&path, Engine::Bash, depth).is_some(),
+                "-f" => virtual_file_size(host, &path, depth).is_some(),
                 "-d" => host.directory_exists(&path),
                 "-x" => host.is_executable(&path),
-                "-s" => host
-                    .read_file(&path, Engine::Bash, depth)
-                    .is_some_and(|bytes| !bytes.is_empty()),
+                "-s" => virtual_file_size(host, &path, depth).is_some_and(|size| size > 0),
                 _ => false,
             }
         }
@@ -479,6 +476,14 @@ fn test(
         _ => false,
     };
     status(i32::from(!result))
+}
+
+pub(crate) fn virtual_file_size(host: &mut dyn Host, path: &str, depth: usize) -> Option<usize> {
+    let size = host.virtual_file_size(path);
+    let read_size = host
+        .read_file(path, Engine::Bash, depth)
+        .map(|bytes| bytes.len());
+    size.or(read_size)
 }
 
 fn numeric(value: &str) -> i64 {
@@ -891,13 +896,10 @@ fn ls(
                 .extend(list_directory(&path, &options, host, depth));
             continue;
         }
-        if let Some(bytes) = host.read_file(&path, Engine::Bash, depth) {
+        if let Some(size) = virtual_file_size(host, &path, depth) {
             output.stdout.push(format_ls_entry(
                 target,
-                &LsEntry::File {
-                    path,
-                    size: bytes.len(),
-                },
+                &LsEntry::File { path, size },
                 options.long,
                 host,
             ));
@@ -925,9 +927,7 @@ fn list_directory(
     }
     for file in host.list_files(path, Engine::Bash, depth) {
         if let Some(name) = direct_child_name(path, &file) {
-            let size = host
-                .read_file(&file, Engine::Bash, depth)
-                .map_or(0, |bytes| bytes.len());
+            let size = virtual_file_size(host, &file, depth).unwrap_or_default();
             entries.insert(name.to_owned(), LsEntry::File { path: file, size });
         }
     }
