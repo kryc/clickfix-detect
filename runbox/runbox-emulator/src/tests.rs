@@ -3881,3 +3881,50 @@ fn posix_base64_empty_input_produces_no_stdout_bytes() {
     assert!(result.stdout.is_empty());
     assert_eq!(result.stdout_bytes, Some(Vec::new()));
 }
+
+#[test]
+fn nested_bash_preserves_binary_stderr() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "bash -c 'printf AP8= | base64 -d 1>&2' 2>/tmp/err".into(),
+            ],
+            command_line: "bash -c nested-binary-stderr".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/err", Engine::Bash, 0),
+        Some(vec![0, 0xff])
+    );
+}
+
+#[test]
+fn process_result_exposes_exact_bash_stderr_bytes() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "printf AP8= | base64 -d 1>&2; printf xyz 1>&2".into(),
+            ],
+            command_line: "bash -c binary-stderr".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stderr_bytes, Some(b"\0\xffxyz".to_vec()));
+}

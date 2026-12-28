@@ -50,10 +50,10 @@ can consume the remainder, including through POSIX process wrappers. Other
 process models may still consume all input; modeled Linux identity, date and
 process-control utilities leave it unread, as does POSIX Base64 when it reads
 a file operand.
-`ProcessResult::stdout_bytes` and `BashResult::stdout_bytes` retain exact
-stdout when supported by the model, including binary POSIX Base64 decoding;
-other text-oriented output is reconstructed from lines when mixed with exact
-bytes. Stderr and the remaining output models are still line-oriented.
+`ProcessResult` and `BashResult` expose `stdout_bytes` and `stderr_bytes`
+when supported by the model, including binary POSIX Base64 decoding and Bash
+stderr redirection. Text-oriented output is reconstructed from lines when
+mixed with exact bytes; other output models remain line-oriented.
 The Bash and POSIX Base64 models produce no output for empty input. Within
 Bash, stderr redirections retain binary bytes and final-newline fidelity.
 Synchronous child dispatch propagates exhausted analysis budgets to the
