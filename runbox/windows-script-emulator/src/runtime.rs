@@ -1,11 +1,11 @@
 use crate::com::{self, ComObject};
 use crate::expression::{self, Expr};
 use crate::host;
-use crate::value::{ArrayRef, Heap, Value};
+use crate::value::{ArrayRef, ComRef, Heap, Value};
 use crate::{ScriptError, ScriptHost, ScriptLanguage, ScriptResult};
 use base64::Engine as _;
 use emulator_core::{Engine, EventKind, Host, TraceEvent};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
 pub(crate) struct FunctionDef {
@@ -21,6 +21,7 @@ pub(crate) struct Runtime {
     pub heap: Heap,
     pub functions: BTreeMap<String, FunctionDef>,
     pub com_objects: Vec<ComObject>,
+    pub open_text_files: BTreeSet<usize>,
     stdout: Vec<String>,
     stderr: Vec<String>,
     diagnostics: Vec<String>,
@@ -41,6 +42,7 @@ impl Clone for Runtime {
             heap,
             functions: self.functions.clone(),
             com_objects: self.com_objects.clone(),
+            open_text_files: self.open_text_files.clone(),
             stdout: self.stdout.clone(),
             stderr: self.stderr.clone(),
             diagnostics: self.diagnostics.clone(),
@@ -95,21 +97,23 @@ impl Runtime {
 
     pub fn collect_garbage(&mut self) {
         let reachable = self.heap.collect(self.variables.values());
-        for (id, object) in self.com_objects.iter_mut().enumerate() {
-            if !reachable.contains(&id) {
-                if let ComObject::TextFile {
-                    read_lease,
-                    write_lease,
-                    closed,
-                    ..
-                } = object
-                {
-                    *read_lease = None;
-                    *write_lease = None;
-                    *closed = true;
-                }
+        self.open_text_files.retain(|id| {
+            if reachable.contains(id) {
+                return true;
             }
-        }
+            if let ComObject::TextFile {
+                read_lease,
+                write_lease,
+                closed,
+                ..
+            } = &mut self.com_objects[*id]
+            {
+                *read_lease = None;
+                *write_lease = None;
+                *closed = true;
+            }
+            false
+        });
     }
 
     pub fn enter_jscript(&mut self) {
@@ -126,13 +130,37 @@ impl Runtime {
             && host
                 .open_virtual_file_count()
                 .is_none_or(|count| count >= host.limits().max_open_virtual_files)
-            && self
-                .com_objects
-                .iter()
-                .any(|object| matches!(object, ComObject::TextFile { closed: false, .. }))
+            && !self.open_text_files.is_empty()
         {
             self.collect_garbage();
         }
+    }
+
+    pub fn reclaim_unreferenced_text_files(&mut self, host: &dyn Host) {
+        if host
+            .open_virtual_file_count()
+            .is_some_and(|count| count < host.limits().max_open_virtual_files)
+        {
+            return;
+        }
+        self.open_text_files.retain(|id| {
+            if let ComObject::TextFile {
+                reference,
+                read_lease,
+                write_lease,
+                closed,
+                ..
+            } = &mut self.com_objects[*id]
+            {
+                if reference.strong_count() == 0 {
+                    *read_lease = None;
+                    *write_lease = None;
+                    *closed = true;
+                    return false;
+                }
+            }
+            true
+        });
     }
 
     pub fn diagnostic(&mut self, message: String) {
@@ -371,7 +399,7 @@ impl Runtime {
         match builtin.as_str() {
             "activexobject" | "createobject" | "getobject" => {
                 let program_id = argument(arguments, 0).string();
-                Ok(Value::Com(com::create(self, &program_id)))
+                Ok(Value::Com(ComRef::new(com::create(self, &program_id))))
             }
             "array" => Ok(self.heap.array(arguments.to_vec())),
             "ubound" => Ok(Value::Number(
@@ -488,7 +516,7 @@ impl Runtime {
     ) -> Result<Value, ScriptError> {
         let lower = member.to_ascii_lowercase();
         if let Value::Com(id) = receiver {
-            return com::call(self, id, &lower, arguments, host, depth);
+            return com::call(self, id.id, &lower, arguments, host, depth);
         }
         if let Value::Object(object) = &receiver {
             let object = object.lock().unwrap().clone();
@@ -516,10 +544,10 @@ impl Runtime {
                     return Ok(Value::Undefined);
                 }
                 ("wscript", "createobject") | ("wscript", "getobject") => {
-                    return Ok(Value::Com(com::create(
+                    return Ok(Value::Com(ComRef::new(com::create(
                         self,
                         &argument(arguments, 0).string(),
-                    )));
+                    ))));
                 }
                 ("wscript", "arguments") => {
                     let values = object
@@ -644,7 +672,7 @@ impl Runtime {
                     .cloned()
                     .unwrap_or(Value::Undefined)
             }
-            Value::Com(id) => com::get(self, *id, &lower, host, depth)?,
+            Value::Com(id) => com::get(self, id.id, &lower, host, depth)?,
             _ => Value::Undefined,
         })
     }
@@ -658,7 +686,14 @@ impl Runtime {
         depth: usize,
     ) -> Result<(), ScriptError> {
         if let Value::Com(id) = receiver {
-            return com::set(self, id, &member.to_ascii_lowercase(), value, host, depth);
+            return com::set(
+                self,
+                id.id,
+                &member.to_ascii_lowercase(),
+                value,
+                host,
+                depth,
+            );
         }
         if member.eq_ignore_ascii_case("location") {
             self.variables.insert("location".into(), value.clone());

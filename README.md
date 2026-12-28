@@ -33,9 +33,10 @@ Writes through an unlinked stream remain available as evidence.
 Oversized positioned writes are rejected and recorded as resource limits.
 The `AtEndOfStream` property reflects the current virtual file size.
 Like stream reads and closes, it rejects a handle used with an unrelated host.
-Unreachable text streams are collected between submissions and, when handle
-capacity is exhausted, between top-level JScript statements. Nested execution
-is collected after it returns.
+Unreferenced text streams are reclaimed when opening another stream at the
+handle limit, including during nested JScript and VBScript execution. Cyclic
+references are collected between submissions and, when capacity is exhausted,
+between top-level JScript statements.
 Text streams also support character-counted `Read` and `SkipLine`.
 Handle-backed reads fetch only the requested range or line, rather than the
 entire virtual file.
