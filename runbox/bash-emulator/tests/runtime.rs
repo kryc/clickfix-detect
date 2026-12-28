@@ -684,6 +684,25 @@ fn failed_input_redirections_do_not_execute_commands() {
 }
 
 #[test]
+fn tee_reports_denied_destinations_and_preserves_output() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/protected", b"keep").unwrap();
+    host.set_virtual_file_mode("/tmp/protected", 0o400).unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "printf data | tee /tmp/protected /tmp/allowed",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stdout_bytes.as_deref(), Some(&b"data"[..]));
+    assert_eq!(result.stderr, ["tee: /tmp/protected: Permission denied"]);
+    assert_eq!(host.virtual_file("/tmp/protected"), Some(&b"keep"[..]));
+    assert_eq!(host.virtual_file("/tmp/allowed"), Some(&b"data"[..]));
+}
+
+#[test]
 fn copy_reports_denied_destination_without_aborting() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/source", b"source").unwrap();

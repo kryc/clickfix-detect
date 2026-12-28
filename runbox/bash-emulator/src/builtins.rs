@@ -886,24 +886,34 @@ fn tee(
 ) -> Result<CommandOutput, BashError> {
     let append = arguments.iter().any(|argument| argument == "-a");
     let bytes = raw_input.unwrap_or_default().to_vec();
+    let mut errors = Vec::new();
     for path in arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
-        host.write_file_from(
-            &emulator.runtime.resolve_path(path),
+        let path = emulator.runtime.resolve_path(path);
+        match host.write_file_from(
+            &path,
             &bytes,
             append,
             Engine::Bash,
             depth,
             input_causes,
             CausalRelation::Written,
-        )?;
+        ) {
+            Ok(()) => {}
+            Err(HostError::AccessDenied) => {
+                errors.push(format!("tee: {path}: Permission denied"));
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(CommandOutput {
         stdout: crate::bytes_to_lines(&bytes),
         raw_stdout: Some(bytes),
         causes: input_causes.to_vec(),
+        code: i32::from(!errors.is_empty()),
+        stderr: errors,
         ..CommandOutput::default()
     })
 }

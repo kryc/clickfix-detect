@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve Bash `tee` output when a destination denies writes.
 - Report denied Bash `cp` destinations as command failures.
 - Report denied Bash `touch` operands without aborting emulation.
 - Exclude the root directory itself from Linux external root listings.
