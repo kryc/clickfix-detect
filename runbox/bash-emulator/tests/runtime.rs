@@ -4,6 +4,49 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn background_fallback_is_reported_for_the_preceding_pipeline() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.begin_execution();
+    let mut execution = BashEmulator::new()
+        .start_execution("echo one & echo two", "bash", &[] as &[&str], &mut host, 0)
+        .unwrap();
+    assert!(execution.step(&mut host).unwrap().is_none());
+    assert_eq!(
+        host.trace_events()
+            .iter()
+            .filter(|event| event.message == "background command was emulated synchronously")
+            .count(),
+        1
+    );
+    assert!(execution.step(&mut host).unwrap().is_some());
+    assert_eq!(
+        host.trace_events()
+            .iter()
+            .filter(|event| event.message == "background command was emulated synchronously")
+            .count(),
+        1
+    );
+    host.end_execution();
+
+    for source in [
+        "echo one &",
+        "(echo one &)",
+        "case x in x) echo one &;; esac",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        BashEmulator::new().emulate(source, &mut host, 0).unwrap();
+        assert_eq!(
+            host.trace_events()
+                .iter()
+                .filter(|event| event.message == "background command was emulated synchronously")
+                .count(),
+            1,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn explicitly_set_starting_directory_is_not_overridden_by_host_pwd() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();

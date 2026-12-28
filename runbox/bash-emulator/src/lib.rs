@@ -156,20 +156,20 @@ impl BashExecution {
                 break;
             }
             self.next_item += 1;
-            let should_run = match item.operator {
-                ListOperator::Always | ListOperator::Background => true,
-                ListOperator::OnSuccess => self.aggregate.code == 0,
-                ListOperator::OnFailure => self.aggregate.code != 0,
-            };
-            if !should_run {
-                continue;
-            }
-            if item.operator == ListOperator::Background {
+            if item.background {
                 host.unsupported(
                     Engine::Bash,
                     self.depth,
                     "background command was emulated synchronously",
                 );
+            }
+            let should_run = match item.operator {
+                ListOperator::Always => true,
+                ListOperator::OnSuccess => self.aggregate.code == 0,
+                ListOperator::OnFailure => self.aggregate.code != 0,
+            };
+            if !should_run {
+                continue;
             }
             let mut output = match self.emulator.execute_pipeline(
                 &self.document,
@@ -486,20 +486,20 @@ impl BashEmulator {
             if !matches!(self.runtime.flow, FlowControl::None) {
                 break;
             }
-            let should_run = match item.operator {
-                ListOperator::Always | ListOperator::Background => true,
-                ListOperator::OnSuccess => aggregate.code == 0,
-                ListOperator::OnFailure => aggregate.code != 0,
-            };
-            if !should_run {
-                continue;
-            }
-            if item.operator == ListOperator::Background {
+            if item.background {
                 host.unsupported(
                     Engine::Bash,
                     depth,
                     "background command was emulated synchronously",
                 );
+            }
+            let should_run = match item.operator {
+                ListOperator::Always => true,
+                ListOperator::OnSuccess => aggregate.code == 0,
+                ListOperator::OnFailure => aggregate.code != 0,
+            };
+            if !should_run {
+                continue;
             }
             let mut output = self.execute_pipeline(document, &item.pipeline, host, depth)?;
             aggregate.append_stdout(&mut output);

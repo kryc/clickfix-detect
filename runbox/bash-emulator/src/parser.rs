@@ -88,6 +88,7 @@ impl<'a> Parser<'a> {
             program.items.push(ListItem {
                 operator: next_operator,
                 pipeline,
+                background: false,
             });
             self.skip_whitespace();
             next_operator = match self.peek_operator() {
@@ -101,7 +102,10 @@ impl<'a> Parser<'a> {
                 }
                 Some(Operator::Background) => {
                     self.index += 1;
-                    ListOperator::Background
+                    if let Some(item) = program.items.last_mut() {
+                        item.background = true;
+                    }
+                    ListOperator::Always
                 }
                 Some(Operator::Semicolon) => {
                     self.index += 1;
@@ -555,6 +559,7 @@ impl<'a> Parser<'a> {
             program.items.push(ListItem {
                 operator: next_operator,
                 pipeline,
+                background: false,
             });
             self.skip_whitespace();
             next_operator = match self.peek_operator() {
@@ -568,7 +573,10 @@ impl<'a> Parser<'a> {
                 }
                 Some(Operator::Background) => {
                     self.index += 1;
-                    ListOperator::Background
+                    if let Some(item) = program.items.last_mut() {
+                        item.background = true;
+                    }
+                    ListOperator::Always
                 }
                 Some(Operator::Semicolon) => {
                     self.index += 1;
@@ -601,6 +609,7 @@ impl<'a> Parser<'a> {
             program.items.push(ListItem {
                 operator: next_operator,
                 pipeline,
+                background: false,
             });
             self.skip_whitespace();
             if self.at_case_terminator() {
@@ -617,7 +626,10 @@ impl<'a> Parser<'a> {
                 }
                 Some(Operator::Background) => {
                     self.index += 1;
-                    ListOperator::Background
+                    if let Some(item) = program.items.last_mut() {
+                        item.background = true;
+                    }
+                    ListOperator::Always
                 }
                 Some(Operator::Semicolon) => {
                     self.index += 1;
