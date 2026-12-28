@@ -19,7 +19,7 @@ fn direct_signed_powershell_input_exposes_signature_metadata() {
         serde_json::to_value(&report.script_signatures).unwrap(),
         serde_json::to_value(&snapshot.script_signatures).unwrap()
     );
-    assert_eq!(REPORT_SCHEMA_VERSION, "7");
+    assert_eq!(REPORT_SCHEMA_VERSION, "8");
     assert_eq!(report.script_signatures.len(), 1);
     assert_eq!(
         report.script_signatures[0].inspection.status,

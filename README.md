@@ -343,7 +343,7 @@ compatibility yet.
 PowerShell generic arrays are modeled as `object[]`; their contents do not
 make them instances of a more specific typed-array type.
 
-Report schema version 7 adds `script_signatures`: PowerShell and other
+Report schema version 8 includes `script_signatures`: PowerShell and other
 signable script inspections (Authenticode signature blocks) with their
 sources, linked from virtual files by SHA-256. It also includes typed causal
 edges between network activity,
@@ -354,7 +354,8 @@ safe-source correlation instead of relying on trace order.
 Detector platform, trace events, causal edges, artifacts, network activity, and
 virtual file and directory records are ClickFix-owned report types, mapped from
 Runbox facts. Binary-inspection and script-signature records and their nested
-metadata are also ClickFix-owned.
+metadata are also ClickFix-owned. The WASM API returns JSON-compatible plain
+objects and throws JavaScript `Error` objects.
 
 Native binary reports distinguish content-digest integrity, CMS signer
 cryptography, and certificate-chain trust. The first two are validated where

@@ -1,5 +1,5 @@
 {
-  "schema_version": "7",
+  "schema_version": "8",
   "analysis_mode": "thorough",
   "analysis_status": "emulated",
   "host_platform": "windows",

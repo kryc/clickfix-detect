@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Publish report schema 8; WASM reports use plain objects and throw `Error` objects.
 - Map binary-inspection facts to ClickFix-owned report types.
 - Map script-signature evidence to ClickFix-owned report types.
 - Map the host platform to a ClickFix-owned report type.

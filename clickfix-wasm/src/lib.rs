@@ -22,9 +22,10 @@ impl InputMode {
             "powershell" | "ps1" => Ok(Self::PowerShell),
             "bash" | "sh" | "zsh" => Ok(Self::Bash),
             "linux" | "linux-bash" => Ok(Self::LinuxBash),
-            _ => Err(JsValue::from_str(
+            _ => Err(JsError::new(
                 "input kind must be auto, command, powershell, bash, or linux-bash",
-            )),
+            )
+            .into()),
         }
     }
 }
@@ -64,12 +65,13 @@ fn analyze_payload_with_mode(
 ) -> Result<JsValue, JsValue> {
     let mode = InputMode::parse(input_kind)?;
     let (kind_name, report) = analyze_with_mode(payload, mode, analysis_mode)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    serde_wasm_bindgen::to_value(&WasmAnalysis {
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    WasmAnalysis {
         input_kind: kind_name,
         report,
-    })
-    .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+    .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+    .map_err(|error| JsError::new(&error.to_string()).into())
 }
 
 fn analyze_with_mode(
@@ -106,8 +108,9 @@ fn analyze_with_mode(
 /// a JavaScript value.
 #[wasm_bindgen]
 pub fn prefilter_payload(payload: &str) -> Result<JsValue, JsValue> {
-    serde_wasm_bindgen::to_value(&Detector::prefilter(payload))
-        .map_err(|error| JsValue::from_str(&error.to_string()))
+    Detector::prefilter(payload)
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|error| JsError::new(&error.to_string()).into())
 }
 
 #[wasm_bindgen]
