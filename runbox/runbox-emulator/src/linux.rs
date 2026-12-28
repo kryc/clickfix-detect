@@ -406,12 +406,18 @@ impl Runbox {
                 ),
             }
         } else {
-            self.emit_linux_output(
-                &[base64::engine::general_purpose::STANDARD.encode(bytes)],
-                &[],
-                0,
-                intent.depth,
-            );
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let output = if encoded.is_empty() {
+                Vec::new()
+            } else {
+                vec![encoded]
+            };
+            let bytes = if output.is_empty() {
+                Vec::new()
+            } else {
+                format!("{}\n", output[0]).into_bytes()
+            };
+            self.emit_linux_output_with_bytes(&output, Some(&bytes), &[], 0, intent.depth);
         }
         Ok(())
     }

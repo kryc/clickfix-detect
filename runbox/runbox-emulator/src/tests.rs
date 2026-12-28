@@ -3640,10 +3640,14 @@ fn bash_child_inherits_stdin_bytes_and_newline_fidelity() {
             })
             .unwrap()
             .unwrap();
-        assert_eq!(
-            result.stdout,
-            [base64::engine::general_purpose::STANDARD.encode(input)]
-        );
+        if input.is_empty() {
+            assert!(result.stdout.is_empty());
+        } else {
+            assert_eq!(
+                result.stdout,
+                [base64::engine::general_purpose::STANDARD.encode(input)]
+            );
+        }
     }
 }
 
@@ -3666,7 +3670,7 @@ fn bash_external_pipeline_and_command_consume_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, ["aGkK", "eHl6", ""]);
+    assert_eq!(result.stdout, ["aGkK", "eHl6"]);
 }
 
 #[test]
@@ -3856,4 +3860,24 @@ fn base64_file_operand_does_not_consume_stdin() {
         .unwrap()
         .unwrap();
     assert_eq!(result.stdout, ["aGVsbG8=", "eHl6"]);
+}
+
+#[test]
+fn posix_base64_empty_input_produces_no_stdout_bytes() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "/usr/bin/base64".into(),
+            args: Vec::new(),
+            command_line: "/usr/bin/base64".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert!(result.stdout.is_empty());
+    assert_eq!(result.stdout_bytes, Some(Vec::new()));
 }
