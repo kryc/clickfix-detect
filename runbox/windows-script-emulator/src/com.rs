@@ -1,5 +1,5 @@
 use crate::runtime::Runtime;
-use crate::value::Value;
+use crate::value::{ComRef, Value};
 use crate::ScriptError;
 use emulator_core::{
     windows::{classify_com_progid, process_intent_from_command_line, ComClass},
@@ -7,6 +7,7 @@ use emulator_core::{
     VirtualWriteLease,
 };
 use std::collections::BTreeMap;
+use std::sync::Weak;
 
 #[derive(Debug, Clone)]
 pub(crate) enum ComObject {
@@ -19,6 +20,7 @@ pub(crate) enum ComObject {
         closed: bool,
         read_lease: Option<VirtualReadLease>,
         write_lease: Option<VirtualWriteLease>,
+        reference: Weak<()>,
     },
     Http {
         method: String,
@@ -145,8 +147,8 @@ pub(crate) fn get(
         }) => match member {
             "status" => Value::Number(f64::from(*status)),
             "exitcode" => Value::Number(f64::from(*exit_code)),
-            "stdout" => Value::Com(*stdout),
-            "stderr" => Value::Com(*stderr),
+            "stdout" => Value::Com(ComRef::new(*stdout)),
+            "stderr" => Value::Com(ComRef::new(*stderr)),
             _ => Value::Undefined,
         },
         Some(ComObject::ProcessStream { lines, cursor }) => match member {
@@ -203,6 +205,7 @@ pub(crate) fn call(
             closed,
             read_lease,
             write_lease,
+            ..
         } => call_text_file(
             runtime,
             id,
@@ -324,7 +327,7 @@ fn call_shell(
                 target: String::new(),
                 arguments: String::new(),
             });
-            Ok(Value::Com(runtime.com_objects.len() - 1))
+            Ok(Value::Com(ComRef::new(runtime.com_objects.len() - 1)))
         }
         _ => Ok(Value::Undefined),
     }
@@ -349,7 +352,7 @@ fn create_process_object(runtime: &mut Runtime, result: Option<ProcessResult>) -
         stdout,
         stderr,
     });
-    Value::Com(runtime.com_objects.len() - 1)
+    Value::Com(ComRef::new(runtime.com_objects.len() - 1))
 }
 
 fn call_process_stream(member: &str, lines: &[String], cursor: &mut usize) -> Value {
@@ -382,11 +385,14 @@ fn call_fso(
     let path = argument(arguments, 0).string();
     match member {
         "createtextfile" => {
+            runtime.reclaim_unreferenced_text_files(host);
             let write_lease =
                 host.lease_virtual_file_write(&path, false, true, true, runtime.engine(), depth)?;
             if write_lease.is_none() {
                 host.write_file(&path, b"", false, runtime.engine(), depth)?;
             }
+            let reference = ComRef::new(runtime.com_objects.len());
+            runtime.open_text_files.insert(reference.id);
             runtime.com_objects.push(ComObject::TextFile {
                 path,
                 mode: TextFileMode::Write,
@@ -394,10 +400,12 @@ fn call_fso(
                 closed: false,
                 read_lease: None,
                 write_lease,
+                reference: reference.downgrade(),
             });
-            Ok(Value::Com(runtime.com_objects.len() - 1))
+            Ok(Value::Com(reference))
         }
         "opentextfile" => {
+            runtime.reclaim_unreferenced_text_files(host);
             host.check_analysis_limit()?;
             let mode = argument(arguments, 1).number() as i32;
             let mode = match mode {
@@ -432,6 +440,8 @@ fn call_fso(
             {
                 host.write_file(&path, b"", false, runtime.engine(), depth)?;
             }
+            let reference = ComRef::new(runtime.com_objects.len());
+            runtime.open_text_files.insert(reference.id);
             runtime.com_objects.push(ComObject::TextFile {
                 path,
                 mode,
@@ -439,8 +449,9 @@ fn call_fso(
                 closed: false,
                 read_lease,
                 write_lease,
+                reference: reference.downgrade(),
             });
-            Ok(Value::Com(runtime.com_objects.len() - 1))
+            Ok(Value::Com(reference))
         }
         "fileexists" => Ok(Value::Bool(
             host.read_file(&path, runtime.engine(), depth).is_some(),
@@ -634,6 +645,7 @@ fn call_text_file(
                 *read_lease = None;
                 *write_lease = None;
             }
+            runtime.open_text_files.remove(&id);
             if let Some(lease) = read_lease.filter(|lease| lease.is_last()) {
                 host.close_virtual_file_handle(lease.handle());
             }
@@ -908,7 +920,7 @@ fn call_shell_application(
             runtime.com_objects.push(ComObject::Folder {
                 path: argument(arguments, 0).string(),
             });
-            Ok(Value::Com(runtime.com_objects.len() - 1))
+            Ok(Value::Com(ComRef::new(runtime.com_objects.len() - 1)))
         }
         _ => Ok(Value::Undefined),
     }
@@ -962,9 +974,10 @@ mod tests {
             0,
         )
         .unwrap();
-        let Value::Com(writer) = file else {
+        let Value::Com(ref writer_reference) = file else {
             panic!("expected stream")
         };
+        let writer = writer_reference.id;
         call(
             &mut runtime,
             writer,
@@ -995,9 +1008,10 @@ mod tests {
             0,
         )
         .unwrap();
-        let Value::Com(reader) = file else {
+        let Value::Com(ref reader_reference) = file else {
             panic!("expected stream")
         };
+        let reader = reader_reference.id;
         assert_eq!(
             call(&mut runtime, reader, "readline", &[], &mut host, 0).unwrap(),
             Value::String("onetwo".into())
@@ -1014,9 +1028,10 @@ mod tests {
             0,
         )
         .unwrap();
-        let Value::Com(other_reader) = file else {
+        let Value::Com(ref other_reader_reference) = file else {
             panic!("expected stream")
         };
+        let other_reader = other_reader_reference.id;
         assert_eq!(
             call(&mut runtime, other_reader, "readall", &[], &mut host, 0).unwrap(),
             Value::String("onetwo\r\n".into())
@@ -1131,9 +1146,10 @@ mod tests {
             0,
         )
         .unwrap();
-        let Value::Com(reader) = file else {
+        let Value::Com(ref reader_reference) = file else {
             panic!("expected stream")
         };
+        let reader = reader_reference.id;
         assert_eq!(
             get(&runtime, reader, "atendofstream", &mut host, 0).unwrap(),
             Value::Bool(false)
@@ -1165,9 +1181,10 @@ mod tests {
             0,
         )
         .unwrap();
-        let Value::Com(reader) = file else {
+        let Value::Com(ref reader_reference) = file else {
             panic!("expected stream")
         };
+        let reader = reader_reference.id;
         assert_eq!(
             call(
                 &mut runtime,
@@ -1194,9 +1211,10 @@ mod tests {
             0,
         )
         .unwrap();
-        let Value::Com(reader) = file else {
+        let Value::Com(ref reader_reference) = file else {
             panic!("expected stream")
         };
+        let reader = reader_reference.id;
         assert_eq!(
             call(
                 &mut runtime,

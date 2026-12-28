@@ -17,6 +17,7 @@ move the relevant entries into a dated section.
 - Avoid repeated JScript heap scans while virtual file handle capacity remains.
 - Read Windows Script text streams incrementally instead of reloading whole files.
 - Allow custom hosts to allocate and track virtual-file handle leases.
+- Reclaim unreferenced streams during nested JScript and VBScript execution.
 - Preserve binary and newline-sensitive stdin across Bash process launches.
 - Preserve binary stdout from modeled POSIX Base64 and nested Bash processes.
 - Forward inherited stdin bytes to associated shell scripts.

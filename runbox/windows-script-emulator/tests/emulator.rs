@@ -236,6 +236,79 @@ WScript.Echo(input.ReadAll()); input.Close();"#,
 }
 
 #[test]
+fn discarded_streams_inside_a_loop_release_capacity() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+for (var i = 0; i < 3; i++) { f.OpenTextFile("C:\\file.txt", 1); }
+var input = f.OpenTextFile("C:\\file.txt", 1);
+WScript.Echo(input.ReadAll()); input.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
+fn vbscript_discarded_streams_inside_a_loop_release_capacity() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+For i = 1 To 3
+Set input = f.OpenTextFile("C:\file.txt", 1)
+Set input = Nothing
+Next
+Set input = f.OpenTextFile("C:\file.txt", 1)
+WScript.Echo input.ReadAll()
+input.Close"#,
+            ScriptLanguage::VBScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
+fn collection_preserves_streams_held_in_function_arguments() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new().emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+function consume(first, second) {}
+consume(f.OpenTextFile("C:\\file.txt", 1), f.OpenTextFile("C:\\file.txt", 1));"#,
+        ScriptLanguage::JScript,
+        ScriptHost::CScript,
+        &[] as &[String],
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(ScriptError::Host(emulator_core::HostError::FileHandleLimit))
+    ));
+}
+
+#[test]
 fn top_level_collection_preserves_shadowed_function_arguments() {
     let mut host = host();
     host.add_virtual_file(r"C:\file.txt", b"data").unwrap();

@@ -5,6 +5,31 @@ use std::sync::{Arc, Mutex, Weak};
 pub type ArrayRef = Arc<Mutex<Vec<Value>>>;
 pub type ObjectRef = Arc<Mutex<BTreeMap<String, Value>>>;
 
+#[derive(Clone, Debug)]
+pub(crate) struct ComRef {
+    pub id: usize,
+    lifetime: Arc<()>,
+}
+
+impl ComRef {
+    pub fn new(id: usize) -> Self {
+        Self {
+            id,
+            lifetime: Arc::new(()),
+        }
+    }
+
+    pub fn downgrade(&self) -> Weak<()> {
+        Arc::downgrade(&self.lifetime)
+    }
+}
+
+impl PartialEq for ComRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
 #[derive(Debug, Clone)]
 enum WeakNode {
     Array(Weak<Mutex<Vec<Value>>>),
@@ -61,7 +86,7 @@ impl Heap {
                     pending.extend(values.lock().unwrap().values().cloned());
                 }
                 Value::Com(id) => {
-                    com_objects.insert(id);
+                    com_objects.insert(id.id);
                 }
                 _ => {}
             }
@@ -164,7 +189,7 @@ pub enum Value {
     String(String),
     Array(ArrayRef),
     Object(ObjectRef),
-    Com(usize),
+    Com(ComRef),
 }
 
 impl Value {
