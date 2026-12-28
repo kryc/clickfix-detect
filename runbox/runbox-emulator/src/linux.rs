@@ -123,7 +123,11 @@ impl Runbox {
             current_directory: intent.current_directory.clone(),
             causes: intent.causes.clone(),
         };
-        self.dispatch_child_process(&nested)
+        let consumed = self.dispatch_child_process(&nested)?;
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = consumed;
+        }
+        Ok(())
     }
 
     fn emulate_systemctl(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {

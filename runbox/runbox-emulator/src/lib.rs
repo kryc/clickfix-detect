@@ -348,11 +348,14 @@ impl Runbox {
         if depth == 0 {
             self.dispatch_process(&intent)
         } else {
-            self.dispatch_child_process(&intent)
+            self.dispatch_child_process(&intent).map(|_| ())
         }
     }
 
-    fn dispatch_child_process(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
+    fn dispatch_child_process(
+        &mut self,
+        intent: &ProcessIntent,
+    ) -> Result<Option<usize>, RunboxError> {
         let id = self.host.register_process_request(intent)?;
         let started = self.host.begin_process(id);
         debug_assert!(started);
@@ -378,7 +381,7 @@ impl Runbox {
             &result.stderr,
             result.exit_code,
         );
-        dispatched
+        dispatched.map(|()| result.stdin_consumed)
     }
 
     #[allow(clippy::too_many_lines)]

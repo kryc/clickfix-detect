@@ -13,6 +13,7 @@ move the relevant entries into a dated section.
 - Preserve binary stdout from modeled POSIX Base64 and nested Bash processes.
 - Forward inherited stdin bytes to associated shell scripts.
 - Preserve unread stdin after a nested Bash process exits.
+- Propagate stdin consumption through modeled POSIX process wrappers.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.

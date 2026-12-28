@@ -3790,3 +3790,25 @@ fn bash_script_read_from_stdin_reports_consumption() {
         .unwrap();
     assert_eq!(result.stdin_consumed, Some(input.len()));
 }
+
+#[test]
+fn posix_wrapper_propagates_child_stdin_consumption() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/nohup bash -c 'read x; echo \"$x\"'; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c wrapper-input".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"foo\nxyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["foo", "eHl6"]);
+}
