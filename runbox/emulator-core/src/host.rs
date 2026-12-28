@@ -1,0 +1,547 @@
+use super::{
+    AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind,
+    HostError, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessId,
+    ProcessIntent, ProcessResult, ProcessState, ScriptSignatureInspection, TraceEvent,
+    VirtualDirectoryAttributes, VirtualFileAttributes, VirtualReadHandle, VirtualReadLease,
+    VirtualTime, VirtualVolume, VirtualWriteHandle, VirtualWriteLease,
+};
+
+pub trait Host {
+    fn limits(&self) -> &AnalysisLimits;
+
+    #[must_use]
+    fn virtual_time(&self) -> VirtualTime {
+        VirtualTime::deterministic()
+    }
+
+    /// Return host randomness when enabled, or `None` for deterministic models.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::RandomUnavailable`] if the enabled source fails.
+    fn host_random_u64(&self) -> Result<Option<u64>, HostError> {
+        Ok(None)
+    }
+
+    /// Starts an execution scope, nesting within any existing scope.
+    fn begin_execution(&mut self) {}
+
+    /// Ends an execution scope started with [`Host::begin_execution`].
+    fn end_execution(&mut self) {}
+
+    /// Checks the configured input size before parsing or emulation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::InputLimit`] when `length` exceeds the limit.
+    fn check_input_size(
+        &mut self,
+        length: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(), HostError> {
+        let limit = self.limits().max_input_bytes;
+        if length > limit {
+            self.record_resource_limit(engine, depth, "input byte limit reached");
+            return Err(HostError::InputLimit { limit });
+        }
+        Ok(())
+    }
+
+    /// Check whether an analysis-wide resource limit has stopped execution.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::EvidenceLimit`] when retained evidence fills its budget.
+    fn check_analysis_limit(&self) -> Result<(), HostError> {
+        Ok(())
+    }
+
+    /// Consume one operation from the analysis budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the step, depth, or evidence budget is exhausted.
+    fn consume_step(
+        &mut self,
+        engine: Engine,
+        depth: usize,
+        operation: &str,
+    ) -> Result<(), HostError>;
+    fn emit(&mut self, event: TraceEvent);
+    /// Record a resource limit detected by an interpreter before allocation.
+    fn record_resource_limit(&mut self, engine: Engine, depth: usize, message: &str) {
+        self.emit(TraceEvent::new(
+            depth,
+            engine,
+            EventKind::LimitReached,
+            message,
+        ));
+    }
+
+    fn add_observable(&mut self, observable: Observable);
+    fn add_artifact(
+        &mut self,
+        kind: ArtifactKind,
+        name: &str,
+        media_type: &str,
+        bytes: &[u8],
+        depth: usize,
+    ) -> usize;
+
+    /// Create or append to a file in the virtual filesystem.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::FileLimit`] when no additional virtual file can be
+    /// created, or [`HostError::DiskFull`] if the complete write exceeds a
+    /// virtual-file byte limit. Failed writes leave file contents unchanged.
+    fn write_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        append: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(), HostError>;
+    /// Writes a virtual file and records typed causal edges from its sources.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same virtual-host limit errors as [`Host::write_file`].
+    #[allow(clippy::too_many_arguments)]
+    fn write_file_from(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        append: bool,
+        engine: Engine,
+        depth: usize,
+        sources: &[CausalEntity],
+        relation: CausalRelation,
+    ) -> Result<(), HostError> {
+        self.write_file(path, bytes, append, engine, depth)?;
+        let target = CausalEntity::VirtualFile { path: path.into() };
+        for source in sources {
+            self.add_causal_edge(CausalEdge {
+                from: source.clone(),
+                to: target.clone(),
+                relation,
+                depth,
+            });
+        }
+        Ok(())
+    }
+    fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>>;
+
+    /// Reads a virtual file, distinguishing access errors from missing files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access, resource, or content-storage error when a read fails.
+    fn try_read_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Ok(self.read_file(path, engine, depth))
+    }
+
+    /// Open a stable read handle, or return `None` if unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit error when opening fails.
+    fn lease_virtual_file_read(
+        &mut self,
+        _path: &str,
+        _create: bool,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<Option<VirtualReadLease>, HostError> {
+        Ok(None)
+    }
+
+    /// Return the current length of the file referenced by a read handle.
+    fn virtual_read_handle_size(&self, _handle: VirtualReadHandle) -> Option<usize> {
+        None
+    }
+
+    /// Return the number of open virtual file handles, when available.
+    fn open_virtual_file_count(&self) -> Option<usize> {
+        None
+    }
+
+    /// Read bytes from a stable handle, advancing its position.
+    ///
+    /// # Errors
+    ///
+    /// Returns a content-storage error when reading fails.
+    fn read_virtual_file_handle(
+        &mut self,
+        _handle: VirtualReadHandle,
+        _length: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Ok(None)
+    }
+
+    /// Set a read handle's absolute byte position.
+    fn seek_virtual_file_handle(&mut self, _handle: VirtualReadHandle, _offset: usize) -> bool {
+        false
+    }
+
+    /// Release a read handle after its final lease is dropped.
+    fn close_virtual_file_handle(&mut self, _handle: VirtualReadHandle) -> bool {
+        false
+    }
+
+    /// Open a stable write lease, optionally creating or truncating the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource-limit errors without truncating on handle exhaustion.
+    fn lease_virtual_file_write(
+        &mut self,
+        _path: &str,
+        _append: bool,
+        _truncate: bool,
+        _create: bool,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<Option<VirtualWriteLease>, HostError> {
+        Ok(None)
+    }
+
+    /// Set a write handle's absolute byte position.
+    fn seek_virtual_file_write_handle(
+        &mut self,
+        _handle: VirtualWriteHandle,
+        _offset: usize,
+    ) -> bool {
+        false
+    }
+
+    /// Return whether a write handle belongs to this host and is open.
+    fn is_virtual_write_handle_open(&self, _handle: VirtualWriteHandle) -> bool {
+        false
+    }
+
+    /// Write through a stable handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource or storage errors.
+    fn write_virtual_file_handle(
+        &mut self,
+        _handle: VirtualWriteHandle,
+        _bytes: &[u8],
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
+    /// Release a write handle no longer needed by its final lease.
+    fn close_virtual_file_write_handle(&mut self, _handle: VirtualWriteHandle) -> bool {
+        false
+    }
+
+    fn inspect_script_signature(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Option<ScriptSignatureInspection>;
+    fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool;
+
+    /// Delete a file, distinguishing access errors from missing files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error when a parent directory denies removal.
+    fn try_delete_file(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(self.delete_file(path, engine, depth))
+    }
+
+    /// Delete a file while overriding its read-only attribute when supported.
+    fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        self.delete_file(path, engine, depth)
+    }
+
+    /// Moves a virtual file, returning false if the source cannot be moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource-limit errors. The default refuses distinct paths;
+    /// hosts must override this method to support moves safely.
+    fn move_file(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        Ok(source == destination && self.read_file(source, engine, depth).is_some())
+    }
+
+    /// Remove a source after its complete contents have been copied to a
+    /// destination as part of a move. Hosts must override this to identify
+    /// distinct files safely; the default refuses moves between different paths.
+    fn finish_file_move(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> bool {
+        let Some(source_bytes) = self.read_file(source, engine, depth) else {
+            return false;
+        };
+        if self.read_file(destination, engine, depth).as_deref() != Some(source_bytes.as_slice()) {
+            return false;
+        }
+        source == destination
+    }
+
+    fn list_files(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
+    /// Returns the logical size of a live file when metadata is available.
+    fn virtual_file_size(&self, _path: &str) -> Option<usize> {
+        None
+    }
+
+    /// Returns file attributes if the host supports them.
+    fn file_attributes(&self, _path: &str) -> Option<VirtualFileAttributes> {
+        None
+    }
+
+    /// Returns POSIX file mode bits if the host supports them.
+    fn file_mode(&self, _path: &str) -> Option<u16> {
+        None
+    }
+
+    /// Sets POSIX file mode bits when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit or invalid-mode error.
+    fn set_file_mode(
+        &mut self,
+        _path: &str,
+        _mode: u16,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
+    /// Sets file attributes when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit error when the operation cannot proceed.
+    fn set_file_attributes(
+        &mut self,
+        _path: &str,
+        _attributes: VirtualFileAttributes,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
+    /// Returns virtual volume information when the host exposes it.
+    fn virtual_volume(&self) -> Option<VirtualVolume> {
+        None
+    }
+
+    /// Create a directory in the virtual filesystem.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit error when the environment cannot accept the entry.
+    fn create_directory(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(), HostError>;
+    fn directory_exists(&self, path: &str) -> bool;
+
+    /// Return whether the path's parent directories are searchable.
+    fn can_search_path(&self, _path: &str) -> bool {
+        true
+    }
+
+    /// Check directory access without exposing virtual-host internals.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error when a parent or requested directory permission denies access.
+    fn check_directory_access(
+        &self,
+        path: &str,
+        _read: bool,
+        _search: bool,
+    ) -> Result<bool, HostError> {
+        Ok(self.directory_exists(path))
+    }
+
+    /// Returns directory attributes if the host supports them.
+    fn directory_attributes(&self, _path: &str) -> Option<VirtualDirectoryAttributes> {
+        None
+    }
+
+    /// Returns POSIX directory mode bits if the host supports them.
+    fn directory_mode(&self, _path: &str) -> Option<u16> {
+        None
+    }
+
+    /// Sets POSIX directory mode bits when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit or invalid-mode error.
+    fn set_directory_mode(
+        &mut self,
+        _path: &str,
+        _mode: u16,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
+    /// Sets directory attributes when supported by the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a host resource-limit error when the operation cannot proceed.
+    fn set_directory_attributes(
+        &mut self,
+        _path: &str,
+        _attributes: VirtualDirectoryAttributes,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
+    fn list_directories(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String>;
+    fn delete_directory(&mut self, path: &str, recurse: bool, engine: Engine, depth: usize)
+        -> bool;
+
+    /// Delete a directory, distinguishing access errors from unsuccessful removal.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error when a directory denies removal.
+    fn try_delete_directory(
+        &mut self,
+        path: &str,
+        recurse: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(self.delete_directory(path, recurse, engine, depth))
+    }
+
+    /// Register an executable file in the virtual filesystem.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::FileLimit`] when the virtual file count is reached,
+    /// or [`HostError::DiskFull`] when the complete file exceeds a byte limit.
+    fn register_executable(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(), HostError>;
+    fn is_executable(&self, path: &str) -> bool;
+
+    /// Return whether the modeled user can execute a file or search a directory.
+    fn can_execute_path(&self, path: &str) -> bool {
+        self.is_executable(path)
+    }
+
+    fn set_environment(&mut self, name: &str, value: &str);
+    fn environment(&self, name: &str) -> Option<&str>;
+    fn environment_entries(&self) -> Vec<(String, String)>;
+    fn remove_environment(&mut self, name: &str) -> bool;
+    fn write_registry(&mut self, path: &str, value: &str, engine: Engine, depth: usize);
+    fn read_registry(&mut self, path: &str, engine: Engine, depth: usize) -> Option<String>;
+    fn list_registry(
+        &mut self,
+        prefix: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Vec<(String, String)>;
+    fn delete_registry(&mut self, path: &str, recurse: bool, engine: Engine, depth: usize)
+        -> usize;
+    fn network_intent(&mut self, intent: NetworkIntent);
+    fn network_request(&mut self, intent: NetworkIntent) -> Option<NetworkResponse> {
+        self.network_intent(intent);
+        None
+    }
+    fn network_request_detailed(&mut self, request: NetworkRequest) -> Option<NetworkResponse> {
+        self.network_request(request.into())
+    }
+    fn latest_network_activity_id(&self) -> Option<usize> {
+        None
+    }
+    fn add_causal_edge(&mut self, edge: CausalEdge);
+
+    /// Queue a process intent for recursive runbox dispatch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::ChildProcessLimit`] when the configured child
+    /// process budget has been exhausted.
+    fn process_intent(&mut self, intent: ProcessIntent) -> Result<(), HostError>;
+
+    /// Requests synchronous modeled process execution when the host supports
+    /// it, otherwise queues the process intent and returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource-limit errors when a request or its synchronous
+    /// execution exhausts an analysis budget.
+    fn process_request(
+        &mut self,
+        intent: ProcessIntent,
+    ) -> Result<Option<ProcessResult>, HostError> {
+        self.process_intent(intent)?;
+        Ok(None)
+    }
+
+    /// Return the state of a registered process, when available.
+    fn process_state(&self, _id: ProcessId) -> Option<ProcessState> {
+        None
+    }
+
+    fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str);
+    fn warning(&mut self, warning: String);
+}
+
+/// Runs an operation within an execution scope, closing it on success or error.
+///
+/// # Errors
+///
+/// Returns any error from `operation`.
+pub fn with_execution<T, E>(
+    host: &mut dyn Host,
+    operation: impl FnOnce(&mut dyn Host) -> Result<T, E>,
+) -> Result<T, E> {
+    host.begin_execution();
+    let result = operation(host);
+    host.end_execution();
+    result
+}
