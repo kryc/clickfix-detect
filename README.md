@@ -235,6 +235,7 @@ Bash `ls` requires directory read permission, while `cd` requires search
 permission.
 Bash `popd` preserves its stack when search permission is denied.
 Bash file tests and explicit `ls` targets require searchable parent directories.
+Long Bash directory listings display the virtual POSIX permission and special bits.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are

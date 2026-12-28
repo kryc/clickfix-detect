@@ -941,7 +941,7 @@ struct LsOptions {
 
 #[derive(Debug)]
 enum LsEntry {
-    Directory,
+    Directory { path: String },
     File { path: String, size: usize },
 }
 
@@ -1047,7 +1047,7 @@ fn list_directory(
     let mut entries = BTreeMap::new();
     for directory in host.list_directories(path, Engine::Bash, depth) {
         if let Some(name) = direct_child_name(path, &directory) {
-            entries.insert(name.to_owned(), LsEntry::Directory);
+            entries.insert(name.to_owned(), LsEntry::Directory { path: directory });
         }
     }
     for file in host.list_files(path, Engine::Bash, depth) {
@@ -1060,13 +1060,15 @@ fn list_directory(
     if options.all {
         output.push(format_ls_entry(
             ".",
-            &LsEntry::Directory,
+            &LsEntry::Directory { path: path.into() },
             options.long,
             host,
         ));
         output.push(format_ls_entry(
             "..",
-            &LsEntry::Directory,
+            &LsEntry::Directory {
+                path: format!("{path}/.."),
+            },
             options.long,
             host,
         ));
@@ -1095,18 +1097,40 @@ fn format_ls_entry(name: &str, entry: &LsEntry, long: bool, host: &dyn Host) -> 
         return name.into();
     }
     match entry {
-        LsEntry::Directory => {
-            format!("drwxr-xr-x 1 analysis analysis        0 Jan  1 00:00 {name}")
+        LsEntry::Directory { path } => {
+            let mode = format_file_mode('d', host.directory_mode(path).unwrap_or(0o755));
+            format!("{mode} 1 analysis analysis        0 Jan  1 00:00 {name}")
         }
         LsEntry::File { path, size } => {
-            let mode = if host.is_executable(path) {
-                "-rwxr-xr-x"
+            let fallback = if host.is_executable(path) {
+                0o755
             } else {
-                "-rw-r--r--"
+                0o644
             };
+            let mode = format_file_mode('-', host.file_mode(path).unwrap_or(fallback));
             format!("{mode} 1 analysis analysis {size:>8} Jan  1 00:00 {name}")
         }
     }
+}
+
+fn format_file_mode(kind: char, mode: u16) -> String {
+    let mut result = String::with_capacity(10);
+    result.push(kind);
+    for (read, write, execute, special, special_char) in [
+        (0o400, 0o200, 0o100, 0o4000, 's'),
+        (0o040, 0o020, 0o010, 0o2000, 's'),
+        (0o004, 0o002, 0o001, 0o1000, 't'),
+    ] {
+        result.push(if mode & read != 0 { 'r' } else { '-' });
+        result.push(if mode & write != 0 { 'w' } else { '-' });
+        result.push(match (mode & execute != 0, mode & special != 0) {
+            (true, true) => special_char,
+            (false, true) => special_char.to_ascii_uppercase(),
+            (true, false) => 'x',
+            (false, false) => '-',
+        });
+    }
+    result
 }
 
 fn copy(

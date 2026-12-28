@@ -324,6 +324,27 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn ls_long_format_displays_virtual_permission_and_special_bits() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/entries/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/entries/dir").unwrap();
+    host.set_virtual_file_mode("/tmp/entries/file", 0o4751)
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/entries/dir", 0o2700)
+        .unwrap();
+    let output = BashEmulator::new()
+        .emulate("ls -l /tmp/entries", &mut host, 0)
+        .unwrap();
+    assert_eq!(
+        output.stdout,
+        [
+            "drwx--S--- 1 analysis analysis        0 Jan  1 00:00 dir",
+            "-rwsr-x--x 1 analysis analysis        4 Jan  1 00:00 file",
+        ]
+    );
+}
+
+#[test]
 fn metadata_queries_respect_parent_search_permission() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/private/file", b"evidence")
