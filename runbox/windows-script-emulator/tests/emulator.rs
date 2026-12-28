@@ -153,6 +153,51 @@ var input = f.OpenTextFile("C:\\file.txt", 1); input = null;"#,
 }
 
 #[test]
+fn discarded_text_streams_release_capacity_between_top_level_statements() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+f.OpenTextFile("C:\\file.txt", 1);
+var input = f.OpenTextFile("C:\\file.txt", 1);
+input = null;
+var retained = f.OpenTextFile("C:\\file.txt", 1);
+WScript.Echo(retained.ReadAll()); retained.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
+fn top_level_collection_preserves_shadowed_function_arguments() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var input = f.OpenTextFile("C:\\file.txt", 1);
+function other(input) { var x = 1; }
+other(null); WScript.Echo(input.ReadAll()); input.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
 fn text_stream_in_array_remains_open_across_submissions() {
     let mut host = host();
     host.add_virtual_file(r"C:\file.txt", b"data").unwrap();

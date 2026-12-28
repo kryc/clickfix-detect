@@ -33,6 +33,8 @@ Writes through an unlinked stream remain available as evidence.
 Oversized positioned writes are rejected and recorded as resource limits.
 The `AtEndOfStream` property reflects the current virtual file size.
 Like stream reads and closes, it rejects a handle used with an unrelated host.
+Unreachable text streams are collected between top-level JScript statements
+and between submissions; nested execution is collected after it returns.
 Text streams also support character-counted `Read` and `SkipLine`.
 `OpenTextFile` requires the create flag for a missing file.
 

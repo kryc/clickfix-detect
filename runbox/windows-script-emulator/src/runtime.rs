@@ -29,6 +29,8 @@ pub(crate) struct Runtime {
     language: Option<ScriptLanguage>,
     host_kind: Option<ScriptHost>,
     eval_passes: usize,
+    source_depth: usize,
+    jscript_depth: usize,
 }
 
 impl Clone for Runtime {
@@ -47,6 +49,8 @@ impl Clone for Runtime {
             language: self.language,
             host_kind: self.host_kind,
             eval_passes: self.eval_passes,
+            source_depth: 0,
+            jscript_depth: 0,
         }
     }
 }
@@ -105,6 +109,26 @@ impl Runtime {
                     *closed = true;
                 }
             }
+        }
+    }
+
+    pub fn enter_jscript(&mut self) {
+        self.jscript_depth += 1;
+    }
+
+    pub fn leave_jscript(&mut self) {
+        self.jscript_depth -= 1;
+    }
+
+    pub fn collect_after_top_level_statement(&mut self) {
+        if self.source_depth == 1
+            && self.jscript_depth == 1
+            && self
+                .com_objects
+                .iter()
+                .any(|object| matches!(object, ComObject::TextFile { closed: false, .. }))
+        {
+            self.collect_garbage();
         }
     }
 
@@ -788,10 +812,13 @@ pub(crate) fn execute_source(
     depth: usize,
 ) -> Result<Flow, ScriptError> {
     host.check_input_size(source.len(), runtime.engine(), depth)?;
-    match language {
+    runtime.source_depth += 1;
+    let result = match language {
         ScriptLanguage::JScript => crate::jscript::execute(source, runtime, host, depth),
         ScriptLanguage::VBScript => crate::vbscript::execute(source, runtime, host, depth),
-    }
+    };
+    runtime.source_depth -= 1;
+    result
 }
 
 fn argument(arguments: &[Value], index: usize) -> Value {
