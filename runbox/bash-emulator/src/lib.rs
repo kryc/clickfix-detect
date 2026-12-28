@@ -354,9 +354,17 @@ impl BashExecution {
             )
             .with_data("arguments", arguments.join(" ")),
         );
-        self.waiting = Some(match arguments.as_slice() {
+        let options_ended = arguments.first().is_some_and(|argument| argument == "--");
+        let operands = if options_ended {
+            &arguments[1..]
+        } else {
+            &arguments[..]
+        };
+        self.waiting = Some(match operands {
             [] => WaitRequest::All(self.emulator.runtime.background_jobs.clone()),
-            arguments if arguments.iter().any(|argument| argument.starts_with('-')) => {
+            arguments
+                if !options_ended && arguments.iter().any(|argument| argument.starts_with('-')) =>
+            {
                 host.unsupported(Engine::Bash, self.depth, "wait options are not modeled");
                 WaitRequest::Invalid(2, "bash: wait: unsupported arguments".into())
             }
