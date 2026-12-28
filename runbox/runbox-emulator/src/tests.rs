@@ -5073,6 +5073,68 @@ fn posix_base64_missing_file_fails_without_reading_stdin() {
 }
 
 #[test]
+fn linux_external_find_does_not_traverse_denied_directories() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/walk/open/file", b"open")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/walk/locked/secret", b"secret")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/walk/locked", 0o100)
+        .unwrap();
+    let intent = |path: &str| ProcessIntent {
+        program: "/usr/bin/find".into(),
+        args: vec![path.into()],
+        command_line: format!("find {path}"),
+        origin: "test".into(),
+        depth: 0,
+        stdin: b"unread".to_vec(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    let result = runbox.process_request(intent("walk")).unwrap().unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stdin_consumed, Some(0));
+    assert_eq!(
+        result.stdout_lines(),
+        [
+            "/tmp/walk",
+            "/tmp/walk/locked",
+            "/tmp/walk/open",
+            "/tmp/walk/open/file"
+        ]
+    );
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+
+    let mut matching = intent("walk");
+    matching.args.extend(["-name".into(), "file".into()]);
+    let matching = runbox.process_request(matching).unwrap().unwrap();
+    assert_eq!(matching.exit_code, 1);
+    assert_eq!(matching.stdout_lines(), ["/tmp/walk/open/file"]);
+
+    let file = runbox
+        .process_request(intent("walk/open/file"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(file.exit_code, 0);
+    assert_eq!(file.stdout_lines(), ["/tmp/walk/open/file"]);
+    let missing = runbox.process_request(intent("missing")).unwrap().unwrap();
+    assert_eq!(missing.exit_code, 1);
+    assert!(missing
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("No such file")));
+}
+
+#[test]
 fn linux_external_ls_honors_directory_and_file_access() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

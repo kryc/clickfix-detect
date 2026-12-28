@@ -37,7 +37,7 @@ impl Runbox {
                 self.emulate_linux_identity(program, intent);
             }
             "ls" => self.emulate_linux_ls(intent)?,
-            "find" => self.emulate_linux_find(intent),
+            "find" => self.emulate_linux_find(intent)?,
             "ssh" | "scp" | "nc" | "netcat" => self.emulate_linux_network_tool(program, intent),
             "chmod" => self.emulate_posix_chmod(intent)?,
             "chown" | "chgrp" | "chattr" | "mount" | "umount" | "iptables" | "nft" | "ufw"
@@ -522,7 +522,7 @@ impl Runbox {
         Ok(())
     }
 
-    fn emulate_linux_find(&mut self, intent: &ProcessIntent) {
+    fn emulate_linux_find(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         let root = intent
             .args
             .first()
@@ -536,17 +536,69 @@ impl Runbox {
             .windows(2)
             .find(|pair| pair[0] == "-name")
             .map(|pair| pair[1].as_str());
-        let mut paths = self.host.list_files(&root, Engine::Runbox, intent.depth);
-        paths.extend(
+        if !self.host.can_search_path(&root) {
+            self.emit_linux_output(
+                &[],
+                &[format!("find: {root}: Permission denied")],
+                1,
+                intent.depth,
+            );
+            return Ok(());
+        }
+        let is_directory = self.host.directory_exists(&root);
+        if !is_directory && self.host.virtual_file_id(&root).is_none() {
+            self.emit_linux_output(
+                &[],
+                &[format!("find: {root}: No such file or directory")],
+                1,
+                intent.depth,
+            );
+            return Ok(());
+        }
+        let mut paths = vec![root.clone()];
+        let mut directories = if is_directory { vec![root] } else { Vec::new() };
+        let mut errors = Vec::new();
+        while let Some(directory) = directories.pop() {
             self.host
-                .list_directories(&root, Engine::Runbox, intent.depth),
-        );
+                .consume_step(Engine::Runbox, intent.depth, "traversing find directory")?;
+            match self.host.check_directory_access(&directory, true, true) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(HostError::AccessDenied) => {
+                    errors.push(format!("find: {directory}: Permission denied"));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            }
+            let prefix = format!("{}/", directory.trim_end_matches('/'));
+            let children = self
+                .host
+                .list_directories(&directory, Engine::Runbox, intent.depth)
+                .into_iter()
+                .filter(|path| {
+                    path.strip_prefix(&prefix)
+                        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+                })
+                .collect::<Vec<_>>();
+            paths.extend(children.iter().cloned());
+            directories.extend(children);
+            paths.extend(
+                self.host
+                    .list_files(&directory, Engine::Runbox, intent.depth)
+                    .into_iter()
+                    .filter(|path| {
+                        path.strip_prefix(&prefix)
+                            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+                    }),
+            );
+        }
         if let Some(pattern) = pattern {
             paths.retain(|path| linux_wildcard_match(basename(path), pattern));
         }
         paths.sort();
         paths.dedup();
-        self.emit_linux_output(&paths, &[], 0, intent.depth);
+        self.emit_linux_output(&paths, &errors, i32::from(!errors.is_empty()), intent.depth);
+        Ok(())
     }
 
     fn emulate_linux_network_tool(&mut self, program: &str, intent: &ProcessIntent) {
