@@ -3668,3 +3668,60 @@ fn bash_external_pipeline_and_command_consume_stdin() {
         .unwrap();
     assert_eq!(result.stdout, ["aGkK", "eHl6", ""]);
 }
+
+#[test]
+fn bash_external_pipeline_preserves_binary_stdout() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "/usr/bin/base64 -d | /usr/bin/base64".into()],
+            command_line: "bash -c binary-pipeline".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"AP8KeA==".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["AP8KeA=="]);
+}
+
+#[test]
+fn nested_bash_preserves_stdout_bytes_and_binary_redirection() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "bash -c 'printf hi' | /usr/bin/base64".into()],
+            command_line: "bash -c binary-redirection".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"AP8KeA==".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["aGk="]);
+    runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "/usr/bin/base64 -d > /tmp/output.bin".into()],
+            command_line: "bash -c binary-redirection".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"AP8KeA==".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/output.bin", Engine::Bash, 0),
+        Some(vec![0, 0xff, b'\n', b'x'])
+    );
+}

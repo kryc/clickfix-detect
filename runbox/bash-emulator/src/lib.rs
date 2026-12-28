@@ -24,6 +24,8 @@ pub struct BashResult {
     pub stderr: Vec<String>,
     pub exit_code: i32,
     pub exited: bool,
+    #[serde(default)]
+    pub stdout_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +221,7 @@ impl BashEmulator {
             stderr: output.stderr,
             exit_code,
             exited,
+            stdout_bytes: output.raw_stdout,
         })
     }
 
@@ -985,9 +988,10 @@ impl BashEmulator {
                 stderr,
                 exit_code,
                 causes,
+                stdout_bytes,
             }) => Ok(CommandOutput {
                 stdout,
-                raw_stdout: None,
+                raw_stdout: stdout_bytes,
                 stderr,
                 code: exit_code,
                 causes,

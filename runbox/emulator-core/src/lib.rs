@@ -451,6 +451,10 @@ pub struct ProcessResult {
     pub stdout: Vec<String>,
     pub stderr: Vec<String>,
     pub exit_code: i32,
+    /// Stdout bytes when provided by the process model; mixed line-only output
+    /// is reconstructed with newline terminators.
+    #[serde(default)]
+    pub stdout_bytes: Option<Vec<u8>>,
     #[serde(default)]
     pub causes: Vec<CausalEntity>,
 }
