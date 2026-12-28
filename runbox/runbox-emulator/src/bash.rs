@@ -119,7 +119,12 @@ impl Runbox {
         }
         emulator.set_stdin(stdin.to_vec());
         let result = emulator.emulate_with_args(script, script_name, arguments, self, depth)?;
-        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
+        self.record_process_result_with_stdout_bytes(
+            &result.stdout,
+            result.stdout_bytes.as_deref(),
+            &result.stderr,
+            result.exit_code,
+        );
         self.host.emit(
             TraceEvent::new(depth, Engine::Bash, EventKind::Command, "Bash completed")
                 .with_data("exit_code", result.exit_code.to_string()),

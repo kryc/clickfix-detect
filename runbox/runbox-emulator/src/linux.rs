@@ -363,7 +363,13 @@ impl Runbox {
                         .lines()
                         .map(str::to_owned)
                         .collect::<Vec<_>>();
-                    self.emit_linux_output(&output, &[], 0, intent.depth);
+                    self.emit_linux_output_with_bytes(
+                        &output,
+                        Some(&decoded),
+                        &[],
+                        0,
+                        intent.depth,
+                    );
                 }
                 Err(error) => self.emit_linux_output(
                     &[],
@@ -556,7 +562,18 @@ impl Runbox {
         exit_code: i32,
         depth: usize,
     ) {
-        self.record_process_result(stdout, stderr, exit_code);
+        self.emit_linux_output_with_bytes(stdout, None, stderr, exit_code, depth);
+    }
+
+    fn emit_linux_output_with_bytes(
+        &mut self,
+        stdout: &[String],
+        stdout_bytes: Option<&[u8]>,
+        stderr: &[String],
+        exit_code: i32,
+        depth: usize,
+    ) {
+        self.record_process_result_with_stdout_bytes(stdout, stdout_bytes, stderr, exit_code);
         for line in stdout {
             self.host.emit(
                 TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)

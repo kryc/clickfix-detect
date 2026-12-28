@@ -43,8 +43,11 @@ synchronous results when runbox has a model and remain deferred intents
 otherwise.
 `ProcessIntent::stdin` carries exact bytes, including binary data and final
 newlines; text-oriented models can use `stdin_lines()` for a lossy line view.
-Bash forwards inherited and redirected stdin to external processes. Process
-stdout and stderr remain line-oriented for now.
+Bash forwards inherited and redirected stdin to external processes.
+`ProcessResult::stdout_bytes` and `BashResult::stdout_bytes` retain exact
+stdout when supported by the model, including binary POSIX Base64 decoding;
+other text-oriented output is reconstructed from lines when mixed with exact
+bytes. Stderr and the remaining output models are still line-oriented.
 Synchronous child dispatch propagates exhausted analysis budgets to the
 caller instead of treating them as an ordinary child exit failure.
 Bash, cmd, and PowerShell child commands and scripts start in the caller's

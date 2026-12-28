@@ -372,7 +372,12 @@ impl Runbox {
         };
         let finished = self.host.finish_process(id, exit_code);
         debug_assert!(finished);
-        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
+        self.record_process_result_with_stdout_bytes(
+            &result.stdout,
+            result.stdout_bytes.as_deref(),
+            &result.stderr,
+            result.exit_code,
+        );
         dispatched
     }
 
@@ -496,8 +501,39 @@ impl Runbox {
         stderr: &[String],
         exit_code: i32,
     ) {
+        self.record_process_result_with_stdout_bytes(stdout, None, stderr, exit_code);
+    }
+
+    pub(crate) fn record_process_result_with_stdout_bytes(
+        &mut self,
+        stdout: &[String],
+        stdout_bytes: Option<&[u8]>,
+        stderr: &[String],
+        exit_code: i32,
+    ) {
         if let Some(frame) = self.process_frames.last_mut() {
-            frame.stdout.extend_from_slice(stdout);
+            if frame.stdout_bytes.is_some() || stdout_bytes.is_some() {
+                let bytes = frame.stdout_bytes.get_or_insert_with(|| {
+                    if frame.stdout.is_empty() {
+                        Vec::new()
+                    } else {
+                        format!("{}\n", frame.stdout.join("\n")).into_bytes()
+                    }
+                });
+                if let Some(stdout_bytes) = stdout_bytes {
+                    bytes.extend_from_slice(stdout_bytes);
+                } else if !stdout.is_empty() {
+                    bytes.extend_from_slice(format!("{}\n", stdout.join("\n")).as_bytes());
+                }
+            }
+            if let Some(bytes) = &frame.stdout_bytes {
+                frame.stdout = String::from_utf8_lossy(bytes)
+                    .lines()
+                    .map(str::to_owned)
+                    .collect();
+            } else {
+                frame.stdout.extend_from_slice(stdout);
+            }
             frame.stderr.extend_from_slice(stderr);
             frame.exit_code = exit_code;
         }

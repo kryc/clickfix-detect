@@ -10,6 +10,7 @@ move the relevant entries into a dated section.
 ### Improved
 
 - Preserve binary and newline-sensitive stdin across Bash process launches.
+- Preserve binary stdout from modeled POSIX Base64 and nested Bash processes.
 - Report failure when a remote `mshta` document is unavailable.
 - Avoid claiming retrieval of an unavailable WMIC stylesheet.
 - Report unavailable installer packages as failed `msiexec` requests.
