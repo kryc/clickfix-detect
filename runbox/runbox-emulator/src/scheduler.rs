@@ -247,6 +247,8 @@ impl Runbox {
                     self,
                     intent.depth,
                 )?;
+                let mut execution = execution;
+                execution.enable_cooperative_background();
                 return self.step_scheduled_bash(execution, launch.stdin_consumed, intent.depth);
             }
             return Ok(Outcome::Complete);
@@ -261,7 +263,35 @@ impl Runbox {
         stdin_consumed: Option<usize>,
         depth: usize,
     ) -> Result<Outcome, RunboxError> {
-        let Some(mut result) = execution.step(self)? else {
+        let result = execution.step(self)?;
+        for background in execution.take_background() {
+            let Some(scope) = self.host.fork_execution_scope() else {
+                return Err(RunboxError::SchedulerState);
+            };
+            let intent = ProcessIntent {
+                program: "bash".into(),
+                args: Vec::new(),
+                command_line: background.command,
+                origin: "Bash background pipeline".into(),
+                depth: depth.saturating_add(1),
+                stdin: Vec::new(),
+                current_directory: background.current_directory,
+                causes: Vec::new(),
+            };
+            let id = self.host.register_process_request(&intent)?;
+            if !self.host.begin_process(id) || !self.host.suspend_process(id) {
+                return Err(RunboxError::SchedulerState);
+            }
+            self.scheduler.suspended.push_back(SuspendedProcess {
+                id,
+                intent,
+                execution: background.execution,
+                stdin_consumed: None,
+                frame: ProcessResult::default(),
+                scope,
+            });
+        }
+        let Some(mut result) = result else {
             return Ok(Outcome::Yield(execution, stdin_consumed));
         };
         if let Some(consumed) = stdin_consumed {

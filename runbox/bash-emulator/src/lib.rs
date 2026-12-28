@@ -7,7 +7,9 @@ mod stream;
 
 pub mod tokenizer;
 
-use ast::{Command, ListOperator, Pipeline, Program, RedirectKind, Redirection, SimpleCommand};
+use ast::{
+    Command, ListItem, ListOperator, Pipeline, Program, RedirectKind, Redirection, SimpleCommand,
+};
 use emulator_core::{
     CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, ProcessIntent,
     TraceEvent,
@@ -81,6 +83,16 @@ pub struct BashExecution {
     depth: usize,
     result: Option<BashResult>,
     failed: bool,
+    cooperative_background: bool,
+    background: Vec<BashBackground>,
+}
+
+/// A background pipeline and the isolated shell state captured at its launch.
+#[derive(Debug)]
+pub struct BashBackground {
+    pub command: String,
+    pub current_directory: String,
+    pub execution: BashExecution,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -137,6 +149,16 @@ impl CommandOutput {
 }
 
 impl BashExecution {
+    /// Enable extraction of standalone background pipelines for a scheduler.
+    pub fn enable_cooperative_background(&mut self) {
+        self.cooperative_background = true;
+    }
+
+    /// Take background pipelines created by the most recent steps.
+    pub fn take_background(&mut self) -> Vec<BashBackground> {
+        std::mem::take(&mut self.background)
+    }
+
     /// Run at most one top-level pipeline, returning a result when complete.
     ///
     /// Compound commands and individual pipeline stages still run to completion.
@@ -156,6 +178,24 @@ impl BashExecution {
                 break;
             }
             self.next_item += 1;
+            if item.background
+                && self.cooperative_background
+                && matches!(item.operator, ListOperator::Always)
+            {
+                if let Err(error) =
+                    host.consume_step(Engine::Bash, self.depth, "scheduling background pipeline")
+                {
+                    self.failed = true;
+                    return Err(error.into());
+                }
+                self.spawn_background(item.clone());
+                self.aggregate.code = 0;
+                self.emulator.runtime.last_status = 0;
+                if self.next_item < self.document.program().items.len() {
+                    return Ok(None);
+                }
+                break;
+            }
             if item.background {
                 host.unsupported(
                     Engine::Bash,
@@ -220,6 +260,36 @@ impl BashExecution {
         };
         self.result = Some(result.clone());
         Ok(Some(result))
+    }
+
+    fn spawn_background(&mut self, mut item: ListItem) {
+        let command = item
+            .pipeline
+            .span
+            .and_then(|span| self.document.source().get(span.start..span.end))
+            .unwrap_or("<background pipeline>")
+            .trim()
+            .to_owned();
+        item.background = false;
+        let document = self.document.with_program(Program { items: vec![item] });
+        let mut emulator = self.emulator.clone();
+        emulator.set_stdin(Vec::new());
+        self.background.push(BashBackground {
+            command,
+            current_directory: emulator.current_directory().to_owned(),
+            execution: BashExecution {
+                emulator,
+                document,
+                next_item: 0,
+                aggregate: CommandOutput::default(),
+                stdin_before: 0,
+                depth: self.depth.saturating_add(1),
+                result: None,
+                failed: false,
+                cooperative_background: true,
+                background: Vec::new(),
+            },
+        });
     }
 
     /// Recover the emulator state, abandoning any remaining commands.
@@ -311,6 +381,8 @@ impl BashEmulator {
             depth,
             result: None,
             failed: false,
+            cooperative_background: false,
+            background: Vec::new(),
         })
     }
 
