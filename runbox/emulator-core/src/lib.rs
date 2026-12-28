@@ -11,6 +11,12 @@ use thiserror::Error;
 
 static NEXT_VIRTUAL_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
 
+fn allocate_virtual_handle_id() -> Result<u64, HostError> {
+    NEXT_VIRTUAL_HANDLE_ID
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map_err(|_| HostError::FileHandleLimit)
+}
+
 pub mod content;
 pub mod event_log;
 pub mod evidence;
@@ -357,6 +363,27 @@ pub struct VirtualReadLease {
 }
 
 impl VirtualReadLease {
+    /// Allocate an identity for a custom host's read handle.
+    ///
+    /// The host must enforce its own handle limit and use [`Self::downgrade`]
+    /// to reclaim its handle state after the final lease is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::FileHandleLimit`] if handle identities are exhausted.
+    pub fn allocate() -> Result<Self, HostError> {
+        Ok(Self {
+            handle: VirtualReadHandle(allocate_virtual_handle_id()?),
+            lifetime: Arc::new(()),
+        })
+    }
+
+    /// Return a non-owning reference for detecting when all leases are dropped.
+    #[must_use]
+    pub fn downgrade(&self) -> Weak<()> {
+        Arc::downgrade(&self.lifetime)
+    }
+
     #[must_use]
     pub fn handle(&self) -> VirtualReadHandle {
         self.handle
@@ -380,6 +407,27 @@ pub struct VirtualWriteLease {
 }
 
 impl VirtualWriteLease {
+    /// Allocate an identity for a custom host's write handle.
+    ///
+    /// The host must enforce its own handle limit and use [`Self::downgrade`]
+    /// to reclaim its handle state after the final lease is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::FileHandleLimit`] if handle identities are exhausted.
+    pub fn allocate() -> Result<Self, HostError> {
+        Ok(Self {
+            handle: VirtualWriteHandle(allocate_virtual_handle_id()?),
+            lifetime: Arc::new(()),
+        })
+    }
+
+    /// Return a non-owning reference for detecting when all leases are dropped.
+    #[must_use]
+    pub fn downgrade(&self) -> Weak<()> {
+        Arc::downgrade(&self.lifetime)
+    }
+
     #[must_use]
     pub fn handle(&self) -> VirtualWriteHandle {
         self.handle
@@ -2475,10 +2523,7 @@ impl VirtualHost {
         self.check_analysis_limit()?;
         let next = (self.open_read_handles.len() + self.open_write_handles.len()
             < self.limits.max_open_virtual_files)
-            .then(|| {
-                NEXT_VIRTUAL_HANDLE_ID
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            })
+            .then(allocate_virtual_handle_id)
             .and_then(Result::ok);
         let Some(next) = next else {
             self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
