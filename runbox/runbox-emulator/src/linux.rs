@@ -342,13 +342,27 @@ impl Runbox {
             .args
             .iter()
             .find(|argument| !argument.starts_with('-'));
-        let file_bytes = file.and_then(|path| {
-            self.host.read_file(
+        let file_bytes = if let Some(path) = file {
+            let Some(bytes) = self.host.read_file(
                 &resolve_linux_path(&intent.current_directory, path),
                 Engine::Runbox,
                 intent.depth,
-            )
-        });
+            ) else {
+                if let Some(frame) = self.process_frames.last_mut() {
+                    frame.stdin_consumed = Some(0);
+                }
+                self.emit_linux_output(
+                    &[],
+                    &[format!("base64: {path}: No such file or directory")],
+                    1,
+                    intent.depth,
+                );
+                return Ok(());
+            };
+            Some(bytes)
+        } else {
+            None
+        };
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(if file_bytes.is_some() {
                 0
