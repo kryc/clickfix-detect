@@ -4,6 +4,7 @@ use crate::ScriptError;
 use emulator_core::{
     windows::{classify_com_progid, process_intent_from_command_line, ComClass},
     EventKind, Host, NetworkRequest, ProcessResult, TraceEvent, VirtualReadLease,
+    VirtualWriteLease,
 };
 use std::collections::BTreeMap;
 
@@ -17,6 +18,7 @@ pub(crate) enum ComObject {
         position: usize,
         closed: bool,
         read_lease: Option<VirtualReadLease>,
+        write_lease: Option<VirtualWriteLease>,
     },
     Http {
         method: String,
@@ -94,6 +96,7 @@ pub(crate) fn get(
             position,
             closed: false,
             read_lease,
+            ..
         }) if member == "atendofstream" => {
             let size = if let Some(lease) = read_lease {
                 host.virtual_read_handle_size(lease.handle())
@@ -192,6 +195,7 @@ pub(crate) fn call(
             position,
             closed,
             read_lease,
+            write_lease,
         } => call_text_file(
             runtime,
             id,
@@ -200,6 +204,7 @@ pub(crate) fn call(
             position,
             closed,
             read_lease.as_ref(),
+            write_lease.as_ref(),
             member,
             arguments,
             host,
@@ -370,13 +375,18 @@ fn call_fso(
     let path = argument(arguments, 0).string();
     match member {
         "createtextfile" => {
-            host.write_file(&path, b"", false, runtime.engine(), depth)?;
+            let write_lease =
+                host.lease_virtual_file_write(&path, false, true, true, runtime.engine(), depth)?;
+            if write_lease.is_none() {
+                host.write_file(&path, b"", false, runtime.engine(), depth)?;
+            }
             runtime.com_objects.push(ComObject::TextFile {
                 path,
                 mode: TextFileMode::Write,
                 position: 0,
                 closed: false,
                 read_lease: None,
+                write_lease,
             });
             Ok(Value::Com(runtime.com_objects.len() - 1))
         }
@@ -398,7 +408,21 @@ fn call_fso(
             } else {
                 None
             };
-            if mode == TextFileMode::Write || (!exists && read_lease.is_none()) {
+            let write_lease = if mode != TextFileMode::Read {
+                host.lease_virtual_file_write(
+                    &path,
+                    mode == TextFileMode::Append,
+                    mode == TextFileMode::Write,
+                    !exists,
+                    runtime.engine(),
+                    depth,
+                )?
+            } else {
+                None
+            };
+            if (mode == TextFileMode::Write && write_lease.is_none())
+                || (!exists && read_lease.is_none() && write_lease.is_none())
+            {
                 host.write_file(&path, b"", false, runtime.engine(), depth)?;
             }
             runtime.com_objects.push(ComObject::TextFile {
@@ -407,6 +431,7 @@ fn call_fso(
                 position: 0,
                 closed: false,
                 read_lease,
+                write_lease,
             });
             Ok(Value::Com(runtime.com_objects.len() - 1))
         }
@@ -448,6 +473,7 @@ fn call_text_file(
     position: usize,
     closed: bool,
     read_lease: Option<&VirtualReadLease>,
+    write_lease: Option<&VirtualWriteLease>,
     member: &str,
     arguments: &[Value],
     host: &mut dyn Host,
@@ -481,7 +507,21 @@ fn call_text_file(
             } else {
                 position
             };
-            let position = if mode == TextFileMode::Append {
+            let position = if let Some(lease) = write_lease {
+                let handle = lease.handle();
+                if !host.seek_virtual_file_write_handle(handle, position) {
+                    return Err(ScriptError::Runtime("text stream host changed".into()));
+                }
+                if !host.write_virtual_file_handle(
+                    handle,
+                    text.as_bytes(),
+                    runtime.engine(),
+                    depth,
+                )? {
+                    return Err(ScriptError::Runtime("text stream handle is invalid".into()));
+                }
+                position.saturating_add(text.len())
+            } else if mode == TextFileMode::Append {
                 host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
                 host.virtual_file_size(path).unwrap_or_else(|| {
                     host.read_file(path, runtime.engine(), depth)
@@ -570,14 +610,21 @@ fn call_text_file(
         }
         "close" => {
             if let Some(ComObject::TextFile {
-                closed, read_lease, ..
+                closed,
+                read_lease,
+                write_lease,
+                ..
             }) = runtime.com_objects.get_mut(id)
             {
                 *closed = true;
                 *read_lease = None;
+                *write_lease = None;
             }
             if let Some(lease) = read_lease.filter(|lease| lease.is_last()) {
                 host.close_virtual_file_handle(lease.handle());
+            }
+            if let Some(lease) = write_lease.filter(|lease| lease.is_last()) {
+                host.close_virtual_file_write_handle(lease.handle());
             }
             Ok(Value::Undefined)
         }

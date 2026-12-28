@@ -189,6 +189,184 @@ var files = [f.OpenTextFile("C:\\file.txt", 1)];"#,
 }
 
 #[test]
+fn jscript_open_write_stream_survives_file_rename() {
+    let mut host = host();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var output = f.CreateTextFile("C:\\old.txt"); output.Write("first");"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    host.move_file(
+        r"C:\old.txt",
+        r"C:\new.txt",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    emulator
+        .emulate(
+            r#"output.Write("second"); output.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        host.virtual_file(r"C:\new.txt"),
+        Some(b"firstsecond".as_slice())
+    );
+    assert!(host.virtual_file(r"C:\old.txt").is_none());
+    assert!(host.snapshot().trace.iter().any(|event| {
+        event.kind == emulator_core::EventKind::FileWrite
+            && event.engine == emulator_core::Engine::Wscript
+            && event.data.get("bytes").is_some_and(|bytes| bytes == "6")
+    }));
+}
+
+#[test]
+fn jscript_write_to_unlinked_stream_is_retained_as_evidence() {
+    let mut host = host();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var output = f.CreateTextFile("C:\\old.txt"); output.Write("first");
+f.DeleteFile("C:\\old.txt"); output.Write("second"); output.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(host.virtual_file(r"C:\old.txt").is_none());
+    let write = &host.unlinked_file_writes()[0];
+    assert_eq!(
+        host.unlinked_file_write_content(write.id).unwrap(),
+        Some(b"firstsecond".to_vec())
+    );
+}
+
+#[test]
+fn append_stream_uses_current_end_after_move_and_external_write() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\old.txt", b"first").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var output = f.OpenTextFile("C:\\old.txt", 8);"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    host.move_file(
+        r"C:\old.txt",
+        r"C:\new.txt",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    host.write_file(
+        r"C:\new.txt",
+        b"-external",
+        true,
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    emulator
+        .emulate(
+            r#"output.Write("-stream"); output.Close();"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        host.virtual_file(r"C:\new.txt"),
+        Some(b"first-external-stream".as_slice())
+    );
+}
+
+#[test]
+fn handle_limit_does_not_truncate_or_create_write_streams() {
+    for script in [
+        r#"f.CreateTextFile("C:\\existing.txt");"#,
+        r#"f.OpenTextFile("C:\\existing.txt", 2);"#,
+        r#"f.CreateTextFile("C:\\new.txt");"#,
+        r#"f.OpenTextFile("C:\\new.txt", 8, true);"#,
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 0,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\existing.txt", b"original")
+            .unwrap();
+        let source =
+            format!(r#"var f = new ActiveXObject("Scripting.FileSystemObject"); {script}"#);
+        let result = WindowsScriptEmulator::new().emulate(
+            &source,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        );
+        assert!(matches!(
+            result,
+            Err(ScriptError::Host(emulator_core::HostError::FileHandleLimit))
+        ));
+        assert_eq!(
+            host.virtual_file(r"C:\existing.txt"),
+            Some(b"original".as_slice())
+        );
+        assert!(host.virtual_file(r"C:\new.txt").is_none());
+    }
+}
+
+#[test]
+fn unlinked_write_that_fills_evidence_budget_is_retained() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 16,
+        ..AnalysisLimits::default()
+    });
+    let result = WindowsScriptEmulator::new().emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+var output = f.CreateTextFile("C:\\old.txt"); output.Write("first");
+f.DeleteFile("C:\\old.txt"); output.Write("second");"#,
+        ScriptLanguage::JScript,
+        ScriptHost::CScript,
+        &[] as &[String],
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(ScriptError::Host(emulator_core::HostError::EvidenceLimit))
+    ));
+    let write = &host.unlinked_file_writes()[0];
+    assert_eq!(
+        host.unlinked_file_write_content(write.id).unwrap(),
+        Some(b"firstsecond".to_vec())
+    );
+}
+
+#[test]
 fn cloned_emulators_keep_independent_stream_positions_after_close() {
     let mut host = host();
     host.add_virtual_file(r"C:\file.txt", "aéc".as_bytes())

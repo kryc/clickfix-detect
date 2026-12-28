@@ -1,7 +1,8 @@
 use emulator_core::{
     AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, Host,
     HostError, Ioc, NetworkIntent, NetworkRequest, NetworkResponse, ProcessIntent, ProcessResult,
-    ScriptSignatureInspection, TraceEvent, VirtualReadHandle, VirtualReadLease,
+    ScriptSignatureInspection, TraceEvent, VirtualReadHandle, VirtualReadLease, VirtualWriteHandle,
+    VirtualWriteLease,
 };
 
 use crate::command_line::quote_argument;
@@ -34,6 +35,48 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn lease_virtual_file_write(
+        &mut self,
+        path: &str,
+        append: bool,
+        truncate: bool,
+        create: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<VirtualWriteLease>, HostError> {
+        Host::lease_virtual_file_write(
+            &mut self.host,
+            path,
+            append,
+            truncate,
+            create,
+            engine,
+            depth,
+        )
+    }
+
+    fn seek_virtual_file_write_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        offset: usize,
+    ) -> bool {
+        self.host.seek_virtual_file_write_handle(handle, offset)
+    }
+
+    fn write_virtual_file_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Host::write_virtual_file_handle(&mut self.host, handle, bytes, engine, depth)
+    }
+
+    fn close_virtual_file_write_handle(&mut self, handle: VirtualWriteHandle) -> bool {
+        self.host.close_virtual_file_write_handle(handle)
+    }
+
     fn lease_virtual_file_read(
         &mut self,
         path: &str,

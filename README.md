@@ -27,9 +27,9 @@ workspace has its own lockfile.
 
 The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
-Windows Script text-file streams keep per-stream read/write positions. Read
-streams retain file identity across moves and deletion when the host supports
-handles; write streams remain path-based.
+Windows Script text-file streams keep per-stream read/write positions and
+retain file identity across moves and deletion when the host supports handles.
+Writes through an unlinked stream remain available as evidence.
 Oversized positioned writes are rejected and recorded as resource limits.
 The `AtEndOfStream` property reflects the current virtual file size.
 Text streams also support character-counted `Read` and `SkipLine`.

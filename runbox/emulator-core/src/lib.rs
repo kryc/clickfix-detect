@@ -372,6 +372,25 @@ impl VirtualReadLease {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualWriteHandle(u64);
 
+/// A write handle whose host can reclaim it after its final lease is dropped.
+#[derive(Debug, Clone)]
+pub struct VirtualWriteLease {
+    handle: VirtualWriteHandle,
+    lifetime: Arc<()>,
+}
+
+impl VirtualWriteLease {
+    #[must_use]
+    pub fn handle(&self) -> VirtualWriteHandle {
+        self.handle
+    }
+
+    #[must_use]
+    pub fn is_last(&self) -> bool {
+        Arc::strong_count(&self.lifetime) == 1
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ReadHandleState {
     file_id: VirtualFileId,
@@ -384,6 +403,7 @@ struct WriteHandleState {
     file_id: VirtualFileId,
     position: usize,
     append: bool,
+    lease: Option<Weak<()>>,
 }
 
 #[derive(Debug, Clone)]
@@ -935,6 +955,52 @@ pub trait Host {
 
     /// Release a read handle after its final lease is dropped.
     fn close_virtual_file_handle(&mut self, _handle: VirtualReadHandle) -> bool {
+        false
+    }
+
+    /// Open a stable write lease, optionally creating or truncating the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource-limit errors without truncating on handle exhaustion.
+    fn lease_virtual_file_write(
+        &mut self,
+        _path: &str,
+        _append: bool,
+        _truncate: bool,
+        _create: bool,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<Option<VirtualWriteLease>, HostError> {
+        Ok(None)
+    }
+
+    /// Set a write handle's absolute byte position.
+    fn seek_virtual_file_write_handle(
+        &mut self,
+        _handle: VirtualWriteHandle,
+        _offset: usize,
+    ) -> bool {
+        false
+    }
+
+    /// Write through a stable handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource or storage errors.
+    fn write_virtual_file_handle(
+        &mut self,
+        _handle: VirtualWriteHandle,
+        _bytes: &[u8],
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
+    /// Release a write handle no longer needed by its final lease.
+    fn close_virtual_file_write_handle(&mut self, _handle: VirtualWriteHandle) -> bool {
         false
     }
 
@@ -2428,6 +2494,19 @@ impl VirtualHost {
         for handle in released {
             self.close_virtual_file_handle(handle);
         }
+        let released = self
+            .open_write_handles
+            .iter()
+            .filter_map(|(&handle, state)| {
+                state
+                    .lease
+                    .as_ref()
+                    .and_then(|lease| (lease.strong_count() == 0).then_some(handle))
+            })
+            .collect::<Vec<_>>();
+        for handle in released {
+            self.close_virtual_file_write_handle(handle);
+        }
     }
 
     /// Reads from an open handle and advances it by the number of bytes read.
@@ -2502,22 +2581,11 @@ impl VirtualHost {
         path: &str,
         append: bool,
     ) -> Result<Option<VirtualWriteHandle>, HostError> {
-        self.collect_released_virtual_file_handles();
         self.check_analysis_limit()?;
         let Some(file_id) = self.virtual_file_id(path) else {
             return Ok(None);
         };
-        let next = (self.open_read_handles.len() + self.open_write_handles.len()
-            < self.limits.max_open_virtual_files)
-            .then(|| {
-                NEXT_VIRTUAL_HANDLE_ID
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            })
-            .and_then(Result::ok);
-        let Some(next) = next else {
-            self.record_limit(Engine::Runbox, 0, "virtual file handle limit reached");
-            return Err(HostError::FileHandleLimit);
-        };
+        let next = self.reserve_virtual_file_handle_id()?;
         let handle = VirtualWriteHandle(next);
         self.open_write_handles.insert(
             handle,
@@ -2525,6 +2593,7 @@ impl VirtualHost {
                 file_id,
                 position: 0,
                 append,
+                lease: None,
             },
         );
         *self.open_file_counts.entry(file_id).or_default() += 1;
@@ -2561,11 +2630,21 @@ impl VirtualHost {
     /// # Errors
     ///
     /// Returns virtual storage, evidence, or allocation limit errors.
-    #[allow(clippy::too_many_lines)]
     pub fn write_virtual_file_handle(
         &mut self,
         handle: VirtualWriteHandle,
         bytes: &[u8],
+    ) -> Result<bool, HostError> {
+        self.write_virtual_file_handle_with_context(handle, bytes, Engine::Runbox, 0)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn write_virtual_file_handle_with_context(
+        &mut self,
+        handle: VirtualWriteHandle,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
         let Some(state) = self.open_write_handles.get(&handle).cloned() else {
@@ -2584,14 +2663,10 @@ impl VirtualHost {
                 .len();
             if state.append || state.position == current_len {
                 let Some(end) = current_len.checked_add(bytes.len()) else {
-                    self.record_limit(
-                        Engine::Runbox,
-                        0,
-                        "positioned write exceeds virtual file limit",
-                    );
+                    self.record_limit(engine, depth, "positioned write exceeds virtual file limit");
                     return Err(HostError::DiskFull);
                 };
-                self.write_file(path, bytes, true, Engine::Runbox, 0)?;
+                self.write_file(path, bytes, true, engine, depth)?;
                 if let Some(state) = self.open_write_handles.get_mut(&handle) {
                     state.position = end;
                 }
@@ -2617,20 +2692,12 @@ impl VirtualHost {
             state.position
         };
         let Some(end) = offset.checked_add(bytes.len()) else {
-            self.record_limit(
-                Engine::Runbox,
-                0,
-                "positioned write exceeds virtual file limit",
-            );
+            self.record_limit(engine, depth, "positioned write exceeds virtual file limit");
             return Err(HostError::DiskFull);
         };
         let new_len = old_len.max(end);
         if new_len > self.limits.max_artifact_bytes {
-            self.record_limit(
-                Engine::Runbox,
-                0,
-                "positioned write exceeds virtual file limit",
-            );
+            self.record_limit(engine, depth, "positioned write exceeds virtual file limit");
             return Err(HostError::DiskFull);
         }
         if let Some(path) = &path {
@@ -2647,13 +2714,13 @@ impl VirtualHost {
                     .saturating_sub(retained_without_target)
             {
                 self.record_limit(
-                    Engine::Runbox,
-                    0,
+                    engine,
+                    depth,
                     "positioned write exceeds virtual file budget",
                 );
                 return Err(HostError::DiskFull);
             }
-            self.volume_after_write(old_len, new_len, Engine::Runbox, 0)?;
+            self.volume_after_write(old_len, new_len, engine, depth)?;
         }
         let mut current = if let Some(path) = &path {
             self.files
@@ -2676,7 +2743,7 @@ impl VirtualHost {
         current.resize(new_len, 0);
         current[offset..end].copy_from_slice(bytes);
         if let Some(path) = &path {
-            self.write_file(path, &current, false, Engine::Runbox, 0)?;
+            self.write_file(path, &current, false, engine, depth)?;
         } else if let Some(path) = orphan_path {
             let content_id = self
                 .evidence
@@ -2698,7 +2765,7 @@ impl VirtualHost {
             state.position = end;
         }
         if self.evidence.is_exhausted() {
-            self.record_evidence_limit(0);
+            self.record_evidence_limit(depth);
             return Err(HostError::EvidenceLimit);
         }
         Ok(true)
@@ -3844,6 +3911,60 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn lease_virtual_file_write(
+        &mut self,
+        path: &str,
+        append: bool,
+        truncate: bool,
+        create: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<VirtualWriteLease>, HostError> {
+        let exists = self.virtual_file_id(path).is_some();
+        if !exists && !create {
+            return Ok(None);
+        }
+        let handle = VirtualWriteHandle(self.reserve_virtual_file_handle_id()?);
+        if !exists || truncate {
+            self.write_file(path, b"", false, engine, depth)?;
+        }
+        let file_id = self.virtual_file_id(path).expect("opened file must exist");
+        let lifetime = Arc::new(());
+        self.open_write_handles.insert(
+            handle,
+            WriteHandleState {
+                file_id,
+                position: 0,
+                append,
+                lease: Some(Arc::downgrade(&lifetime)),
+            },
+        );
+        *self.open_file_counts.entry(file_id).or_default() += 1;
+        Ok(Some(VirtualWriteLease { handle, lifetime }))
+    }
+
+    fn seek_virtual_file_write_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        offset: usize,
+    ) -> bool {
+        VirtualHost::seek_virtual_file_write_handle(self, handle, offset)
+    }
+
+    fn write_virtual_file_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        bytes: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.write_virtual_file_handle_with_context(handle, bytes, engine, depth)
+    }
+
+    fn close_virtual_file_write_handle(&mut self, handle: VirtualWriteHandle) -> bool {
+        VirtualHost::close_virtual_file_write_handle(self, handle)
+    }
+
     fn lease_virtual_file_read(
         &mut self,
         path: &str,
@@ -3873,10 +3994,7 @@ impl Host for VirtualHost {
         };
         let lifetime = Arc::new(());
         self.open_read_handles.get_mut(&handle).unwrap().lease = Some(Arc::downgrade(&lifetime));
-        Ok(Some(VirtualReadLease {
-            handle,
-            lifetime,
-        }))
+        Ok(Some(VirtualReadLease { handle, lifetime }))
     }
 
     fn virtual_read_handle_size(&self, handle: VirtualReadHandle) -> Option<usize> {

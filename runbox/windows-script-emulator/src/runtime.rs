@@ -94,10 +94,14 @@ impl Runtime {
         for (id, object) in self.com_objects.iter_mut().enumerate() {
             if !reachable.contains(&id) {
                 if let ComObject::TextFile {
-                    read_lease, closed, ..
+                    read_lease,
+                    write_lease,
+                    closed,
+                    ..
                 } = object
                 {
                     *read_lease = None;
+                    *write_lease = None;
                     *closed = true;
                 }
             }
