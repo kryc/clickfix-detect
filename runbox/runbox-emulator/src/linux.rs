@@ -220,7 +220,7 @@ impl Runbox {
         intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
         let content = if program == "crontab" {
-            intent
+            let file_content = intent
                 .args
                 .iter()
                 .find(|argument| !argument.starts_with('-') && argument.as_str() != "-")
@@ -230,8 +230,13 @@ impl Runbox {
                         Engine::Runbox,
                         intent.depth,
                     )
-                })
-                .unwrap_or_else(|| intent.stdin.clone())
+                });
+            if file_content.is_some() {
+                if let Some(frame) = self.process_frames.last_mut() {
+                    frame.stdin_consumed = Some(0);
+                }
+            }
+            file_content.unwrap_or_else(|| intent.stdin.clone())
         } else {
             intent.stdin.clone()
         };
