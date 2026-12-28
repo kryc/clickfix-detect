@@ -2336,6 +2336,32 @@ fn posix_directory_write_permission_controls_file_creation_not_existing_file_wri
 }
 
 #[test]
+fn posix_search_checks_directories_before_parent_components() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_directory("/tmp/locked").unwrap();
+        host.add_virtual_file("/tmp/data", b"evidence").unwrap();
+        host.set_virtual_directory_mode("/tmp/locked", 0o400)
+            .unwrap();
+        let path = "/tmp/locked/../data";
+        assert!(!host.can_search_path(path));
+        assert!(matches!(
+            host.try_read_file(path, Engine::Bash, 0),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(matches!(
+            host.write_file(path, b"changed", false, Engine::Bash, 0),
+            Err(HostError::AccessDenied)
+        ));
+        assert_eq!(host.virtual_file("/tmp/data"), Some(&b"evidence"[..]));
+        assert_eq!(
+            host.try_read_file("/tmp/data", Engine::Bash, 0).unwrap(),
+            Some(b"evidence".to_vec())
+        );
+    }
+}
+
+#[test]
 fn posix_directory_search_permission_blocks_new_path_access_not_open_handles() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

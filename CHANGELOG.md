@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Check directory search permission before resolving parent path components.
 - Group Bash text utility implementations in a dedicated module.
 - Report denied Bash `uniq` output files as command failures.
 - Report denied external POSIX `chmod` operands and preserve stdin.

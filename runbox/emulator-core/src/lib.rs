@@ -1674,6 +1674,21 @@ impl VirtualHost {
         if self.platform == HostPlatform::Windows {
             return false;
         }
+        let spelling = path.trim().trim_matches('"');
+        if spelling.split(['/', '\\']).any(|part| part == "..") {
+            let spelling = spelling.replace('\\', "/");
+            let mut current = if spelling.starts_with('/') { "/" } else { "." }.to_owned();
+            for part in spelling.split('/').filter(|part| !part.is_empty()) {
+                if self
+                    .directories
+                    .get(&current)
+                    .is_some_and(|entry| entry.posix_mode & 0o100 == 0)
+                {
+                    return true;
+                }
+                current = normalize_posix_path(&format!("{current}/{part}"));
+            }
+        }
         let normalized = self.normalize_path(path);
         let mut current = normalized.as_str();
         while let Some((parent, _)) = current.rsplit_once('/') {

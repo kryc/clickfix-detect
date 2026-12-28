@@ -107,6 +107,8 @@ POSIX Base64 and crontab distinguish unreadable files from missing files.
 Linux external `ls` checks directory access and reports explicit file operands.
 Listing the root directory does not include an empty entry for the root itself.
 Linux external `find` reports inaccessible directories without traversing them.
+Direct virtual-host path access checks search permission on directories
+encountered before `..`, even when normalization removes those components.
 Bash `touch` reports denied operands and continues with subsequent operands.
 Bash `cp` reports denied destinations as command failures.
 Bash `tee` reports denied destinations while preserving stdout and other writes.
