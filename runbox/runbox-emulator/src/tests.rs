@@ -4010,3 +4010,27 @@ fn crontab_file_operand_does_not_consume_stdin() {
         .unwrap();
     assert_eq!(result.stdout, ["eHl6"]);
 }
+
+#[test]
+fn crontab_missing_file_fails_without_reading_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/crontab /tmp/nope || echo failed; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c missing-crontab-file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, ["failed", "eHl6"]);
+    assert!(result.stderr.iter().any(|line| line.contains("/tmp/nope")));
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+}

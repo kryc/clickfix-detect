@@ -220,23 +220,31 @@ impl Runbox {
         intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
         let content = if program == "crontab" {
-            let file_content = intent
+            let file = intent
                 .args
                 .iter()
-                .find(|argument| !argument.starts_with('-') && argument.as_str() != "-")
-                .and_then(|path| {
-                    self.host.read_file(
-                        &resolve_linux_path(&intent.current_directory, path),
-                        Engine::Runbox,
-                        intent.depth,
-                    )
-                });
-            if file_content.is_some() {
+                .find(|argument| !argument.starts_with('-') && argument.as_str() != "-");
+            if let Some(path) = file {
                 if let Some(frame) = self.process_frames.last_mut() {
                     frame.stdin_consumed = Some(0);
                 }
+                let Some(content) = self.host.read_file(
+                    &resolve_linux_path(&intent.current_directory, path),
+                    Engine::Runbox,
+                    intent.depth,
+                ) else {
+                    self.emit_linux_output(
+                        &[],
+                        &[format!("crontab: {path}: No such file or directory")],
+                        1,
+                        intent.depth,
+                    );
+                    return Ok(());
+                };
+                content
+            } else {
+                intent.stdin.clone()
             }
-            file_content.unwrap_or_else(|| intent.stdin.clone())
         } else {
             intent.stdin.clone()
         };
