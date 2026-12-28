@@ -6,6 +6,42 @@ fn host() -> VirtualHost {
 }
 
 #[test]
+fn for_group_preserves_environment_and_loop_expansions() {
+    let mut host = host();
+    host.set_environment("NAME", "suffix");
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate("for %A in (one two) do (echo %A-%NAME%)", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["one-suffix", "two-suffix"]);
+}
+
+#[test]
+fn for_redirect_targets_expand_per_iteration() {
+    let mut host = host();
+    let mut emulator = CmdEmulator::new();
+    emulator
+        .emulate(r"for %A in (one two) do echo %A > C:\%A.txt", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\one.txt"), Some(&b"one\r\n"[..]));
+    assert_eq!(host.virtual_file(r"C:\two.txt"), Some(&b"two\r\n"[..]));
+}
+
+#[test]
+fn batch_for_group_redirects_per_iteration() {
+    let mut host = host();
+    CmdEmulator::new()
+        .emulate_batch(
+            r"for %%A in (one two) do (echo %%A) > C:\%%A.txt",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\one.txt"), Some(&b"one\r\n"[..]));
+    assert_eq!(host.virtual_file(r"C:\two.txt"), Some(&b"two\r\n"[..]));
+}
+
+#[test]
 fn batch_arguments_shift_and_path_modifiers_work() {
     let mut host = host();
     let mut emulator = CmdEmulator::new();

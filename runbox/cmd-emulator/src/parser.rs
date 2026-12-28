@@ -149,6 +149,9 @@ fn parse_command(document: &ParsedDocument, range: Span) -> Option<Command> {
     if range.start >= range.end {
         return None;
     }
+    if let Some(command) = parse_for_command(document, range) {
+        return Some(command);
+    }
     let tokens = document.tokens_in(range);
     let mut redirections = Vec::new();
     let mut excluded = Vec::<Span>::new();
@@ -242,6 +245,15 @@ fn parse_command(document: &ParsedDocument, range: Span) -> Option<Command> {
         redirections,
         group,
         kind,
+    })
+}
+
+fn parse_for_command(document: &ParsedDocument, range: Span) -> Option<Command> {
+    Some(Command {
+        core_ranges: vec![range],
+        redirections: Vec::new(),
+        group: None,
+        kind: CommandKind::For(parse_for(document, range)?),
     })
 }
 
