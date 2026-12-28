@@ -324,6 +324,40 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn metadata_queries_respect_parent_search_permission() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/private/file", b"evidence")
+        .unwrap();
+    host.add_virtual_directory("/tmp/private/child").unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o400)
+        .unwrap();
+    let mut emulator = BashEmulator::new();
+    let output = emulator
+        .emulate(
+            "if [ -e /tmp/private/file ]; then echo leaked; fi; \
+             if [ -d /tmp/private/child ]; then echo leaked; fi; \
+             if [[ -f /tmp/private/file ]]; then echo leaked; fi; \
+             if [[ -d /tmp/private/child ]]; then echo leaked; fi",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(output.stdout.is_empty());
+    let output = emulator
+        .emulate("ls /tmp/private/file", &mut host, 0)
+        .unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(
+        output.stderr,
+        ["ls: cannot access '/tmp/private/file': Permission denied"]
+    );
+    assert_eq!(
+        host.virtual_file("/tmp/private/file"),
+        Some(&b"evidence"[..])
+    );
+}
+
+#[test]
 fn popd_denial_preserves_the_directory_stack() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/first").unwrap();

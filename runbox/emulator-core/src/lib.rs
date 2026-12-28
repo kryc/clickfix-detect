@@ -1291,6 +1291,11 @@ pub trait Host {
     ) -> Result<(), HostError>;
     fn directory_exists(&self, path: &str) -> bool;
 
+    /// Return whether the path's parent directories are searchable.
+    fn can_search_path(&self, _path: &str) -> bool {
+        true
+    }
+
     /// Check directory access without exposing virtual-host internals.
     ///
     /// # Errors
@@ -5274,6 +5279,10 @@ impl Host for VirtualHost {
 
     fn directory_exists(&self, path: &str) -> bool {
         self.directories.contains_key(&self.normalize_path(path))
+    }
+
+    fn can_search_path(&self, path: &str) -> bool {
+        !self.parent_search_denied(path)
     }
 
     fn check_directory_access(

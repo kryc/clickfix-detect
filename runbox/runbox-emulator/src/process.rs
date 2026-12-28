@@ -304,6 +304,10 @@ impl Host for Runbox {
         self.host.directory_exists(path)
     }
 
+    fn can_search_path(&self, path: &str) -> bool {
+        self.host.can_search_path(path)
+    }
+
     fn check_directory_access(
         &self,
         path: &str,

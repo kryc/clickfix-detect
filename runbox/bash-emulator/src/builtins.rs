@@ -490,16 +490,7 @@ fn test(
         }
         [operator, value] if matches!(operator.as_str(), "-e" | "-f" | "-d" | "-x" | "-s") => {
             let path = emulator.runtime.resolve_path(value);
-            match operator.as_str() {
-                "-e" => {
-                    host.directory_exists(&path) || virtual_file_size(host, &path, depth).is_some()
-                }
-                "-f" => virtual_file_size(host, &path, depth).is_some(),
-                "-d" => host.directory_exists(&path),
-                "-x" => host.is_executable(&path),
-                "-s" => virtual_file_size(host, &path, depth).is_some_and(|size| size > 0),
-                _ => false,
-            }
+            path_test(operator, &path, host, depth)
         }
         [left, operator, right] => match operator.as_str() {
             "=" | "==" => left == right,
@@ -515,6 +506,20 @@ fn test(
         _ => false,
     };
     status(i32::from(!result))
+}
+
+pub(crate) fn path_test(operator: &str, path: &str, host: &mut dyn Host, depth: usize) -> bool {
+    if !host.can_search_path(path) {
+        return false;
+    }
+    match operator {
+        "-e" => host.directory_exists(path) || virtual_file_size(host, path, depth).is_some(),
+        "-f" => virtual_file_size(host, path, depth).is_some(),
+        "-d" => host.directory_exists(path),
+        "-x" => host.is_executable(path),
+        "-s" => virtual_file_size(host, path, depth).is_some_and(|size| size > 0),
+        _ => false,
+    }
 }
 
 pub(crate) fn virtual_file_size(host: &mut dyn Host, path: &str, depth: usize) -> Option<usize> {
@@ -985,6 +990,13 @@ fn ls(
     let mut output = CommandOutput::default();
     for (index, target) in targets.iter().enumerate() {
         let path = emulator.runtime.resolve_path(target);
+        if !host.can_search_path(&path) {
+            output
+                .stderr
+                .push(format!("ls: cannot access '{target}': Permission denied"));
+            output.code = 2;
+            continue;
+        }
         if host.directory_exists(&path) {
             match host.check_directory_access(&path, true, false) {
                 Ok(true) => {}

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enforce parent-directory search permissions for Bash file tests and `ls` targets.
 - Preserve the Bash directory stack when `popd` cannot search its target.
 - Enforce POSIX directory read and search permissions in Bash `ls` and `cd`.
 - Enforce POSIX permissions for virtual directory removal, including recursion.

@@ -1168,17 +1168,12 @@ impl BashEmulator {
                 match operator.as_str() {
                     "-n" => !value.is_empty(),
                     "-z" => value.is_empty(),
-                    "-e" => {
-                        let path = self.runtime.resolve_path(value);
-                        host.directory_exists(&path)
-                            || builtins::virtual_file_size(host, &path, depth).is_some()
-                    }
-                    "-f" => {
-                        builtins::virtual_file_size(host, &self.runtime.resolve_path(value), depth)
-                            .is_some()
-                    }
-                    "-d" => host.directory_exists(&self.runtime.resolve_path(value)),
-                    "-x" => host.is_executable(&self.runtime.resolve_path(value)),
+                    "-e" | "-f" | "-d" | "-x" => builtins::path_test(
+                        operator,
+                        &self.runtime.resolve_path(value),
+                        host,
+                        depth,
+                    ),
                     _ => false,
                 }
             }
