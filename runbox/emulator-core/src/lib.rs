@@ -1206,6 +1206,12 @@ impl VirtualHost {
         Self::with_platform(limits, HostPlatform::Linux)
     }
 
+    /// Whether an execution scope or process currently owns the host context.
+    #[must_use]
+    pub fn execution_context_active(&self) -> bool {
+        self.execution_depth != 0 || !self.active_processes.is_empty()
+    }
+
     /// Suspend an outer execution scope, retaining its consumed step budget.
     ///
     /// Returns `None` if the scope is not outermost or a process is active.
