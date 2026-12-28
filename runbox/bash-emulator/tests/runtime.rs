@@ -324,6 +324,33 @@ fn text_tools_report_unreadable_operands_and_continue() {
 }
 
 #[test]
+fn popd_denial_preserves_the_directory_stack() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/first").unwrap();
+    host.add_virtual_directory("/tmp/second").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator
+        .emulate("cd /tmp/first; cd /tmp/second", &mut host, 0)
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/first", 0o400)
+        .unwrap();
+    let output = emulator.emulate("popd", &mut host, 0).unwrap();
+    assert_ne!(output.exit_code, 0);
+    assert_eq!(output.stderr, ["bash: popd: /tmp/first: Permission denied"]);
+    assert_eq!(
+        emulator.emulate("pwd", &mut host, 0).unwrap().stdout,
+        ["/tmp/second"]
+    );
+    host.set_virtual_directory_mode("/tmp/first", 0o700)
+        .unwrap();
+    let output = emulator
+        .emulate("popd; echo \"$PWD\"", &mut host, 0)
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(output.stdout, ["/tmp/first", "/tmp/first"]);
+}
+
+#[test]
 fn directory_listing_and_cd_honor_distinct_read_and_search_permissions() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/permissions/file", b"data")

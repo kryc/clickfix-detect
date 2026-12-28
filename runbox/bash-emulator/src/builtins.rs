@@ -29,7 +29,7 @@ pub(crate) fn execute(
         "pwd" => line(emulator.runtime.current_directory.clone()),
         "cd" => cd(emulator, arguments, host)?,
         "pushd" => pushd(emulator, arguments, host)?,
-        "popd" => popd(emulator),
+        "popd" => popd(emulator, host)?,
         "export" => export(emulator, arguments, host, depth),
         "unset" => unset(emulator, arguments, host),
         "set" => set(emulator, arguments, host),
@@ -318,12 +318,33 @@ fn pushd(
     Ok(result)
 }
 
-fn popd(emulator: &mut BashEmulator) -> CommandOutput {
-    let Some(path) = emulator.runtime.directory_stack.pop() else {
-        return failure("bash: popd: directory stack empty");
+fn popd(emulator: &mut BashEmulator, host: &dyn Host) -> Result<CommandOutput, BashError> {
+    let Some(path) = emulator.runtime.directory_stack.last() else {
+        return Ok(failure("bash: popd: directory stack empty"));
     };
+    match host.check_directory_access(path, false, true) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Ok(failure(format!(
+                "bash: popd: {path}: No such file or directory"
+            )))
+        }
+        Err(HostError::AccessDenied) => {
+            return Ok(failure(format!("bash: popd: {path}: Permission denied")));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let path = emulator
+        .runtime
+        .directory_stack
+        .pop()
+        .expect("stack is nonempty");
+    emulator
+        .runtime
+        .variables
+        .insert("PWD".into(), path.clone());
     emulator.runtime.current_directory = path;
-    line(emulator.runtime.current_directory.clone())
+    Ok(line(emulator.runtime.current_directory.clone()))
 }
 
 fn export(
