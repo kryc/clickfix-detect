@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report permission denial for unreadable POSIX Base64 and crontab operands.
 - Reject explicit POSIX process paths beneath unsearchable directories.
 - Report failed Bash launches when a script or `-c` argument is missing.
 - Report permission failure when launching an unreadable virtual shell script.

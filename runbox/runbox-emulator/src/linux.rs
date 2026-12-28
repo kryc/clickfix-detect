@@ -1,6 +1,6 @@
 use base64::Engine as _;
 use emulator_core::{
-    ArtifactKind, Engine, EventKind, Host, NetworkIntent, ProcessIntent, TraceEvent,
+    ArtifactKind, Engine, EventKind, Host, HostError, NetworkIntent, ProcessIntent, TraceEvent,
 };
 use regex::Regex;
 use std::sync::LazyLock;
@@ -225,20 +225,7 @@ impl Runbox {
                 .iter()
                 .find(|argument| !argument.starts_with('-') && argument.as_str() != "-");
             if let Some(path) = file {
-                if let Some(frame) = self.process_frames.last_mut() {
-                    frame.stdin_consumed = Some(0);
-                }
-                let Some(content) = self.host.read_file(
-                    &resolve_linux_path(&intent.current_directory, path),
-                    Engine::Runbox,
-                    intent.depth,
-                ) else {
-                    self.emit_linux_output(
-                        &[],
-                        &[format!("crontab: {path}: No such file or directory")],
-                        1,
-                        intent.depth,
-                    );
+                let Some(content) = self.read_posix_file_operand(program, path, intent)? else {
                     return Ok(());
                 };
                 content
@@ -349,6 +336,34 @@ impl Runbox {
         Ok(())
     }
 
+    fn read_posix_file_operand(
+        &mut self,
+        program: &str,
+        path: &str,
+        intent: &ProcessIntent,
+    ) -> Result<Option<Vec<u8>>, RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
+        let error = match self.host.try_read_file(
+            &resolve_linux_path(&intent.current_directory, path),
+            Engine::Runbox,
+            intent.depth,
+        ) {
+            Ok(Some(bytes)) => return Ok(Some(bytes)),
+            Ok(None) => "No such file or directory",
+            Err(HostError::AccessDenied) => "Permission denied",
+            Err(error) => return Err(error.into()),
+        };
+        self.emit_linux_output(
+            &[],
+            &[format!("{program}: {path}: {error}")],
+            1,
+            intent.depth,
+        );
+        Ok(None)
+    }
+
     pub(crate) fn emulate_posix_base64(
         &mut self,
         intent: &ProcessIntent,
@@ -362,20 +377,7 @@ impl Runbox {
             .iter()
             .find(|argument| !argument.starts_with('-'));
         let file_bytes = if let Some(path) = file {
-            let Some(bytes) = self.host.read_file(
-                &resolve_linux_path(&intent.current_directory, path),
-                Engine::Runbox,
-                intent.depth,
-            ) else {
-                if let Some(frame) = self.process_frames.last_mut() {
-                    frame.stdin_consumed = Some(0);
-                }
-                self.emit_linux_output(
-                    &[],
-                    &[format!("base64: {path}: No such file or directory")],
-                    1,
-                    intent.depth,
-                );
+            let Some(bytes) = self.read_posix_file_operand("base64", path, intent)? else {
                 return Ok(());
             };
             Some(bytes)

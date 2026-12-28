@@ -5004,6 +5004,49 @@ fn process_result_exposes_exact_bash_stderr_bytes() {
 }
 
 #[test]
+fn posix_utilities_distinguish_unreadable_file_operands() {
+    for (mut runbox, program) in [
+        (Runbox::new_linux(AnalysisLimits::default()), "base64"),
+        (Runbox::new_macos(AnalysisLimits::default()), "base64"),
+        (Runbox::new_linux(AnalysisLimits::default()), "crontab"),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/secret", b"private")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/secret", 0o000)
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: program.into(),
+                args: vec!["secret".into()],
+                command_line: format!("{program} secret"),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"unread".to_vec(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.exit_code, 1, "{program}");
+        assert_eq!(result.stdin_consumed, Some(0), "{program}");
+        assert!(result.stdout.is_empty(), "{program}");
+        assert!(
+            result
+                .stderr_lines()
+                .iter()
+                .any(|line| line.contains("Permission denied")),
+            "{program}: {:?}",
+            result.stderr_lines()
+        );
+        assert!(runbox.host().snapshot().artifacts.is_empty());
+    }
+}
+
+#[test]
 fn posix_base64_missing_file_fails_without_reading_stdin() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let result = runbox

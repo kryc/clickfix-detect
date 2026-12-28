@@ -93,6 +93,7 @@ process-control and file utilities leave it unread, as does POSIX Base64 when
 it reads a file operand or reports a missing file.
 Modeled crontab likewise leaves stdin unread when it reads a file or reports a
 missing file.
+POSIX Base64 and crontab distinguish unreadable files from missing files.
 `ProcessResult::stdout` and `stderr` are byte streams, with lossy
 `stdout_lines()` and `stderr_lines()` helpers for text consumers.
 `BashResult` exposes `stdout_bytes` and `stderr_bytes` when available.
