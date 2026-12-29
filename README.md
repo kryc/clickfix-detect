@@ -162,6 +162,8 @@ patterns within provider and property filters.
 bounded decompression caching and incremental content building.
 `VirtualHost` stores captured artefacts in this compressed store and exposes
 their complete bytes through `artifact_content` and `artifact_content_range`.
+Executable path lookup uses file metadata, and binary inspection probes the
+stored prefix before decompressing a virtual file.
 Deleted virtual files also remain available through `deleted_files`,
 `deleted_file_content`, and `deleted_file_content_range`, while freeing their
 virtual-disk capacity. Artefacts and deleted files share the runtime-configurable

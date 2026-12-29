@@ -755,7 +755,7 @@ impl Runbox {
     }
 
     fn virtual_program_path(&self, intent: &ProcessIntent) -> Option<String> {
-        if self.host.virtual_file(&intent.program).is_some() {
+        if self.host.virtual_file_id(&intent.program).is_some() {
             return Some(intent.program.clone());
         }
         if intent.current_directory.is_empty() || is_absolute_path(&intent.program) {
@@ -771,7 +771,7 @@ impl Runbox {
             intent.program
         );
         self.host
-            .virtual_file(&candidate)
+            .virtual_file_id(&candidate)
             .is_some()
             .then_some(candidate)
     }

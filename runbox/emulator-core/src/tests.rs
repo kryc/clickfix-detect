@@ -322,6 +322,35 @@ fn binary_inspection_uses_original_bytes_and_caches_by_hash() {
 }
 
 #[test]
+fn binary_inspection_tracks_prefix_across_file_mutations() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = "/tmp/payload";
+    host.add_virtual_file(path, b"x").unwrap();
+    assert_eq!(host.inspect_virtual_binary(path, Engine::Runbox, 0), None);
+
+    host.add_virtual_file(path, b"M").unwrap();
+    host.write_file(path, b"Z", true, Engine::Runbox, 0)
+        .unwrap();
+    assert!(host
+        .inspect_virtual_binary(path, Engine::Runbox, 0)
+        .is_some());
+
+    let writer = host.open_virtual_file_write(path, false).unwrap().unwrap();
+    assert!(host.seek_virtual_file_write_handle(writer, 0));
+    assert!(host.write_virtual_file_handle(writer, b"no").unwrap());
+    assert_eq!(host.inspect_virtual_binary(path, Engine::Runbox, 0), None);
+    assert!(host.seek_virtual_file_write_handle(writer, 0));
+    assert!(host.write_virtual_file_handle(writer, b"\x7fELF").unwrap());
+    assert!(host
+        .move_file(path, "/tmp/moved", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host
+        .inspect_virtual_binary("/tmp/moved", Engine::Runbox, 0)
+        .is_some());
+    assert!(host.close_virtual_file_write_handle(writer));
+}
+
+#[test]
 fn script_signature_inspection_uses_original_bytes_and_caches_by_hash() {
     let bytes = include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");
     let limits = AnalysisLimits {

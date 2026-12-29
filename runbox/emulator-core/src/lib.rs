@@ -2640,9 +2640,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Option<String> {
         let normalized = self.normalize_path(path);
-        let bytes = self
-            .files
-            .get(&normalized)?
+        let file = self.files.get(&normalized)?;
+        probe_format(&file.prefix)?;
+        let bytes = file
             .content
             .read()
             .expect("virtual file decompression failed");

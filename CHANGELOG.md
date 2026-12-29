@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid decompressing nonbinary virtual files during executable dispatch.
 - Respect directory read permission during Bash glob expansion.
 - Check parent traversal permissions in POSIX file utilities.
 - Check parent traversal permissions for relative POSIX process launches.
