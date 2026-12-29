@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Bound modeled archive-utility TAR and CAB staging by virtual-file and shared memory limits.
 - Validate Windows archive parent components without rejecting dotted names.
 - Preserve POSIX paths when creating or extracting modeled tar and ZIP archives.
 - Bound modeled archive-utility ZIP staging by virtual-file and shared memory limits.

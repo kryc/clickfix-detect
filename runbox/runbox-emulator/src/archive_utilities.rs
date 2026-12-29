@@ -143,32 +143,43 @@ impl Runbox {
             self.emit_utility_result(&[], &[format!("File not found: {source}")], 1, depth);
             return Ok(());
         };
-        let (entries, _reservations) = if let Some(entry) = decode_synthetic_cab(&bytes) {
-            (vec![entry], Vec::new())
+        let limits = self.host.limits();
+        let budget = self.host.memory_budget();
+        let staged = if let Some((name, body)) = decode_synthetic_cab(&bytes) {
+            let mut staged = ArchiveStager::new(
+                limits.max_total_virtual_file_bytes,
+                limits.max_virtual_files,
+                budget,
+            );
+            staged.add(name, body).map(|()| staged.finish())
         } else if bytes.starts_with(b"PK") {
-            if let Ok(entries) = extract_zip_entries(
+            extract_zip_entries(
                 &bytes,
-                self.host.limits().max_total_virtual_file_bytes,
-                self.host.limits().max_virtual_files,
-                self.host.memory_budget(),
-            ) {
-                entries
-            } else {
-                self.host.record_resource_limit(
-                    Engine::Runbox,
-                    depth,
-                    "expanded archive limit reached",
-                );
-                self.emit_utility_result(
-                    &[],
-                    &["Archive expansion exceeded analysis limits.".into()],
-                    1,
-                    depth,
-                );
-                return Ok(());
-            }
+                limits.max_total_virtual_file_bytes,
+                limits.max_virtual_files,
+                budget,
+            )
         } else {
-            (extract_tar_entries(&bytes), Vec::new())
+            extract_tar_entries(
+                &bytes,
+                limits.max_total_virtual_file_bytes,
+                limits.max_virtual_files,
+                budget,
+            )
+        };
+        let Ok((entries, _reservations)) = staged else {
+            self.host.record_resource_limit(
+                Engine::Runbox,
+                depth,
+                "expanded archive limit reached",
+            );
+            self.emit_utility_result(
+                &[],
+                &["Archive expansion exceeded analysis limits.".into()],
+                1,
+                depth,
+            );
+            return Ok(());
         };
         if entries.is_empty() {
             self.host.unsupported(
@@ -294,21 +305,72 @@ fn encode_synthetic_cab(name: &str, bytes: &[u8]) -> Vec<u8> {
     output
 }
 
-fn decode_synthetic_cab(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+fn decode_synthetic_cab(bytes: &[u8]) -> Option<(String, &[u8])> {
     let header = bytes.strip_prefix(SYNTHETIC_CAB_MAGIC)?;
     let length = u32::from_le_bytes(header.get(..4)?.try_into().ok()?) as usize;
-    let name = String::from_utf8_lossy(header.get(4..4 + length)?).into_owned();
-    Some((name, header.get(4 + length..)?.to_vec()))
+    let data = header.get(4..)?;
+    let name = String::from_utf8_lossy(data.get(..length)?).into_owned();
+    Some((name, data.get(length..)?))
 }
 
-type StagedZip = (Vec<(String, Vec<u8>)>, Vec<MemoryReservation>);
+type StagedArchive = (Vec<(String, Vec<u8>)>, Vec<MemoryReservation>);
+
+struct ArchiveStager<'a> {
+    entries: Vec<(String, Vec<u8>)>,
+    reservations: Vec<MemoryReservation>,
+    total: usize,
+    byte_limit: usize,
+    file_limit: usize,
+    budget: Option<&'a MemoryBudget>,
+}
+
+impl<'a> ArchiveStager<'a> {
+    fn new(byte_limit: usize, file_limit: usize, budget: Option<&'a MemoryBudget>) -> Self {
+        Self {
+            entries: Vec::new(),
+            reservations: Vec::new(),
+            total: 0,
+            byte_limit,
+            file_limit,
+            budget,
+        }
+    }
+
+    fn add(&mut self, name: String, data: &[u8]) -> Result<(), ()> {
+        if self.entries.len() >= self.file_limit
+            || data.len() > self.byte_limit.saturating_sub(self.total)
+        {
+            return Err(());
+        }
+        let reservation = self
+            .budget
+            .map(|budget| budget.reserve(data.len()))
+            .transpose()
+            .map_err(|_| ())?;
+        let mut body = Vec::new();
+        body.try_reserve_exact(data.len()).map_err(|_| ())?;
+        body.extend_from_slice(data);
+        self.entries.try_reserve(1).map_err(|_| ())?;
+        if let Some(reservation) = reservation {
+            self.reservations.try_reserve(1).map_err(|_| ())?;
+            self.reservations.push(reservation);
+        }
+        self.total += data.len();
+        self.entries.push((name, body));
+        Ok(())
+    }
+
+    fn finish(self) -> StagedArchive {
+        (self.entries, self.reservations)
+    }
+}
 
 fn extract_zip_entries(
     bytes: &[u8],
     byte_limit: usize,
     file_limit: usize,
     budget: Option<&MemoryBudget>,
-) -> Result<StagedZip, ()> {
+) -> Result<StagedArchive, ()> {
     let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -359,8 +421,13 @@ fn extract_zip_entries(
     Ok((entries, reservations))
 }
 
-fn extract_tar_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let mut entries = Vec::new();
+fn extract_tar_entries(
+    bytes: &[u8],
+    byte_limit: usize,
+    file_limit: usize,
+    budget: Option<&MemoryBudget>,
+) -> Result<StagedArchive, ()> {
+    let mut staged = ArchiveStager::new(byte_limit, file_limit, budget);
     let mut offset = 0_usize;
     while offset + 512 <= bytes.len() {
         let header = &bytes[offset..offset + 512];
@@ -377,11 +444,11 @@ fn extract_tar_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
             break;
         }
         if header[156] == 0 || header[156] == b'0' {
-            entries.push((name, bytes[data_start..data_end].to_vec()));
+            staged.add(name, &bytes[data_start..data_end])?;
         }
         offset = data_start + size.div_ceil(512) * 512;
     }
-    entries
+    Ok(staged.finish())
 }
 
 fn append_tar_entry(archive: &mut Vec<u8>, name: &str, bytes: &[u8]) {

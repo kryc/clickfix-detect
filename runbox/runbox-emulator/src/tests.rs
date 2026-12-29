@@ -43,6 +43,76 @@ fn zip_test_intent() -> ProcessIntent {
 }
 
 #[test]
+fn tar_and_cab_staging_enforces_shared_memory_budget() {
+    let mut source = Runbox::default();
+    source
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\first", b"aa")
+        .unwrap();
+    source
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\second", b"bb")
+        .unwrap();
+    let mut create = zip_test_intent();
+    create.args = ["-cf", r"C:\Temp\staged.tar", "first", "second"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        source.process_request(create).unwrap().unwrap().exit_code,
+        0
+    );
+    let tar = source
+        .host()
+        .virtual_file(r"C:\Temp\staged.tar")
+        .unwrap()
+        .to_vec();
+    let mut count_limited = Runbox::new(AnalysisLimits {
+        max_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    count_limited
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\input.zip", &tar)
+        .unwrap();
+    let result = count_limited
+        .process_request(zip_test_intent())
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(count_limited.host().virtual_file(r"C:\out\first").is_none());
+    let mut cab = b"CFX-CAB\0".to_vec();
+    cab.extend_from_slice(&5_u32.to_le_bytes());
+    cab.extend_from_slice(b"first");
+    cab.extend_from_slice(b"aaaa");
+    for (archive, first_content) in [(tar, b"aa".as_slice()), (cab, b"aaaa".as_slice())] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(4),
+            max_trace_events: 0,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\Temp\input.zip", &archive)
+            .unwrap();
+        let reservation = runbox.host().memory_budget().unwrap().reserve(1).unwrap();
+        let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
+        assert_ne!(result.exit_code, 0);
+        assert!(runbox.host().snapshot().limits_reached > 0);
+        assert!(runbox.host().virtual_file(r"C:\out\first").is_none());
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 1);
+        drop(reservation);
+        let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(
+            runbox.host().virtual_file(r"C:\out\first"),
+            Some(first_content)
+        );
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn zip_utility_staging_enforces_shared_and_file_budgets() {
     for (mut limits, sizes, held) in [
         (
