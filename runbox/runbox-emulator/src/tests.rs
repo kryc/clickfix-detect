@@ -5100,6 +5100,40 @@ fn batch_call_continuations_enter_pipelines() {
 }
 
 #[test]
+fn multiple_piped_batch_calls_preserve_streams_and_restore_input() {
+    for (prefix, body, suffix, expected) in [
+        (
+            "",
+            "echo needle\necho other",
+            "&& echo matched",
+            vec!["needle", "matched"],
+        ),
+        (
+            "echo needle | ",
+            "findstr needle",
+            "&& echo matched & findstr needle",
+            vec!["needle", "matched"],
+        ),
+        ("", "echo other", "|| echo missed", vec!["missed"]),
+    ] {
+        let mut results = Vec::new();
+        for (first, second) in [(":first", ":second"), (":%FIRST%", ":%SECOND%")] {
+            let script = format!(
+                "set FIRST=first\nset SECOND=second\n{prefix}call {first} | call {second} {suffix}\ngoto :eof\n:first\n{body}\nexit /b\n:second\nfindstr needle\nif errorlevel 1 exit /b 1\nexit /b 0\n"
+            );
+            let mut runbox = Runbox::new(AnalysisLimits::default());
+            results.push(
+                cmd_emulator::CmdEmulator::new()
+                    .emulate_batch(&script, &mut runbox, 0)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0].stdout, expected);
+    }
+}
+
+#[test]
 fn failed_piped_batch_call_restores_inherited_input() {
     let mut emulator = cmd_emulator::CmdEmulator::new();
     let mut limited = Runbox::new(AnalysisLimits {

@@ -757,7 +757,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..7 {
+    for mode in 0..9 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             let call = match mode {
@@ -767,10 +767,12 @@ fn check_deep_piped_calls() {
                 3 => format!("call :noop & call :level{} | echo piped", index + 1),
                 4 => format!("echo before && call :level{} | echo piped", index + 1),
                 5 => format!("call :noop && call :level{} | echo piped", index + 1),
-                _ => format!(
+                6 => format!(
                     "call :fail && call :noop | echo skipped & call :level{}",
                     index + 1
                 ),
+                7 => format!("call :noop | call :level{}", index + 1),
+                _ => format!("call :level{} | call :noop", index + 1),
             };
             script.push_str(&format!(":level{index}\n{call} & echo returned\nexit /b\n"));
         }
@@ -784,13 +786,14 @@ fn check_deep_piped_calls() {
             .emulate_batch(&script, &mut host, 0)
             .unwrap();
         match mode {
-            1 | 6 => {
+            1 | 6 | 7 => {
                 assert_eq!(result.stdout.len(), 401);
                 assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
             }
             2 | 4 => {
                 assert_eq!(result.stdout, ["before", "piped", "returned"]);
             }
+            8 => assert_eq!(result.stdout, ["returned"]),
             _ => assert_eq!(result.stdout, ["piped", "returned"]),
         }
     }

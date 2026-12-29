@@ -643,7 +643,7 @@ impl CmdEmulator {
         if !candidate.groups.is_empty()
             || render_core(document, command).contains(['%', '!'])
             || !self.batch_call_has_label(document, candidate.call)
-            || !Self::pipeline_stages_supported(document, &parts[start..end], relative)
+            || !self.pipeline_call_stages_supported(document, &parts[start..end])
         {
             return None;
         }
@@ -660,6 +660,29 @@ impl CmdEmulator {
                 || (part.command.group.is_none()
                     && matches!(&part.command.kind, CommandKind::Simple { command, .. }
                         if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call")))
+        })
+    }
+
+    fn pipeline_call_stages_supported(
+        &self,
+        document: &ParsedDocument,
+        parts: &[ast::ChainPart],
+    ) -> bool {
+        parts.iter().all(|part| {
+            if part.command.group.is_some() {
+                return false;
+            }
+            let CommandKind::Simple { command, .. } = &part.command.kind else {
+                return false;
+            };
+            if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call") {
+                return true;
+            }
+            batch_call_candidate(document, &part.command).is_some_and(|candidate| {
+                candidate.groups.is_empty()
+                    && !render_core(document, candidate.call).contains(['%', '!'])
+                    && self.batch_call_has_label(document, candidate.call)
+            })
         })
     }
 
@@ -1158,12 +1181,36 @@ impl CmdEmulator {
                     resumed = true;
                     let input = result.stdout.split_off(stdout_start);
                     let previous = self.pipe_input.replace(input);
-                    let output = self.execute_program(
+                    let mut program = continuation.program.clone();
+                    if let Some(first) = program.parts.first_mut() {
+                        first.operator = ChainOperator::Always;
+                    }
+                    let started = self.start_continuable_batch_call(
                         &continuation.document,
-                        &continuation.program,
-                        host,
+                        &program,
                         continuation.depth,
+                        result,
+                        pending,
+                        host,
                     );
+                    if matches!(started, Ok(BatchCallStart::Started)) {
+                        let call = pending.last_mut().expect("pending call exists");
+                        call.continuations
+                            .push_back(BatchResume::RestorePipe(previous));
+                        call.continuations.append(&mut continuations);
+                        return Ok(true);
+                    }
+                    let output = match started {
+                        Ok(BatchCallStart::Completed(output)) => Ok(output),
+                        Ok(BatchCallStart::NotHandled) => self.execute_program(
+                            &continuation.document,
+                            &continuation.program,
+                            host,
+                            continuation.depth,
+                        ),
+                        Ok(BatchCallStart::Started) => unreachable!("started call returned"),
+                        Err(error) => Err(error),
+                    };
                     self.pipe_input = previous;
                     Self::append_command_output(result, output?);
                 }
