@@ -16,6 +16,7 @@ move the relevant entries into a dated section.
 - Account for executable registration inspection staging and decompression.
 - Account for direct virtual-file inspection staging and decompression.
 - Execute PowerShell `-Command -` input from inherited stdin in Runbox.
+- Execute PowerShell `-File -` input from inherited stdin in Runbox.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

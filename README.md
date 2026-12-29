@@ -328,7 +328,7 @@ virtual directory; standalone embedders can set it with their
 `set_current_directory` methods.
 PowerShell propagates its current location through command, process, and
 modeled COM launch paths.
-PowerShell `-Command -` reads its command text from inherited stdin; other
+PowerShell `-Command -` and `-File -` read command text from inherited stdin; other
 PowerShell child commands leave stdin unread. Cmd and batch scripts pass inherited stdin
 to external children and track reported consumption, but cmd's internal pipe
 model remains line-oriented. Cmd pipeline readers share a cursor, and input

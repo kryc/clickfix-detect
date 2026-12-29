@@ -2351,6 +2351,54 @@ fn powershell_command_dash_executes_inherited_stdin() {
 }
 
 #[test]
+fn powershell_file_dash_executes_inherited_stdin() {
+    for (input, expected, code) in [
+        (
+            b"Write-Output 'first'\nWrite-Output 'second'\n".as_slice(),
+            b"first\nsecond\n".as_slice(),
+            0,
+        ),
+        (b"".as_slice(), b"".as_slice(), 0),
+        (b"exit 7\n".as_slice(), b"".as_slice(), 7),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_trace_events: 0,
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-File".into(), "-".into()],
+                command_line: "pwsh -File -".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: input.to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected, "scheduled {scheduled}");
+            assert_eq!(result.exit_code, code, "scheduled {scheduled}");
+            assert_eq!(
+                result.stdin_consumed,
+                Some(input.len()),
+                "scheduled {scheduled}"
+            );
+        }
+    }
+}
+
+#[test]
 fn powershell_child_reports_unconsumed_stdin() {
     for (args, expected_code) in [
         (vec!["-Command", "Write-Output ok"], 0),

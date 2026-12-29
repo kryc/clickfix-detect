@@ -74,15 +74,7 @@ impl Runbox {
                 return Ok(());
             }
             if arguments[index + 1..] == ["-"] {
-                let result = self.emulate_powershell(
-                    &String::from_utf8_lossy(&intent.stdin),
-                    &intent.current_directory,
-                    depth,
-                );
-                if let Some(frame) = self.process_frames.last_mut() {
-                    frame.stdin_consumed = Some(intent.stdin.len());
-                }
-                return result;
+                return self.emulate_powershell_stdin(intent);
             }
             let script = arguments[index + 1..].join(" ");
             return self.emulate_powershell(&script, &intent.current_directory, depth);
@@ -115,6 +107,9 @@ impl Runbox {
             );
             return Ok(());
         };
+        if path == "-" {
+            return self.emulate_powershell_stdin(intent);
+        }
         let path = &self.resolve_launch_path(&intent.current_directory, path);
         match self.host.try_read_file(path, Engine::Runbox, depth) {
             Ok(Some(bytes)) => {
@@ -141,6 +136,18 @@ impl Runbox {
         self.host.unsupported(Engine::Runbox, depth, &message);
         self.record_process_error(Engine::Runbox, depth, &message, 1);
         Ok(())
+    }
+
+    fn emulate_powershell_stdin(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
+        let result = self.emulate_powershell(
+            &String::from_utf8_lossy(&intent.stdin),
+            &intent.current_directory,
+            intent.depth,
+        );
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(intent.stdin.len());
+        }
+        result
     }
 
     pub(crate) fn emulate_powershell(
