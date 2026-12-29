@@ -1945,6 +1945,24 @@ printf hello | tee /tmp/teed > /dev/null
 }
 
 #[test]
+fn read_preserves_non_ifs_whitespace() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin("first\r\nsecond\u{a0}value\n".as_bytes().to_vec());
+    let result = emulator
+        .emulate(
+            r#"read -r first; read -r second; printf '<%s>|<%s>' "$first" "$second""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout_bytes.as_deref(),
+        Some("<first\r>|<second\u{a0}value>".as_bytes())
+    );
+}
+
+#[test]
 fn failed_redirected_commands_restore_stdin() {
     for source in [
         "{ while true; do echo loop; done; } < /tmp/lines",

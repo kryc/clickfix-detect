@@ -543,7 +543,10 @@ fn read(emulator: &mut BashEmulator, arguments: &[String]) -> CommandOutput {
     let Some((line, terminated)) = emulator.stdin.as_mut().and_then(InputStream::read_line) else {
         return status(1);
     };
-    let values = line.split_whitespace().collect::<Vec<_>>();
+    let values = line
+        .split([' ', '\t', '\n'])
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
     for (index, name) in names.iter().enumerate() {
         let value = if index + 1 == names.len() {
             values.get(index..).unwrap_or_default().join(" ")

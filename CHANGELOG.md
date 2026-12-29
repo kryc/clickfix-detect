@@ -39,6 +39,7 @@ move the relevant entries into a dated section.
 - Account for inherited and piped cmd child input staging in the soft memory budget.
 - Account for associated batch-script input staging in the soft memory budget.
 - Account for inherited Bash input across cooperative scheduler slices.
+- Preserve carriage returns and non-IFS whitespace in Bash `read` input.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

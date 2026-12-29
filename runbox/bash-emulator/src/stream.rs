@@ -29,7 +29,7 @@ impl InputStream {
         }
         let newline = remaining.iter().position(|byte| *byte == b'\n');
         let line = &remaining[..newline.unwrap_or(remaining.len())];
-        let line = String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line)).into_owned();
+        let line = String::from_utf8_lossy(line).into_owned();
         self.cursor = newline.map_or(self.bytes.len(), |end| self.cursor + end + 1);
         Some((line, newline.is_some()))
     }
