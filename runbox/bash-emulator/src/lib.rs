@@ -422,11 +422,21 @@ impl BashExecution {
             )
             .with_data("arguments", arguments.join(" ")),
         );
-        let options_ended = arguments.first().is_some_and(|argument| argument == "--");
+        let mut option_count = 0;
+        while arguments.get(option_count).is_some_and(|argument| {
+            argument
+                .strip_prefix('-')
+                .is_some_and(|flags| !flags.is_empty() && flags.chars().all(|flag| flag == 'f'))
+        }) {
+            option_count += 1;
+        }
+        let options_ended = arguments
+            .get(option_count)
+            .is_some_and(|argument| argument == "--");
         let operands = if options_ended {
-            &arguments[1..]
+            &arguments[option_count + 1..]
         } else {
-            &arguments[..]
+            &arguments[option_count..]
         };
         self.waiting = Some(match operands {
             [] => WaitRequest::All(self.emulator.runtime.background_jobs.clone()),

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support the termination-only `wait -f` flag in cooperative Bash.
 - Report file read errors in PowerShell `Import-Csv`, `Format-Hex`, and `Select-String`.
 - Report missing and unreadable files in PowerShell `Get-Content`.
 - Avoid inserting a byte-order mark when appending to nonempty write-only files.

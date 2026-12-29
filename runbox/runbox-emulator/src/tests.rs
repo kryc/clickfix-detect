@@ -4810,6 +4810,26 @@ fn cooperative_bash_wait_handles_multiple_process_ids_in_order() {
 }
 
 #[test]
+fn cooperative_bash_wait_f_waits_for_termination() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false & wait -f -- \"$!\"; echo \"$?\"; wait -ff; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"1\n0\n");
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
 fn cooperative_bash_wait_accepts_end_of_options() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

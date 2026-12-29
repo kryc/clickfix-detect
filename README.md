@@ -761,7 +761,7 @@ lists as separate children with isolated shell state and a shared execution
 budget; their output is returned with the child's result. Nested background
 commands and non-cooperative execution remain synchronous
 and produce an unsupported observation. Plain cooperative top-level `wait`
-and `wait [--] PID...` suspend until the specified background jobs finish.
+and `wait [-f] [--] PID...` suspend until the specified background jobs finish.
 Other wait options, pipelines, redirections, and other job-control commands
 are not yet modeled.
 In cooperative Bash execution, `$!` is the most recently launched background
