@@ -591,6 +591,7 @@ impl PowerShellEmulator {
     ) -> bool {
         let target = self.resolve_provider_path(path);
         match target.provider {
+            Provider::FileSystem if host.check_path_search(&target.path).is_err() => false,
             Provider::FileSystem => {
                 let posix = host.platform() != emulator_core::HostPlatform::Windows
                     && target.path.starts_with('/');

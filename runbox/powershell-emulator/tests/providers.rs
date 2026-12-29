@@ -508,6 +508,27 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn powershell_posix_recursive_remove_checks_parent_traversal() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/ordinary", b"file").unwrap();
+    assert!(host.set_virtual_directory_mode("/tmp/locked", 0).unwrap());
+    for path in ["/tmp/locked/../tree", "/tmp/ordinary/../tree"] {
+        emulator
+            .emulate(
+                &format!("Remove-Item '{path}' -Recurse -Force"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(host.virtual_file("/tmp/tree/file"), Some(&b"data"[..]));
+        assert!(host.directory_exists("/tmp/tree"));
+    }
+}
+
+#[test]
 fn powershell_posix_recursive_transfers_check_destination_traversal() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/tree/file", b"data").unwrap();
