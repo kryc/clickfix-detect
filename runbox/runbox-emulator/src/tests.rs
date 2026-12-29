@@ -2749,6 +2749,39 @@ fn windows_text_utilities_report_missing_file_errors() {
 }
 
 #[test]
+fn child_stream_handle_memory_limit_propagates() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(256),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(
+            r"C:\reader.js",
+            br#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\data.txt", 1); WScript.Echo(input.ReadLine());"#,
+        )
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\data.txt", &vec![b'x'; 1024])
+        .unwrap();
+    let result = runbox.process_request(ProcessIntent {
+        program: "wscript.exe".into(),
+        args: vec![r"C:\reader.js".into()],
+        command_line: r"wscript.exe C:\reader.js".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: r"C:\".into(),
+        causes: Vec::new(),
+    });
+    assert!(
+        matches!(result, Err(emulator_core::HostError::MemoryLimit)),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn child_memory_limit_is_not_converted_to_process_failure() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {

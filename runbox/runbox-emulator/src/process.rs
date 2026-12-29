@@ -120,9 +120,7 @@ impl Host for Runbox {
         handle: VirtualReadHandle,
         length: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
-        self.host
-            .read_virtual_file_handle(handle, length)
-            .map_err(Into::into)
+        Host::read_virtual_file_handle(&mut self.host, handle, length)
     }
 
     fn seek_virtual_file_handle(&mut self, handle: VirtualReadHandle, offset: usize) -> bool {

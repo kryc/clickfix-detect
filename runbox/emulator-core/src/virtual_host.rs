@@ -186,7 +186,10 @@ impl Host for VirtualHost {
         handle: VirtualReadHandle,
         length: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
-        VirtualHost::read_virtual_file_handle(self, handle, length).map_err(Into::into)
+        VirtualHost::read_virtual_file_handle(self, handle, length).map_err(|error| match error {
+            content::ContentStoreError::MemoryLimit => HostError::MemoryLimit,
+            other => other.into(),
+        })
     }
 
     fn seek_virtual_file_handle(&mut self, handle: VirtualReadHandle, offset: usize) -> bool {

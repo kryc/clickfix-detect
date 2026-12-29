@@ -356,15 +356,16 @@ records a resource limit and stops analysis.
 Optional `limits.max_accounted_memory_bytes` limits explicitly reserved logical
 bytes across a Runbox host. PowerShell ZIP staging, modeled archive-utility
 ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion,
-positioned virtual-file write staging, inspectable append staging, move comparison and inspection,
-displaced- and deleted-file staging, virtual-file inspection, virtual-file read buffers and
-chunks decompressed for those operations use this budget, including unlinked
-files and live-file range reads. Fallible recursive deletion reports a memory
-limit when staging a child fails; earlier deletions remain in evidence. The read-only range accessor returns a
-memory-limit error without recording an event. With a configured memory limit,
-unlinked-file handle reads and positioned
-writes bypass the evidence decompression cache. Archive staging is also bounded
-by virtual-file byte and count limits before extraction.
+positioned virtual-file write staging, inspectable append staging, move
+comparison and inspection, displaced- and deleted-file staging, virtual-file
+inspection, read buffers and decompressed chunks use this budget, including
+unlinked files and live-file range reads. Fallible recursive deletion reports a
+memory limit when staging a child fails; earlier deletions remain in evidence.
+Host-trait handle reads report a host memory-limit error. The read-only range
+accessor returns a memory-limit error without recording an event. With a
+configured memory limit, unlinked-file handle reads and positioned writes bypass
+the evidence decompression cache. Archive staging is also bounded by
+virtual-file byte and count limits before extraction.
 Gzip/zlib and virtual-file read reservations end when the operation returns, so
 returned values and other allocations are not covered; this is not a total
 memory or WASM memory limit. Custom hosts must provide a shared

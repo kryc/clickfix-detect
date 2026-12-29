@@ -1845,6 +1845,23 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn host_file_handle_reads_report_memory_limit_consistently() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.txt", b"data").unwrap();
+    let lease =
+        Host::lease_virtual_file_read(&mut host, r"C:\target.txt", false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    assert!(matches!(
+        Host::read_virtual_file_handle(&mut host, lease.handle, 1),
+        Err(HostError::MemoryLimit)
+    ));
+}
+
+#[test]
 fn recursive_directory_deletion_propagates_staging_memory_limit() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),
