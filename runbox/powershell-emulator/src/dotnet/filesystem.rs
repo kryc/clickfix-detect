@@ -78,9 +78,19 @@ impl PowerShellEmulator {
             }
             ("io.file", "delete") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                let removed = host.delete_file(&path, Engine::PowerShell, depth);
+                if path.is_empty() {
+                    return Err(PowerShellError::Evaluation("invalid file path".into()));
+                }
+                let removed = host.try_delete_file(&path, Engine::PowerShell, depth)?;
                 host.check_analysis_limit()?;
-                Value::Bool(removed)
+                if !removed
+                    && (host.virtual_file_size(&path).is_some() || host.directory_exists(&path))
+                {
+                    return Err(PowerShellError::Evaluation(
+                        "virtual file deletion failed".into(),
+                    ));
+                }
+                Value::Null
             }
             ("io.directory", "exists") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);

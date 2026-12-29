@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.
 - Move PowerShell .NET files without requiring content-read permission.
 - Check PowerShell .NET file existence via metadata when available.

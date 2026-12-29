@@ -1190,6 +1190,54 @@ fn dotnet_file_copy_and_move_respect_overwrite() {
 }
 
 #[test]
+fn dotnet_file_delete_is_void_and_reports_access_errors() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\file", b"data").unwrap();
+    host.add_virtual_file(r"C:\Temp\readonly", b"data").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\Temp\readonly",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..emulator_core::VirtualFileAttributes::default()
+        },
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            [IO.File]::Delete('C:\Temp\file')
+            [IO.File]::Delete('C:\Temp\missing')
+            try { [IO.File]::Delete('C:\Temp\readonly') } catch { 'denied' }
+            'done'
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["denied", "done"]);
+    assert!(host.virtual_file(r"C:\Temp\file").is_none());
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\readonly"),
+        Some(b"data".as_slice())
+    );
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/locked/file", b"data").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0).unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"try { [IO.File]::Delete('/tmp/locked/file') } catch { 'denied' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["denied"]);
+    assert_eq!(
+        host.virtual_file("/tmp/locked/file"),
+        Some(b"data".as_slice())
+    );
+}
+
+#[test]
 fn dotnet_temp_path_uses_virtual_platform_environment() {
     for (mut host, expected) in [
         (VirtualHost::linux(AnalysisLimits::default()), "/tmp/"),

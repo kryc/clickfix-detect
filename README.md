@@ -124,6 +124,7 @@ without reading file content.
 PowerShell `.NET File.Move` delegates directly to the virtual host and reports
 missing sources. Modeled `.NET File.Copy` and `File.Move` reject existing
 destinations unless their overwrite argument is true.
+Modeled `.NET File.Delete` produces no output and reports deletion failures.
 PowerShell `.NET Directory.CreateDirectory` creates virtual directories and reports errors.
 PowerShell `.NET Directory.GetFiles` supports filename `*`/`?` patterns and
 top-directory or recursive searches, with directory access checks. Patterns
