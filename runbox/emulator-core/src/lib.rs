@@ -685,6 +685,10 @@ pub enum HostError {
     DiskFull,
     #[error("access denied")]
     AccessDenied,
+    #[error("path is a directory")]
+    IsDirectory,
+    #[error("path already exists")]
+    AlreadyExists,
     #[error("child process limit reached")]
     ChildProcessLimit,
     #[error("process record limit reached")]
@@ -3688,6 +3692,9 @@ impl VirtualHost {
             return Err(HostError::AccessDenied);
         }
         let normalized = self.normalize_path(path);
+        if self.directories.contains_key(&normalized) {
+            return Err(HostError::IsDirectory);
+        }
         let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
         if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
@@ -4338,6 +4345,9 @@ impl Host for VirtualHost {
         else {
             return Ok(false);
         };
+        if self.directories.contains_key(&destination_key) {
+            return Err(HostError::IsDirectory);
+        }
         if source_key == destination_key {
             return Ok(self.finish_file_move(source, destination, engine, depth));
         }
@@ -4684,6 +4694,9 @@ impl Host for VirtualHost {
         {
             return Err(HostError::AccessDenied);
         }
+        if self.files.contains_key(&normalized) {
+            return Err(HostError::AlreadyExists);
+        }
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
@@ -4883,6 +4896,9 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
+        if self.directories.contains_key(&normalized) {
+            return Err(HostError::IsDirectory);
+        }
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);

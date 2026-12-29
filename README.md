@@ -233,6 +233,8 @@ are retained in Runbox file snapshots and deleted/displaced metadata. ClickFix's
 existing report format does not yet include these timestamps.
 Runbox also stores directory timestamps and initializes them on creation;
 directory reads and entry changes do not yet update them automatically.
+File writes, executable registration, and moves reject directory destinations;
+directory creation rejects an existing file at the same path.
 PowerShell recursive directory copies and moves retain directory attributes and
 empty directories; PowerShell file copies retain file attributes. Directory
 traversal is bounded by the loop-iteration limit and stops before copying if

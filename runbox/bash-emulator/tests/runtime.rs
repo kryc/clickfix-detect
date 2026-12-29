@@ -925,6 +925,31 @@ fn touch_updates_directory_timestamps_without_creating_a_file() {
 }
 
 #[test]
+fn path_type_collisions_report_shell_errors_without_aborting() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/directory").unwrap();
+    host.add_virtual_file("/tmp/file", b"unchanged").unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "echo bad > /tmp/directory; mkdir /tmp/file; echo after",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Is a directory")));
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("File exists")));
+    assert!(host.virtual_file("/tmp/directory").is_none());
+    assert_eq!(host.virtual_file("/tmp/file"), Some(&b"unchanged"[..]));
+}
+
+#[test]
 fn chmod_readonly_blocks_redirected_writes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/protected", b"original")

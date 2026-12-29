@@ -1831,6 +1831,13 @@ impl BashEmulator {
                         ..CommandOutput::default()
                     }));
                 }
+                Err(HostError::IsDirectory) => {
+                    return Ok(Some(CommandOutput {
+                        stderr: vec![format!("bash: {path}: Is a directory")],
+                        code: 1,
+                        ..CommandOutput::default()
+                    }));
+                }
                 Err(error) => return Err(error.into()),
             };
             let index = prepared.files.len();

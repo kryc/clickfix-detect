@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject virtual file and directory collisions at the same path.
 - Update directory timestamps with Bash `touch` without creating a conflicting file.
 - Store configurable virtual directory timestamps in Runbox.
 - Update virtual access and modification times with Bash `touch`.

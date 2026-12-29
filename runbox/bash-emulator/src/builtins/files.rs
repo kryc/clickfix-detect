@@ -37,6 +37,9 @@ pub(super) fn mkdir(
                     Err(HostError::AccessDenied) => {
                         return Ok(failure(format!("mkdir: {current}: Permission denied")));
                     }
+                    Err(HostError::AlreadyExists) => {
+                        return Ok(failure(format!("mkdir: {current}: File exists")));
+                    }
                     Err(error) => return Err(error.into()),
                 }
             }
@@ -45,6 +48,9 @@ pub(super) fn mkdir(
                 Ok(()) => {}
                 Err(HostError::AccessDenied) => {
                     return Ok(failure(format!("mkdir: {resolved}: Permission denied")));
+                }
+                Err(HostError::AlreadyExists) => {
+                    return Ok(failure(format!("mkdir: {resolved}: File exists")));
                 }
                 Err(error) => return Err(error.into()),
             }

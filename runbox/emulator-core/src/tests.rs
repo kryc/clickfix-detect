@@ -2914,3 +2914,32 @@ fn directory_timestamps_are_recorded_and_reset_after_recreation() {
         })
     );
 }
+
+#[test]
+fn files_and_directories_cannot_share_the_same_path() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/directory").unwrap();
+    host.add_virtual_file("/tmp/file", b"unchanged").unwrap();
+    assert!(matches!(
+        host.write_file("/tmp/directory", b"data", false, Engine::Runbox, 0),
+        Err(HostError::IsDirectory)
+    ));
+    assert!(matches!(
+        host.create_directory("/tmp/file", Engine::Runbox, 0),
+        Err(HostError::AlreadyExists)
+    ));
+    assert!(matches!(
+        host.move_file("/tmp/file", "/tmp/directory", Engine::Runbox, 0),
+        Err(HostError::IsDirectory)
+    ));
+    assert!(matches!(
+        host.register_executable("/tmp/directory", Engine::Runbox, 0),
+        Err(HostError::IsDirectory)
+    ));
+    assert_eq!(host.virtual_file("/tmp/directory"), None);
+    assert!(!host.directory_exists("/tmp/file"));
+    assert_eq!(
+        host.virtual_file("/tmp/file"),
+        Some(b"unchanged".as_slice())
+    );
+}
