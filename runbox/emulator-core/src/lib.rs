@@ -3924,6 +3924,9 @@ impl VirtualHost {
             }
         }
         let removed = removed_file.is_some();
+        if removed {
+            self.mark_parent_directory_modified(&normalized);
+        }
         let prune_removed = removed_file
             .as_ref()
             .is_some_and(|file| file.content.has_shared_chunks());
