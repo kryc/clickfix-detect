@@ -1096,6 +1096,34 @@ fn dotnet_path_combine_and_filename_use_host_platform() {
 }
 
 #[test]
+fn dotnet_file_exists_uses_metadata_without_reading_content() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/private", b"secret").unwrap();
+    host.add_virtual_file("/tmp/block", b"file").unwrap();
+    host.set_virtual_file_mode("/tmp/private", 0).unwrap();
+    host.add_virtual_file("/tmp/locked/child", b"hidden")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0).unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            [IO.File]::Exists('/tmp/private')
+            [IO.File]::Exists('/tmp/missing')
+            [IO.File]::Exists('/tmp/locked/child')
+            [IO.File]::Exists('/tmp/block/../private')
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["True", "False", "False", "False"]);
+    assert_eq!(host.snapshot().limits_reached, 0);
+}
+
+#[test]
 fn dotnet_temp_path_uses_virtual_platform_environment() {
     for (mut host, expected) in [
         (VirtualHost::linux(AnalysisLimits::default()), "/tmp/"),

@@ -26,7 +26,11 @@ impl PowerShellEmulator {
             }
             ("io.file", "exists") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(host.read_file(&path, Engine::PowerShell, depth).is_some())
+                Value::Bool(
+                    host.check_path_search(&path).is_ok()
+                        && (host.virtual_file_size(&path).is_some()
+                            || host.read_file(&path, Engine::PowerShell, depth).is_some()),
+                )
             }
             ("io.file", "appendalltext") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);

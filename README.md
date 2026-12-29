@@ -119,6 +119,7 @@ Modeled `.NET Path.Combine` and `GetFileName` also follow the virtual platform,
 including rooted path replacement and POSIX literal backslashes.
 Modeled `.NET Path.GetTempPath` uses the virtual environment and platform.
 PowerShell `.NET Directory.Exists` checks virtual directory metadata, including empty directories.
+PowerShell `.NET File.Exists` uses virtual metadata without reading file content.
 PowerShell `.NET Directory.CreateDirectory` creates virtual directories and reports errors.
 PowerShell `.NET Directory.GetFiles` supports filename `*`/`?` patterns and
 top-directory or recursive searches, with directory access checks. Patterns

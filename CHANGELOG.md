@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Check PowerShell .NET file existence without reading file content.
 - Resolve PowerShell .NET temporary paths from the virtual platform environment.
 - Make PowerShell .NET path combination and filename extraction platform-aware.
 - Support filename patterns and recursive PowerShell .NET directory searches.
