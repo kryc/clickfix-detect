@@ -263,6 +263,74 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touch_reference_copies_selected_times_and_preserves_creation() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/reference", b"ref").unwrap();
+    host.add_virtual_file("/tmp/target", b"target").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let reference = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 40,
+        modified_millis: 50,
+        accessed_millis: 60,
+    };
+    host.set_virtual_file_timestamps("/tmp/reference", reference)
+        .unwrap();
+    for (flags, expected) in [
+        (
+            "-r /tmp/reference",
+            emulator_core::VirtualTimestamps {
+                accessed_millis: 30,
+                modified_millis: 20,
+                ..original
+            },
+        ),
+        (
+            "-ar/tmp/reference",
+            emulator_core::VirtualTimestamps {
+                accessed_millis: 30,
+                ..original
+            },
+        ),
+        (
+            "-m --reference=/tmp/reference",
+            emulator_core::VirtualTimestamps {
+                modified_millis: 20,
+                ..original
+            },
+        ),
+    ] {
+        host.set_virtual_file_timestamps("/tmp/target", original)
+            .unwrap();
+        host.set_virtual_directory_timestamps("/tmp/dir", original)
+            .unwrap();
+        let result = BashEmulator::new()
+            .emulate(&format!("touch {flags} /tmp/target /tmp/dir"), &mut host, 0)
+            .unwrap();
+        assert_eq!(result.exit_code, 0, "{flags}: {:?}", result.stderr);
+        assert_eq!(
+            host.virtual_file_timestamps("/tmp/target"),
+            Some(expected),
+            "{flags}"
+        );
+        assert_eq!(
+            host.virtual_directory_timestamps("/tmp/dir"),
+            Some(expected),
+            "{flags}"
+        );
+    }
+    let result = BashEmulator::new()
+        .emulate("touch -r /tmp/missing /tmp/new", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(host.virtual_file("/tmp/new").is_none());
+}
+
+#[test]
 fn touch_no_create_and_option_terminator_work_together() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/existing", b"data").unwrap();

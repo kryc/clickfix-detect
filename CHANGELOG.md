@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support Bash `touch -r` reference timestamps.
 - Support Bash `touch -c` and the option terminator.
 - Support selective Bash `touch -a` and `touch -m` timestamp updates.
 - Apply copied directory permissions after recursive PowerShell file transfers.

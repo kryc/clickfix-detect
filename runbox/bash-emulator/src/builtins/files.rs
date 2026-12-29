@@ -141,30 +141,53 @@ pub(super) fn rm(
     Ok(success())
 }
 
-pub(super) fn touch(
-    emulator: &BashEmulator,
-    arguments: &[String],
-    host: &mut dyn Host,
-    depth: usize,
-) -> Result<CommandOutput, BashError> {
-    let mut output = CommandOutput::default();
+struct TouchOptions<'a> {
+    paths: Vec<&'a String>,
+    reference: Option<&'a str>,
+    update_access: bool,
+    update_modified: bool,
+    no_create: bool,
+}
+
+fn touch_options(arguments: &[String]) -> Result<TouchOptions<'_>, String> {
     let mut update_access = false;
     let mut update_modified = false;
     let mut no_create = false;
     let mut parse_options = true;
     let mut paths = Vec::new();
-    for argument in arguments {
+    let mut reference = None;
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
         if parse_options && argument == "--" {
             parse_options = false;
         } else if parse_options && argument == "--no-create" {
             no_create = true;
+        } else if parse_options && argument == "--reference" {
+            let Some(path) = arguments.next() else {
+                return Err("touch: --reference requires an argument".into());
+            };
+            reference = Some(path.as_str());
+        } else if parse_options && argument.starts_with("--reference=") {
+            reference = Some(&argument["--reference=".len()..]);
         } else if parse_options && argument.starts_with('-') && argument.len() > 1 {
-            for flag in argument[1..].chars() {
+            for (index, flag) in argument[1..].char_indices() {
                 match flag {
                     'a' => update_access = true,
                     'm' => update_modified = true,
                     'c' => no_create = true,
-                    _ => return Ok(failure(format!("touch: invalid option -- '{flag}'"))),
+                    'r' => {
+                        let inline = &argument[index + 2..];
+                        reference = if inline.is_empty() {
+                            arguments.next().map(String::as_str)
+                        } else {
+                            Some(inline)
+                        };
+                        if reference.is_none() {
+                            return Err("touch: -r requires an argument".into());
+                        }
+                        break;
+                    }
+                    _ => return Err(format!("touch: invalid option -- '{flag}'")),
                 }
             }
         } else {
@@ -172,12 +195,53 @@ pub(super) fn touch(
         }
     }
     if paths.is_empty() {
-        return Ok(failure("touch: missing operand"));
+        return Err("touch: missing operand".into());
     }
-    let update_both = !update_access && !update_modified;
-    for path in paths {
+    if !update_access && !update_modified {
+        update_access = true;
+        update_modified = true;
+    }
+    Ok(TouchOptions {
+        paths,
+        reference,
+        update_access,
+        update_modified,
+        no_create,
+    })
+}
+
+pub(super) fn touch(
+    emulator: &BashEmulator,
+    arguments: &[String],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, BashError> {
+    let options = match touch_options(arguments) {
+        Ok(options) => options,
+        Err(message) => return Ok(failure(message)),
+    };
+    let mut output = CommandOutput::default();
+    let reference = if let Some(path) = options.reference {
         let path = emulator.runtime.resolve_access_path(path);
-        if no_create && !host.directory_exists(&path) && host.virtual_file_size(&path).is_none() {
+        if !host.can_search_path(&path) {
+            return Ok(failure(format!("touch: {path}: Permission denied")));
+        }
+        let Some(timestamps) = host
+            .file_timestamps(&path)
+            .or_else(|| host.directory_timestamps(&path))
+        else {
+            return Ok(failure(format!("touch: {path}: No such file or directory")));
+        };
+        Some(timestamps)
+    } else {
+        None
+    };
+    for path in options.paths {
+        let path = emulator.runtime.resolve_access_path(path);
+        if options.no_create
+            && !host.directory_exists(&path)
+            && host.virtual_file_size(&path).is_none()
+        {
             match host.try_read_file(&path, Engine::Bash, depth) {
                 Ok(None) => continue,
                 Ok(Some(_)) | Err(HostError::AccessDenied | HostError::NotDirectory) => {}
@@ -189,11 +253,11 @@ pub(super) fn touch(
                 Err(HostError::AccessDenied)
             } else if let Some(mut timestamps) = host.directory_timestamps(&path) {
                 let now = host.virtual_time().unix_millis;
-                if update_access || update_both {
-                    timestamps.accessed_millis = now;
+                if options.update_access {
+                    timestamps.accessed_millis = reference.map_or(now, |time| time.accessed_millis);
                 }
-                if update_modified || update_both {
-                    timestamps.modified_millis = now;
+                if options.update_modified {
+                    timestamps.modified_millis = reference.map_or(now, |time| time.modified_millis);
                 }
                 host.set_directory_timestamps(&path, timestamps, Engine::Bash, depth)
                     .map(|_| ())
@@ -206,11 +270,13 @@ pub(super) fn touch(
                 .and_then(|()| {
                     if let Some(mut timestamps) = previous.or_else(|| host.file_timestamps(&path)) {
                         let now = host.virtual_time().unix_millis;
-                        if update_access || update_both {
-                            timestamps.accessed_millis = now;
+                        if options.update_access {
+                            timestamps.accessed_millis =
+                                reference.map_or(now, |time| time.accessed_millis);
                         }
-                        if update_modified || update_both {
-                            timestamps.modified_millis = now;
+                        if options.update_modified {
+                            timestamps.modified_millis =
+                                reference.map_or(now, |time| time.modified_millis);
                         }
                         host.set_file_timestamps(&path, timestamps, Engine::Bash, depth)?;
                     }
