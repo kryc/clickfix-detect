@@ -38,29 +38,30 @@ fn persist_file_stream(
     Ok(())
 }
 
-fn stream_write_bytes(method: &str, args: &[Value]) -> Vec<u8> {
+fn stream_write_bytes(method: &str, args: &[Value]) -> Result<Vec<u8>, PowerShellError> {
+    let invalid = || PowerShellError::Evaluation("invalid stream write arguments".into());
     if method == "writebyte" {
         return args
             .first()
             .and_then(Value::as_i64)
             .and_then(|value| u8::try_from(value).ok())
-            .map_or_else(Vec::new, |value| vec![value]);
+            .map(|value| vec![value])
+            .ok_or_else(invalid);
     }
     let bytes = args.first().map_or_else(Vec::new, Value::as_bytes);
-    let offset = args
-        .get(1)
-        .and_then(Value::as_i64)
-        .and_then(|value| usize::try_from(value).ok())
-        .unwrap_or_default();
-    let count = args
-        .get(2)
-        .and_then(Value::as_i64)
-        .and_then(|value| usize::try_from(value).ok())
-        .unwrap_or_else(|| bytes.len().saturating_sub(offset));
-    bytes
-        .get(offset..offset.saturating_add(count).min(bytes.len()))
-        .unwrap_or_default()
-        .to_vec()
+    let parse_index = |value: &Value| {
+        value
+            .as_i64()
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(invalid)
+    };
+    let offset = args.get(1).map_or(Ok(0), parse_index)?;
+    let remaining = bytes.len().checked_sub(offset).ok_or_else(invalid)?;
+    let count = args.get(2).map_or(Ok(remaining), parse_index)?;
+    if count > remaining {
+        return Err(invalid());
+    }
+    Ok(bytes[offset..offset + count].to_vec())
 }
 
 fn stream_seek_position(
@@ -140,7 +141,7 @@ impl PowerShellEmulator {
                 }) =>
             {
                 let mut data = stream_data(values);
-                let bytes = stream_write_bytes(method, args);
+                let bytes = stream_write_bytes(method, args)?;
                 let position = values
                     .get("Position")
                     .and_then(Value::as_i64)

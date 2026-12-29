@@ -117,6 +117,35 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
 }
 
 #[test]
+fn memory_stream_rejects_invalid_write_ranges_without_mutation() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3))
+            try { $stream.Write([byte[]](9, 8), -1, 1); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            try { $stream.Write([byte[]](9, 8), 1, 2); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            try { $stream.Write([byte[]](9, 8), 0, -1); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            try { $stream.WriteByte(256); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            $stream.Write([byte[]](9, 8), 2, 0)
+            [Convert]::ToBase64String($stream.Data)
+            $stream.Position
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["invalid", "invalid", "invalid", "invalid", "AQID", "0"]
+    );
+}
+
+#[test]
 fn binary_reader_rejects_negative_counts_without_advancing() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

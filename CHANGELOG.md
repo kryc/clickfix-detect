@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject invalid PowerShell stream write ranges without mutating stream data.
 - Separate PowerShell path command dispatch into a dedicated module.
 - Reject invalid PowerShell `BinaryReader.ReadBytes` counts without consuming data.
 - Reject invalid PowerShell stream lengths without erasing virtual files.
