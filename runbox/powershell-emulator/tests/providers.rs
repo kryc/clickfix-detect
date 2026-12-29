@@ -461,6 +461,34 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn failed_new_directory_does_not_create_provider_state() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\file", b"parent").unwrap();
+    assert!(emulator
+        .emulate(
+            r#"New-Item -ItemType Directory -Path "c:\file\child""#,
+            &mut host,
+            0,
+        )
+        .is_err());
+    assert_eq!(
+        run(&mut emulator, &mut host, r#"Test-Path "c:\file\child""#),
+        Some(Value::Bool(false))
+    );
+    assert!(!host.directory_exists(r"c:\file\child"));
+    assert_eq!(
+        run(&mut emulator, &mut host, r#"Get-Item "c:\file\child""#),
+        None
+    );
+    assert!(host.delete_file(r"c:\file", emulator_core::Engine::Runbox, 0));
+    assert_eq!(
+        run(&mut emulator, &mut host, r#"Test-Path "c:\file\child""#),
+        Some(Value::Bool(false))
+    );
+}
+
+#[test]
 fn recursive_copy_and_move_report_file_valued_destination_parent() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"c:\file", b"parent").unwrap();

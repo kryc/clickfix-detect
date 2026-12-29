@@ -888,8 +888,8 @@ impl PowerShellEmulator {
         if target.provider == Provider::FileSystem && matches!(item_type, "directory" | "container")
         {
             let normalized = normalize_windows_path(&target.path);
-            self.directories.insert(normalized, target.path.clone());
             host.create_directory(&target.path, Engine::PowerShell, depth)?;
+            self.directories.insert(normalized, target.path.clone());
             return Ok(Some(Self::file_item(&target.path, &[], true)));
         }
         if target.provider == Provider::Registry || item_type == "registrykey" {
