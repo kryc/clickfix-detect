@@ -127,8 +127,15 @@ impl Runbox {
                 &response.body,
                 depth,
             )?;
+            let (script, _reservation) = self.stage_process_script(
+                &response.body,
+                Engine::Mshta,
+                depth,
+                "MSHTA remote document memory limit reached",
+            )?;
+            drop(response);
             return self.emulate_windows_script(
-                &String::from_utf8_lossy(&response.body),
+                &script,
                 ScriptLanguage::JScript,
                 ScriptHost::Mshta,
                 &[],

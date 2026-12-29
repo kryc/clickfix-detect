@@ -50,6 +50,7 @@ move the relevant entries into a dated section.
 - Propagate WScript and MSHTA virtual-file resource errors.
 - Account for decoded WScript and MSHTA virtual-file text.
 - Account for MSHTA launch target text.
+- Account for decoded remote MSHTA document text.
 - Account for PowerShell script text decoded from stdin during process execution.
 - Account for PowerShell `-File` script text alongside inherited stdin.
 - Account for PowerShell `-Command` text alongside inherited stdin.

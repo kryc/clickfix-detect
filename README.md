@@ -354,6 +354,7 @@ WScript and MSHTA propagate virtual-file resource errors instead of treating
 them as missing files.
 Decoded WScript and MSHTA virtual-file text shares the budget with child processes.
 MSHTA launch target text is also accounted while it runs.
+Decoded remote MSHTA documents are likewise accounted during execution.
 With default field splitting, Bash `read` preserves carriage returns and
 non-ASCII whitespace in input values.
 Bash `read` uses the configured `IFS` and preserves the final variable's remainder.

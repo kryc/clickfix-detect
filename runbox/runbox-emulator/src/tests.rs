@@ -2935,6 +2935,56 @@ fn mshta_inline_text_shares_child_memory_budget() {
 }
 
 #[test]
+fn mshta_remote_text_shares_child_memory_budget() {
+    let url = "https://example.invalid/stage.hta";
+    let script = r#"var shell = new ActiveXObject("WScript.Shell"); shell.Run("cmd.exe /c echo ok", 0, true);"#;
+    for (scheduled, enough) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(
+                url.len() + script.len() + "echo ok".len() - usize::from(!enough),
+            ),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .register_network_response("GET", url, NetworkResponse::text(script));
+        let intent = ProcessIntent {
+            program: "mshta.exe".into(),
+            args: vec![url.into()],
+            command_line: "mshta remote memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .map(|slice| slice.unwrap().result.unwrap())
+                .map_err(|error| {
+                    matches!(
+                        error,
+                        RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                    )
+                })
+        } else {
+            runbox
+                .process_request(intent)
+                .map(|result| result.unwrap())
+                .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+        };
+        if enough {
+            assert_eq!(result.unwrap().exit_code, 0);
+        } else {
+            assert!(matches!(result, Err(true)));
+        }
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn powershell_command_and_stdin_share_memory_budget() {
     let command = "Write-Output 'ok'";
     let input = b"input";
