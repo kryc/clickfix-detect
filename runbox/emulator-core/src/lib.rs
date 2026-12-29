@@ -4840,6 +4840,18 @@ impl Host for VirtualHost {
         Ok(true)
     }
 
+    fn access_directory_for_read(&mut self, path: &str, search: bool) -> Result<bool, HostError> {
+        if !self.check_directory_access(path, true, search)? {
+            return Ok(false);
+        }
+        let normalized = self.normalize_path(path);
+        let now = self.virtual_time().unix_millis;
+        if let Some(directory) = self.directories.get_mut(&normalized) {
+            directory.timestamps.accessed_millis = now;
+        }
+        Ok(true)
+    }
+
     fn directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
         self.virtual_directory_attributes(path)
     }

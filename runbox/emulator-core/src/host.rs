@@ -434,6 +434,15 @@ pub trait Host {
         Ok(self.directory_exists(path))
     }
 
+    /// Check read access and record a directory read when supported.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error when the requested directory cannot be read.
+    fn access_directory_for_read(&mut self, path: &str, search: bool) -> Result<bool, HostError> {
+        self.check_directory_access(path, true, search)
+    }
+
     /// Returns directory attributes if the host supports them.
     fn directory_attributes(&self, _path: &str) -> Option<VirtualDirectoryAttributes> {
         None

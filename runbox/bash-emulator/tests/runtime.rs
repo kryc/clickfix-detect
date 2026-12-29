@@ -263,6 +263,52 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn directory_listing_updates_access_time_only_when_readable() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/clock-dir").unwrap();
+    host.add_virtual_file("/tmp/clock-dir/file", b"data")
+        .unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/tmp/clock-dir", original)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("ls /tmp/clock-dir/file", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(original)
+    );
+    let result = BashEmulator::new()
+        .emulate("ls /tmp/clock-dir", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(emulator_core::VirtualTimestamps {
+            accessed_millis: emulator_core::Host::virtual_time(&host).unix_millis,
+            ..original
+        })
+    );
+    host.set_virtual_directory_timestamps("/tmp/clock-dir", original)
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/clock-dir", 0o300)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("ls /tmp/clock-dir", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(original)
+    );
+}
+
+#[test]
 fn file_parent_errors_do_not_abort_shell_execution() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"keep").unwrap();

@@ -78,6 +78,34 @@ fn host_clock_is_opt_in_and_flagged_in_snapshots() {
 }
 
 #[test]
+fn bash_directory_reads_update_timestamps_through_runbox_host() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_directory("/tmp/clock-dir")
+        .unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    runbox
+        .host_mut()
+        .set_virtual_directory_timestamps("/tmp/clock-dir", original)
+        .unwrap();
+    bash_emulator::BashEmulator::new()
+        .emulate("ls /tmp/clock-dir", &mut runbox, 0)
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(emulator_core::VirtualTimestamps {
+            accessed_millis: runbox.virtual_time().unix_millis,
+            ..original
+        })
+    );
+}
+
+#[test]
 fn host_read_errors_are_forwarded_to_interpreters() {
     let mut runbox = Runbox::from_profile(RunboxProfile::linux());
     runbox

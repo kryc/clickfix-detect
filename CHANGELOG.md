@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Track successful Bash directory listing access times.
 - Enforce parent-directory permissions during executable registration.
 - Avoid creating parent directories for resource-rejected executable registration.
 - Update parent modification time when registering a new virtual executable.

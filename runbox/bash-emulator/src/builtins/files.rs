@@ -512,7 +512,7 @@ pub(super) fn ls(
         }
         let path = emulator_core::normalize_posix_path(&path);
         if host.directory_exists(&path) {
-            match host.check_directory_access(&path, true, false) {
+            match host.access_directory_for_read(&path, false) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(HostError::AccessDenied) => {
