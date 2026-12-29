@@ -1326,7 +1326,8 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error if the baseline file cannot be promoted.
+    /// Returns an error for a file-valued parent or if the baseline file
+    /// cannot be promoted.
     pub fn set_virtual_file_attributes(
         &mut self,
         path: &str,
@@ -1339,7 +1340,8 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error if the baseline file cannot be promoted.
+    /// Returns an error for a file-valued parent or if the baseline file
+    /// cannot be promoted.
     pub fn set_virtual_file_attributes_from(
         &mut self,
         path: &str,
@@ -1348,6 +1350,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         let normalized = self.normalize_path(path);
         let Some(file) = self.files.get(&normalized) else {
             return Ok(false);
@@ -1900,7 +1905,7 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error if analysis has stopped.
+    /// Returns an error for a file-valued parent or if analysis has stopped.
     pub fn set_virtual_directory_attributes(
         &mut self,
         path: &str,
@@ -1913,7 +1918,7 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error if analysis has stopped.
+    /// Returns an error for a file-valued parent or if analysis has stopped.
     pub fn set_virtual_directory_attributes_from(
         &mut self,
         path: &str,
@@ -1922,6 +1927,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         let normalized = self.normalize_path(path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
             return Ok(false);

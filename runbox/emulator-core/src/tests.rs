@@ -2745,6 +2745,33 @@ fn virtual_host_enumerates_and_removes_provider_state() {
     );
 }
 #[test]
+fn attribute_setters_reject_file_parent_components() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"").unwrap();
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let file_before = host.virtual_file_attributes("/tmp/file");
+    let directory_before = host.virtual_directory_attributes("/tmp/dir");
+    let changed = VirtualFileAttributes {
+        hidden: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        host.set_virtual_file_attributes("/tmp/parent/../file", changed),
+        Err(HostError::NotDirectory)
+    ));
+    assert!(matches!(
+        host.set_virtual_directory_attributes("/tmp/parent/../dir", changed),
+        Err(HostError::NotDirectory)
+    ));
+    assert_eq!(host.virtual_file_attributes("/tmp/file"), file_before);
+    assert_eq!(
+        host.virtual_directory_attributes("/tmp/dir"),
+        directory_before
+    );
+}
+
+#[test]
 fn mode_setters_reject_file_parent_components() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/parent", b"").unwrap();
