@@ -723,6 +723,13 @@ pub(super) fn ls(
     let multiple_targets = targets.len() > 1;
     let mut output = CommandOutput::default();
     for (index, target) in targets.iter().enumerate() {
+        if target.is_empty() {
+            output
+                .stderr
+                .push("ls: cannot access '': No such file or directory".into());
+            output.code = 2;
+            continue;
+        }
         let path = emulator.runtime.resolve_access_path(target);
         if let Err(error) = host.check_path_search(&path) {
             let message = match error {

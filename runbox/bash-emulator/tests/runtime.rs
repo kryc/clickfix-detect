@@ -184,6 +184,31 @@ fn ls_reports_invalid_file_parent_and_continues() {
 }
 
 #[test]
+fn ls_rejects_empty_operand_without_listing_working_directory() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/present", b"data").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/tmp");
+    let times = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/tmp", times)
+        .unwrap();
+    let result = emulator
+        .emulate("ls '' /tmp/present", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 2);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("No such file")));
+    assert!(result.stdout.iter().any(|line| line == "/tmp/present"));
+    assert_eq!(host.virtual_directory_timestamps("/tmp"), Some(times));
+}
+
+#[test]
 fn ls_lists_virtual_files_without_runbox_on_linux() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();
