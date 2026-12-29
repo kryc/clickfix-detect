@@ -263,6 +263,36 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touch_no_create_and_option_terminator_work_together() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/existing", b"data").unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_file_timestamps("/tmp/existing", original)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("touch -ac /tmp/missing /tmp/existing", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(host.virtual_file("/tmp/missing").is_none());
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/existing"),
+        Some(emulator_core::VirtualTimestamps {
+            accessed_millis: emulator_core::Host::virtual_time(&host).unix_millis,
+            ..original
+        })
+    );
+    let result = BashEmulator::new()
+        .emulate("cd /tmp; touch -- -a", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/-a"), Some(&b""[..]));
+}
+
+#[test]
 fn touch_can_update_only_access_or_modification_time() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"data").unwrap();

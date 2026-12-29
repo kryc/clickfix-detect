@@ -148,24 +148,42 @@ pub(super) fn touch(
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
     let mut output = CommandOutput::default();
-    let update_access = arguments.iter().any(|argument| {
-        argument.starts_with('-')
-            && argument.len() > 1
-            && argument[1..].chars().all(|flag| matches!(flag, 'a' | 'm'))
-            && argument.contains('a')
-    });
-    let update_modified = arguments.iter().any(|argument| {
-        argument.starts_with('-')
-            && argument.len() > 1
-            && argument[1..].chars().all(|flag| matches!(flag, 'a' | 'm'))
-            && argument.contains('m')
-    });
+    let mut update_access = false;
+    let mut update_modified = false;
+    let mut no_create = false;
+    let mut parse_options = true;
+    let mut paths = Vec::new();
+    for argument in arguments {
+        if parse_options && argument == "--" {
+            parse_options = false;
+        } else if parse_options && argument == "--no-create" {
+            no_create = true;
+        } else if parse_options && argument.starts_with('-') && argument.len() > 1 {
+            for flag in argument[1..].chars() {
+                match flag {
+                    'a' => update_access = true,
+                    'm' => update_modified = true,
+                    'c' => no_create = true,
+                    _ => return Ok(failure(format!("touch: invalid option -- '{flag}'"))),
+                }
+            }
+        } else {
+            paths.push(argument);
+        }
+    }
+    if paths.is_empty() {
+        return Ok(failure("touch: missing operand"));
+    }
     let update_both = !update_access && !update_modified;
-    for path in arguments
-        .iter()
-        .filter(|argument| !argument.starts_with('-'))
-    {
+    for path in paths {
         let path = emulator.runtime.resolve_access_path(path);
+        if no_create && !host.directory_exists(&path) && host.virtual_file_size(&path).is_none() {
+            match host.try_read_file(&path, Engine::Bash, depth) {
+                Ok(None) => continue,
+                Ok(Some(_)) | Err(HostError::AccessDenied | HostError::NotDirectory) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         let touched = if host.directory_exists(&path) {
             if !host.can_search_path(&path) {
                 Err(HostError::AccessDenied)

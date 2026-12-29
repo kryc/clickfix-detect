@@ -45,6 +45,7 @@ changing timestamps for denied reads or file-only operands.
 Modeled external POSIX `ls` and `find` also record successful directory reads.
 Bash glob expansion likewise records successfully read directories.
 Bash `touch -a` and `touch -m` update only the selected timestamp.
+Bash `touch -c` avoids creating missing files, and `--` ends option parsing.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
