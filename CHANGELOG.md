@@ -34,6 +34,7 @@ move the relevant entries into a dated section.
 - Avoid native-stack growth for supported positional-argument batch calls in pipelines.
 - Use bounded-stack batch calls after literal `echo` pipeline stages.
 - Continue positional batch calls after literal `echo` command prefixes.
+- Continue safely expanded batch labels in pipelines without growing the native stack.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

@@ -6862,6 +6862,23 @@ fn positional_piped_batch_calls_preserve_native_child_output() {
 }
 
 #[test]
+fn environment_expanded_pipeline_calls_preserve_native_child_output() {
+    let script = "set TARGET=body\ncall :outer needle\ngoto :eof\n:outer\ncall :%TARGET% %1 | findstr needle && echo matched\nexit /b\n:body\necho %1\nexit /b\n";
+    let fallback = script.replace(":%TARGET% %1 |", ":%TARGET%%UNSET% %1 |");
+    let mut results = Vec::new();
+    for source in [script, fallback.as_str()] {
+        let mut runbox = Runbox::new(AnalysisLimits::default());
+        results.push(
+            cmd_emulator::CmdEmulator::new()
+                .emulate_batch(source, &mut runbox, 0)
+                .unwrap(),
+        );
+    }
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[0].stdout, ["needle", "matched"]);
+}
+
+#[test]
 fn positional_batch_calls_later_in_pipeline_preserve_input() {
     let script = "call :outer needle\ngoto :eof\n:outer\necho needle | call :body %1 && echo matched\nexit /b\n:body\nfindstr %1\nexit /b\n";
     let fallback = script.replace("call :body %1 &&", "call :body %1%UNSET% &&");

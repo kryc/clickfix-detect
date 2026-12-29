@@ -203,7 +203,8 @@ impl CmdEmulator {
     ) -> Result<BatchCallStart, CmdError> {
         let mut parts = program.parts.as_slice();
         loop {
-            let Some((pipeline_start, call_index, end)) = self.find_pipeline_call(document, parts)
+            let Some((pipeline_start, call_index, end)) =
+                self.find_pipeline_call(document, parts, host)
             else {
                 if parts.len() == program.parts.len() {
                     return Ok(BatchCallStart::NotHandled);
@@ -332,6 +333,7 @@ impl CmdEmulator {
         &self,
         document: &ParsedDocument,
         parts: &[ast::ChainPart],
+        host: &dyn Host,
     ) -> Option<(usize, usize, usize)> {
         let start = parts
             .windows(2)
@@ -358,10 +360,10 @@ impl CmdEmulator {
                     && matches!(&part.command.kind, CommandKind::Simple { command, .. }
                         if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("echo"))
             })
-            && self.safe_pipeline_call_arguments(document, candidate.call);
+            && self.safe_pipeline_call_arguments(document, candidate.call, host);
         if !candidate.groups.is_empty()
             || (expanded && !safe_expansion)
-            || !self.batch_call_has_label(document, candidate.call)
+            || (!safe_expansion && !self.batch_call_has_label(document, candidate.call))
             || !self.pipeline_call_stages_supported(
                 document,
                 &parts[start..end],
@@ -404,40 +406,75 @@ impl CmdEmulator {
             }
             batch_call_candidate(document, &part.command).is_some_and(|candidate| {
                 candidate.groups.is_empty()
-                    && (!render_core(document, candidate.call).contains(['%', '!'])
-                        || Some(index) == safe_expansion_index)
-                    && self.batch_call_has_label(document, candidate.call)
+                    && (Some(index) == safe_expansion_index
+                        || (!render_core(document, candidate.call).contains(['%', '!'])
+                            && self.batch_call_has_label(document, candidate.call)))
             })
         })
     }
 
-    fn safe_pipeline_call_arguments(&self, document: &ParsedDocument, command: &Command) -> bool {
+    fn safe_pipeline_call_arguments(
+        &self,
+        document: &ParsedDocument,
+        command: &Command,
+        host: &dyn Host,
+    ) -> bool {
         let CommandKind::Simple { arguments, .. } = &command.kind else {
             return false;
         };
         let Some((label, arguments)) = arguments.split_first() else {
             return false;
         };
-        if document.text(*label).contains(['%', '!']) {
-            return false;
-        }
         let Some(batch) = &self.batch else {
             return false;
         };
+        let Some(label) = document.text(*label).strip_prefix(':') else {
+            return false;
+        };
+        let label = if label.contains(['%', '!']) {
+            let Some(value) = self.safe_pipeline_variable(label, host) else {
+                return false;
+            };
+            value
+        } else {
+            label.to_owned()
+        };
+        if !batch.labels.contains_key(&label.to_ascii_lowercase()) {
+            return false;
+        }
         arguments.iter().all(|argument| {
             let argument = document.text(*argument);
             if !argument.contains(['%', '!']) {
                 return true;
             }
-            let Some(digit) = argument.strip_prefix('%').filter(|digit| digit.len() == 1) else {
-                return false;
-            };
-            let Some(index) = digit.chars().next().and_then(|digit| digit.to_digit(10)) else {
-                return false;
-            };
-            let value = batch.argument(index as usize);
-            !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            self.safe_pipeline_variable(argument, host).is_some()
         })
+    }
+
+    fn safe_pipeline_variable(&self, expression: &str, host: &dyn Host) -> Option<String> {
+        let value = if let Some(digit) = expression.strip_prefix('%').filter(|s| s.len() == 1) {
+            let index = digit.chars().next()?.to_digit(10)?;
+            self.batch.as_ref()?.argument(index as usize)
+        } else {
+            let name = expression.strip_prefix('%')?.strip_suffix('%')?;
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                || name.as_bytes()[0].is_ascii_digit()
+                || ["CD", "ERRORLEVEL", "RANDOM", "DATE", "TIME"]
+                    .iter()
+                    .any(|special| name.eq_ignore_ascii_case(special))
+                || self
+                    .loop_variables
+                    .contains_key(&name.chars().next()?.to_ascii_uppercase())
+            {
+                return None;
+            }
+            host.environment(name)?.to_owned()
+        };
+        (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .then_some(value)
     }
 
     fn execute_program_parts(

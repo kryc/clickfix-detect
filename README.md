@@ -335,8 +335,8 @@ native child commands also share that inherited cursor; pipeline objects are
 rendered as UTF-8 lines for native children without consuming inherited stdin.
 PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
-Batch label calls that forward simple positional arguments in pipelines use
-bounded-stack continuations when preceding commands are literal `echo` stages.
+Batch label calls with simple positional or environment expansions in pipelines
+use bounded-stack continuations when preceding commands are literal `echo` stages.
 Modeled native text utilities can also be used as pipeline stages, including
 argumentless invocations.
 PowerShell output commands enumerate incoming pipeline values without inventing
