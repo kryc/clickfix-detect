@@ -68,6 +68,16 @@ fn native_pipeline_receives_each_output_value_as_a_line() {
 }
 
 #[test]
+fn write_output_enumerates_multiple_pipeline_values() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator
+        .emulate("Write-Output 'one' 'two' | Write-Output", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["one", "two"]);
+}
+
+#[test]
 fn nested_pipeline_preserves_host_output_and_forwards_objects() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

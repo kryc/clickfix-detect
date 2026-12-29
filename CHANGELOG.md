@@ -25,6 +25,7 @@ move the relevant entries into a dated section.
 - Model PowerShell console line reads from inherited stdin.
 - Forward inherited PowerShell stdin to direct native child commands.
 - Forward PowerShell pipeline values as lines to native child commands.
+- Preserve individual values when PowerShell output commands receive pipeline input.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

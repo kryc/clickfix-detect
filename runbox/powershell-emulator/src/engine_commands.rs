@@ -214,7 +214,15 @@ impl PowerShellEmulator {
                     values.push(value);
                 }
                 if values.is_empty() {
-                    values.push(self.variables.get("input").cloned().unwrap_or(Value::Null));
+                    let input = self.variables.get("input").cloned().unwrap_or(Value::Null);
+                    match input {
+                        Value::Array(items) | Value::TypedArray { values: items, .. }
+                            if !no_enumerate =>
+                        {
+                            values.extend(items);
+                        }
+                        value => values.push(value),
+                    }
                 }
                 for value in &values {
                     self.push_stdout(value.as_string(), true);
