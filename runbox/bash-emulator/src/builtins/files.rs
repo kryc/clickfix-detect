@@ -627,18 +627,21 @@ pub(super) fn gzip_command(
         ));
     }
     let file = arguments.iter().find(|argument| !argument.starts_with('-'));
-    let (compressed, mut causes) = if let Some(path) = file {
+    let (file_bytes, mut causes) = if let Some(path) = file {
         let path = emulator.runtime.resolve_access_path(path);
         let bytes =
             match read_utility_file(host, "gzip", &path, "No such file or directory", depth)? {
                 Ok(bytes) => bytes,
                 Err(output) => return Ok(output),
             };
-        (bytes, vec![CausalEntity::VirtualFile { path }])
-    } else if let Some(raw_input) = raw_input {
-        (raw_input.to_vec(), input_causes.to_vec())
+        (Some(bytes), vec![CausalEntity::VirtualFile { path }])
     } else {
-        (input.join("\n").into_bytes(), input_causes.to_vec())
+        (None, input_causes.to_vec())
+    };
+    let Ok((compressed, _compressed_reservation)) =
+        stage_gzip_input(file_bytes, raw_input, input, host, depth)
+    else {
+        return Ok(failure("gzip: input exceeded analysis limits"));
     };
     let limit = host.limits().max_artifact_bytes;
     let decoded = match read_bounded(
@@ -700,6 +703,57 @@ pub(super) fn gzip_command(
         causes,
         ..CommandOutput::default()
     })
+}
+
+fn stage_gzip_input(
+    file_bytes: Option<Vec<u8>>,
+    raw_input: Option<&[u8]>,
+    input: &[String],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(Vec<u8>, Option<emulator_core::memory::MemoryReservation>), ()> {
+    let input_len = if let Some(bytes) = &file_bytes {
+        Some(bytes.len())
+    } else if let Some(bytes) = raw_input {
+        Some(bytes.len())
+    } else {
+        input
+            .iter()
+            .try_fold(input.len().saturating_sub(1), |size, line| {
+                size.checked_add(line.len())
+            })
+    };
+    let reservation = input_len.ok_or(()).and_then(|length| {
+        host.memory_budget()
+            .map(|budget| budget.reserve(length))
+            .transpose()
+            .map_err(|_| ())
+    });
+    let Ok(reservation) = reservation else {
+        host.record_resource_limit(Engine::Bash, depth, "gzip input memory limit reached");
+        return Err(());
+    };
+    let compressed = if let Some(bytes) = file_bytes {
+        bytes
+    } else {
+        let mut bytes = Vec::new();
+        if bytes.try_reserve_exact(input_len.unwrap_or(0)).is_err() {
+            host.record_resource_limit(Engine::Bash, depth, "gzip input memory limit reached");
+            return Err(());
+        }
+        if let Some(input) = raw_input {
+            bytes.extend_from_slice(input);
+        } else {
+            for (index, line) in input.iter().enumerate() {
+                if index > 0 {
+                    bytes.push(b'\n');
+                }
+                bytes.extend_from_slice(line.as_bytes());
+            }
+        }
+        bytes
+    };
+    Ok((compressed, reservation))
 }
 
 #[derive(Debug, Default)]
