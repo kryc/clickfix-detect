@@ -537,25 +537,27 @@ fn numeric(value: &str) -> i64 {
 
 fn read(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> CommandOutput {
     let ifs = emulator.ifs(host);
+    let raw = arguments.iter().any(|argument| {
+        argument
+            .strip_prefix('-')
+            .is_some_and(|flags| flags.contains('r'))
+    });
     let names = arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
         .collect::<Vec<_>>();
-    let (line, terminated) = emulator
-        .stdin
-        .as_mut()
-        .and_then(InputStream::read_line)
-        .unwrap_or_default();
+    let (line, terminated) = read_shell_line(emulator.stdin.as_mut(), raw);
     if names.is_empty() {
-        emulator.runtime.variables.insert("REPLY".into(), line);
+        emulator
+            .runtime
+            .variables
+            .insert("REPLY".into(), read_chars(&line));
         return status(i32::from(!terminated));
     }
-    let mut remaining = line.as_str();
+    let mut remaining = line.as_slice();
     for (index, name) in names.iter().enumerate() {
         let value = if index + 1 == names.len() {
-            let rest = remaining
-                .trim_start_matches(|character| is_ifs_whitespace(character, &ifs))
-                .trim_end_matches(|character| is_ifs_whitespace(character, &ifs));
+            let rest = trim_read_whitespace(remaining, &ifs);
             let (field, after) = next_read_field(rest, &ifs);
             if after.is_empty() {
                 field
@@ -570,38 +572,100 @@ fn read(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> C
         emulator
             .runtime
             .variables
-            .insert((*name).clone(), value.into());
+            .insert((*name).clone(), read_chars(value));
     }
     status(i32::from(!terminated))
 }
 
-fn is_ifs_whitespace(character: char, ifs: &str) -> bool {
-    matches!(character, ' ' | '\t' | '\n') && ifs.contains(character)
+#[derive(Clone, Copy)]
+struct ReadChar {
+    value: char,
+    escaped: bool,
 }
 
-fn next_read_field<'a>(input: &'a str, ifs: &str) -> (&'a str, &'a str) {
-    let input = input.trim_start_matches(|character| is_ifs_whitespace(character, ifs));
-    let Some((index, separator)) = input
-        .char_indices()
-        .find(|(_, character)| ifs.contains(*character))
+fn read_shell_line(input: Option<&mut InputStream>, raw: bool) -> (Vec<ReadChar>, bool) {
+    let Some(input) = input else {
+        return (Vec::new(), false);
+    };
+    let mut result = Vec::new();
+    loop {
+        let Some((line, terminated)) = input.read_line() else {
+            return (result, false);
+        };
+        let mut characters = line.chars();
+        let mut continued = false;
+        while let Some(value) = characters.next() {
+            if value == '\\' && !raw {
+                if let Some(value) = characters.next() {
+                    result.push(ReadChar {
+                        value,
+                        escaped: true,
+                    });
+                } else {
+                    continued = true;
+                }
+            } else {
+                result.push(ReadChar {
+                    value,
+                    escaped: false,
+                });
+            }
+        }
+        if !continued || !terminated {
+            return (result, terminated && !continued);
+        }
+    }
+}
+
+fn read_chars(input: &[ReadChar]) -> String {
+    input.iter().map(|character| character.value).collect()
+}
+
+fn is_ifs_whitespace(character: ReadChar, ifs: &str) -> bool {
+    !character.escaped
+        && matches!(character.value, ' ' | '\t' | '\n')
+        && ifs.contains(character.value)
+}
+
+fn trim_read_start<'a>(input: &'a [ReadChar], ifs: &str) -> &'a [ReadChar] {
+    let start = input
+        .iter()
+        .position(|character| !is_ifs_whitespace(*character, ifs))
+        .unwrap_or(input.len());
+    &input[start..]
+}
+
+fn trim_read_whitespace<'a>(input: &'a [ReadChar], ifs: &str) -> &'a [ReadChar] {
+    let input = trim_read_start(input, ifs);
+    let end = input
+        .iter()
+        .rposition(|character| !is_ifs_whitespace(*character, ifs))
+        .map_or(0, |index| index + 1);
+    &input[..end]
+}
+
+fn next_read_field<'a>(input: &'a [ReadChar], ifs: &str) -> (&'a [ReadChar], &'a [ReadChar]) {
+    let input = trim_read_start(input, ifs);
+    let Some(index) = input
+        .iter()
+        .position(|character| !character.escaped && ifs.contains(character.value))
     else {
-        return (input, "");
+        return (input, &[]);
     };
     let field = &input[..index];
     let mut rest = &input[index..];
-    if is_ifs_whitespace(separator, ifs) {
-        rest = rest.trim_start_matches(|character| is_ifs_whitespace(character, ifs));
-        if let Some(character) = rest
-            .chars()
-            .next()
-            .filter(|character| ifs.contains(*character))
+    if is_ifs_whitespace(input[index], ifs) {
+        rest = trim_read_start(rest, ifs);
+        if rest
+            .first()
+            .is_some_and(|character| !character.escaped && ifs.contains(character.value))
         {
-            rest = &rest[character.len_utf8()..];
+            rest = &rest[1..];
         }
     } else {
-        rest = &rest[separator.len_utf8()..];
+        rest = &rest[1..];
     }
-    rest = rest.trim_start_matches(|character| is_ifs_whitespace(character, ifs));
+    rest = trim_read_start(rest, ifs);
     (field, rest)
 }
 

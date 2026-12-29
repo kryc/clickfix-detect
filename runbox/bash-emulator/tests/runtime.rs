@@ -2038,6 +2038,43 @@ fn read_at_eof_clears_destination_variables() {
 }
 
 #[test]
+fn read_interprets_backslashes_unless_raw_mode_is_requested() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(b"one\\ two,three\\,four\njoin\\\ncontinued\nraw\\ space\n".to_vec());
+    let result = emulator
+        .emulate(
+            r#"IFS=' ,'; read a b; printf '<%s>|<%s>\n' "$a" "$b"
+IFS=; read joined; printf '<%s>\n' "$joined"
+read -r raw; printf '<%s>\n' "$raw""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout_bytes.as_deref(),
+        Some(b"<one two>|<three,four>\n<joincontinued>\n<raw\\ space>\n".as_slice())
+    );
+}
+
+#[test]
+fn read_escape_handling_preserves_reply_and_eof_status() {
+    for (input, expected) in [
+        (b"\\  value\\ \n".as_slice(), b"<  value >|0".as_slice()),
+        (b"abc\\\n".as_slice(), b"<abc>|1".as_slice()),
+        (b"abc\\".as_slice(), b"<abc>|1".as_slice()),
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        let mut emulator = BashEmulator::new();
+        emulator.set_stdin(input.to_vec());
+        let result = emulator
+            .emulate(r#"read; printf '<%s>|%s' "$REPLY" "$?""#, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout_bytes.as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn failed_redirected_commands_restore_stdin() {
     for source in [
         "{ while true; do echo loop; done; } < /tmp/lines",

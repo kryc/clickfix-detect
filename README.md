@@ -343,6 +343,8 @@ non-ASCII whitespace in input values.
 Bash `read` uses the configured `IFS` and preserves the final variable's remainder.
 Without variable names, `read` stores the unsplit line in `REPLY`.
 At EOF, `read` clears its destination variables and returns a failure status.
+By default, `read` interprets backslash escapes and line continuations; `-r`
+preserves backslashes.
 Batch label calls with simple positional or environment expansions in pipelines
 use bounded-stack continuations when preceding commands are literal `echo` stages.
 Modeled native text utilities can also be used as pipeline stages, including
