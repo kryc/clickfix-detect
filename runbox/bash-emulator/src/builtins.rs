@@ -544,6 +544,10 @@ fn read(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> C
     let Some((line, terminated)) = emulator.stdin.as_mut().and_then(InputStream::read_line) else {
         return status(1);
     };
+    if names.is_empty() {
+        emulator.runtime.variables.insert("REPLY".into(), line);
+        return status(i32::from(!terminated));
+    }
     let mut remaining = line.as_str();
     for (index, name) in names.iter().enumerate() {
         let value = if index + 1 == names.len() {

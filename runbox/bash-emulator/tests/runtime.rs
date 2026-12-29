@@ -2006,6 +2006,20 @@ read -r a b; printf '<%s>|<%s>\n' "$a" "$b""#,
 }
 
 #[test]
+fn read_without_names_sets_reply_without_splitting() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(b"  alpha,beta  \n".to_vec());
+    let result = emulator
+        .emulate(r#"IFS=,; read -r; printf '<%s>' "$REPLY""#, &mut host, 0)
+        .unwrap();
+    assert_eq!(
+        result.stdout_bytes.as_deref(),
+        Some(b"<  alpha,beta  >".as_slice())
+    );
+}
+
+#[test]
 fn failed_redirected_commands_restore_stdin() {
     for source in [
         "{ while true; do echo loop; done; } < /tmp/lines",
