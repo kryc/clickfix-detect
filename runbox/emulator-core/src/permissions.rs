@@ -14,7 +14,7 @@ pub enum ModeUpdate {
 ///
 /// # Errors
 ///
-/// Returns host resource-limit errors.
+/// Returns path traversal or host resource-limit errors.
 pub fn apply_to_path(
     host: &mut dyn Host,
     path: &str,
@@ -22,9 +22,7 @@ pub fn apply_to_path(
     engine: Engine,
     depth: usize,
 ) -> Result<ModeUpdate, HostError> {
-    if !host.can_search_path(path) {
-        return Err(HostError::AccessDenied);
-    }
+    host.check_path_search(path)?;
     if host.file_mode(path).is_some() || !host.directory_exists(path) {
         return apply_to_file(host, path, specification, engine, depth);
     }
@@ -48,7 +46,7 @@ pub fn apply_to_path(
 ///
 /// # Errors
 ///
-/// Returns host resource-limit errors.
+/// Returns path traversal or host resource-limit errors.
 pub fn apply_to_file(
     host: &mut dyn Host,
     path: &str,
@@ -56,9 +54,7 @@ pub fn apply_to_file(
     engine: Engine,
     depth: usize,
 ) -> Result<ModeUpdate, HostError> {
-    if !host.can_search_path(path) {
-        return Err(HostError::AccessDenied);
-    }
+    host.check_path_search(path)?;
     if apply_mode(0, specification).is_none() {
         return Ok(ModeUpdate::Invalid);
     }

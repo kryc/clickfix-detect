@@ -279,6 +279,22 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn chmod_reports_file_parent_and_continues() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"").unwrap();
+    host.add_virtual_file("/tmp/target", b"").unwrap();
+    let result = BashEmulator::new()
+        .emulate("chmod 700 /tmp/parent/../target /tmp/target", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert_eq!(host.virtual_file_mode("/tmp/target"), Some(0o700));
+}
+
+#[test]
 fn touch_rejects_file_parent_in_target_paths() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/parent", b"file").unwrap();

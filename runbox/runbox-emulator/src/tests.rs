@@ -5527,6 +5527,42 @@ fn linux_external_directory_reads_update_access_timestamps() {
 }
 
 #[test]
+fn posix_external_chmod_reports_file_parent_and_continues() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/parent", b"")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/target", b"")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "/usr/bin/chmod".into(),
+            args: vec![
+                "700".into(),
+                "/tmp/parent/../target".into(),
+                "/tmp/target".into(),
+            ],
+            command_line: "chmod 700 /tmp/parent/../target /tmp/target".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert_eq!(runbox.host().virtual_file_mode("/tmp/target"), Some(0o700));
+}
+
+#[test]
 fn linux_external_ls_and_find_report_file_parent_components() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

@@ -700,6 +700,10 @@ impl Runbox {
                     errors.push(format!("chmod: {path}: Permission denied"));
                     continue;
                 }
+                Err(HostError::NotDirectory) => {
+                    errors.push(format!("chmod: {path}: Not a directory"));
+                    continue;
+                }
                 Err(error) => return Err(error.into()),
             };
             match update {
