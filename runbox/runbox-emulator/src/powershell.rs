@@ -39,7 +39,12 @@ impl Runbox {
                             )
                             .with_data("decoded_bytes", script.len().to_string()),
                         );
-                        return self.emulate_powershell(&script, &intent.current_directory, depth);
+                        return self.emulate_powershell_with_stdin(
+                            &script,
+                            &intent.current_directory,
+                            &intent.stdin,
+                            depth,
+                        );
                     }
                     Err(error) => {
                         let message = format!("invalid PowerShell encoded command: {error}");
@@ -77,7 +82,12 @@ impl Runbox {
                 return self.emulate_powershell_stdin(intent);
             }
             let script = arguments[index + 1..].join(" ");
-            return self.emulate_powershell(&script, &intent.current_directory, depth);
+            return self.emulate_powershell_with_stdin(
+                &script,
+                &intent.current_directory,
+                &intent.stdin,
+                depth,
+            );
         }
 
         let script = arguments
@@ -87,7 +97,12 @@ impl Runbox {
             .collect::<Vec<_>>()
             .join(" ");
         if !script.is_empty() {
-            self.emulate_powershell(&script, &intent.current_directory, depth)?;
+            self.emulate_powershell_with_stdin(
+                &script,
+                &intent.current_directory,
+                &intent.stdin,
+                depth,
+            )?;
         }
         Ok(())
     }
@@ -113,9 +128,10 @@ impl Runbox {
         let path = &self.resolve_launch_path(&intent.current_directory, path);
         match self.host.try_read_file(path, Engine::Runbox, depth) {
             Ok(Some(bytes)) => {
-                return self.emulate_powershell(
+                return self.emulate_powershell_with_stdin(
                     &String::from_utf8_lossy(&bytes),
                     &intent.current_directory,
+                    &intent.stdin,
                     depth,
                 )
             }
@@ -156,14 +172,26 @@ impl Runbox {
         current_directory: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
-        if let Some(frame) = self.process_frames.last_mut() {
-            frame.stdin_consumed = Some(0);
-        }
+        self.emulate_powershell_with_stdin(script, current_directory, &[], depth)
+    }
+
+    pub(crate) fn emulate_powershell_with_stdin(
+        &mut self,
+        script: &str,
+        current_directory: &str,
+        stdin: &[u8],
+        depth: usize,
+    ) -> Result<(), RunboxError> {
         let mut emulator = PowerShellEmulator::new();
+        emulator.set_stdin(stdin.to_vec());
         if !current_directory.is_empty() {
             emulator.set_current_directory(current_directory);
         }
-        let result = emulator.emulate(script, self, depth)?;
+        let result = emulator.emulate(script, self, depth);
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(emulator.stdin_consumed());
+        }
+        let result = result?;
         let stderr_bytes = emulator.stderr_bytes();
         self.record_process_result_with_stream_bytes(
             &result.stdout,

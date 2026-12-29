@@ -137,6 +137,8 @@ pub struct PowerShellEmulator {
     web_sessions: HashMap<String, BTreeMap<String, Value>>,
     stdout: Vec<StdoutEntry>,
     error_output: Vec<StderrEntry>,
+    stdin: Vec<u8>,
+    stdin_position: usize,
     emitted_values: Vec<Value>,
     output_capture_depth: usize,
     flow: FlowControl,
@@ -260,6 +262,37 @@ impl PowerShellEmulator {
             .into_iter()
             .map(|entry| entry.text)
             .collect()
+    }
+
+    /// Set inherited input and reset its byte cursor.
+    pub fn set_stdin(&mut self, stdin: Vec<u8>) {
+        self.stdin = stdin;
+        self.stdin_position = 0;
+    }
+
+    /// Return the number of inherited input bytes read.
+    #[must_use]
+    pub fn stdin_consumed(&self) -> usize {
+        self.stdin_position
+    }
+
+    fn read_console_line(&mut self) -> Value {
+        let remaining = &self.stdin[self.stdin_position..];
+        if remaining.is_empty() {
+            return Value::Null;
+        }
+        let end = remaining
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .unwrap_or(remaining.len());
+        let value = String::from_utf8_lossy(&remaining[..end]).into_owned();
+        let terminator = match remaining.get(end) {
+            Some(b'\r') if remaining.get(end + 1) == Some(&b'\n') => 2,
+            Some(_) => 1,
+            None => 0,
+        };
+        self.stdin_position += end + terminator;
+        Value::String(value)
     }
 
     /// Return the modeled stdout bytes without draining the output items.

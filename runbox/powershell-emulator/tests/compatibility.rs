@@ -12,6 +12,26 @@ fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
 }
 
 #[test]
+fn console_readline_tracks_bytes_across_submissions_and_eof() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    emulator.set_stdin(b"A\r\n\rB\nlast\xff".to_vec());
+    for (expected, consumed) in [("A", 3), ("", 4), ("B", 6), ("last\u{fffd}", 11)] {
+        let result = emulator
+            .emulate("Write-Output ([Console]::ReadLine())", &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, [expected]);
+        assert_eq!(emulator.stdin_consumed(), consumed);
+        emulator.drain_stdout();
+    }
+    let result = emulator
+        .emulate("$line = [Console]::ReadLine()", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.last_value, Some(powershell_emulator::Value::Null));
+    assert_eq!(emulator.stdin_consumed(), 11);
+}
+
+#[test]
 fn powershell_decompression_uses_shared_memory_budget() {
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gzip.write_all(&[b'a'; 128]).unwrap();

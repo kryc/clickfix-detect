@@ -699,6 +699,7 @@ impl PowerShellEmulator {
         }
 
         match (normalized_type.as_str(), normalized_method.as_str()) {
+            ("console", "readline") if args.is_empty() => Ok(self.read_console_line()),
             ("convert", "frombase64string") => {
                 let input = args.first().map_or_else(String::new, Value::as_string);
                 match decode_base64(&input) {

@@ -22,6 +22,7 @@ move the relevant entries into a dated section.
 - Report missing or unreadable modeled Windows text-utility file operands.
 - Propagate accounted-memory exhaustion through synchronous child dispatch.
 - Normalize virtual handle-read memory-limit errors across host adapters.
+- Model PowerShell console line reads from inherited stdin.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

@@ -2286,6 +2286,87 @@ fn powershell_child_stdout_preserves_no_newline() {
 }
 
 #[test]
+fn powershell_console_readline_consumes_inherited_stdin() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec![
+                "-Command".into(),
+                "Write-Output ([Console]::ReadLine()); Write-Output ([Console]::ReadLine())".into(),
+            ],
+            command_line: "pwsh console stdin test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"first\r\nsecond\nremaining".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"first\nsecond\n", "scheduled {scheduled}");
+        assert_eq!(result.stdin_consumed, Some(14), "scheduled {scheduled}");
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/reader.ps1", b"Write-Output ([Console]::ReadLine())")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_mode("/reader.ps1", 0o755)
+        .unwrap();
+    for (program, args) in [
+        ("pwsh", vec!["-File", "/reader.ps1"]),
+        ("/reader.ps1", vec![]),
+    ] {
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: program.into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: program.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"first\nremaining\n".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdout, b"first\n", "{program}");
+        assert_eq!(result.stdin_consumed, Some(6), "{program}");
+    }
+
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "pwsh -c 'Write-Output ([Console]::ReadLine())'; cat".into(),
+            ],
+            command_line: "bash console stdin test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"first\nremaining\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"first\nremaining\n");
+}
+
+#[test]
 fn powershell_command_dash_executes_inherited_stdin() {
     for (input, expected, code) in [
         (
