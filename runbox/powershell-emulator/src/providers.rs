@@ -10,8 +10,8 @@ use crate::provider_paths::{
     sorted_named_values, Provider, ProviderPath,
 };
 use emulator_core::{
-    normalize_windows_path, script_signature_extension_supported, ScriptSignatureInspection,
-    ScriptSignatureStatus, ScriptSigner,
+    normalize_windows_path, script_signature_extension_supported, HostError,
+    ScriptSignatureInspection, ScriptSignatureStatus, ScriptSigner,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1001,13 +1001,14 @@ impl PowerShellEmulator {
         )
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn copy_filesystem_item(
         &mut self,
         source: &str,
         destination: &str,
         move_item: bool,
         recurse: bool,
+        arguments: &[String],
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
@@ -1027,7 +1028,20 @@ impl PowerShellEmulator {
         let bytes = if move_source {
             None
         } else {
-            host.read_file(&source.path, Engine::PowerShell, depth)
+            match host.try_read_file(&source.path, Engine::PowerShell, depth) {
+                Ok(bytes) => bytes,
+                Err(HostError::AccessDenied) => {
+                    let command = if move_item { "Move-Item" } else { "Copy-Item" };
+                    self.content_read_error(
+                        format!("{command}: access denied: {}", source.path),
+                        arguments,
+                        host,
+                        depth,
+                    )?;
+                    return Ok(Some(Value::Null));
+                }
+                Err(error) => return Err(error.into()),
+            }
         };
         if move_source || bytes.is_some() {
             let destination_path =
@@ -1159,7 +1173,9 @@ impl PowerShellEmulator {
             let target = format!("{destination_root}{suffix}");
             if move_item {
                 finish_move(host, file, &target, depth)?;
-            } else if let Some(bytes) = host.read_file(file, Engine::PowerShell, depth) {
+            } else if let Some(bytes) =
+                self.read_content_file("Copy-Item", file, arguments, host, depth)?
+            {
                 host.write_file(&target, &bytes, false, Engine::PowerShell, depth)?;
                 if let Some(attributes) = host.file_attributes(file) {
                     host.set_file_attributes(&target, attributes, Engine::PowerShell, depth)?;

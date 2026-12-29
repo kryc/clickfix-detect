@@ -310,6 +310,7 @@ impl PowerShellEmulator {
                     &destination,
                     command.starts_with("move") || command == "mv",
                     find_switch(arguments, "-recurse").is_some(),
+                    arguments,
                     host,
                     depth,
                 )?;

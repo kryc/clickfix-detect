@@ -170,7 +170,7 @@ impl PowerShellEmulator {
         Ok(None)
     }
 
-    fn content_read_error(
+    pub(crate) fn content_read_error(
         &mut self,
         message: String,
         arguments: &[String],

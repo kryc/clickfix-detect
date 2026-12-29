@@ -584,6 +584,63 @@ fn rename_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn copy_item_reports_unreadable_source_and_honors_error_action() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let source = r"c:\users\analysis\private.txt";
+    let destination = r"c:\users\analysis\copy.txt";
+    host.add_virtual_file(source, b"private").unwrap();
+    host.set_virtual_file_mode(source, 0).unwrap();
+    let result = emulator
+        .emulate(
+            r#"Copy-Item "c:\users\analysis\private.txt" "c:\users\analysis\copy.txt"; Write-Output "after""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    assert_eq!(host.virtual_file(destination), None);
+    emulator
+        .emulate(
+            r#"Copy-Item "c:\users\analysis\private.txt" "c:\users\analysis\copy.txt" -ErrorAction SilentlyContinue"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(emulator.drain_stderr().is_empty());
+    let result = emulator
+        .emulate(
+            r#"try { Copy-Item "c:\users\analysis\private.txt" "c:\users\analysis\copy.txt" -ErrorAction Stop } catch { Write-Output "caught" }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
+fn recursive_copy_reports_unreadable_files_and_copies_other_files() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\tree\private.txt", b"private")
+        .unwrap();
+    host.set_virtual_file_mode(r"c:\tree\private.txt", 0)
+        .unwrap();
+    host.add_virtual_file(r"c:\tree\public.txt", b"public")
+        .unwrap();
+    emulator
+        .emulate(r#"Copy-Item "c:\tree" "c:\copy" -Recurse"#, &mut host, 0)
+        .unwrap();
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    assert_eq!(host.virtual_file(r"c:\copy\private.txt"), None);
+    assert_eq!(
+        host.virtual_file(r"c:\copy\public.txt"),
+        Some(b"public".as_slice())
+    );
+}
+
+#[test]
 fn models_content_tail_delimiters_encodings_and_newlines() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
