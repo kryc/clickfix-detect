@@ -566,6 +566,24 @@ fn move_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn rename_item_does_not_require_file_read_permission() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let source = r"c:\users\analysis\private.txt";
+    let destination = r"c:\users\analysis\renamed.txt";
+    host.add_virtual_file(source, b"private").unwrap();
+    host.set_virtual_file_mode(source, 0).unwrap();
+    run(
+        &mut emulator,
+        &mut host,
+        r#"Rename-Item "c:\users\analysis\private.txt" "renamed.txt""#,
+    );
+    assert_eq!(host.virtual_file(source), None);
+    assert_eq!(host.virtual_file(destination), Some(b"private".as_slice()));
+    assert_eq!(host.virtual_file_mode(destination), Some(0));
+}
+
+#[test]
 fn models_content_tail_delimiters_encodings_and_newlines() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

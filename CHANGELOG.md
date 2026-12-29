@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Rename unreadable virtual files with PowerShell `Rename-Item`.
 - Move unreadable virtual files with PowerShell `Move-Item`.
 - Check PowerShell `Test-Path` with metadata rather than file-read permission.
 - Generate cmd `FOR /L` values on demand and stop at integer overflow.
