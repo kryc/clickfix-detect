@@ -41,14 +41,38 @@ impl PowerShellEmulator {
             ("io.file", "copy" | "move") => {
                 let source = args.first().map_or_else(String::new, Value::as_string);
                 let destination = args.get(1).map_or_else(String::new, Value::as_string);
+                let overwrite = args.get(2).is_some_and(Value::truthy);
+                if emulator_core::normalize_path_for(host.platform(), &source)
+                    == emulator_core::normalize_path_for(host.platform(), &destination)
+                {
+                    return Err(PowerShellError::Evaluation(
+                        "source and destination are the same file".into(),
+                    ));
+                }
+                if !overwrite
+                    && (host.virtual_file_size(&destination).is_some()
+                        || host
+                            .read_file(&destination, Engine::PowerShell, depth)
+                            .is_some())
+                {
+                    return Err(PowerShellError::Evaluation(
+                        "destination file already exists".into(),
+                    ));
+                }
                 if method == "move" {
                     if !host.move_file(&source, &destination, Engine::PowerShell, depth)? {
                         return Err(PowerShellError::Evaluation(
                             "virtual file move failed".into(),
                         ));
                     }
-                } else if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
+                } else if let Some(bytes) =
+                    host.try_read_file(&source, Engine::PowerShell, depth)?
+                {
                     host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
+                } else {
+                    return Err(PowerShellError::Evaluation(
+                        "source file does not exist".into(),
+                    ));
                 }
                 Value::Null
             }

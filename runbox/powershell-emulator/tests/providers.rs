@@ -1149,6 +1149,47 @@ fn dotnet_file_move_does_not_read_file_contents() {
 }
 
 #[test]
+fn dotnet_file_copy_and_move_respect_overwrite() {
+    for method in ["Copy", "Move"] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/source", b"source").unwrap();
+        host.add_virtual_file("/tmp/target", b"target").unwrap();
+        let script = format!(
+            "try {{ [IO.File]::{method}('/tmp/source', '/tmp/target') }} catch {{ 'exists' }}; \
+             try {{ [IO.File]::{method}('/tmp/missing', '/tmp/new') }} catch {{ 'missing' }}"
+        );
+        let result = PowerShellEmulator::new()
+            .emulate(&script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["exists", "missing"], "{method}");
+        assert_eq!(host.virtual_file("/tmp/source"), Some(b"source".as_slice()));
+        assert_eq!(host.virtual_file("/tmp/target"), Some(b"target".as_slice()));
+        assert!(host.virtual_file("/tmp/new").is_none());
+        let script = format!("[IO.File]::{method}('/tmp/source', '/tmp/target', $true)");
+        PowerShellEmulator::new()
+            .emulate(&script, &mut host, 0)
+            .unwrap();
+        assert_eq!(host.virtual_file("/tmp/target"), Some(b"source".as_slice()));
+        assert_eq!(host.virtual_file("/tmp/source").is_none(), method == "Move");
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\file", b"source").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"try { [IO.File]::Copy('C:\Temp\file', 'c:\temp\FILE', $true) } catch { 'same' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["same"]);
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\file"),
+        Some(b"source".as_slice())
+    );
+}
+
+#[test]
 fn dotnet_temp_path_uses_virtual_platform_environment() {
     for (mut host, expected) in [
         (VirtualHost::linux(AnalysisLimits::default()), "/tmp/"),

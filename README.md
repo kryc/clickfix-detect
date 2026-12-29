@@ -122,7 +122,8 @@ PowerShell `.NET Directory.Exists` checks virtual directory metadata, including 
 PowerShell `.NET File.Exists` uses virtual metadata when the host provides it,
 without reading file content.
 PowerShell `.NET File.Move` delegates directly to the virtual host and reports
-missing sources.
+missing sources. Modeled `.NET File.Copy` and `File.Move` reject existing
+destinations unless their overwrite argument is true.
 PowerShell `.NET Directory.CreateDirectory` creates virtual directories and reports errors.
 PowerShell `.NET Directory.GetFiles` supports filename `*`/`?` patterns and
 top-directory or recursive searches, with directory access checks. Patterns
