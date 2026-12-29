@@ -1124,6 +1124,31 @@ fn dotnet_file_exists_uses_metadata_without_reading_content() {
 }
 
 #[test]
+fn dotnet_file_move_does_not_read_file_contents() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/private", b"secret").unwrap();
+    host.set_virtual_file_mode("/tmp/private", 0).unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            [IO.File]::Move('/tmp/private', '/tmp/moved')
+            try { [IO.File]::Move('/tmp/missing', '/tmp/other') } catch { 'missing' }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["missing"]);
+    assert!(host.virtual_file("/tmp/private").is_none());
+    assert_eq!(host.virtual_file("/tmp/moved"), Some(b"secret".as_slice()));
+    assert_eq!(host.virtual_file_mode("/tmp/moved"), Some(0));
+    assert_eq!(host.snapshot().limits_reached, 0);
+}
+
+#[test]
 fn dotnet_temp_path_uses_virtual_platform_environment() {
     for (mut host, expected) in [
         (VirtualHost::linux(AnalysisLimits::default()), "/tmp/"),

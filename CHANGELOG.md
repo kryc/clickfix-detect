@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move PowerShell .NET files without requiring content-read permission.
 - Check PowerShell .NET file existence via metadata when available.
 - Resolve PowerShell .NET temporary paths from the virtual platform environment.
 - Make PowerShell .NET path combination and filename extraction platform-aware.

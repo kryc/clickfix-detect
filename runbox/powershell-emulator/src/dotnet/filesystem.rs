@@ -42,9 +42,7 @@ impl PowerShellEmulator {
                 let source = args.first().map_or_else(String::new, Value::as_string);
                 let destination = args.get(1).map_or_else(String::new, Value::as_string);
                 if method == "move" {
-                    if host.read_file(&source, Engine::PowerShell, depth).is_some()
-                        && !host.move_file(&source, &destination, Engine::PowerShell, depth)?
-                    {
+                    if !host.move_file(&source, &destination, Engine::PowerShell, depth)? {
                         return Err(PowerShellError::Evaluation(
                             "virtual file move failed".into(),
                         ));
