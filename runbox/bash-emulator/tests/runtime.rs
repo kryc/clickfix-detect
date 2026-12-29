@@ -448,6 +448,32 @@ fn rm_does_not_remove_working_directory_for_empty_operand() {
 }
 
 #[test]
+fn rm_does_not_treat_f_in_a_filename_as_force() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate("rm /tmp/missing-file", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("No such file")));
+
+    host.add_virtual_file("/tmp/-f", b"data").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/tmp");
+    let result = emulator.emulate("rm -- -f", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert!(host.virtual_file("/tmp/-f").is_none());
+    let result = emulator.emulate("rm -- -f", &mut host, 0).unwrap();
+    assert_ne!(result.exit_code, 0);
+    let result = emulator
+        .emulate("rm --force /tmp/missing-file", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
 fn bash_paths_preserve_spaces_in_quoted_file_operands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"parent").unwrap();

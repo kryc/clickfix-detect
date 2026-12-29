@@ -103,14 +103,35 @@ pub(super) fn rm(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
-    let recursive = arguments
-        .iter()
-        .any(|argument| matches!(argument.as_str(), "-r" | "-R" | "-rf" | "-fr"));
-    let force = arguments.iter().any(|argument| argument.contains('f'));
-    for path in arguments
-        .iter()
-        .filter(|argument| !argument.starts_with('-'))
-    {
+    let mut recursive = false;
+    let mut force = false;
+    let mut options = true;
+    let mut paths = Vec::new();
+    for argument in arguments {
+        if options && argument == "--" {
+            options = false;
+        } else if options && argument == "--force" {
+            force = true;
+        } else if options && argument == "--recursive" {
+            recursive = true;
+        } else if options && argument.starts_with("--") {
+            return Ok(failure(format!("rm: unrecognized option '{argument}'")));
+        } else if options && argument.starts_with('-') && argument.len() > 1 {
+            for flag in argument[1..].chars() {
+                match flag {
+                    'f' => force = true,
+                    'r' | 'R' => recursive = true,
+                    _ => return Ok(failure(format!("rm: invalid option -- '{flag}'"))),
+                }
+            }
+        } else {
+            paths.push(argument);
+        }
+    }
+    if paths.is_empty() && !force {
+        return Ok(failure("rm: missing operand"));
+    }
+    for path in paths {
         if path.is_empty() {
             if force {
                 continue;
