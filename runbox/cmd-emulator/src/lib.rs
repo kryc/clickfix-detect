@@ -66,6 +66,8 @@ pub(crate) struct CommandOutput {
 struct PendingBatchCall {
     call_depth: usize,
     execution_depth: usize,
+    continuation_depth: usize,
+    group_trace_depth: Option<usize>,
     stdout_start: usize,
     stderr_start: usize,
     trace_layers: usize,
@@ -417,16 +419,8 @@ impl CmdEmulator {
         {
             return Ok(BatchCallStart::NotHandled);
         }
-        let is_call = |part: &ast::ChainPart| {
-            part.command.group.is_none()
-                && part.command.redirections.is_empty()
-                && matches!(
-                    &part.command.kind,
-                    CommandKind::Simple { command, .. }
-                        if unquote_and_unescape(document.text(*command))
-                            .eq_ignore_ascii_case("call")
-                )
-        };
+        let is_call =
+            |part: &ast::ChainPart| batch_call_candidate(document, &part.command).is_some();
         if !parts.iter().any(is_call) {
             return Ok(BatchCallStart::NotHandled);
         }
@@ -463,10 +457,15 @@ impl CmdEmulator {
             if !should_run {
                 continue;
             }
-            let call_document = ParsedDocument::parse(&render_core(document, &part.command));
+            let (call, grouped) =
+                batch_call_candidate(document, &part.command).expect("selected call exists");
+            if grouped {
+                emit_group_command(document, &part.command, host, depth)?;
+            }
+            let call_document = ParsedDocument::parse(&render_core(document, call));
             match self.start_plain_batch_call(
                 &call_document,
-                depth,
+                depth.saturating_add(usize::from(grouped)),
                 (
                     result.stdout.len() + output.stdout.len(),
                     result.stderr.len() + output.stderr.len(),
@@ -478,10 +477,10 @@ impl CmdEmulator {
                     result.stdout.extend(output.stdout);
                     result.stderr.extend(output.stderr);
                     result.code = output.code;
-                    pending
-                        .last_mut()
-                        .expect("pending call exists")
-                        .continuation = Some(BatchContinuation {
+                    let pending = pending.last_mut().expect("pending call exists");
+                    pending.continuation_depth = depth;
+                    pending.group_trace_depth = grouped.then_some(depth);
+                    pending.continuation = Some(BatchContinuation {
                         document: document.clone(),
                         program: Program {
                             parts: parts[offset..].to_vec(),
@@ -490,6 +489,10 @@ impl CmdEmulator {
                     return Ok(BatchCallStart::Started);
                 }
                 BatchCallStart::Completed(call_output) => {
+                    if grouped {
+                        host.check_analysis_limit()?;
+                        Self::emit_command_output(&call_output, host, depth);
+                    }
                     self.runtime.error_level = call_output.code;
                     output.stdout.extend(call_output.stdout);
                     output.stderr.extend(call_output.stderr);
@@ -600,6 +603,8 @@ impl CmdEmulator {
         pending.push(PendingBatchCall {
             call_depth,
             execution_depth: depth,
+            continuation_depth: depth,
+            group_trace_depth: None,
             stdout_start: output_start.0,
             stderr_start: output_start.1,
             trace_layers,
@@ -673,7 +678,10 @@ impl CmdEmulator {
                         .call_depth()
         }) {
             let call = pending.pop().expect("pending call exists");
-            for _ in 0..call.trace_layers {
+            for trace_depth in std::iter::repeat(call.execution_depth)
+                .take(call.trace_layers)
+                .chain(call.group_trace_depth)
+            {
                 host.check_analysis_limit()?;
                 for (stream, lines) in [
                     ("stdout", &result.stdout[call.stdout_start..]),
@@ -682,7 +690,7 @@ impl CmdEmulator {
                     for line in lines {
                         host.emit(
                             TraceEvent::new(
-                                call.execution_depth,
+                                trace_depth,
                                 Engine::Cmd,
                                 EventKind::Output,
                                 line.clone(),
@@ -697,7 +705,7 @@ impl CmdEmulator {
                 let resumed = self.start_chained_batch_call(
                     &continuation.document,
                     &continuation.program,
-                    call.execution_depth,
+                    call.continuation_depth,
                     result,
                     pending,
                     host,
@@ -716,7 +724,7 @@ impl CmdEmulator {
                             &continuation,
                             result,
                             host,
-                            call.execution_depth,
+                            call.continuation_depth,
                         )?;
                     }
                 }
@@ -1206,6 +1214,59 @@ fn route_output(
             let entry = files.entry(path).or_insert_with(|| (append, Vec::new()));
             entry.1.extend(lines);
         }
+    }
+}
+
+fn emit_group_command(
+    document: &ParsedDocument,
+    command: &Command,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), HostError> {
+    host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
+    host.emit(
+        TraceEvent::new(
+            depth,
+            Engine::Cmd,
+            EventKind::Command,
+            "emulated cmd command",
+        )
+        .with_data("command", render_core(document, command)),
+    );
+    Ok(())
+}
+
+fn batch_call_candidate<'a>(
+    document: &ParsedDocument,
+    command: &'a Command,
+) -> Option<(&'a Command, bool)> {
+    if !command.redirections.is_empty() {
+        return None;
+    }
+    let (candidate, grouped) = if let Some(group) = &command.group {
+        if render_core(document, command).contains(['%', '!']) {
+            return None;
+        }
+        let [part] = group.parts.as_slice() else {
+            return None;
+        };
+        if part.operator != ChainOperator::Always
+            || part.command.group.is_some()
+            || !part.command.redirections.is_empty()
+        {
+            return None;
+        }
+        (&part.command, true)
+    } else {
+        (command, false)
+    };
+    match &candidate.kind {
+        CommandKind::Simple { command, .. }
+            if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call") =>
+        {
+            Some((candidate, grouped))
+        }
+        _ => None,
     }
 }
 

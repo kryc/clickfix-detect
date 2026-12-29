@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Continue simple grouped batch calls without native recursion.
 - Report missing PowerShell `Copy-Item` and `Move-Item` sources.
 - Report PowerShell `Copy-Item` destination access failures without aborting by default.
 - Report unreadable PowerShell `Copy-Item` sources and honor `-ErrorAction`.

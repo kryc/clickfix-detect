@@ -49,7 +49,8 @@ remaining extended commands.
 Standalone batch `CALL :label` lines use iterative continuations, including
 ordinary expansion and supported double-expanded labels. Label calls in
 non-pipeline command chains can also use continuations, including successive
-label calls after skipped or unsuccessful calls. Grouped calls, pipelines, and
+label calls after skipped or unsuccessful calls. A single unexpanded label call
+in a group can also use a continuation. More complex groups, pipelines, and
 other repeated-expansion forms still use recursive execution. Batch `FOR /L`
 generates values as needed and stops at integer overflow.
 Parenthesized pipelines return their captured output without leaking
