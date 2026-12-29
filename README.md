@@ -30,6 +30,8 @@ unexpected trailing expression tokens as syntax errors.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.
+PowerShell pipeline collection builtins are organized separately from the
+remaining extended commands.
 Standalone batch `CALL :label` lines use iterative continuations, including
 ordinary expansion and supported double-expanded labels. Compound calls and
 other repeated-expansion forms still use recursive execution.
