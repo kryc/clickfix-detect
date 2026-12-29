@@ -313,8 +313,8 @@ virtual directory; standalone embedders can set it with their
 `set_current_directory` methods.
 PowerShell propagates its current location through command, process, and
 modeled COM launch paths.
-PowerShell child launches currently leave inherited stdin unread and report
-zero bytes consumed; the emulator does not yet model PowerShell stdin.
+PowerShell and cmd child launches currently leave inherited stdin unread and
+report zero bytes consumed; their emulators do not yet model inherited stdin.
 Unredirected native-child stderr retains its bytes and newline boundaries
 through PowerShell process results; PowerShell redirection remains line-oriented.
 `RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;

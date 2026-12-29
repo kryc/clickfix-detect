@@ -5,6 +5,9 @@ use crate::{Runbox, RunboxError};
 
 impl Runbox {
     pub(crate) fn emulate_cmd(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         let (arguments, depth) = (&intent.args, intent.depth);
         let delayed_expansion = arguments
             .iter()

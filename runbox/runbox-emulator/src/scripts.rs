@@ -303,6 +303,11 @@ impl Runbox {
             "resolving shell association",
         )?;
         let extension = extension(path);
+        if matches!(extension.as_str(), "cmd" | "bat") {
+            if let Some(frame) = self.process_frames.last_mut() {
+                frame.stdin_consumed = Some(0);
+            }
+        }
         let bytes = match self
             .host
             .try_read_file(path, Engine::ShellAssociation, depth)

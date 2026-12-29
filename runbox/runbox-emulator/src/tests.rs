@@ -2337,6 +2337,81 @@ fn powershell_child_reports_unconsumed_stdin() {
 }
 
 #[test]
+fn cmd_child_reports_unconsumed_stdin() {
+    for (command, scheduled) in [
+        ("echo ok", false),
+        ("echo ok", true),
+        ("", false),
+        ("", true),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_trace_events: 0,
+            ..AnalysisLimits::default()
+        });
+        let intent = ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), command.into()],
+            command_line: "cmd.exe stdin-test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdin_consumed, Some(0), "{command:?}, {scheduled}");
+    }
+
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\script.bat", b"@echo ok")
+        .unwrap();
+    for path in [r"C:\Temp\script.bat", r"C:\Temp\missing.cmd"] {
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: path.into(),
+                args: Vec::new(),
+                command_line: path.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"retained".to_vec(),
+                current_directory: r"C:\Temp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdin_consumed, Some(0), "{path}");
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "cmd.exe /c echo ok; cat".into()],
+            command_line: "bash -c cmd-stdin-test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"ok\nretained\n");
+}
+
+#[test]
 fn powershell_child_exit_status_is_preserved_without_tracing() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,
