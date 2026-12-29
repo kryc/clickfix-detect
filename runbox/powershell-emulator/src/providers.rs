@@ -1279,6 +1279,24 @@ impl PowerShellEmulator {
             return Ok(Some(Value::Null));
         }
 
+        if let Err(error) = host.check_path_search(&destination.path) {
+            let command = if move_item { "Move-Item" } else { "Copy-Item" };
+            let message = match error {
+                HostError::AccessDenied => {
+                    format!("{command}: access denied: {}", destination.path)
+                }
+                HostError::NotDirectory => {
+                    format!(
+                        "{command}: path component is not a directory: {}",
+                        destination.path
+                    )
+                }
+                error => return Err(error.into()),
+            };
+            self.file_operation_error(message, arguments, host, depth)?;
+            return Ok(Some(Value::Null));
+        }
+
         let destination_root = if self.filesystem_directory_exists(&destination.path, host, depth) {
             format!(
                 "{}{separator}{}",

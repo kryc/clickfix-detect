@@ -508,6 +508,24 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn powershell_posix_recursive_transfers_check_destination_traversal() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    assert!(host.set_virtual_directory_mode("/tmp/locked", 0).unwrap());
+    for command in ["Copy-Item", "Move-Item"] {
+        let mut emulator = PowerShellEmulator::new();
+        let script = format!(
+            "try {{ {command} '/tmp/tree' '/tmp/locked/../copy' -Recurse -ErrorAction Stop }} catch {{ Write-Output caught }}"
+        );
+        let output = emulator.emulate(&script, &mut host, 0).unwrap();
+        assert_eq!(output.stdout, ["caught"]);
+        assert!(host.virtual_file("/tmp/copy/file").is_none());
+        assert_eq!(host.virtual_file("/tmp/tree/file"), Some(&b"data"[..]));
+    }
+}
+
+#[test]
 fn powershell_posix_recursive_remove_keeps_literal_backslash_sibling() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
