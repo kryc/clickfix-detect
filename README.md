@@ -49,6 +49,8 @@ Bash `touch -c` avoids creating missing files, and `--` ends option parsing.
 Bash `touch -r` copies selected access and modification times from a virtual
 reference file or directory; an empty reference is rejected.
 Bash `touch` updates existing file timestamps without modifying file contents.
+Runbox process and network data types remain available from the `emulator-core`
+crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Organize Runbox process and network data types into their respective modules.
 - Update existing Bash `touch` targets without requiring content write access.
 - Reject empty Bash `touch` reference paths.
 - Support Bash `touch -r` reference timestamps.

@@ -35,8 +35,11 @@ pub use binary_inspector::{
 };
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use host::{with_execution, Host};
-pub use network::{NetworkPolicy, NetworkResponder};
-pub use process::{ProcessId, ProcessRecord, ProcessState};
+pub use network::{
+    NetworkActivity, NetworkIntent, NetworkOutcome, NetworkPolicy, NetworkRequest,
+    NetworkResponder, NetworkResponse,
+};
+pub use process::{ProcessId, ProcessIntent, ProcessRecord, ProcessResult, ProcessState};
 pub use profile::{
     AnalysisLimits, ClockSource, HostPlatform, RandomSource, RunboxProfile, VirtualTime,
 };
@@ -339,141 +342,6 @@ pub struct CausalEdge {
     pub to: CausalEntity,
     pub relation: CausalRelation,
     pub depth: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProcessIntent {
-    pub program: String,
-    pub args: Vec<String>,
-    pub command_line: String,
-    pub origin: String,
-    pub depth: usize,
-    #[serde(default)]
-    pub stdin: Vec<u8>,
-    #[serde(default)]
-    pub current_directory: String,
-    #[serde(default)]
-    pub causes: Vec<CausalEntity>,
-}
-
-impl ProcessIntent {
-    /// Decode stdin as lines for text-oriented process models.
-    #[must_use]
-    pub fn stdin_lines(&self) -> Vec<String> {
-        String::from_utf8_lossy(&self.stdin)
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProcessResult {
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-    pub exit_code: i32,
-    /// Bytes consumed from stdin, or `None` when the model does not report it.
-    #[serde(default)]
-    pub stdin_consumed: Option<usize>,
-    #[serde(default)]
-    pub causes: Vec<CausalEntity>,
-}
-
-impl ProcessResult {
-    /// Decode stdout as lines for text-oriented process consumers.
-    #[must_use]
-    pub fn stdout_lines(&self) -> Vec<String> {
-        String::from_utf8_lossy(&self.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// Decode stderr as lines for text-oriented process consumers.
-    #[must_use]
-    pub fn stderr_lines(&self) -> Vec<String> {
-        String::from_utf8_lossy(&self.stderr)
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NetworkIntent {
-    pub method: String,
-    pub url: String,
-    pub origin: String,
-    pub depth: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NetworkRequest {
-    pub method: String,
-    pub url: String,
-    pub headers: BTreeMap<String, String>,
-    pub body: Vec<u8>,
-    pub origin: String,
-    pub depth: usize,
-}
-
-impl From<NetworkRequest> for NetworkIntent {
-    fn from(request: NetworkRequest) -> Self {
-        Self {
-            method: request.method,
-            url: request.url,
-            origin: request.origin,
-            depth: request.depth,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NetworkResponse {
-    pub status: u16,
-    pub headers: BTreeMap<String, String>,
-    pub body: Vec<u8>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NetworkOutcome {
-    Attempted,
-    Blocked,
-    Fixture,
-    Responded,
-    Fetched,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NetworkActivity {
-    pub method: String,
-    pub url: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub final_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub redirect_urls: Vec<String>,
-    pub origin: String,
-    pub depth: usize,
-    pub outcome: NetworkOutcome,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_bytes: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-impl NetworkResponse {
-    #[must_use]
-    pub fn text(body: impl Into<String>) -> Self {
-        Self {
-            status: 200,
-            headers: BTreeMap::from([("content-type".into(), "text/plain; charset=utf-8".into())]),
-            body: body.into().into_bytes(),
-        }
-    }
 }
 
 #[derive(Debug)]

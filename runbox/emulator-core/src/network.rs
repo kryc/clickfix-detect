@@ -1,6 +1,82 @@
-use std::time::Duration;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, time::Duration};
 
-use crate::{NetworkRequest, NetworkResponse};
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkIntent {
+    pub method: String,
+    pub url: String,
+    pub origin: String,
+    pub depth: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: Vec<u8>,
+    pub origin: String,
+    pub depth: usize,
+}
+
+impl From<NetworkRequest> for NetworkIntent {
+    fn from(request: NetworkRequest) -> Self {
+        Self {
+            method: request.method,
+            url: request.url,
+            origin: request.origin,
+            depth: request.depth,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkResponse {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkOutcome {
+    Attempted,
+    Blocked,
+    Fixture,
+    Responded,
+    Fetched,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkActivity {
+    pub method: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_urls: Vec<String>,
+    pub origin: String,
+    pub depth: usize,
+    pub outcome: NetworkOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl NetworkResponse {
+    #[must_use]
+    pub fn text(body: impl Into<String>) -> Self {
+        Self {
+            status: 200,
+            headers: BTreeMap::from([("content-type".into(), "text/plain; charset=utf-8".into())]),
+            body: body.into().into_bytes(),
+        }
+    }
+}
 
 /// Supplies virtual responses without requiring a real network connection.
 ///
@@ -77,7 +153,6 @@ pub(crate) fn send(
     policy: &NetworkPolicy,
     request: &NetworkRequest,
 ) -> Result<NetworkFetch, String> {
-    use std::collections::BTreeMap;
     use std::io::Read;
 
     use url::Url;
