@@ -33,6 +33,7 @@ move the relevant entries into a dated section.
 - Account for PowerShell console input staging in the soft memory budget.
 - Avoid native-stack growth for supported positional-argument batch calls in pipelines.
 - Use bounded-stack batch calls after literal `echo` pipeline stages.
+- Continue positional batch calls after literal `echo` command prefixes.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

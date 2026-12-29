@@ -351,8 +351,7 @@ impl CmdEmulator {
         let candidate = batch_call_candidate(document, command)?;
         let expanded = render_core(document, command).contains(['%', '!']);
         let safe_expansion = expanded
-            && start == 0
-            && parts[start..index].iter().all(|part| {
+            && parts[..index].iter().all(|part| {
                 part.command.group.is_none()
                     && part.command.redirections.is_empty()
                     && !render_core(document, &part.command).contains(['%', '!'])

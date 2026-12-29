@@ -878,7 +878,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..14 {
+    for mode in 0..15 {
         let mut script = String::from(if mode >= 12 {
             "call :level0 argument\ngoto :eof\n"
         } else {
@@ -905,7 +905,8 @@ fn check_deep_piped_calls() {
                     index + 1
                 ),
                 12 => format!("call :level{} %1 | echo piped", index + 1),
-                _ => format!("echo piped | call :level{} %1", index + 1),
+                13 => format!("echo piped | call :level{} %1", index + 1),
+                _ => format!("echo before & call :level{} %1 | echo piped", index + 1),
             };
             script.push_str(&format!(":level{index}\n{call} & echo returned\nexit /b\n"));
         }
@@ -923,7 +924,7 @@ fn check_deep_piped_calls() {
                 assert_eq!(result.stdout.len(), 401);
                 assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
             }
-            2 | 4 => {
+            2 | 4 | 14 => {
                 assert_eq!(result.stdout, ["before", "piped", "returned"]);
             }
             8 => assert_eq!(result.stdout, ["returned"]),
