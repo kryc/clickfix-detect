@@ -349,6 +349,8 @@ PowerShell retains its separate regex-based wildcard rules and reuses compiled
 patterns within provider and property filters.
 `emulator_core::content` provides chunk-addressed compressed storage with
 bounded decompression caching and incremental content building.
+Live-file range reads decompress only the unfinished blocks intersecting the
+requested range rather than materializing the entire unfinished chunk.
 `VirtualHost` stores captured artefacts in this compressed store and exposes
 their complete bytes through `artifact_content` and `artifact_content_range`.
 Executable path lookup uses file metadata, and binary inspection probes the

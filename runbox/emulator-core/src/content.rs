@@ -288,6 +288,38 @@ impl ContentBuilder {
         Ok(bytes)
     }
 
+    fn append_pending_range(
+        &self,
+        from: usize,
+        to: usize,
+        output: &mut Vec<u8>,
+    ) -> Result<(), ContentStoreError> {
+        let block_bytes = self.pending_blocks.len() * LIVE_TAIL_BLOCK_SIZE;
+        if from < block_bytes {
+            let block_end = to.min(block_bytes);
+            for index in from / LIVE_TAIL_BLOCK_SIZE..=(block_end - 1) / LIVE_TAIL_BLOCK_SIZE {
+                let block_start = index * LIVE_TAIL_BLOCK_SIZE;
+                let bytes = self.pending_blocks[index].1.decompress()?;
+                output.extend_from_slice(
+                    bytes
+                        .get(
+                            from.saturating_sub(block_start)
+                                ..block_end.min(block_start + bytes.len()) - block_start,
+                        )
+                        .ok_or(ContentStoreError::InvalidChunk)?,
+                );
+            }
+        }
+        if to > block_bytes {
+            output.extend_from_slice(
+                self.tail
+                    .get(from.saturating_sub(block_bytes)..to - block_bytes)
+                    .ok_or(ContentStoreError::InvalidChunk)?,
+            );
+        }
+        Ok(())
+    }
+
     fn append_with(
         &mut self,
         mut bytes: &[u8],
@@ -344,12 +376,9 @@ impl ContentBuilder {
                         .ok_or(ContentStoreError::InvalidChunk)?,
                 );
             } else if index == self.chunks.len() {
-                let pending = self.pending_bytes()?;
-                output.extend_from_slice(
-                    pending
-                        .get(from..to.min(pending.len()))
-                        .ok_or(ContentStoreError::InvalidChunk)?,
-                );
+                let pending_len =
+                    self.pending_blocks.len() * LIVE_TAIL_BLOCK_SIZE + self.tail.len();
+                self.append_pending_range(from, to.min(pending_len), &mut output)?;
             } else {
                 return Err(ContentStoreError::InvalidChunk);
             }
@@ -674,6 +703,24 @@ mod tests {
                 assert_eq!(
                     builder.read_range(offset, length).unwrap(),
                     bytes[start..end]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_ranges_cross_pending_blocks_and_tail() {
+        let bytes = (0..(LIVE_TAIL_BLOCK_SIZE * 5 + 13))
+            .map(|index| u8::try_from(index % 251).unwrap())
+            .collect::<Vec<_>>();
+        let mut builder = ContentBuilder::new(true);
+        builder.append_shared(&bytes, &mut LiveChunkPool::default());
+        for offset in [0_usize, 1023, 1024, 2047, 4095, 5119, 5120, 5132] {
+            for length in [1, 2, 1024, 4096, usize::MAX] {
+                let end = offset.saturating_add(length).min(bytes.len());
+                assert_eq!(
+                    builder.read_range(offset, length).unwrap(),
+                    bytes[offset..end]
                 );
             }
         }
