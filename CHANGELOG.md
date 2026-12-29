@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve the current cmd status for `exit` and `exit /b` without an explicit code.
 - Resume multiple literal batch calls within a cmd pipeline without growing the native stack.
 - Resume cmd batch calls following a skipped pipeline without growing the native stack.
 - Include modeled file and directory attributes and POSIX modes in Runbox snapshots.

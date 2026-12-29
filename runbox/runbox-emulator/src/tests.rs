@@ -5134,6 +5134,23 @@ fn multiple_piped_batch_calls_preserve_streams_and_restore_input() {
 }
 
 #[test]
+fn batch_exit_without_code_preserves_errorlevel() {
+    for (argument, expected) in [("", "missed"), (" 0", "matched")] {
+        let mut runbox = Runbox::new(AnalysisLimits::default());
+        let script = format!("call :body && echo matched || echo missed\ngoto :eof\n:body\necho other | findstr needle\nexit /b{argument}\n");
+        let result = cmd_emulator::CmdEmulator::new()
+            .emulate_batch(&script, &mut runbox, 0)
+            .unwrap();
+        assert_eq!(result.stdout, [expected]);
+    }
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    let result = cmd_emulator::CmdEmulator::new()
+        .emulate("echo other | findstr needle & exit", &mut runbox, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+}
+
+#[test]
 fn failed_piped_batch_call_restores_inherited_input() {
     let mut emulator = cmd_emulator::CmdEmulator::new();
     let mut limited = Runbox::new(AnalysisLimits {

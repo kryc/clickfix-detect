@@ -714,8 +714,9 @@ fn exit(emulator: &mut CmdEmulator, rest: &str) -> CommandOutput {
     let code = words
         .iter()
         .find(|word| !word.eq_ignore_ascii_case("/b"))
-        .and_then(|word| word.parse().ok())
-        .unwrap_or(0);
+        .map_or(emulator.runtime.error_level, |word| {
+            word.parse().unwrap_or(0)
+        });
     if words.iter().any(|word| word.eq_ignore_ascii_case("/b"))
         && emulator.request_batch_action(BatchAction::Return(code))
     {
