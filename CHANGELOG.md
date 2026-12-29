@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report PowerShell child launch errors through stderr and nonzero exit status.
 - Move the `VirtualHost` host-trait implementation into a separate module.
 - Separate PowerShell .NET compression dispatch into a dedicated module.
 - Restrict PowerShell `.NET Directory.GetFiles` to accessible direct children.

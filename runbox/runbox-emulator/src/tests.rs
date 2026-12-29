@@ -1875,6 +1875,90 @@ fn powershell_launched_children_inherit_the_current_directory() {
 }
 
 #[test]
+fn powershell_launch_errors_fail_without_depending_on_trace() {
+    for args in [
+        vec!["-File", r"C:\Temp\missing.ps1"],
+        vec!["-File"],
+        vec!["-EncodedCommand", "not-base64!"],
+        vec!["-EncodedCommand"],
+        vec!["-Command"],
+    ] {
+        for (trace_limit, scheduled) in [(0, false), (100, false), (0, true), (100, true)] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_trace_events: trace_limit,
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "powershell".into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: "powershell".into(),
+                origin: "test".into(),
+                depth: 1,
+                stdin: Vec::new(),
+                current_directory: r"C:\Temp".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let result = runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap();
+                assert_eq!(
+                    runbox.host().processes()[0].state,
+                    emulator_core::ProcessState::Exited(result.exit_code)
+                );
+                result
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_ne!(
+                result.exit_code, 0,
+                "{args:?}, trace {trace_limit}, scheduled {scheduled}"
+            );
+            assert!(
+                !result.stderr.is_empty(),
+                "{args:?}, trace {trace_limit}, scheduled {scheduled}"
+            );
+        }
+    }
+}
+
+#[test]
+fn powershell_file_launch_reports_unreadable_script() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/no-read.ps1", b"Write-Output ran")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_file_mode("/tmp/no-read.ps1", 0)
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "powershell".into(),
+            args: vec!["-File".into(), "/tmp/no-read.ps1".into()],
+            command_line: "powershell -File /tmp/no-read.ps1".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("cannot read file")));
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
 fn bash_launch_errors_return_failure_in_direct_and_scheduled_processes() {
     use emulator_core::ProcessState;
 

@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use emulator_core::{ArtifactKind, Engine, EventKind, Host, ProcessIntent, TraceEvent};
+use emulator_core::{ArtifactKind, Engine, EventKind, Host, HostError, ProcessIntent, TraceEvent};
 use powershell_emulator::PowerShellEmulator;
 
 use crate::command_line::find_argument;
@@ -39,39 +39,37 @@ impl Runbox {
                         return self.emulate_powershell(&script, &intent.current_directory, depth);
                     }
                     Err(error) => {
-                        self.host.unsupported(
-                            Engine::Runbox,
-                            depth,
-                            &format!("invalid PowerShell encoded command: {error}"),
-                        );
+                        let message = format!("invalid PowerShell encoded command: {error}");
+                        self.host.unsupported(Engine::Runbox, depth, &message);
+                        self.record_process_error(Engine::Runbox, depth, &message, 1);
                         return Ok(());
                     }
                 }
             }
+            self.record_process_error(
+                Engine::Runbox,
+                depth,
+                "PowerShell -EncodedCommand requires an argument",
+                1,
+            );
+            return Ok(());
         }
 
         if let Some(index) = find_argument(arguments, &["-file", "-f"]) {
-            if let Some(path) = arguments.get(index + 1) {
-                let path = &self.resolve_launch_path(&intent.current_directory, path);
-                if let Some(bytes) = self.host.read_file(path, Engine::Runbox, depth) {
-                    return self.emulate_powershell(
-                        &String::from_utf8_lossy(&bytes),
-                        &intent.current_directory,
-                        depth,
-                    );
-                }
-                self.host.unsupported(
-                    Engine::Runbox,
-                    depth,
-                    &format!(
-                        "PowerShell -File target is absent from the virtual filesystem: {path}"
-                    ),
-                );
-                return Ok(());
-            }
+            return self
+                .dispatch_powershell_file(arguments.get(index + 1).map(String::as_str), intent);
         }
 
         if let Some(index) = find_argument(arguments, &["-command", "-c"]) {
+            if index + 1 == arguments.len() {
+                self.record_process_error(
+                    Engine::Runbox,
+                    depth,
+                    "PowerShell -Command requires an argument",
+                    1,
+                );
+                return Ok(());
+            }
             let script = arguments[index + 1..].join(" ");
             return self.emulate_powershell(&script, &intent.current_directory, depth);
         }
@@ -85,6 +83,49 @@ impl Runbox {
         if !script.is_empty() {
             self.emulate_powershell(&script, &intent.current_directory, depth)?;
         }
+        Ok(())
+    }
+
+    fn dispatch_powershell_file(
+        &mut self,
+        path: Option<&str>,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
+        let depth = intent.depth;
+        let Some(path) = path else {
+            self.record_process_error(
+                Engine::Runbox,
+                depth,
+                "PowerShell -File requires an argument",
+                1,
+            );
+            return Ok(());
+        };
+        let path = &self.resolve_launch_path(&intent.current_directory, path);
+        match self.host.try_read_file(path, Engine::Runbox, depth) {
+            Ok(Some(bytes)) => {
+                return self.emulate_powershell(
+                    &String::from_utf8_lossy(&bytes),
+                    &intent.current_directory,
+                    depth,
+                )
+            }
+            Err(HostError::AccessDenied | HostError::NotDirectory) => {
+                self.record_process_error(
+                    Engine::Runbox,
+                    depth,
+                    &format!("PowerShell cannot read file: {path}"),
+                    1,
+                );
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+            Ok(None) => {}
+        }
+        let message =
+            format!("PowerShell -File target is absent from the virtual filesystem: {path}");
+        self.host.unsupported(Engine::Runbox, depth, &message);
+        self.record_process_error(Engine::Runbox, depth, &message, 1);
         Ok(())
     }
 

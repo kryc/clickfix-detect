@@ -244,6 +244,8 @@ Bash forwards inherited and redirected stdin to external processes.
 Associated shell scripts also inherit their caller's stdin bytes.
 Missing Bash script files and missing `-c` arguments produce diagnostics and
 nonzero exit statuses for both synchronous and scheduled launches.
+PowerShell launch errors likewise return diagnostics and nonzero status,
+including missing or unreadable files and invalid or missing command arguments.
 On POSIX platforms, explicit process paths also require searchable parent
 directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield
