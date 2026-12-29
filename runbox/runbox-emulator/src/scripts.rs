@@ -354,8 +354,14 @@ impl Runbox {
                 depth + 1,
             )
         } else if matches!(extension.as_str(), "cmd" | "bat") {
+            let (stdin, _reservation) = self.stage_process_stdin(
+                &intent.stdin,
+                Engine::Cmd,
+                depth + 1,
+                "batch stdin memory limit reached",
+            )?;
             let mut emulator = CmdEmulator::new();
-            emulator.set_stdin(intent.stdin.clone());
+            emulator.set_stdin(stdin);
             if !intent.current_directory.is_empty() {
                 emulator.set_current_directory(&intent.current_directory);
             }

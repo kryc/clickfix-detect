@@ -37,6 +37,7 @@ move the relevant entries into a dated section.
 - Continue safely expanded batch labels in pipelines without growing the native stack.
 - Account for cmd console input staging in the soft memory budget.
 - Account for inherited and piped cmd child input staging in the soft memory budget.
+- Account for associated batch-script input staging in the soft memory budget.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

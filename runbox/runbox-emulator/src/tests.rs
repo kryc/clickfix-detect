@@ -3150,6 +3150,65 @@ fn cmd_child_input_staging_shares_parent_memory_budget() {
 }
 
 #[test]
+fn associated_batch_input_staging_respects_memory_budget() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(9),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\test.bat", b"echo test")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: r"C:\test.bat".into(),
+            args: Vec::new(),
+            command_line: "batch input memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"0123456789".to_vec(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+    }
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(10),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\test.bat", b"echo test")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: r"C:\test.bat".into(),
+            args: Vec::new(),
+            command_line: "batch input boundary test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"0123456789".to_vec(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"test\n");
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn powershell_can_pipe_to_argumentless_native_utility() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let result = runbox
