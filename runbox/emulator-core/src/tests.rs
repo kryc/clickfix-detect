@@ -1845,6 +1845,53 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn recursive_directory_deletion_propagates_staging_memory_limit() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\dir\file.txt", b"abcde").unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.try_delete_directory(r"C:\dir", true, Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(!host.delete_directory(r"C:\dir", true, Engine::Runbox, 0));
+    assert_eq!(
+        host.virtual_file(r"C:\dir\file.txt"),
+        Some(b"abcde".as_slice())
+    );
+    assert!(host.directory_exists(r"C:\dir"));
+    assert!(host.deleted_files().is_empty());
+    drop(held);
+    assert!(host
+        .try_delete_directory(r"C:\dir", true, Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.deleted_file_content(1).unwrap(),
+        Some(b"abcde".to_vec())
+    );
+
+    let mut partial = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    partial.add_virtual_file(r"C:\dir\a", b"one").unwrap();
+    partial.add_virtual_file(r"C:\dir\b", b"large").unwrap();
+    assert!(matches!(
+        partial.try_delete_directory(r"C:\dir", true, Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(partial.directory_exists(r"C:\dir"));
+    assert!(partial.virtual_file(r"C:\dir\a").is_none());
+    assert_eq!(partial.virtual_file(r"C:\dir\b"), Some(b"large".as_slice()));
+    assert_eq!(
+        partial.deleted_file_content(1).unwrap(),
+        Some(b"one".to_vec())
+    );
+}
+
+#[test]
 fn virtual_inspection_staging_respects_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(2048),

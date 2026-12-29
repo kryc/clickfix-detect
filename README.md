@@ -357,7 +357,8 @@ ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion,
 positioned virtual-file write staging, inspectable append staging, move comparison and inspection,
 displaced- and deleted-file staging, virtual-file inspection, virtual-file read buffers and
 chunks decompressed for those operations use this budget, including unlinked
-files and live-file range reads. The read-only range accessor returns a
+files and live-file range reads. Fallible recursive deletion reports a memory
+limit when staging a child fails; earlier deletions remain in evidence. The read-only range accessor returns a
 memory-limit error without recording an event. With a configured memory limit,
 unlinked-file handle reads and positioned
 writes bypass the evidence decompression cache. Archive staging is also bounded

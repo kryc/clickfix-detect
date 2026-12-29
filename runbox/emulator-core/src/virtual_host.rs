@@ -1065,12 +1065,23 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> bool {
+        self.try_delete_directory(path, recurse, engine, depth)
+            .unwrap_or(false)
+    }
+
+    fn try_delete_directory(
+        &mut self,
+        path: &str,
+        recurse: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
         if self.directory_removal_denied(path, recurse) {
-            return false;
+            return Err(HostError::AccessDenied);
         }
         if self.evidence.is_exhausted() {
             self.record_evidence_limit(depth);
-            return false;
+            return Ok(false);
         }
         let normalized = self.normalize_path(path);
         let separator = self.path_separator();
@@ -1084,7 +1095,7 @@ impl Host for VirtualHost {
                 .keys()
                 .any(|candidate| candidate.starts_with(&prefix));
         if has_children && !recurse {
-            return false;
+            return Ok(false);
         }
         if recurse {
             let files = self
@@ -1094,12 +1105,12 @@ impl Host for VirtualHost {
                 .cloned()
                 .collect::<Vec<_>>();
             for file in files {
-                let removed = self.delete_file(&file, engine, depth);
+                let removed = self.delete_file_internal(&file, engine, depth, false)?;
                 if self.evidence.is_exhausted() {
-                    return false;
+                    return Ok(false);
                 }
                 if !removed {
-                    return false;
+                    return Ok(false);
                 }
             }
             self.directories
@@ -1119,20 +1130,7 @@ impl Host for VirtualHost {
             .with_data("found", removed.to_string())
             .with_data("recurse", recurse.to_string()),
         );
-        removed
-    }
-
-    fn try_delete_directory(
-        &mut self,
-        path: &str,
-        recurse: bool,
-        engine: Engine,
-        depth: usize,
-    ) -> Result<bool, HostError> {
-        if self.directory_removal_denied(path, recurse) {
-            return Err(HostError::AccessDenied);
-        }
-        Ok(self.delete_directory(path, recurse, engine, depth))
+        Ok(removed)
     }
 
     fn register_executable(
