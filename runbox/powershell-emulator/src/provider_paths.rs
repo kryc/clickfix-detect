@@ -149,19 +149,28 @@ pub(crate) fn add_filesystem_child(
     path: &str,
     directory: bool,
     recurse: bool,
+    posix: bool,
 ) {
-    let path = normalize_windows_path(path);
-    let prefix = format!("{}\\", root.trim_end_matches('\\'));
+    let path = if posix {
+        emulator_core::normalize_posix_path(path)
+    } else {
+        normalize_windows_path(path)
+    };
+    let separator = if posix { '/' } else { '\\' };
+    let prefix = format!("{}{separator}", root.trim_end_matches(separator));
     let Some(remainder) = path.strip_prefix(&prefix) else {
         return;
     };
     if remainder.is_empty() {
         return;
     }
-    if recurse || !remainder.contains('\\') {
+    if recurse || !remainder.contains(separator) {
         entries.insert(path, directory);
-    } else if let Some(first) = remainder.split('\\').next() {
-        entries.insert(format!("{root}\\{first}"), true);
+    } else if let Some(first) = remainder.split(separator).next() {
+        entries.insert(
+            format!("{}{separator}{first}", root.trim_end_matches(separator)),
+            true,
+        );
     }
 }
 

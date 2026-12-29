@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Enumerate POSIX PowerShell directories with correct names, boundaries and access checks.
 - Resolve PowerShell direct file paths using the virtual host's POSIX semantics.
 - Separate PowerShell output command dispatch into a dedicated module.
 - Preserve the current cmd status for `exit` and `exit /b` without an explicit code.

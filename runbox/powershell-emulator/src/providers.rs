@@ -37,8 +37,16 @@ fn finish_move(
 }
 
 fn has_blocked_ancestor(path: &str, blocked: &BTreeSet<String>) -> bool {
+    has_blocked_ancestor_with_separator(path, blocked, '\\')
+}
+
+fn has_blocked_ancestor_with_separator(
+    path: &str,
+    blocked: &BTreeSet<String>,
+    separator: char,
+) -> bool {
     let mut parent = path;
-    while let Some((ancestor, _)) = parent.rsplit_once('\\') {
+    while let Some((ancestor, _)) = parent.rsplit_once(separator) {
         if blocked.contains(ancestor) {
             return true;
         }
@@ -854,21 +862,31 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Vec<Value>, PowerShellError> {
-        let root = normalize_windows_path(path)
-            .trim_end_matches('\\')
-            .to_owned();
+        let posix =
+            host.platform() != emulator_core::HostPlatform::Windows && path.starts_with('/');
+        let separator = if posix { '/' } else { '\\' };
+        let normalized = if posix {
+            emulator_core::normalize_posix_path(path)
+        } else {
+            normalize_windows_path(path)
+        };
+        let root = if normalized == "/" {
+            normalized
+        } else {
+            normalized.trim_end_matches(separator).to_owned()
+        };
         let mut entries = BTreeMap::<String, bool>::new();
         for file in host.list_files(&root, Engine::PowerShell, depth) {
             if recurse {
-                add_filesystem_ancestors(&mut entries, &root, &file);
+                add_filesystem_ancestors(&mut entries, &root, &file, posix);
             }
-            add_filesystem_child(&mut entries, &root, &file, false, recurse);
+            add_filesystem_child(&mut entries, &root, &file, false, recurse, posix);
         }
         for directory in self.directories.values() {
-            add_filesystem_child(&mut entries, &root, directory, true, recurse);
+            add_filesystem_child(&mut entries, &root, directory, true, recurse, posix);
         }
         for directory in host.list_directories(&root, Engine::PowerShell, depth) {
-            add_filesystem_child(&mut entries, &root, &directory, true, recurse);
+            add_filesystem_child(&mut entries, &root, &directory, true, recurse, posix);
         }
         let limit = virtual_traversal_limit(host);
         if entries.len() > limit {
@@ -885,7 +903,7 @@ impl PowerShellEmulator {
         let mut blocked = BTreeSet::new();
         let mut values = Vec::new();
         for (path, directory) in entries.into_iter().take(limit) {
-            if has_blocked_ancestor(&path, &blocked) {
+            if has_blocked_ancestor_with_separator(&path, &blocked, separator) {
                 continue;
             }
             if directory && recurse {
@@ -1059,14 +1077,33 @@ impl PowerShellEmulator {
     }
 
     fn file_item(path: &str, size: usize, directory: bool) -> Value {
-        let normalized = normalize_windows_path(path);
+        let posix = path.starts_with('/');
+        let separator = if posix { '/' } else { '\\' };
+        let normalized = if posix {
+            emulator_core::normalize_posix_path(path)
+        } else {
+            normalize_windows_path(path)
+        };
         let name = normalized
-            .trim_end_matches('\\')
-            .rsplit('\\')
+            .trim_end_matches(separator)
+            .rsplit(separator)
             .next()
             .unwrap_or(&normalized)
             .to_owned();
-        let directory_name = parent_path(&normalized);
+        let directory_name = if posix {
+            normalized.rsplit_once('/').map_or_else(
+                || normalized.clone(),
+                |(parent, _)| {
+                    if parent.is_empty() {
+                        "/".into()
+                    } else {
+                        parent.into()
+                    }
+                },
+            )
+        } else {
+            parent_path(&normalized)
+        };
         let extension = if directory {
             String::new()
         } else {
@@ -1659,19 +1696,29 @@ fn wildcard_patterns(arguments: &[String], name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn add_filesystem_ancestors(entries: &mut BTreeMap<String, bool>, root: &str, path: &str) {
-    let path = normalize_windows_path(path);
-    let prefix = format!("{}\\", root.trim_end_matches('\\'));
+fn add_filesystem_ancestors(
+    entries: &mut BTreeMap<String, bool>,
+    root: &str,
+    path: &str,
+    posix: bool,
+) {
+    let path = if posix {
+        emulator_core::normalize_posix_path(path)
+    } else {
+        normalize_windows_path(path)
+    };
+    let separator = if posix { '/' } else { '\\' };
+    let prefix = format!("{}{separator}", root.trim_end_matches(separator));
     let Some(remainder) = path.strip_prefix(&prefix) else {
         return;
     };
-    let mut current = root.trim_end_matches('\\').to_owned();
-    let mut components = remainder.split('\\').peekable();
+    let mut current = root.trim_end_matches(separator).to_owned();
+    let mut components = remainder.split(separator).peekable();
     while let Some(component) = components.next() {
         if components.peek().is_none() {
             break;
         }
-        current.push('\\');
+        current.push(separator);
         current.push_str(component);
         entries.insert(current.clone(), true);
     }

@@ -544,24 +544,40 @@ fn recursive_copy_and_move_skip_unreadable_source_directories() {
 }
 
 #[test]
+fn powershell_posix_listing_preserves_names_and_boundaries() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"/tmp/tree/sub/Mixed Case\name", b"data")
+        .unwrap();
+    host.add_virtual_file("/tmp/tree-other/unrelated", b"data")
+        .unwrap();
+    let result = emulator
+        .emulate("Get-ChildItem '/tmp/tree' -Recurse -Name", &mut host, 0)
+        .unwrap();
+    assert!(result.stdout.iter().any(|name| name == r"Mixed Case\name"));
+    assert!(!result.stdout.iter().any(|name| name == "unrelated"));
+}
+
+#[test]
 fn recursive_get_childitem_skips_unreadable_directories() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
-    host.add_virtual_file(r"c:\tree\open\visible.txt", b"open")
+    host.add_virtual_file("/tmp/tree/open/visible.txt", b"open")
         .unwrap();
-    host.add_virtual_file(r"c:\tree\locked\secret.txt", b"secret")
+    host.add_virtual_file("/tmp/tree/locked/secret.txt", b"secret")
         .unwrap();
-    host.set_virtual_directory_mode(r"c:\tree\locked", 0o100)
-        .unwrap();
+    assert!(host
+        .set_virtual_directory_mode("/tmp/tree/locked", 0o100)
+        .unwrap());
     let result = emulator
-        .emulate(r#"Get-ChildItem "c:\tree" -Recurse -Name"#, &mut host, 0)
+        .emulate(r#"Get-ChildItem "/tmp/tree" -Recurse -Name"#, &mut host, 0)
         .unwrap();
     assert!(result.stdout.iter().any(|line| line == "visible.txt"));
     assert!(!result.stdout.iter().any(|line| line == "secret.txt"));
     assert!(emulator.drain_stderr()[0].contains("access denied"));
     let result = emulator
         .emulate(
-            r#"try { Get-ChildItem "c:\tree" -Recurse -ErrorAction Stop } catch { Write-Output caught }"#,
+            r#"try { Get-ChildItem "/tmp/tree" -Recurse -ErrorAction Stop } catch { Write-Output caught }"#,
             &mut host,
             0,
         )
@@ -573,13 +589,14 @@ fn recursive_get_childitem_skips_unreadable_directories() {
 fn get_childitem_reports_unreadable_directory_and_honors_error_action() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
-    host.add_virtual_file(r"c:\locked\secret.txt", b"secret")
+    host.add_virtual_file("/tmp/locked/secret.txt", b"secret")
         .unwrap();
-    host.set_virtual_directory_mode(r"c:\locked", 0o100)
-        .unwrap();
+    assert!(host
+        .set_virtual_directory_mode("/tmp/locked", 0o100)
+        .unwrap());
     let result = emulator
         .emulate(
-            r#"Get-ChildItem "c:\locked" -Name; Write-Output after"#,
+            r#"Get-ChildItem "/tmp/locked" -Name; Write-Output after"#,
             &mut host,
             0,
         )
@@ -588,7 +605,7 @@ fn get_childitem_reports_unreadable_directory_and_honors_error_action() {
     assert!(emulator.drain_stderr()[0].contains("access denied"));
     let result = emulator
         .emulate(
-            r#"try { Get-ChildItem "c:\locked" -ErrorAction Stop } catch { Write-Output caught }"#,
+            r#"try { Get-ChildItem "/tmp/locked" -ErrorAction Stop } catch { Write-Output caught }"#,
             &mut host,
             0,
         )
@@ -886,27 +903,19 @@ fn get_content_reports_denied_and_missing_files() {
 fn test_path_uses_metadata_without_reading_file_contents() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
-    let path = r"c:\users\analysis\private.txt";
+    let path = "/tmp/private.txt";
     host.add_virtual_file(path, b"private").unwrap();
     host.set_virtual_file_mode(path, 0).unwrap();
     assert_eq!(
-        run(
-            &mut emulator,
-            &mut host,
-            r#"Test-Path "c:\users\analysis\private.txt""#
-        ),
+        run(&mut emulator, &mut host, r#"Test-Path "/tmp/private.txt""#),
         Some(Value::Bool(true))
     );
     assert_eq!(
-        run(&mut emulator, &mut host, r#"Test-Path "c:\users\analysis""#),
+        run(&mut emulator, &mut host, r#"Test-Path "/tmp""#),
         Some(Value::Bool(true))
     );
     assert_eq!(
-        run(
-            &mut emulator,
-            &mut host,
-            r#"Test-Path "c:\users\analysis\missing.txt""#
-        ),
+        run(&mut emulator, &mut host, r#"Test-Path "/tmp/missing.txt""#),
         Some(Value::Bool(false))
     );
     host.add_virtual_file("/private/hidden.txt", b"hidden")
