@@ -222,6 +222,9 @@ pub(super) fn touch(
     };
     let mut output = CommandOutput::default();
     let reference = if let Some(path) = options.reference {
+        if path.is_empty() {
+            return Ok(failure("touch: '': No such file or directory"));
+        }
         let path = emulator.runtime.resolve_access_path(path);
         if !host.can_search_path(&path) {
             return Ok(failure(format!("touch: {path}: Permission denied")));

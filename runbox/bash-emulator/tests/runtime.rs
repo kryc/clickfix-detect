@@ -263,6 +263,20 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touch_rejects_empty_reference_without_creating_target() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate("touch --reference= /tmp/new", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("No such file")));
+    assert!(host.virtual_file("/tmp/new").is_none());
+}
+
+#[test]
 fn touch_reference_copies_selected_times_and_preserves_creation() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/reference", b"ref").unwrap();
