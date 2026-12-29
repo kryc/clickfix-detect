@@ -9,7 +9,7 @@ pub(crate) enum ArchiveError {
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("expanded archive byte limit reached")]
+    #[error("expanded archive limit reached")]
     Limit,
     #[error("unable to allocate expanded archive")]
     Allocation,
@@ -20,7 +20,11 @@ pub(crate) fn extract_zip(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
-    let result = extract_zip_with_limit(bytes, host.limits().max_total_virtual_file_bytes);
+    let result = extract_zip_with_limit(
+        bytes,
+        host.limits().max_total_virtual_file_bytes,
+        host.limits().max_virtual_files,
+    );
     if matches!(result, Err(ArchiveError::Limit | ArchiveError::Allocation)) {
         host.record_resource_limit(Engine::PowerShell, depth, "expanded archive limit reached");
     }
@@ -30,6 +34,7 @@ pub(crate) fn extract_zip(
 fn extract_zip_with_limit(
     bytes: &[u8],
     limit: usize,
+    file_limit: usize,
 ) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut files = Vec::new();
@@ -42,6 +47,9 @@ fn extract_zip_with_limit(
         let Some(path) = file.enclosed_name().map(std::path::Path::to_path_buf) else {
             continue;
         };
+        if files.len() >= file_limit {
+            return Err(ArchiveError::Limit);
+        }
         let mut contents = Vec::new();
         let mut buffer = [0; 8192];
         loop {
@@ -82,11 +90,15 @@ mod tests {
     #[test]
     fn zip_round_trip_is_deterministic() {
         let archive = create_zip("safe.txt", b"safe").unwrap();
-        let files = extract_zip_with_limit(&archive, 4).unwrap();
+        let files = extract_zip_with_limit(&archive, 4, 1).unwrap();
 
         assert_eq!(files, vec![("safe.txt".into(), b"safe".to_vec())]);
         assert!(matches!(
-            extract_zip_with_limit(&archive, 3),
+            extract_zip_with_limit(&archive, 3, 1),
+            Err(ArchiveError::Limit)
+        ));
+        assert!(matches!(
+            extract_zip_with_limit(&archive, 4, 0),
             Err(ArchiveError::Limit)
         ));
     }

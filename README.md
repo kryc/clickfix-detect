@@ -194,8 +194,8 @@ PowerShell .NET environment dispatch lives in
 `runbox/powershell-emulator/src/dotnet/environment.rs`.
 PowerShell .NET stream dispatch lives in
 `runbox/powershell-emulator/src/dotnet/streams.rs`.
-PowerShell ZIP extraction bounds staged expanded bytes by the configured
-virtual-file byte limit and rejects an over-limit archive without partial writes.
+PowerShell ZIP extraction bounds staged expanded bytes and entries by the
+configured virtual-file limits and rejects over-limit archives without partial writes.
 PowerShell stream writes and length increases beyond the artifact-byte limit
 fail without changing content; shrinking existing streams remains supported.
 Failed virtual-file writes also leave the associated PowerShell stream unchanged.

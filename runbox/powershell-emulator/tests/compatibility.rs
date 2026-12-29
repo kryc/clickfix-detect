@@ -321,6 +321,31 @@ fn memory_stream_setlength_allows_boundary_growth_and_large_shrinks() {
 }
 
 #[test]
+fn zip_expansion_respects_virtual_file_count_before_writing() {
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::FileOptions::default();
+    for name in ["one.txt", "two.txt", "three.txt"] {
+        archive.start_file(name, options).unwrap();
+    }
+    let bytes = archive.finish().unwrap().into_inner();
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_files: 2,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\archive.zip", &bytes)
+        .unwrap();
+    let _ = PowerShellEmulator::new().emulate(
+        r"Expand-Archive -Path 'C:\Temp\archive.zip' -DestinationPath 'C:\out'",
+        &mut host,
+        0,
+    );
+    assert!(host.virtual_file(r"C:\out\one.txt").is_none());
+    assert!(host.virtual_file(r"C:\out\two.txt").is_none());
+    assert!(host.virtual_file(r"C:\out\three.txt").is_none());
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_byte_budget_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options =
