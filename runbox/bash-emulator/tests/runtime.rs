@@ -474,6 +474,19 @@ fn rm_does_not_treat_f_in_a_filename_as_force() {
 }
 
 #[test]
+fn directory_commands_reject_empty_operands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/work").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/tmp/work");
+    for command in ["rmdir ''", "mkdir -p ''"] {
+        let result = emulator.emulate(command, &mut host, 0).unwrap();
+        assert_ne!(result.exit_code, 0, "{command}");
+        assert!(host.directory_exists("/tmp/work"), "{command}");
+    }
+}
+
+#[test]
 fn bash_paths_preserve_spaces_in_quoted_file_operands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"parent").unwrap();

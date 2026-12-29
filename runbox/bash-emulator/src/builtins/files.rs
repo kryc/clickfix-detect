@@ -24,6 +24,9 @@ pub(super) fn mkdir(
         return Ok(failure("mkdir: missing operand"));
     }
     for path in paths {
+        if path.is_empty() {
+            return Ok(failure("mkdir: '': No such file or directory"));
+        }
         let resolved = emulator.runtime.resolve_access_path(path);
         if parents {
             let mut current = String::from("/");
@@ -75,6 +78,9 @@ pub(super) fn rmdir(
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
+        if path.is_empty() {
+            return Ok(failure("rmdir: '': No such file or directory"));
+        }
         let removed = match host.try_delete_directory(
             &emulator.runtime.resolve_access_path(path),
             false,
