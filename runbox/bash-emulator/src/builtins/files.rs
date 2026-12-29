@@ -926,12 +926,16 @@ pub(super) fn copy(
     let [source, target] = paths.as_slice() else {
         return Ok(failure("cp: expected source and destination"));
     };
+    if source.is_empty() || target.is_empty() {
+        return Ok(failure("cp: '': No such file or directory"));
+    }
     let source = emulator.runtime.resolve_access_path(source);
     let target = emulator.runtime.resolve_access_path(target);
     let bytes = match read_utility_file(host, "cp", &source, "No such file", depth)? {
         Ok(bytes) => bytes,
         Err(output) => return Ok(output),
     };
+    let target = transfer_destination(host, &source, &target);
     match host.write_file_from(
         &target,
         &bytes,
@@ -949,6 +953,9 @@ pub(super) fn copy(
         }
         Err(HostError::NotDirectory) => {
             return Ok(failure(format!("cp: {target}: Not a directory")));
+        }
+        Err(HostError::IsDirectory) => {
+            return Ok(failure(format!("cp: {target}: Is a directory")));
         }
         Err(error) => return Err(error.into()),
     }
@@ -968,8 +975,12 @@ pub(super) fn move_file(
     let [source, target] = paths.as_slice() else {
         return Ok(failure("mv: expected source and destination"));
     };
+    if source.is_empty() || target.is_empty() {
+        return Ok(failure("mv: '': No such file or directory"));
+    }
     let source = emulator.runtime.resolve_access_path(source);
     let target = emulator.runtime.resolve_access_path(target);
+    let target = transfer_destination(host, &source, &target);
     match host.move_file(&source, &target, Engine::Bash, depth) {
         Ok(true) => {}
         Ok(false) => return Ok(failure(format!("mv: unable to move {source}"))),
@@ -983,6 +994,11 @@ pub(super) fn move_file(
                 "mv: cannot move {source} to {target}: Not a directory"
             )));
         }
+        Err(HostError::IsDirectory) => {
+            return Ok(failure(format!(
+                "mv: cannot move {source} to {target}: Is a directory"
+            )));
+        }
         Err(error) => return Err(error.into()),
     }
     host.add_causal_edge(emulator_core::CausalEdge {
@@ -992,6 +1008,15 @@ pub(super) fn move_file(
         depth,
     });
     Ok(success())
+}
+
+fn transfer_destination(host: &dyn Host, source: &str, target: &str) -> String {
+    if host.directory_exists(target) {
+        let name = source.rsplit('/').next().unwrap_or_default();
+        format!("{}/{name}", target.trim_end_matches('/'))
+    } else {
+        target.to_owned()
+    }
 }
 
 pub(super) fn chmod(

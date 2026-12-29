@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Copy or move Bash files into virtual directories and report invalid empty paths.
 - Resume conditionally executed cmd batch-call pipelines without growing the native stack.
 - Resume supported cmd pipelines after a preceding literal batch call without growing the native stack.
 - Resume supported cmd pipelines after simple commands without growing the native stack.

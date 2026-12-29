@@ -1409,6 +1409,62 @@ fn tee_reports_denied_destinations_and_preserves_output() {
 }
 
 #[test]
+fn copy_and_move_target_directories_and_reject_empty_paths() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/destination").unwrap();
+    host.add_virtual_file("/tmp/copy-source", b"copy").unwrap();
+    host.add_virtual_file("/tmp/move-source", b"move").unwrap();
+    let mut emulator = BashEmulator::new();
+    let result = emulator
+        .emulate(
+            "cp /tmp/copy-source /tmp/destination; mv /tmp/move-source /tmp/destination",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_file("/tmp/destination/copy-source"),
+        Some(&b"copy"[..])
+    );
+    assert_eq!(
+        host.virtual_file("/tmp/destination/move-source"),
+        Some(&b"move"[..])
+    );
+    assert!(host.virtual_file("/tmp/move-source").is_none());
+    for command in [
+        "cp '' /tmp/destination",
+        "cp /tmp/copy-source ''",
+        "mv '' /tmp/destination",
+        "mv /tmp/copy-source ''",
+    ] {
+        let output = emulator.emulate(command, &mut host, 0).unwrap();
+        assert_ne!(output.exit_code, 0, "{command}");
+        assert!(output
+            .stderr
+            .iter()
+            .any(|message| message.contains("No such file")));
+        assert_eq!(host.virtual_file("/tmp/copy-source"), Some(&b"copy"[..]));
+    }
+    host.add_virtual_file("/tmp/conflict", b"unchanged")
+        .unwrap();
+    host.add_virtual_directory("/tmp/destination/conflict")
+        .unwrap();
+    for command in [
+        "cp /tmp/conflict /tmp/destination || echo failed",
+        "mv /tmp/conflict /tmp/destination || echo failed",
+    ] {
+        let output = emulator.emulate(command, &mut host, 0).unwrap();
+        assert_eq!(output.stdout, ["failed"]);
+        assert!(output
+            .stderr
+            .iter()
+            .any(|message| message.contains("Is a directory")));
+        assert_eq!(host.virtual_file("/tmp/conflict"), Some(&b"unchanged"[..]));
+    }
+}
+
+#[test]
 fn copy_reports_denied_destination_without_aborting() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/source", b"source").unwrap();
