@@ -3307,6 +3307,28 @@ fn bash_read_preserves_carriage_returns_through_runbox() {
 }
 
 #[test]
+fn bash_read_uses_custom_ifs_through_runbox() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let mut intent =
+            scheduled_bash(r#"IFS=,; read -r a b c; printf '<%s>|<%s>|<%s>' "$a" "$b" "$c""#);
+        intent.stdin = b",a,,b,\n".to_vec();
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"<>|<a>|<,b,>");
+        assert_eq!(result.stdin_consumed, Some(7));
+    }
+}
+
+#[test]
 fn powershell_can_pipe_to_argumentless_native_utility() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let result = runbox

@@ -340,6 +340,7 @@ Inherited Bash input staged for a cooperative process remains accounted while
 that process is suspended.
 With default field splitting, Bash `read` preserves carriage returns and
 non-ASCII whitespace in input values.
+Bash `read` uses the configured `IFS` and preserves the final variable's remainder.
 Batch label calls with simple positional or environment expansions in pipelines
 use bounded-stack continuations when preceding commands are literal `echo` stages.
 Modeled native text utilities can also be used as pipeline stages, including

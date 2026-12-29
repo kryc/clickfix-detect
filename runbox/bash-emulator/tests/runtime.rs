@@ -1963,6 +1963,49 @@ fn read_preserves_non_ifs_whitespace() {
 }
 
 #[test]
+fn read_uses_ifs_and_preserves_last_variable_remainder() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(b",a,,b,\n  one  two  three   \n a,b \n".to_vec());
+    let result = emulator
+        .emulate(
+            r#"IFS=,; read -r a b c; printf '<%s>|<%s>|<%s>\n' "$a" "$b" "$c"
+IFS=' '; read -r a b; printf '<%s>|<%s>\n' "$a" "$b"
+IFS=; read -r a b; printf '<%s>|<%s>\n' "$a" "$b""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout_bytes.as_deref(),
+        Some(b"<>|<a>|<,b,>\n<one>|<two  three>\n< a,b >|<>\n".as_slice())
+    );
+}
+
+#[test]
+fn read_handles_trailing_and_adjacent_ifs_delimiters() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(b"x,\nx,,\n,,\nx,y,\nx,y,,\n".to_vec());
+    let result = emulator
+        .emulate(
+            r#"IFS=,
+read -r a; printf '<%s>\n' "$a"
+read -r a; printf '<%s>\n' "$a"
+read -r a; printf '<%s>\n' "$a"
+read -r a b; printf '<%s>|<%s>\n' "$a" "$b"
+read -r a b; printf '<%s>|<%s>\n' "$a" "$b""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout_bytes.as_deref(),
+        Some(b"<x>\n<x,,>\n<,,>\n<x>|<y>\n<x>|<y,,>\n".as_slice())
+    );
+}
+
+#[test]
 fn failed_redirected_commands_restore_stdin() {
     for source in [
         "{ while true; do echo loop; done; } < /tmp/lines",

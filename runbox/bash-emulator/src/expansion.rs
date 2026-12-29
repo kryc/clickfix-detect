@@ -569,7 +569,7 @@ impl BashEmulator {
         })
     }
 
-    fn ifs(&self, host: &dyn Host) -> String {
+    pub(crate) fn ifs(&self, host: &dyn Host) -> String {
         self.ifs_value(host).unwrap_or_else(|| " \t\n".into())
     }
 

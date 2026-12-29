@@ -61,7 +61,7 @@ pub(crate) fn execute(
             };
             test(emulator, arguments, host, depth)
         }
-        "read" => read(emulator, arguments),
+        "read" => read(emulator, arguments, host),
         "mkdir" => mkdir(emulator, arguments, host, depth)?,
         "rmdir" => rmdir(emulator, arguments, host, depth)?,
         "rm" => rm(emulator, arguments, host, depth)?,
@@ -535,7 +535,8 @@ fn numeric(value: &str) -> i64 {
     value.parse().unwrap_or(0)
 }
 
-fn read(emulator: &mut BashEmulator, arguments: &[String]) -> CommandOutput {
+fn read(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> CommandOutput {
+    let ifs = emulator.ifs(host);
     let names = arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
@@ -543,19 +544,59 @@ fn read(emulator: &mut BashEmulator, arguments: &[String]) -> CommandOutput {
     let Some((line, terminated)) = emulator.stdin.as_mut().and_then(InputStream::read_line) else {
         return status(1);
     };
-    let values = line
-        .split([' ', '\t', '\n'])
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>();
+    let mut remaining = line.as_str();
     for (index, name) in names.iter().enumerate() {
         let value = if index + 1 == names.len() {
-            values.get(index..).unwrap_or_default().join(" ")
+            let rest = remaining
+                .trim_start_matches(|character| is_ifs_whitespace(character, &ifs))
+                .trim_end_matches(|character| is_ifs_whitespace(character, &ifs));
+            let (field, after) = next_read_field(rest, &ifs);
+            if after.is_empty() {
+                field
+            } else {
+                rest
+            }
         } else {
-            values.get(index).copied().unwrap_or_default().into()
+            let (field, after) = next_read_field(remaining, &ifs);
+            remaining = after;
+            field
         };
-        emulator.runtime.variables.insert((*name).clone(), value);
+        emulator
+            .runtime
+            .variables
+            .insert((*name).clone(), value.into());
     }
     status(i32::from(!terminated))
+}
+
+fn is_ifs_whitespace(character: char, ifs: &str) -> bool {
+    matches!(character, ' ' | '\t' | '\n') && ifs.contains(character)
+}
+
+fn next_read_field<'a>(input: &'a str, ifs: &str) -> (&'a str, &'a str) {
+    let input = input.trim_start_matches(|character| is_ifs_whitespace(character, ifs));
+    let Some((index, separator)) = input
+        .char_indices()
+        .find(|(_, character)| ifs.contains(*character))
+    else {
+        return (input, "");
+    };
+    let field = &input[..index];
+    let mut rest = &input[index..];
+    if is_ifs_whitespace(separator, ifs) {
+        rest = rest.trim_start_matches(|character| is_ifs_whitespace(character, ifs));
+        if let Some(character) = rest
+            .chars()
+            .next()
+            .filter(|character| ifs.contains(*character))
+        {
+            rest = &rest[character.len_utf8()..];
+        }
+    } else {
+        rest = &rest[separator.len_utf8()..];
+    }
+    rest = rest.trim_start_matches(|character| is_ifs_whitespace(character, ifs));
+    (field, rest)
 }
 
 fn tee(
