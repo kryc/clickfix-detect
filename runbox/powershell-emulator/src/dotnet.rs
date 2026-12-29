@@ -472,6 +472,12 @@ impl PowerShellEmulator {
                     ));
                 }
                 data.extend(bytes);
+                if map_type(values).is_some_and(|value| value.eq_ignore_ascii_case("FileStream")) {
+                    let path = values
+                        .get("Path")
+                        .map_or_else(String::new, Value::as_string);
+                    host.write_file(&path, &data, false, Engine::PowerShell, depth)?;
+                }
                 self.update_dotnet_properties(
                     receiver_expression,
                     [
@@ -482,12 +488,6 @@ impl PowerShellEmulator {
                         ),
                     ],
                 );
-                if map_type(values).is_some_and(|value| value.eq_ignore_ascii_case("FileStream")) {
-                    let path = values
-                        .get("Path")
-                        .map_or_else(String::new, Value::as_string);
-                    host.write_file(&path, &data, false, Engine::PowerShell, depth)?;
-                }
                 Value::Null
             }
             (Value::Map(values), "readbytes")

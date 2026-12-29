@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve PowerShell file-stream state when the virtual-file write fails.
 - Reject oversized PowerShell stream writes without changing their content.
 - Bound PowerShell gzip and zlib decompression by the artifact-byte limit.
 - Reject oversized PowerShell stream growth instead of silently clamping it.

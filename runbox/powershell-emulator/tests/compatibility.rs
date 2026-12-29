@@ -42,6 +42,48 @@ fn powershell_decompression_respects_artifact_byte_limit() {
 }
 
 #[test]
+fn failed_file_stream_write_leaves_stream_and_file_unchanged() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\readonly", b"AB").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\Temp\readonly",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\readonly')
+            try { $stream.WriteByte(67); Write-Output 'unexpected' }
+            catch { Write-Output 'denied' }
+            [Convert]::ToBase64String($stream.Data)
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["denied", "QUI="]);
+    assert_eq!(host.virtual_file(r"C:\Temp\readonly"), Some(&b"AB"[..]));
+    host.set_virtual_file_attributes(
+        r"C:\Temp\readonly",
+        emulator_core::VirtualFileAttributes::default(),
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\Temp\readonly'); $stream.WriteByte(67); [Convert]::ToBase64String($stream.Data)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["QUJD"]);
+    assert_eq!(host.virtual_file(r"C:\Temp\readonly"), Some(&b"ABC"[..]));
+}
+
+#[test]
 fn memory_stream_rejects_oversized_writes_without_changing_content() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_artifact_bytes: 4,
