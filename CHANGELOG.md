@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report missing and unreadable files in PowerShell `Get-Content`.
 - Avoid inserting a byte-order mark when appending to nonempty write-only files.
 - Bound PowerShell `Get-Random -Count` and report allocation failures.
 - Seek directly to virtual file and directory prefix matches during listings.

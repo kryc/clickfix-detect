@@ -5,7 +5,7 @@ use crate::transforms::{
     encode_utf16_be, encode_utf16_le, encode_utf32_be, encode_utf32_le,
 };
 use crate::{Engine, Host, PowerShellEmulator, PowerShellError, Value};
-use emulator_core::HostError;
+use emulator_core::{EventKind, HostError, TraceEvent};
 
 pub(crate) enum ContentDispatch {
     NotHandled,
@@ -74,32 +74,52 @@ impl PowerShellEmulator {
                 let path = self.eval_content_path(parser, path_expression, host, depth)?;
                 let target = self.resolve_provider_path(&path);
                 let explicit_encoding = named_or_positional(arguments, &["-encoding"], usize::MAX);
-                let value = host
-                    .read_file(&target.path, Engine::PowerShell, depth)
-                    .map_or(Value::Null, |bytes| {
-                        let encoding = explicit_encoding
-                            .map(|value| parse_encoding(Some(value), TextEncoding::Utf8));
-                        let text = decode_text(&bytes, encoding);
-                        if find_switch(arguments, "-raw").is_some() {
-                            return Value::String(text);
-                        }
-                        let mut records = if let Some(delimiter) =
-                            named_or_positional(arguments, &["-delimiter"], usize::MAX)
-                        {
-                            let delimiter = delimiter.trim_matches(['\'', '"']);
-                            split_with_delimiter(&text, delimiter)
-                        } else {
-                            text.lines().map(str::to_owned).collect()
-                        };
-                        if let Some(total) = numeric_argument(arguments, "-totalcount") {
-                            records.truncate(total);
-                        }
-                        if let Some(tail) = numeric_argument(arguments, "-tail") {
-                            let start = records.len().saturating_sub(tail);
-                            records = records.split_off(start);
-                        }
-                        Value::Array(records.into_iter().map(Value::String).collect())
-                    });
+                let bytes = match host.try_read_file(&target.path, Engine::PowerShell, depth) {
+                    Ok(Some(bytes)) => Some(bytes),
+                    Ok(None) => {
+                        self.content_read_error(
+                            format!("Get-Content: path not found: {}", target.path),
+                            arguments,
+                            host,
+                            depth,
+                        )?;
+                        None
+                    }
+                    Err(HostError::AccessDenied) => {
+                        self.content_read_error(
+                            format!("Get-Content: access denied: {}", target.path),
+                            arguments,
+                            host,
+                            depth,
+                        )?;
+                        None
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                let value = bytes.map_or(Value::Null, |bytes| {
+                    let encoding = explicit_encoding
+                        .map(|value| parse_encoding(Some(value), TextEncoding::Utf8));
+                    let text = decode_text(&bytes, encoding);
+                    if find_switch(arguments, "-raw").is_some() {
+                        return Value::String(text);
+                    }
+                    let mut records = if let Some(delimiter) =
+                        named_or_positional(arguments, &["-delimiter"], usize::MAX)
+                    {
+                        let delimiter = delimiter.trim_matches(['\'', '"']);
+                        split_with_delimiter(&text, delimiter)
+                    } else {
+                        text.lines().map(str::to_owned).collect()
+                    };
+                    if let Some(total) = numeric_argument(arguments, "-totalcount") {
+                        records.truncate(total);
+                    }
+                    if let Some(tail) = numeric_argument(arguments, "-tail") {
+                        let start = records.len().saturating_sub(tail);
+                        records = records.split_off(start);
+                    }
+                    Value::Array(records.into_iter().map(Value::String).collect())
+                });
                 Ok(ContentDispatch::Handled(Some(value)))
             }
             _ => Ok(ContentDispatch::NotHandled),
@@ -145,6 +165,41 @@ impl PowerShellEmulator {
         } else {
             Ok(path.into())
         }
+    }
+
+    fn content_read_error(
+        &mut self,
+        message: String,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(), PowerShellError> {
+        let action = named_or_positional(arguments, &["-erroraction", "-ea"], usize::MAX)
+            .unwrap_or("Continue")
+            .trim_matches(['\'', '"']);
+        if action.eq_ignore_ascii_case("stop") {
+            return Err(PowerShellError::Evaluation(message));
+        }
+        self.variables.insert("?".into(), Value::Bool(false));
+        if !action.eq_ignore_ascii_case("ignore") {
+            let errors = self
+                .variables
+                .entry("error".into())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Value::Array(errors) = errors {
+                errors.insert(0, Value::String(message.clone()));
+            }
+        }
+        if !action.eq_ignore_ascii_case("silentlycontinue")
+            && !action.eq_ignore_ascii_case("ignore")
+        {
+            self.error_output.push(message.clone());
+            host.emit(
+                TraceEvent::new(depth, Engine::PowerShell, EventKind::Output, message)
+                    .with_data("stream", "stderr"),
+            );
+        }
+        Ok(())
     }
 }
 

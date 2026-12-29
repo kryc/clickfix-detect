@@ -462,6 +462,52 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn get_content_reports_denied_and_missing_files() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = r"c:\users\analysis\private.txt";
+    host.add_virtual_file(path, b"private").unwrap();
+    host.set_virtual_file_mode(path, 0o000).unwrap();
+    let result = emulator
+        .emulate(
+            r#"Get-Content "c:\users\analysis\private.txt"; Write-Output "after""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    assert_eq!(host.virtual_file(path), Some(b"private".as_slice()));
+
+    emulator
+        .emulate(
+            r#"Get-Content "c:\users\analysis\missing.txt""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(emulator.drain_stderr()[0].contains("not found"));
+
+    emulator
+        .emulate(
+            r#"Get-Content "c:\users\analysis\private.txt" -ErrorAction SilentlyContinue"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(emulator.drain_stderr().is_empty());
+
+    let result = emulator
+        .emulate(
+            r#"try { Get-Content "c:\users\analysis\private.txt" -ErrorAction Stop } catch { Write-Output "caught" }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
 fn models_content_tail_delimiters_encodings_and_newlines() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
