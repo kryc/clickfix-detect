@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate cooperative Bash wait handling into a focused module.
 - Account for virtual-file move inspection and displaced-file staging and decompression.
 - Account for legacy virtual-file move comparison and displaced-file staging.
 - Account for virtual-file deletion staging and decompression.
