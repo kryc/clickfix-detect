@@ -40,6 +40,9 @@ pub(super) fn mkdir(
                     Err(HostError::AlreadyExists) => {
                         return Ok(failure(format!("mkdir: {current}: File exists")));
                     }
+                    Err(HostError::NotDirectory) => {
+                        return Ok(failure(format!("mkdir: {current}: Not a directory")));
+                    }
                     Err(error) => return Err(error.into()),
                 }
             }
@@ -51,6 +54,9 @@ pub(super) fn mkdir(
                 }
                 Err(HostError::AlreadyExists) => {
                     return Ok(failure(format!("mkdir: {resolved}: File exists")));
+                }
+                Err(HostError::NotDirectory) => {
+                    return Ok(failure(format!("mkdir: {resolved}: Not a directory")));
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -179,6 +185,12 @@ pub(super) fn touch(
                     .push(format!("touch: {path}: Permission denied"));
                 output.code = 1;
             }
+            Err(HostError::NotDirectory) => {
+                output
+                    .stderr
+                    .push(format!("touch: {path}: Not a directory"));
+                output.code = 1;
+            }
             Err(error) => return Err(error.into()),
         }
     }
@@ -225,6 +237,11 @@ pub(super) fn cat(
                 output.code = 1;
                 continue;
             }
+            Err(HostError::NotDirectory) => {
+                output.stderr.push(format!("cat: {path}: Not a directory"));
+                output.code = 1;
+                continue;
+            }
             Err(error) => return Err(error.into()),
         };
         output
@@ -252,6 +269,7 @@ fn read_utility_file(
         Ok(Some(bytes)) => return Ok(Ok(bytes)),
         Ok(None) => missing,
         Err(HostError::AccessDenied) => "Permission denied",
+        Err(HostError::NotDirectory) => "Not a directory",
         Err(error) => return Err(error.into()),
     };
     Ok(Err(failure(format!("{command}: {path}: {reason}"))))
@@ -663,6 +681,9 @@ pub(super) fn copy(
         Err(HostError::AccessDenied) => {
             return Ok(failure(format!("cp: {target}: Permission denied")));
         }
+        Err(HostError::NotDirectory) => {
+            return Ok(failure(format!("cp: {target}: Not a directory")));
+        }
         Err(error) => return Err(error.into()),
     }
     Ok(success())
@@ -689,6 +710,11 @@ pub(super) fn move_file(
         Err(HostError::AccessDenied) => {
             return Ok(failure(format!(
                 "mv: cannot move {source} to {target}: Permission denied"
+            )));
+        }
+        Err(HostError::NotDirectory) => {
+            return Ok(failure(format!(
+                "mv: cannot move {source} to {target}: Not a directory"
             )));
         }
         Err(error) => return Err(error.into()),

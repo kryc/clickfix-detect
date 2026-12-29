@@ -2943,3 +2943,56 @@ fn files_and_directories_cannot_share_the_same_path() {
         Some(b"unchanged".as_slice())
     );
 }
+
+#[test]
+fn file_components_cannot_be_traversed_as_directories() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"file").unwrap();
+    host.add_virtual_file("/tmp/victim", b"victim").unwrap();
+    for path in ["/tmp/file/child", "/tmp/file/../victim"] {
+        assert!(matches!(
+            host.write_file(path, b"bad", false, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.try_read_file(path, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.create_directory(path, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.register_executable(path, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.move_file("/tmp/victim", path, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.move_file(path, "/tmp/victim", Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.lease_virtual_file_read(path, false, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+    }
+    assert_eq!(host.virtual_file("/tmp/victim"), Some(b"victim".as_slice()));
+    assert!(!host.directory_exists("/tmp/file"));
+
+    let mut windows = VirtualHost::new(AnalysisLimits::default());
+    windows.add_virtual_file(r"C:\test-file", b"file").unwrap();
+    for path in [r"C:\test-file\child", r"c:/TEST-FILE/../victim"] {
+        assert!(matches!(
+            windows.write_file(path, b"bad", false, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            windows.try_read_file(path, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+    }
+    assert!(!windows.directory_exists(r"C:\test-file"));
+}

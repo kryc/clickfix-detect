@@ -263,6 +263,44 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn file_parent_errors_do_not_abort_shell_execution() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"keep").unwrap();
+    host.add_virtual_file("/tmp/input", b"data\n").unwrap();
+    for script in [
+        "cat /tmp/file/../input",
+        "head /tmp/file/child",
+        "source /tmp/file/child",
+        "echo data > /tmp/file/child",
+        "echo data < /tmp/file/child",
+        "mkdir /tmp/file/child",
+        "touch /tmp/file/child",
+        "cp /tmp/input /tmp/file/child",
+        "mv /tmp/input /tmp/file/child",
+        "echo data | tee /tmp/file/child",
+        "uniq /tmp/input /tmp/file/child",
+    ] {
+        let output = BashEmulator::new()
+            .emulate(&format!("{script} || echo continued"), &mut host, 0)
+            .unwrap_or_else(|error| panic!("{script}: {error}"));
+        assert!(
+            output.stdout.iter().any(|line| line == "continued"),
+            "{script}"
+        );
+        assert!(
+            output
+                .stderr
+                .iter()
+                .any(|line| line.contains("Not a directory")),
+            "{script}: {:?}",
+            output.stderr
+        );
+    }
+    assert_eq!(host.virtual_file("/tmp/file"), Some(&b"keep"[..]));
+    assert_eq!(host.virtual_file("/tmp/input"), Some(&b"data\n"[..]));
+}
+
+#[test]
 fn file_utilities_report_unreadable_operands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/no-read", b"secret").unwrap();

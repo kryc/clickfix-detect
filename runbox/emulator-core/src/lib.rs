@@ -689,6 +689,8 @@ pub enum HostError {
     IsDirectory,
     #[error("path already exists")]
     AlreadyExists,
+    #[error("path component is not a directory")]
+    NotDirectory,
     #[error("child process limit reached")]
     ChildProcessLimit,
     #[error("process record limit reached")]
@@ -1722,7 +1724,21 @@ impl VirtualHost {
                 .is_some_and(|file| file.attributes.read_only)
     }
 
+    fn parent_is_file(&self, path: &str) -> bool {
+        let spelling = path.trim().trim_matches('"');
+        spelling
+            .char_indices()
+            .filter(|(index, ch)| *index > 0 && matches!(ch, '/' | '\\'))
+            .any(|(index, _)| {
+                self.files
+                    .contains_key(&self.normalize_path(&spelling[..index]))
+            })
+    }
+
     fn parent_search_denied(&self, path: &str) -> bool {
+        if self.parent_is_file(path) {
+            return true;
+        }
         if self.platform == HostPlatform::Windows {
             return false;
         }
@@ -3684,6 +3700,9 @@ impl VirtualHost {
         depth: usize,
         existing_handle: bool,
     ) -> Result<(), HostError> {
+        if !existing_handle && self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if !existing_handle
             && (self.content_write_protected_path(path)
                 || (!self.files.contains_key(&self.normalize_path(path))
@@ -3940,6 +3959,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualWriteLease>, HostError> {
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.content_write_protected_path(path) {
             return Err(HostError::AccessDenied);
         }
@@ -3995,6 +4017,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualReadLease>, HostError> {
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         let handle = if self.virtual_file_id(path).is_none() && create {
             let handle = VirtualReadHandle(self.reserve_virtual_file_handle_id()?);
             self.write_file(path, b"", false, engine, depth)?;
@@ -4257,6 +4282,7 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
         let normalized = self.normalize_path(path);
+        let not_directory = self.parent_is_file(path);
         let denied = self.content_read_protected_path(path);
         let bytes = if denied {
             None
@@ -4282,8 +4308,13 @@ impl Host for VirtualHost {
         if denied {
             event = event.with_data("access_denied", "true");
         }
+        if not_directory {
+            event = event.with_data("not_directory", "true");
+        }
         self.emit(event);
-        if denied {
+        if not_directory {
+            Err(HostError::NotDirectory)
+        } else if denied {
             Err(HostError::AccessDenied)
         } else {
             Ok(bytes)
@@ -4334,6 +4365,9 @@ impl Host for VirtualHost {
         self.check_analysis_limit()?;
         let source_key = self.normalize_path(source);
         let destination_key = self.normalize_path(destination);
+        if self.parent_is_file(source) || self.parent_is_file(destination) {
+            return Err(HostError::NotDirectory);
+        }
         if self.move_permission_denied(source, destination) {
             return Err(HostError::AccessDenied);
         }
@@ -4689,6 +4723,9 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.parent_search_denied(path)
             || (!self.directories.contains_key(&normalized) && self.parent_write_denied(path))
         {
@@ -4896,6 +4933,9 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<(), HostError> {
         let normalized = self.normalize_path(path);
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.directories.contains_key(&normalized) {
             return Err(HostError::IsDirectory);
         }

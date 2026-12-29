@@ -584,6 +584,9 @@ fn tee(
             Err(HostError::AccessDenied) => {
                 errors.push(format!("tee: {path}: Permission denied"));
             }
+            Err(HostError::NotDirectory) => {
+                errors.push(format!("tee: {path}: Not a directory"));
+            }
             Err(error) => return Err(error.into()),
         }
     }

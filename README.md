@@ -27,6 +27,8 @@ workspace has its own lockfile.
 
 The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
+Virtual filesystem access rejects file-valued parent components, including
+components traversed before `..`; Bash reports these as ordinary path errors.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.

@@ -112,6 +112,7 @@ fn read_sources(
                     Ok(None) if host.directory_exists(&path) => "Is a directory",
                     Ok(None) => "No such file or directory",
                     Err(HostError::AccessDenied) => "Permission denied",
+                    Err(HostError::NotDirectory) => "Not a directory",
                     Err(error) => return Err(error.into()),
                     Ok(Some(_)) => unreachable!(),
                 };
@@ -177,6 +178,10 @@ pub(super) fn text_tool(
                         output
                             .stderr
                             .push(format!("uniq: {path}: Permission denied"));
+                        output.code = 1;
+                    }
+                    Err(HostError::NotDirectory) => {
+                        output.stderr.push(format!("uniq: {path}: Not a directory"));
                         output.code = 1;
                     }
                     Err(error) => return Err(error.into()),

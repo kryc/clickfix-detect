@@ -1733,6 +1733,7 @@ impl BashEmulator {
                 Ok(Some(_)) => return Ok(Ok(RedirectInput::FallbackFile(path.into()))),
                 Ok(None) => "No such file or directory",
                 Err(HostError::AccessDenied) => "Permission denied",
+                Err(HostError::NotDirectory) => "Not a directory",
                 Err(error) => return Err(error.into()),
             },
             Err(HostError::AccessDenied) => {
@@ -1748,6 +1749,7 @@ impl BashEmulator {
                 );
                 "Permission denied"
             }
+            Err(HostError::NotDirectory) => "Not a directory",
             Err(error) => return Err(error.into()),
         };
         Ok(Err(CommandOutput {
@@ -1834,6 +1836,13 @@ impl BashEmulator {
                 Err(HostError::IsDirectory) => {
                     return Ok(Some(CommandOutput {
                         stderr: vec![format!("bash: {path}: Is a directory")],
+                        code: 1,
+                        ..CommandOutput::default()
+                    }));
+                }
+                Err(HostError::NotDirectory) => {
+                    return Ok(Some(CommandOutput {
+                        stderr: vec![format!("bash: {path}: Not a directory")],
                         code: 1,
                         ..CommandOutput::default()
                     }));
@@ -2000,6 +2009,7 @@ impl BashEmulator {
                 let reason = match result {
                     Ok(None) => "No such file or directory",
                     Err(HostError::AccessDenied) => "Permission denied",
+                    Err(HostError::NotDirectory) => "Not a directory",
                     Err(error) => return Err(error.into()),
                     Ok(Some(_)) => unreachable!(),
                 };
