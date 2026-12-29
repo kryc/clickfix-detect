@@ -2878,6 +2878,39 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
 }
 
 #[test]
+fn changed_baseline_directory_timestamps_are_present_in_snapshots() {
+    let mut profile = RunboxProfile::linux();
+    profile.clock = ClockSource::Host;
+    let mut host = VirtualHost::from_profile(profile);
+    assert!(!host
+        .snapshot()
+        .virtual_directories
+        .iter()
+        .any(|entry| entry.path == "/tmp"));
+    host.write_file("/tmp/new", b"data", false, Engine::Runbox, 0)
+        .unwrap();
+    let snapshot = host.snapshot();
+    let directory = snapshot
+        .virtual_directories
+        .iter()
+        .find(|entry| entry.path == "/tmp")
+        .expect("changed baseline directory must be reported");
+    assert_eq!(
+        Some(directory.timestamps),
+        host.virtual_directory_timestamps("/tmp")
+    );
+    let mut profile = RunboxProfile::linux();
+    profile.clock = ClockSource::Host;
+    let mut host = VirtualHost::from_profile(profile);
+    assert!(host.access_directory_for_read("/tmp", false).unwrap());
+    assert!(host
+        .snapshot()
+        .virtual_directories
+        .iter()
+        .any(|entry| entry.path == "/tmp"));
+}
+
+#[test]
 fn executable_registration_respects_parent_directory_access() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/locked").unwrap();

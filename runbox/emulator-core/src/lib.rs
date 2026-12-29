@@ -3377,7 +3377,10 @@ impl VirtualHost {
         let key = self.normalize_path(&parent);
         let now = self.virtual_time().unix_millis;
         if let Some(directory) = self.directories.get_mut(&key) {
-            directory.timestamps.modified_millis = now;
+            if directory.timestamps.modified_millis != now {
+                directory.timestamps.modified_millis = now;
+                directory.baseline = false;
+            }
         }
     }
 
@@ -4847,7 +4850,10 @@ impl Host for VirtualHost {
         let normalized = self.normalize_path(path);
         let now = self.virtual_time().unix_millis;
         if let Some(directory) = self.directories.get_mut(&normalized) {
-            directory.timestamps.accessed_millis = now;
+            if directory.timestamps.accessed_millis != now {
+                directory.timestamps.accessed_millis = now;
+                directory.baseline = false;
+            }
         }
         Ok(true)
     }
