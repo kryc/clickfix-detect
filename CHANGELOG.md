@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Update parent modification time when registering a new virtual executable.
 - Update parent modification times when virtual directories are removed.
 - Update parent modification times when virtual directories are created.
 - Update source and destination parent-directory modification times on file moves.

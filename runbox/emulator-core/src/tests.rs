@@ -2878,6 +2878,36 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
 }
 
 #[test]
+fn registering_new_executable_updates_parent_modification_time() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/clock-dir").unwrap();
+    let original = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/tmp/clock-dir", original)
+        .unwrap();
+    host.register_executable("/tmp/clock-dir/file", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(VirtualTimestamps {
+            modified_millis: host.virtual_time().unix_millis,
+            ..original
+        })
+    );
+    host.set_virtual_directory_timestamps("/tmp/clock-dir", original)
+        .unwrap();
+    host.register_executable("/tmp/clock-dir/file", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(original)
+    );
+}
+
+#[test]
 fn removing_directory_updates_parent_modification_time_only_on_success() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/clock-dir/child").unwrap();

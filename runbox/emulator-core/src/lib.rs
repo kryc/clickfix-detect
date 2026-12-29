@@ -5016,6 +5016,9 @@ impl Host for VirtualHost {
             .content
             .read()
             .expect("virtual file decompression failed");
+        if new_id.is_some() {
+            self.mark_parent_directory_modified(&normalized);
+        }
         let binary_inspection_sha256 =
             self.inspect_binary_bytes(&normalized, &bytes, engine, depth);
         if let Some(file) = self.files.get_mut(&normalized) {
