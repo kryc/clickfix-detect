@@ -227,17 +227,25 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns an allocation or invalid-chunk error.
+    /// Returns a memory-limit, allocation or invalid-chunk error. This
+    /// read-only accessor returns the limit error without recording an event.
     pub fn virtual_file_content_range(
         &self,
         path: &str,
         offset: usize,
         length: usize,
     ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
-        self.files
-            .get(&self.normalize_path(path))
-            .map(|file| file.content.read_range(offset, length))
-            .transpose()
+        let Some(file) = self.files.get(&self.normalize_path(path)) else {
+            return Ok(None);
+        };
+        let read_len = length.min(file.content.len().saturating_sub(offset));
+        let _reservation = self
+            .memory_budget
+            .reserve(read_len)
+            .map_err(|_| content::ContentStoreError::MemoryLimit)?;
+        file.content
+            .read_range_with_budget(offset, length, Some(&self.memory_budget))
+            .map(Some)
     }
 
     #[must_use]

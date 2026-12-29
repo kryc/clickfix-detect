@@ -342,7 +342,9 @@ bytes across a Runbox host. PowerShell ZIP staging, modeled archive-utility
 ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion,
 positioned virtual-file write staging, virtual-file read buffers and
 chunks decompressed for those operations use this budget, including unlinked
-files. With a configured memory limit, unlinked-file handle reads and positioned
+files and live-file range reads. The read-only range accessor returns a
+memory-limit error without recording an event. With a configured memory limit,
+unlinked-file handle reads and positioned
 writes bypass the evidence decompression cache. Archive staging is also bounded
 by virtual-file byte and count limits before extraction.
 Gzip/zlib and virtual-file read reservations end when the operation returns, so

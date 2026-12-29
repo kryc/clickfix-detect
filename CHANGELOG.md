@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for live-file range reads against the shared memory budget.
 - Support cmd input redirection from virtual files.
 - Track shared cmd pipeline input consumption across sequential child commands.
 - Pass inherited cmd and batch stdin to external children and track consumption.

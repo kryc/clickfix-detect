@@ -1827,6 +1827,52 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn live_file_range_reads_respect_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abcde").unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.virtual_file_content_range(r"C:\a", 0, usize::MAX),
+        Err(content::ContentStoreError::MemoryLimit)
+    ));
+    assert_eq!(
+        host.virtual_file_content_range(r"C:\missing", 0, 100)
+            .unwrap(),
+        None
+    );
+    drop(held);
+    assert_eq!(
+        host.virtual_file_content_range(r"C:\a", 0, 100).unwrap(),
+        Some(b"abcde".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    let mut compressed = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(1025),
+        ..AnalysisLimits::default()
+    });
+    compressed
+        .add_virtual_file(r"C:\a", &vec![b'x'; 1024])
+        .unwrap();
+    let held = compressed.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        compressed.virtual_file_content_range(r"C:\a", 0, 1),
+        Err(content::ContentStoreError::MemoryLimit)
+    ));
+    drop(held);
+    assert_eq!(
+        compressed
+            .virtual_file_content_range(r"C:\a", 0, 1)
+            .unwrap(),
+        Some(b"x".to_vec())
+    );
+    assert_eq!(compressed.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn file_reads_account_for_buffer_and_chunk_decompression() {
     for (size, limit) in [
         (5, 5),
