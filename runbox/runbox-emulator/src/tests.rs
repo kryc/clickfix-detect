@@ -2941,6 +2941,42 @@ fn child_memory_limit_is_not_converted_to_process_failure() {
 }
 
 #[test]
+fn powershell_pipeline_memory_limit_propagates_through_runbox() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(5),
+            ..AnalysisLimits::default()
+        });
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec![
+                "-Command".into(),
+                "Write-Output 'abcde' | cmd.exe /c echo test".into(),
+            ],
+            command_line: "powershell pipeline memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            let result = runbox.process_request(intent);
+            assert!(
+                matches!(result, Err(emulator_core::HostError::MemoryLimit)),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn windows_text_utilities_report_access_denied() {
     for (program, args) in [
         ("find.exe", vec!["needle", "data.txt"]),

@@ -333,6 +333,7 @@ PowerShell `-Command -` and `-File -` read command text from inherited stdin;
 `[Console]::ReadLine()` consumes inherited input line by line. Direct modeled
 native child commands also share that inherited cursor; pipeline objects are
 rendered as UTF-8 lines for native children without consuming inherited stdin.
+Pipeline input staging participates in the optional soft memory budget.
 PowerShell output commands enumerate incoming pipeline values without inventing
 output for an empty pipeline.
 Other PowerShell stdin uses are not yet modeled. Cmd and batch scripts pass inherited stdin

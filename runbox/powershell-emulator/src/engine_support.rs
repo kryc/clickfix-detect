@@ -6,21 +6,34 @@ use super::{
 };
 use crate::parser::ParsedSource;
 use crate::tokenizer::{is_double_quote, is_single_quote};
+use emulator_core::memory::MemoryReservation;
+use emulator_core::HostError;
 use std::collections::HashSet;
 
-fn append_native_pipeline_input(value: &Value, bytes: &mut Vec<u8>) {
+fn append_native_pipeline_input(
+    value: &Value,
+    bytes: &mut Vec<u8>,
+    reservation: &mut Option<MemoryReservation>,
+) -> Result<(), ()> {
     match value {
         Value::Null => {}
         Value::Array(values) | Value::TypedArray { values, .. } => {
             for value in values {
-                append_native_pipeline_input(value, bytes);
+                append_native_pipeline_input(value, bytes, reservation)?;
             }
         }
         value => {
-            bytes.extend_from_slice(value.as_string().as_bytes());
+            let text = value.as_string();
+            let len = text.len().checked_add(1).ok_or(())?;
+            if let Some(reservation) = reservation {
+                reservation.grow(len).map_err(|_| ())?;
+            }
+            bytes.try_reserve(len).map_err(|_| ())?;
+            bytes.extend_from_slice(text.as_bytes());
             bytes.push(b'\n');
         }
     }
+    Ok(())
 }
 
 impl PowerShellEmulator {
@@ -312,8 +325,27 @@ impl PowerShellEmulator {
     ) -> Result<Option<ProcessResult>, PowerShellError> {
         if self.pipeline_input_active {
             let mut input = Vec::new();
-            if let Some(value) = self.variables.get("input") {
-                append_native_pipeline_input(value, &mut input);
+            let reservation = host
+                .memory_budget()
+                .map(|budget| budget.reserve(0))
+                .transpose();
+            let Ok(mut reservation) = reservation else {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "pipeline input memory limit reached",
+                );
+                return Err(HostError::MemoryLimit.into());
+            };
+            if self.variables.get("input").is_some_and(|value| {
+                append_native_pipeline_input(value, &mut input, &mut reservation).is_err()
+            }) {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "pipeline input memory limit reached",
+                );
+                return Err(HostError::MemoryLimit.into());
             }
             let intent = self.process_request_intent(program, args, origin, depth, input);
             return Ok(host.process_request(intent)?);
