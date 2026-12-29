@@ -78,6 +78,16 @@ fn write_output_enumerates_multiple_pipeline_values() {
 }
 
 #[test]
+fn empty_pipeline_does_not_create_blank_output() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator
+        .emulate("Write-Host 'display' | Write-Output", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["display"]);
+}
+
+#[test]
 fn nested_pipeline_preserves_host_output_and_forwards_objects() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

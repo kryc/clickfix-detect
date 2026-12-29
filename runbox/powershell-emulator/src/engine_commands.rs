@@ -216,6 +216,7 @@ impl PowerShellEmulator {
                 if values.is_empty() {
                     let input = self.variables.get("input").cloned().unwrap_or(Value::Null);
                     match input {
+                        Value::Null if self.pipeline_input_active => {}
                         Value::Array(items) | Value::TypedArray { values: items, .. }
                             if !no_enumerate =>
                         {
