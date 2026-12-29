@@ -460,56 +460,46 @@ impl CmdEmulator {
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
         let parts = &document.program().parts;
-        if parts.len() < 2 || parts[1].operator != ChainOperator::Pipe {
-            return Ok(BatchCallStart::NotHandled);
-        }
-        let end = parts[1..]
-            .iter()
-            .position(|part| part.operator != ChainOperator::Pipe)
-            .map_or(parts.len(), |index| index + 1);
-        let Some(call_index) = parts[..end]
-            .iter()
-            .position(|part| batch_call_candidate(document, &part.command).is_some())
-        else {
+        let Some((pipeline_start, call_index, end)) = self.find_pipeline_call(document) else {
             return Ok(BatchCallStart::NotHandled);
         };
         let command = &parts[call_index].command;
-        let Some(candidate) = batch_call_candidate(document, command) else {
-            return Ok(BatchCallStart::NotHandled);
-        };
-        if !candidate.groups.is_empty()
-            || render_core(document, command).contains(['%', '!'])
-            || !self.batch_call_has_label(document, candidate.call)
-        {
-            return Ok(BatchCallStart::NotHandled);
+        let mut prefix = self.execute_program(
+            document,
+            &Program {
+                parts: parts[..pipeline_start].to_vec(),
+            },
+            host,
+            depth,
+        )?;
+        if prefix.exited || self.has_batch_action() {
+            return Ok(BatchCallStart::Completed(prefix));
         }
-        if !Self::pipeline_stages_supported(document, &parts[..end], call_index) {
-            return Ok(BatchCallStart::NotHandled);
-        }
-        let mut prelude = if call_index == 0 {
+        let mut prelude = if call_index == pipeline_start {
             CommandOutput::default()
         } else {
             self.execute_program(
                 document,
                 &Program {
-                    parts: parts[..call_index].to_vec(),
+                    parts: parts[pipeline_start..call_index].to_vec(),
                 },
                 host,
                 depth,
             )?
         };
         if prelude.exited || self.has_batch_action() {
-            return Ok(BatchCallStart::Completed(prelude));
+            Self::append_command_output(&mut prefix, prelude);
+            return Ok(BatchCallStart::Completed(prefix));
         }
-        let previous_pipe =
-            (call_index > 0).then(|| self.pipe_input.replace(std::mem::take(&mut prelude.stdout)));
+        let previous_pipe = (call_index > pipeline_start)
+            .then(|| self.pipe_input.replace(std::mem::take(&mut prelude.stdout)));
         let call = ParsedDocument::parse(&render_core(document, command));
         let started = self.start_plain_batch_call(
             &call,
             depth,
             (
-                result.stdout.len(),
-                result.stderr.len() + prelude.stderr.len(),
+                result.stdout.len() + prefix.stdout.len(),
+                result.stderr.len() + prefix.stderr.len() + prelude.stderr.len(),
             ),
             pending,
             host,
@@ -522,11 +512,14 @@ impl CmdEmulator {
                 BatchCallStart::Completed(mut output) => {
                     prelude.stderr.append(&mut output.stderr);
                     output.stderr = prelude.stderr;
-                    BatchCallStart::Completed(output)
+                    Self::append_command_output(&mut prefix, output);
+                    BatchCallStart::Completed(prefix)
                 }
                 other => other,
             });
         }
+        result.stdout.extend(prefix.stdout);
+        result.stderr.extend(prefix.stderr);
         result.stderr.extend(prelude.stderr);
         if let Ok(BatchCallStart::Started) = started {
             let pending = pending.last_mut().expect("pending call exists");
@@ -558,6 +551,36 @@ impl CmdEmulator {
                 }));
         }
         Ok(BatchCallStart::Started)
+    }
+
+    fn find_pipeline_call(&self, document: &ParsedDocument) -> Option<(usize, usize, usize)> {
+        let parts = &document.program().parts;
+        let start = parts
+            .windows(2)
+            .position(|window| window[1].operator == ChainOperator::Pipe)?;
+        if parts[start].operator != ChainOperator::Always
+            || !Self::pipeline_stages_supported(document, &parts[..start], usize::MAX)
+        {
+            return None;
+        }
+        let end = parts[start + 1..]
+            .iter()
+            .position(|part| part.operator != ChainOperator::Pipe)
+            .map_or(parts.len(), |index| index + start + 1);
+        let relative = parts[start..end]
+            .iter()
+            .position(|part| batch_call_candidate(document, &part.command).is_some())?;
+        let index = start + relative;
+        let command = &parts[index].command;
+        let candidate = batch_call_candidate(document, command)?;
+        if !candidate.groups.is_empty()
+            || render_core(document, command).contains(['%', '!'])
+            || !self.batch_call_has_label(document, candidate.call)
+            || !Self::pipeline_stages_supported(document, &parts[start..end], relative)
+        {
+            return None;
+        }
+        Some((start, index, end))
     }
 
     fn pipeline_stages_supported(

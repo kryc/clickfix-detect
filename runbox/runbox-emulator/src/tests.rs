@@ -4995,24 +4995,30 @@ fn cooperative_bash_wait_keeps_input_open_without_reading_it() {
 
 #[test]
 fn piped_batch_label_calls_preserve_streams_and_status() {
-    for (needle, suffix, expected) in [
-        ("needle", "&& echo matched", vec!["needle", "matched"]),
-        ("absent", "|| echo missed", vec!["missed"]),
-    ] {
-        let mut results = Vec::new();
-        for label in [":body", ":%TARGET%"] {
-            let script = format!(
-                "set TARGET=body\ncall {label} | findstr {needle} {suffix}\ngoto :eof\n:body\necho needle\necho other\nexit /b\n"
-            );
-            let mut runbox = Runbox::new(AnalysisLimits::default());
-            results.push(
-                cmd_emulator::CmdEmulator::new()
-                    .emulate_batch(&script, &mut runbox, 0)
-                    .unwrap(),
-            );
+    for prefix in ["", "echo before & "] {
+        for (needle, suffix, expected) in [
+            ("needle", "&& echo matched", vec!["needle", "matched"]),
+            ("absent", "|| echo missed", vec!["missed"]),
+        ] {
+            let mut results = Vec::new();
+            for label in [":body", ":%TARGET%"] {
+                let script = format!(
+                    "set TARGET=body\n{prefix}call {label} | findstr {needle} {suffix}\ngoto :eof\n:body\necho needle\necho other\nexit /b\n"
+                );
+                let mut runbox = Runbox::new(AnalysisLimits::default());
+                results.push(
+                    cmd_emulator::CmdEmulator::new()
+                        .emulate_batch(&script, &mut runbox, 0)
+                        .unwrap(),
+                );
+            }
+            assert_eq!(results[0], results[1]);
+            let mut expected = expected;
+            if !prefix.is_empty() {
+                expected.insert(0, "before");
+            }
+            assert_eq!(results[0].stdout, expected);
         }
-        assert_eq!(results[0], results[1]);
-        assert_eq!(results[0].stdout, expected);
     }
 }
 

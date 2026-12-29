@@ -70,7 +70,7 @@ the native call stack. Groups with simple command preludes followed by a
 batch call also use bounded-stack continuations, including conditional calls and
 commands following the call within the group.
 Literal batch calls in supported pipelines also use bounded-stack continuations,
-including calls that receive input from earlier stages.
+including calls that receive input from earlier stages or follow simple commands.
 Cooperative Bash `wait -n` selects the first completed unwaited child when
 completion order is available.
 Top-level cooperative `wait` supports file and stream output redirections.
