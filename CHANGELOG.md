@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve literal backslashes in POSIX PowerShell ZIP source filenames.
 - Preserve POSIX paths when extracting PowerShell ZIP archives.
 - Use host-specific separators in PowerShell `Join-Path` and `Split-Path`.
 - Preserve POSIX parent paths and literal backslashes in PowerShell renames.

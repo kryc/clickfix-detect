@@ -394,6 +394,27 @@ fn memory_stream_setlength_allows_boundary_growth_and_large_shrinks() {
 }
 
 #[test]
+fn zip_creation_preserves_posix_backslashes_in_file_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"/tmp/file\name.txt", b"archive data")
+        .unwrap();
+    PowerShellEmulator::new()
+        .emulate(
+            r"
+            Compress-Archive -Path '/tmp/file\name.txt' -DestinationPath '/tmp/archive.zip'
+            Expand-Archive -Path '/tmp/archive.zip' -DestinationPath '/tmp/out'
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        host.virtual_file(r"/tmp/out/file\name.txt"),
+        Some(b"archive data".as_slice())
+    );
+}
+
+#[test]
 fn zip_expansion_preserves_posix_paths() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     archive

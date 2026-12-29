@@ -226,7 +226,12 @@ impl PowerShellEmulator {
                 let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) else {
                     return Ok(BuiltinDispatch::Handled(Some(Value::Null)));
                 };
-                let name = source.rsplit(['\\', '/']).next().unwrap_or("artifact.bin");
+                let name = if host.platform() == emulator_core::HostPlatform::Windows {
+                    source.rsplit(['\\', '/']).next()
+                } else {
+                    source.rsplit('/').next()
+                }
+                .unwrap_or("artifact.bin");
                 let archive = create_zip(name, &bytes)
                     .map_err(|error| PowerShellError::Evaluation(error.to_string()))?;
                 host.write_file(&destination, &archive, false, Engine::PowerShell, depth)?;
