@@ -1,16 +1,15 @@
+mod compression;
 mod environment;
 mod filesystem;
 mod streams;
 mod text;
 
-use crate::archives::{archive_output_path, extract_zip};
 use crate::transforms::{
     aes_cbc_decrypt, aes_cbc_encrypt, decode_ascii, decode_base64_standard, decode_base64_url_safe,
     decode_utf16_be, decode_utf16_le, decode_utf32_be, decode_utf32_le, decode_utf8,
     encode_base64_standard, encode_base64_url_safe, encode_utf16_be, encode_utf16_le,
-    encode_utf32_be, encode_utf32_le, encode_utf8, gzip_compress, gzip_decompress, hex_encode,
-    md5_hash, rc4, repeating_key_xor, reverse_bytes, reverse_string, sha1_hash, sha256_hash,
-    zlib_compress, zlib_decompress,
+    encode_utf32_be, encode_utf32_le, encode_utf8, hex_encode, md5_hash, rc4, repeating_key_xor,
+    reverse_bytes, reverse_string, sha1_hash, sha256_hash,
 };
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest, NetworkResponse};
@@ -187,38 +186,12 @@ impl PowerShellEmulator {
         if let Some(value) = Self::eval_static_environment_call(&type_name, &method, args, host) {
             return Ok(DotNetDispatch::Handled(value));
         }
+        if let Some(value) =
+            Self::eval_static_compression_call(&type_name, &method, args, host, depth)?
+        {
+            return Ok(DotNetDispatch::Handled(value));
+        }
         let value = match (type_name.as_str(), method.as_str()) {
-            ("io.compression.zipfile", "extracttodirectory") => {
-                let archive = args.first().map_or_else(String::new, Value::as_string);
-                let destination = args.get(1).map_or_else(String::new, Value::as_string);
-                let bytes = host
-                    .read_file(&archive, Engine::PowerShell, depth)
-                    .unwrap_or_default();
-                let files = match extract_zip(&bytes, host, depth) {
-                    Ok(files) => files,
-                    Err(
-                        crate::archives::ArchiveError::Limit
-                        | crate::archives::ArchiveError::Allocation,
-                    ) => {
-                        return Ok(DotNetDispatch::Handled(Value::Null));
-                    }
-                    Err(error) => {
-                        host.unsupported(
-                            Engine::PowerShell,
-                            depth,
-                            &format!(
-                                "[IO.Compression.ZipFile]::ExtractToDirectory could not parse {archive}: {error}"
-                            ),
-                        );
-                        return Ok(DotNetDispatch::Handled(Value::Null));
-                    }
-                };
-                for (entry, bytes) in files {
-                    let path = archive_output_path(&destination, &entry, host.platform());
-                    host.write_file(&path, &bytes, false, Engine::PowerShell, depth)?;
-                }
-                Value::Null
-            }
             ("security.principal.windowsidentity", "getcurrent") => Value::Map(
                 [
                     ("Name".into(), Value::String(r"analysis\user".into())),
@@ -269,32 +242,6 @@ impl PowerShellEmulator {
                 .into_iter()
                 .collect(),
             ),
-            ("io.compression.gzipstream", "compress") => Value::Bytes(
-                gzip_compress(&args.first().map_or_else(Vec::new, Value::as_bytes))
-                    .map_err(|error| PowerShellError::Evaluation(error.to_string()))?,
-            ),
-            ("io.compression.gzipstream", "decompress") => Value::Bytes(
-                gzip_decompress(
-                    &args.first().map_or_else(Vec::new, Value::as_bytes),
-                    host.limits().max_artifact_bytes,
-                )
-                .map_err(|error| Self::decompression_error(&error, host, depth))?,
-            ),
-            ("io.compression.deflatestream" | "io.compression.zlibstream", "compress") => {
-                Value::Bytes(
-                    zlib_compress(&args.first().map_or_else(Vec::new, Value::as_bytes))
-                        .map_err(|error| PowerShellError::Evaluation(error.to_string()))?,
-                )
-            }
-            ("io.compression.deflatestream" | "io.compression.zlibstream", "decompress") => {
-                Value::Bytes(
-                    zlib_decompress(
-                        &args.first().map_or_else(Vec::new, Value::as_bytes),
-                        host.limits().max_artifact_bytes,
-                    )
-                    .map_err(|error| Self::decompression_error(&error, host, depth))?,
-                )
-            }
             ("emulator.transforms", "reverse") => {
                 match args.first().cloned().unwrap_or(Value::Null) {
                     Value::Bytes(bytes) => Value::Bytes(reverse_bytes(&bytes)),

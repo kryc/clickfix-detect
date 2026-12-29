@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate PowerShell .NET compression dispatch into a dedicated module.
 - Restrict PowerShell `.NET Directory.GetFiles` to accessible direct children.
 - Add an optional shared accounted-memory budget for staged PowerShell ZIP contents.
 - Create virtual directories through PowerShell `.NET Directory.CreateDirectory`.
