@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stop TAR creation on source resource errors without writing a partial archive.
 - Propagate source-read resource errors from Runbox archive utilities.
 - Account for PowerShell ZIP input while extracted files are staged.
 - Propagate source-file resource errors from PowerShell archive commands.

@@ -2730,6 +2730,60 @@ fn archive_utilities_propagate_source_read_memory_errors() {
 }
 
 #[test]
+fn tar_creation_propagates_source_read_memory_errors_without_partial_output() {
+    for (scheduled, existing) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(5_120),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\first", b"a")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\second", &vec![b'a'; 6_000])
+            .unwrap();
+        if existing {
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\out.tar", b"existing")
+                .unwrap();
+        }
+        let intent = ProcessIntent {
+            program: "tar.exe".into(),
+            args: ["-cf", r"C:\out.tar", r"C:\first", r"C:\second"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            command_line: "tar source memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+        assert_eq!(
+            runbox.host().virtual_file(r"C:\out.tar"),
+            existing.then_some(b"existing".as_slice())
+        );
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn windows_script_host_file_memory_errors_propagate() {
     for (program, path) in [
         ("wscript.exe", r"C:\test.js"),

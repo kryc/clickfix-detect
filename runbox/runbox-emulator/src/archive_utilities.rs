@@ -115,7 +115,7 @@ impl Runbox {
         }
         if operation.contains('c') {
             let inputs = tar_input_arguments(&intent.args, operation);
-            let bytes = self.create_tar(&inputs, &intent.current_directory, intent.depth);
+            let bytes = self.create_tar(&inputs, &intent.current_directory, intent.depth)?;
             self.host
                 .write_file(&archive, &bytes, false, Engine::Runbox, intent.depth)?;
             self.host.add_artifact(
@@ -235,11 +235,16 @@ impl Runbox {
         }
     }
 
-    fn create_tar(&mut self, inputs: &[String], current_directory: &str, depth: usize) -> Vec<u8> {
+    fn create_tar(
+        &mut self,
+        inputs: &[String],
+        current_directory: &str,
+        depth: usize,
+    ) -> Result<Vec<u8>, RunboxError> {
         let mut archive = Vec::new();
         for input in inputs {
             let path = resolve_archive_path(self.host.platform(), current_directory, input);
-            let Some(bytes) = self.host.read_file(&path, Engine::Runbox, depth) else {
+            let Some(bytes) = self.read_archive_source(&path, depth)? else {
                 continue;
             };
             let separator = if self.host.platform() == HostPlatform::Windows {
@@ -251,7 +256,7 @@ impl Runbox {
             append_tar_entry(&mut archive, name, &bytes);
         }
         archive.resize(archive.len() + 1_024, 0);
-        archive
+        Ok(archive)
     }
 }
 
