@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move the `VirtualHost` host-trait implementation into a separate module.
 - Separate PowerShell .NET compression dispatch into a dedicated module.
 - Restrict PowerShell `.NET Directory.GetFiles` to accessible direct children.
 - Add an optional shared accounted-memory budget for staged PowerShell ZIP contents.

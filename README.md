@@ -192,6 +192,8 @@ Shared trace and observable models are in `runbox/emulator-core/src/events.rs`.
 Bash file utility implementations are grouped in
 `runbox/bash-emulator/src/builtins/files.rs`.
 Bash text utility implementations are in `runbox/bash-emulator/src/builtins/text.rs`.
+The `VirtualHost` host-trait implementation lives in
+`runbox/emulator-core/src/virtual_host.rs`.
 PowerShell output-command dispatch lives in
 `runbox/powershell-emulator/src/builtins/output.rs`.
 PowerShell path-command dispatch lives in
