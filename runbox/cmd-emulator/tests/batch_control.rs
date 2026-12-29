@@ -249,6 +249,52 @@ fn multiple_chained_calls_keep_output_order_and_short_circuiting() {
 }
 
 #[test]
+fn nested_grouped_batch_call_preserves_output_and_trace() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "((call :first)) & echo after\ngoto :eof\n:first\necho body\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["body", "after"]);
+    let events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (1, "body".into()),
+            (2, "body".into()),
+            (1, "body".into()),
+            (0, "body".into()),
+            (0, "after".into()),
+        ]
+    );
+}
+
+#[test]
+fn nested_grouped_calls_preserve_failure_and_exit_flow() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "((call :missing)) || call :first & echo after\n((call :last)) & exit\necho unreachable\ngoto :eof\n:first\necho body\nexit /b\n:last\necho last\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["body", "after", "last"]);
+    assert_eq!(result.stderr.len(), 1);
+    assert!(result.stderr[0].contains("missing"));
+    assert!(result.exited);
+}
+
+#[test]
 fn grouped_batch_call_preserves_output_and_trace() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -586,7 +632,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_chained_calls() {
-    for mode in 0..9 {
+    for mode in 0..10 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             match mode {
@@ -620,6 +666,10 @@ fn check_deep_chained_calls() {
                 )),
                 8 => script.push_str(&format!(
                     ":level{index}\n(call :level{}) & echo returned\nexit /b\n",
+                    index + 1
+                )),
+                9 => script.push_str(&format!(
+                    ":level{index}\n((call :level{})) & echo returned\nexit /b\n",
                     index + 1
                 )),
                 _ => script.push_str(&format!(

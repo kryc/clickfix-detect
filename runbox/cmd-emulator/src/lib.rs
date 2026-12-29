@@ -67,7 +67,7 @@ struct PendingBatchCall {
     call_depth: usize,
     execution_depth: usize,
     continuation_depth: usize,
-    group_trace_depth: Option<usize>,
+    group_trace_depths: Vec<usize>,
     stdout_start: usize,
     stderr_start: usize,
     trace_layers: usize,
@@ -457,15 +457,15 @@ impl CmdEmulator {
             if !should_run {
                 continue;
             }
-            let (call, grouped) =
+            let (call, groups) =
                 batch_call_candidate(document, &part.command).expect("selected call exists");
-            if grouped {
-                emit_group_command(document, &part.command, host, depth)?;
+            for (index, group) in groups.iter().enumerate() {
+                emit_group_command(document, group, host, depth.saturating_add(index))?;
             }
             let call_document = ParsedDocument::parse(&render_core(document, call));
             match self.start_plain_batch_call(
                 &call_document,
-                depth.saturating_add(usize::from(grouped)),
+                depth.saturating_add(groups.len()),
                 (
                     result.stdout.len() + output.stdout.len(),
                     result.stderr.len() + output.stderr.len(),
@@ -479,7 +479,10 @@ impl CmdEmulator {
                     result.code = output.code;
                     let pending = pending.last_mut().expect("pending call exists");
                     pending.continuation_depth = depth;
-                    pending.group_trace_depth = grouped.then_some(depth);
+                    pending.group_trace_depths = (0..groups.len())
+                        .rev()
+                        .map(|index| depth.saturating_add(index))
+                        .collect();
                     pending.continuation = Some(BatchContinuation {
                         document: document.clone(),
                         program: Program {
@@ -489,9 +492,9 @@ impl CmdEmulator {
                     return Ok(BatchCallStart::Started);
                 }
                 BatchCallStart::Completed(call_output) => {
-                    if grouped {
+                    for index in (0..groups.len()).rev() {
                         host.check_analysis_limit()?;
-                        Self::emit_command_output(&call_output, host, depth);
+                        Self::emit_command_output(&call_output, host, depth.saturating_add(index));
                     }
                     self.runtime.error_level = call_output.code;
                     output.stdout.extend(call_output.stdout);
@@ -604,7 +607,7 @@ impl CmdEmulator {
             call_depth,
             execution_depth: depth,
             continuation_depth: depth,
-            group_trace_depth: None,
+            group_trace_depths: Vec::new(),
             stdout_start: output_start.0,
             stderr_start: output_start.1,
             trace_layers,
@@ -680,7 +683,7 @@ impl CmdEmulator {
             let call = pending.pop().expect("pending call exists");
             for trace_depth in std::iter::repeat(call.execution_depth)
                 .take(call.trace_layers)
-                .chain(call.group_trace_depth)
+                .chain(call.group_trace_depths)
             {
                 host.check_analysis_limit()?;
                 for (stream, lines) in [
@@ -1239,32 +1242,33 @@ fn emit_group_command(
 fn batch_call_candidate<'a>(
     document: &ParsedDocument,
     command: &'a Command,
-) -> Option<(&'a Command, bool)> {
-    if !command.redirections.is_empty() {
-        return None;
-    }
-    let (candidate, grouped) = if let Some(group) = &command.group {
-        if render_core(document, command).contains(['%', '!']) {
+) -> Option<(&'a Command, Vec<&'a Command>)> {
+    let mut groups = Vec::new();
+    let mut candidate = command;
+    loop {
+        if !candidate.redirections.is_empty() {
+            return None;
+        }
+        let Some(group) = &candidate.group else {
+            break;
+        };
+        if render_core(document, candidate).contains(['%', '!']) {
             return None;
         }
         let [part] = group.parts.as_slice() else {
             return None;
         };
-        if part.operator != ChainOperator::Always
-            || part.command.group.is_some()
-            || !part.command.redirections.is_empty()
-        {
+        if part.operator != ChainOperator::Always {
             return None;
         }
-        (&part.command, true)
-    } else {
-        (command, false)
-    };
+        groups.push(candidate);
+        candidate = &part.command;
+    }
     match &candidate.kind {
         CommandKind::Simple { command, .. }
             if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call") =>
         {
-            Some((candidate, grouped))
+            Some((candidate, groups))
         }
         _ => None,
     }
