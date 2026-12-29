@@ -897,6 +897,34 @@ fn touch_updates_access_and_modification_times_without_changing_creation() {
 }
 
 #[test]
+fn touch_updates_directory_timestamps_without_creating_a_file() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/clock-dir").unwrap();
+    host.set_virtual_directory_timestamps(
+        "/tmp/clock-dir",
+        emulator_core::VirtualTimestamps {
+            created_millis: 10,
+            modified_millis: 20,
+            accessed_millis: 30,
+        },
+    )
+    .unwrap();
+    BashEmulator::new()
+        .emulate("touch /tmp/clock-dir", &mut host, 0)
+        .unwrap();
+    let now = host.virtual_time().unix_millis;
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(emulator_core::VirtualTimestamps {
+            created_millis: 10,
+            modified_millis: now,
+            accessed_millis: now,
+        })
+    );
+    assert!(host.virtual_file("/tmp/clock-dir").is_none());
+}
+
+#[test]
 fn chmod_readonly_blocks_redirected_writes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/protected", b"original")

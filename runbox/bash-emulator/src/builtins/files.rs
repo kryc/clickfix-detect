@@ -141,17 +141,30 @@ pub(super) fn touch(
         .filter(|argument| !argument.starts_with('-'))
     {
         let path = emulator.runtime.resolve_access_path(path);
-        let touched = host
-            .write_file(&path, &[], true, Engine::Bash, depth)
-            .and_then(|()| {
-                if let Some(mut timestamps) = host.file_timestamps(&path) {
-                    let now = host.virtual_time().unix_millis;
-                    timestamps.accessed_millis = now;
-                    timestamps.modified_millis = now;
-                    host.set_file_timestamps(&path, timestamps, Engine::Bash, depth)?;
-                }
+        let touched = if host.directory_exists(&path) {
+            if !host.can_search_path(&path) {
+                Err(HostError::AccessDenied)
+            } else if let Some(mut timestamps) = host.directory_timestamps(&path) {
+                let now = host.virtual_time().unix_millis;
+                timestamps.accessed_millis = now;
+                timestamps.modified_millis = now;
+                host.set_directory_timestamps(&path, timestamps, Engine::Bash, depth)
+                    .map(|_| ())
+            } else {
                 Ok(())
-            });
+            }
+        } else {
+            host.write_file(&path, &[], true, Engine::Bash, depth)
+                .and_then(|()| {
+                    if let Some(mut timestamps) = host.file_timestamps(&path) {
+                        let now = host.virtual_time().unix_millis;
+                        timestamps.accessed_millis = now;
+                        timestamps.modified_millis = now;
+                        host.set_file_timestamps(&path, timestamps, Engine::Bash, depth)?;
+                    }
+                    Ok(())
+                })
+        };
         match touched {
             Ok(()) => {}
             Err(HostError::AccessDenied) => {
