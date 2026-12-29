@@ -733,6 +733,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
                 assert_eq!(result.stdout, ["double-expanded"]);
 
                 check_deep_chained_calls();
+                check_deep_piped_calls();
             })
             .unwrap()
             .join()
@@ -753,6 +754,26 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn check_deep_piped_calls() {
+    let mut script = String::from("call :level0\ngoto :eof\n");
+    for index in 0..400 {
+        script.push_str(&format!(
+            ":level{index}\ncall :level{} | echo piped & echo returned\nexit /b\n",
+            index + 1
+        ));
+    }
+    script.push_str(":level400\necho inner\nexit /b\n");
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_depth: 500,
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = CmdEmulator::new()
+        .emulate_batch(&script, &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["piped", "returned"]);
 }
 
 fn check_deep_chained_calls() {

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Resume literal cmd batch calls at the start of supported pipelines without growing the native stack.
 - Avoid recording a file read when cooperative Bash `wait` only opens its input.
 - Reject empty Bash `chmod` operands without changing the current directory.
 - Reject empty Bash `mkdir` and `rmdir` operands.
