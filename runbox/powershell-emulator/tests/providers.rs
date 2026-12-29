@@ -461,6 +461,40 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn recursive_copy_and_move_skip_unreadable_source_directories() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\tree\open\visible.txt", b"open")
+        .unwrap();
+    host.add_virtual_file(r"c:\tree\locked\secret.txt", b"secret")
+        .unwrap();
+    host.set_virtual_directory_mode(r"c:\tree\locked", 0o100)
+        .unwrap();
+    for (command, destination) in [("Copy-Item", r"c:\copy"), ("Move-Item", r"c:\move")] {
+        let mut emulator = PowerShellEmulator::new();
+        let stopping = format!(
+            r#"try {{ {command} "c:\tree" "{destination}" -Recurse -ErrorAction Stop }} catch {{ Write-Output caught }}"#
+        );
+        let result = emulator.emulate(&stopping, &mut host, 0).unwrap();
+        assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+        emulator.drain_stdout();
+        let script = format!(r#"{command} "c:\tree" "{destination}" -Recurse"#);
+        emulator.emulate(&script, &mut host, 0).unwrap();
+        assert!(emulator.drain_stderr()[0].contains("access denied"));
+        assert_eq!(
+            host.virtual_file(&format!(r"{destination}\open\visible.txt")),
+            Some(&b"open"[..])
+        );
+        assert!(host
+            .virtual_file(&format!(r"{destination}\locked\secret.txt"))
+            .is_none());
+        assert_eq!(
+            host.virtual_file(r"c:\tree\locked\secret.txt"),
+            Some(&b"secret"[..])
+        );
+    }
+}
+
+#[test]
 fn recursive_get_childitem_skips_unreadable_directories() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

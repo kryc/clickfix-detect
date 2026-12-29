@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Skip unreadable source subtrees during recursive PowerShell copies and moves.
 - Respect directory permissions in recursive PowerShell `Get-ChildItem`.
 - Enforce requested-directory read access for PowerShell `Get-ChildItem`.
 - Use metadata instead of content reads for PowerShell filesystem listings.

@@ -36,6 +36,17 @@ fn finish_move(
     }
 }
 
+fn has_blocked_ancestor(path: &str, blocked: &BTreeSet<String>) -> bool {
+    let mut parent = path;
+    while let Some((ancestor, _)) = parent.rsplit_once('\\') {
+        if blocked.contains(ancestor) {
+            return true;
+        }
+        parent = ancestor;
+    }
+    false
+}
+
 impl PowerShellEmulator {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn execute_provider_command(
@@ -874,16 +885,7 @@ impl PowerShellEmulator {
         let mut blocked = BTreeSet::new();
         let mut values = Vec::new();
         for (path, directory) in entries.into_iter().take(limit) {
-            let mut parent = path.as_str();
-            let mut inaccessible = false;
-            while let Some((ancestor, _)) = parent.rsplit_once('\\') {
-                if blocked.contains(ancestor) {
-                    inaccessible = true;
-                    break;
-                }
-                parent = ancestor;
-            }
-            if inaccessible {
+            if has_blocked_ancestor(&path, &blocked) {
                 continue;
             }
             if directory && recurse {
@@ -1223,7 +1225,7 @@ impl PowerShellEmulator {
             ));
         }
         let limit = virtual_traversal_limit(host);
-        let files_incomplete = all_files.len() > limit;
+        let mut files_incomplete = all_files.len() > limit;
         if files_incomplete {
             host.record_resource_limit(
                 Engine::PowerShell,
@@ -1231,7 +1233,7 @@ impl PowerShellEmulator {
                 &format!("recursive virtual directory copy limited to {limit} files"),
             );
         }
-        let files = all_files.into_iter().take(limit).collect::<Vec<_>>();
+        let mut files = all_files.into_iter().take(limit).collect::<Vec<_>>();
         let mut directories = self
             .directories
             .keys()
@@ -1256,6 +1258,32 @@ impl PowerShellEmulator {
             );
             return Ok(Some(Value::Null));
         }
+        let command = if move_item { "Move-Item" } else { "Copy-Item" };
+        let mut blocked = BTreeSet::new();
+        let mut accessible = BTreeSet::new();
+        for directory in directories {
+            if has_blocked_ancestor(&directory, &blocked) {
+                continue;
+            }
+            match host.access_directory_for_read(&directory, true) {
+                Ok(_) => {
+                    accessible.insert(directory);
+                }
+                Err(HostError::AccessDenied) => {
+                    self.file_operation_error(
+                        format!("{command}: access denied: {directory}"),
+                        arguments,
+                        host,
+                        depth,
+                    )?;
+                    blocked.insert(directory);
+                    files_incomplete = true;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let directories = accessible;
+        files.retain(|file| !has_blocked_ancestor(&normalize_windows_path(file), &blocked));
         for directory in &directories {
             let suffix = directory.strip_prefix(&source_root).unwrap_or_default();
             let target = format!("{destination_root}{suffix}");
