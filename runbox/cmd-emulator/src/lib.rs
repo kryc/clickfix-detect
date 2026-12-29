@@ -154,6 +154,12 @@ enum OutputSink {
     File { path: String, append: bool },
 }
 
+enum InputRedirect {
+    Inherited,
+    File(PipeInput),
+    Failed(CommandOutput),
+}
+
 impl CmdEmulator {
     #[must_use]
     pub fn new() -> Self {
@@ -1503,6 +1509,39 @@ impl CmdEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, CmdError> {
+        let previous =
+            match self.prepare_input_redirection(document, &command.redirections, host, depth)? {
+                InputRedirect::Inherited => None,
+                InputRedirect::File(input) => Some(self.pipe_input.replace(input)),
+                InputRedirect::Failed(mut output) => {
+                    self.apply_ast_redirections(
+                        &mut output,
+                        document,
+                        &command.redirections,
+                        host,
+                        depth,
+                    )?;
+                    Self::emit_command_output(&output, host, depth);
+                    return Ok(output);
+                }
+            };
+        let result =
+            self.execute_redirected_ast_command(document, command, raw, expanded, host, depth);
+        if let Some(previous) = previous {
+            self.pipe_input = previous;
+        }
+        result
+    }
+
+    fn execute_redirected_ast_command(
+        &mut self,
+        document: &ParsedDocument,
+        command: &Command,
+        raw: &str,
+        expanded: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<CommandOutput, CmdError> {
         let mut output = if expanded == raw {
             host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
             host.emit(
@@ -1539,6 +1578,41 @@ impl CmdEmulator {
         self.apply_ast_redirections(&mut output, document, &command.redirections, host, depth)?;
         Self::emit_command_output(&output, host, depth);
         Ok(output)
+    }
+
+    fn prepare_input_redirection(
+        &mut self,
+        document: &ParsedDocument,
+        redirections: &[ast::Redirection],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<InputRedirect, CmdError> {
+        let mut input = InputRedirect::Inherited;
+        for redirection in redirections.iter().filter(|redirection| {
+            redirection.stream == Stream::Stdin && redirection.merge_to.is_none()
+        }) {
+            let target = redirection
+                .target
+                .map_or_else(String::new, |target| document.text(target).to_owned());
+            let target = unquote_and_unescape(&self.expand(&target, host)?);
+            let path = self.runtime.resolve_path(&target);
+            match host.try_read_file(&path, Engine::Cmd, depth) {
+                Ok(Some(bytes)) => {
+                    input = InputRedirect::File(PipeInput { bytes, position: 0 });
+                }
+                Ok(None)
+                | Err(HostError::AccessDenied | HostError::NotDirectory | HostError::IsDirectory) =>
+                {
+                    return Ok(InputRedirect::Failed(CommandOutput {
+                        stderr: vec![format!("Cannot open input file: {target}")],
+                        code: 1,
+                        ..CommandOutput::default()
+                    }));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(input)
     }
 
     fn emit_command_output(output: &CommandOutput, host: &mut dyn Host, depth: usize) {
@@ -1738,6 +1812,9 @@ impl CmdEmulator {
     ) -> Result<(), CmdError> {
         let redirections = redirections
             .iter()
+            .filter(|redirection| {
+                redirection.stream != Stream::Stdin || redirection.merge_to.is_some()
+            })
             .map(|redirection| {
                 let target = match redirection.target {
                     Some(target) => {
@@ -1782,9 +1859,7 @@ impl CmdEmulator {
             match redirection.stream {
                 Stream::Stdout => stdout_sink = sink,
                 Stream::Stderr => stderr_sink = sink,
-                Stream::Stdin => {
-                    host.unsupported(Engine::Cmd, depth, "cmd input redirection is not supported");
-                }
+                Stream::Stdin => {}
             }
         }
 

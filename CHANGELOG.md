@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support cmd input redirection from virtual files.
 - Track shared cmd pipeline input consumption across sequential child commands.
 - Pass inherited cmd and batch stdin to external children and track consumption.
 - Report inherited stdin as unread for modeled Windows script hosts.

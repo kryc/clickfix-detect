@@ -2782,6 +2782,135 @@ fn cmd_inherits_stdin_for_external_children() {
 }
 
 #[test]
+fn cmd_input_redirection_uses_virtual_file_and_restores_stdin() {
+    for (script, expected_seen, expected_consumed) in [
+        (
+            "readone < data.txt & readone",
+            b"file|inherited|".as_slice(),
+            1,
+        ),
+        (
+            "echo ignored | (readone & readone) < data.txt",
+            b"file|ile|".as_slice(),
+            0,
+        ),
+        (
+            "set INPUT=data.txt & readone < %INPUT%",
+            b"file|".as_slice(),
+            0,
+        ),
+    ] {
+        let mut runbox = Runbox::new(AnalysisLimits::default());
+        runbox.register_command("readone", ReadOne);
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\Temp\data.txt", b"file")
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), script.into()],
+                command_line: script.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"inherited".to_vec(),
+                current_directory: r"C:\Temp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.exit_code, 0, "{script}");
+        assert_eq!(result.stdin_consumed, Some(expected_consumed), "{script}");
+        assert_eq!(runbox.host().virtual_file("/seen"), Some(expected_seen));
+    }
+
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox.register_command("readone", ReadOne);
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "readone < missing.txt".into()],
+            command_line: "readone < missing.txt".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"inherited".to_vec(),
+            current_directory: r"C:\Temp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(!result.stderr.is_empty());
+    assert_eq!(result.stdin_consumed, Some(0));
+    assert!(runbox.host().virtual_file("/seen").is_none());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "readone < missing.txt 2> error.txt".into()],
+            command_line: "readone < missing.txt 2> error.txt".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"inherited".to_vec(),
+            current_directory: r"C:\Temp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result.stderr.is_empty());
+    assert!(!runbox
+        .host()
+        .virtual_file(r"C:\Temp\error.txt")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn cmd_restores_stdin_after_redirected_child_error() {
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox.register_command("limited", LimitedCommand);
+    runbox.register_command("readone", ReadOne);
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\data.txt", b"file")
+        .unwrap();
+    let mut cmd = cmd_emulator::CmdEmulator::new();
+    cmd.set_current_directory(r"C:\Temp");
+    cmd.set_stdin(b"inherited".to_vec());
+    assert!(cmd.emulate("limited < data.txt", &mut runbox, 0).is_err());
+    cmd.emulate("readone", &mut runbox, 0).unwrap();
+    assert_eq!(
+        runbox.host().virtual_file("/seen"),
+        Some(b"inherited|".as_slice())
+    );
+    assert_eq!(cmd.stdin_consumed(), Some(1));
+}
+
+#[test]
+fn cmd_batch_call_inherits_redirected_input() {
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox.register_command("readone", ReadOne);
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\data.txt", b"file")
+        .unwrap();
+    let mut cmd = cmd_emulator::CmdEmulator::new();
+    cmd.set_current_directory(r"C:\Temp");
+    cmd.set_stdin(b"inherited".to_vec());
+    cmd.emulate_batch(
+        "@call :sub < data.txt\n@readone\n@goto :eof\n:sub\n@readone & readone\n@exit /b",
+        &mut runbox,
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        runbox.host().virtual_file("/seen"),
+        Some(b"file|ile|inherited|".as_slice())
+    );
+    assert_eq!(cmd.stdin_consumed(), Some(1));
+}
+
+#[test]
 fn cmd_reports_unknown_external_stdin_consumption() {
     struct Unknown;
     impl crate::CommandHandler for Unknown {
