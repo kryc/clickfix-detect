@@ -5017,6 +5017,43 @@ fn piped_batch_label_calls_preserve_streams_and_status() {
 }
 
 #[test]
+fn batch_label_calls_receive_pipeline_input() {
+    for next in ["", " | findstr needle"] {
+        let mut results = Vec::new();
+        for label in [":body", ":%TARGET%"] {
+            let script = format!(
+                "set TARGET=body\necho needle | call {label}{next} && echo matched\ngoto :eof\n:body\nfindstr needle\nexit /b\n"
+            );
+            let mut runbox = Runbox::new(AnalysisLimits::default());
+            results.push(
+                cmd_emulator::CmdEmulator::new()
+                    .emulate_batch(&script, &mut runbox, 0)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0].stdout, ["needle", "matched"]);
+    }
+}
+
+#[test]
+fn failed_piped_batch_call_restores_inherited_input() {
+    let mut emulator = cmd_emulator::CmdEmulator::new();
+    let mut limited = Runbox::new(AnalysisLimits {
+        max_steps: 20,
+        ..AnalysisLimits::default()
+    });
+    let script = format!(
+        "echo needle | call :body\ngoto :eof\n:body\n{}exit /b\n",
+        "echo work\n".repeat(50)
+    );
+    assert!(emulator.emulate_batch(&script, &mut limited, 0).is_err());
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    let result = emulator.emulate("findstr needle", &mut runbox, 0).unwrap();
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
 fn cooperative_bash_wait_next_prefers_first_completed_child() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

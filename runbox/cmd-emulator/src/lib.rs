@@ -82,6 +82,7 @@ enum BatchResume {
     Program(BatchContinuation),
     GroupTraces(Vec<(usize, usize, usize)>),
     Pipe(BatchContinuation, usize),
+    RestorePipe(Option<Vec<String>>),
 }
 
 struct BatchCallCandidate<'a> {
@@ -305,7 +306,9 @@ impl CmdEmulator {
         let mut context = BatchContext::new(batch, file_name, arguments);
         context.depth = depth;
         self.batch = Some(context);
+        let previous_pipe = self.pipe_input.clone();
         let result = self.run_batch_frames(host, 0);
+        self.pipe_input = previous_pipe;
         self.batch = None;
         result.map(|output| CmdResult {
             stdout: output.stdout,
@@ -389,8 +392,13 @@ impl CmdEmulator {
             if trimmed.is_empty() || line.is_non_executable() {
                 continue;
             }
-            let piped =
-                self.start_piped_batch_call(&line, execution_depth, &result, &mut pending, host)?;
+            let piped = self.start_piped_batch_call(
+                &line,
+                execution_depth,
+                &mut result,
+                &mut pending,
+                host,
+            )?;
             let chained = if matches!(piped, BatchCallStart::NotHandled) {
                 self.start_chained_batch_call(
                     &line,
@@ -447,7 +455,7 @@ impl CmdEmulator {
         &mut self,
         document: &ParsedDocument,
         depth: usize,
-        result: &CommandOutput,
+        result: &mut CommandOutput,
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
@@ -455,7 +463,17 @@ impl CmdEmulator {
         if parts.len() < 2 || parts[1].operator != ChainOperator::Pipe {
             return Ok(BatchCallStart::NotHandled);
         }
-        let command = &parts[0].command;
+        let end = parts[1..]
+            .iter()
+            .position(|part| part.operator != ChainOperator::Pipe)
+            .map_or(parts.len(), |index| index + 1);
+        let Some(call_index) = parts[..end]
+            .iter()
+            .position(|part| batch_call_candidate(document, &part.command).is_some())
+        else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        let command = &parts[call_index].command;
         let Some(candidate) = batch_call_candidate(document, command) else {
             return Ok(BatchCallStart::NotHandled);
         };
@@ -465,37 +483,70 @@ impl CmdEmulator {
         {
             return Ok(BatchCallStart::NotHandled);
         }
-        let end = parts[1..]
-            .iter()
-            .position(|part| part.operator != ChainOperator::Pipe)
-            .map_or(parts.len(), |index| index + 1);
-        if parts[1..end].iter().any(|part| {
-            part.command.group.is_some()
-                || !matches!(&part.command.kind, CommandKind::Simple { command, .. }
-                    if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call"))
-        }) {
+        if !Self::pipeline_stages_supported(document, &parts[..end], call_index) {
             return Ok(BatchCallStart::NotHandled);
         }
+        let mut prelude = if call_index == 0 {
+            CommandOutput::default()
+        } else {
+            self.execute_program(
+                document,
+                &Program {
+                    parts: parts[..call_index].to_vec(),
+                },
+                host,
+                depth,
+            )?
+        };
+        if prelude.exited || self.has_batch_action() {
+            return Ok(BatchCallStart::Completed(prelude));
+        }
+        let previous_pipe =
+            (call_index > 0).then(|| self.pipe_input.replace(std::mem::take(&mut prelude.stdout)));
         let call = ParsedDocument::parse(&render_core(document, command));
         let started = self.start_plain_batch_call(
             &call,
             depth,
-            (result.stdout.len(), result.stderr.len()),
+            (
+                result.stdout.len(),
+                result.stderr.len() + prelude.stderr.len(),
+            ),
             pending,
             host,
-        )?;
-        if matches!(started, BatchCallStart::Started) {
+        );
+        if !matches!(started, Ok(BatchCallStart::Started)) {
+            if let Some(previous) = previous_pipe {
+                self.pipe_input = previous;
+            }
+            return started.map(|start| match start {
+                BatchCallStart::Completed(mut output) => {
+                    prelude.stderr.append(&mut output.stderr);
+                    output.stderr = prelude.stderr;
+                    BatchCallStart::Completed(output)
+                }
+                other => other,
+            });
+        }
+        result.stderr.extend(prelude.stderr);
+        if let Ok(BatchCallStart::Started) = started {
             let pending = pending.last_mut().expect("pending call exists");
-            pending.continuations.push_back(BatchResume::Pipe(
-                BatchContinuation {
-                    document: document.clone(),
-                    program: Program {
-                        parts: parts[1..end].to_vec(),
+            if call_index + 1 < end {
+                pending.continuations.push_back(BatchResume::Pipe(
+                    BatchContinuation {
+                        document: document.clone(),
+                        program: Program {
+                            parts: parts[call_index + 1..end].to_vec(),
+                        },
+                        depth,
                     },
-                    depth,
-                },
-                result.stdout.len(),
-            ));
+                    result.stdout.len(),
+                ));
+            }
+            if let Some(previous) = previous_pipe {
+                pending
+                    .continuations
+                    .push_back(BatchResume::RestorePipe(previous));
+            }
             pending
                 .continuations
                 .push_back(BatchResume::Program(BatchContinuation {
@@ -506,7 +557,20 @@ impl CmdEmulator {
                     depth,
                 }));
         }
-        Ok(started)
+        Ok(BatchCallStart::Started)
+    }
+
+    fn pipeline_stages_supported(
+        document: &ParsedDocument,
+        parts: &[ast::ChainPart],
+        call_index: usize,
+    ) -> bool {
+        parts.iter().enumerate().all(|(index, part)| {
+            index == call_index
+                || (part.command.group.is_none()
+                    && matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                        if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call")))
+        })
     }
 
     fn start_chained_batch_call(
@@ -980,6 +1044,7 @@ impl CmdEmulator {
         while let Some(frame) = continuations.pop_front() {
             match frame {
                 BatchResume::GroupTraces(traces) => Self::emit_batch_traces(traces, result, host)?,
+                BatchResume::RestorePipe(previous) => self.pipe_input = previous,
                 BatchResume::Program(_) | BatchResume::Pipe(_, _)
                     if result.exited || self.has_batch_action() => {}
                 BatchResume::Pipe(continuation, stdout_start) => {
