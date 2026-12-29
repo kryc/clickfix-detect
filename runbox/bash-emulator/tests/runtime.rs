@@ -263,6 +263,35 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touch_updates_read_only_file_metadata_without_writing_contents() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/read-only", b"unchanged")
+        .unwrap();
+    host.set_virtual_file_mode("/tmp/read-only", 0o444).unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_file_timestamps("/tmp/read-only", original)
+        .unwrap();
+    let now = host.virtual_time().unix_millis;
+    let result = BashEmulator::new()
+        .emulate("touch /tmp/read-only", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(host.virtual_file("/tmp/read-only"), Some(&b"unchanged"[..]));
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/read-only"),
+        Some(emulator_core::VirtualTimestamps {
+            created_millis: original.created_millis,
+            modified_millis: now,
+            accessed_millis: now,
+        })
+    );
+}
+
+#[test]
 fn touch_rejects_empty_reference_without_creating_target() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let result = BashEmulator::new()

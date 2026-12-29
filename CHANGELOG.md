@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Update existing Bash `touch` targets without requiring content write access.
 - Reject empty Bash `touch` reference paths.
 - Support Bash `touch -r` reference timestamps.
 - Support Bash `touch -c` and the option terminator.

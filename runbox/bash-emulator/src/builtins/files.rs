@@ -3,7 +3,7 @@ use crate::{BashEmulator, BashError, CommandOutput};
 use base64::Engine as _;
 use emulator_core::{
     ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError,
-    TraceEvent,
+    TraceEvent, VirtualTimestamps,
 };
 use flate2::read::GzDecoder;
 use std::collections::BTreeMap;
@@ -149,6 +149,47 @@ struct TouchOptions<'a> {
     no_create: bool,
 }
 
+fn touch_times(
+    mut timestamps: VirtualTimestamps,
+    reference: Option<VirtualTimestamps>,
+    now: i64,
+    update_access: bool,
+    update_modified: bool,
+) -> VirtualTimestamps {
+    if update_access {
+        timestamps.accessed_millis = reference.map_or(now, |time| time.accessed_millis);
+    }
+    if update_modified {
+        timestamps.modified_millis = reference.map_or(now, |time| time.modified_millis);
+    }
+    timestamps
+}
+
+fn touch_file(
+    host: &mut dyn Host,
+    path: &str,
+    reference: Option<VirtualTimestamps>,
+    update_access: bool,
+    update_modified: bool,
+    depth: usize,
+) -> Result<(), HostError> {
+    let update =
+        |timestamps, now| touch_times(timestamps, reference, now, update_access, update_modified);
+    let previous = host.file_timestamps(path);
+    if let Some(timestamps) = previous {
+        let timestamps = update(timestamps, host.virtual_time().unix_millis);
+        if host.set_file_timestamps(path, timestamps, Engine::Bash, depth)? {
+            return Ok(());
+        }
+    }
+    host.write_file(path, &[], true, Engine::Bash, depth)?;
+    if let Some(timestamps) = previous.or_else(|| host.file_timestamps(path)) {
+        let timestamps = update(timestamps, host.virtual_time().unix_millis);
+        host.set_file_timestamps(path, timestamps, Engine::Bash, depth)?;
+    }
+    Ok(())
+}
+
 fn touch_options(arguments: &[String]) -> Result<TouchOptions<'_>, String> {
     let mut update_access = false;
     let mut update_modified = false;
@@ -254,37 +295,28 @@ pub(super) fn touch(
         let touched = if host.directory_exists(&path) {
             if !host.can_search_path(&path) {
                 Err(HostError::AccessDenied)
-            } else if let Some(mut timestamps) = host.directory_timestamps(&path) {
-                let now = host.virtual_time().unix_millis;
-                if options.update_access {
-                    timestamps.accessed_millis = reference.map_or(now, |time| time.accessed_millis);
-                }
-                if options.update_modified {
-                    timestamps.modified_millis = reference.map_or(now, |time| time.modified_millis);
-                }
+            } else if let Some(timestamps) = host.directory_timestamps(&path) {
+                let timestamps = touch_times(
+                    timestamps,
+                    reference,
+                    host.virtual_time().unix_millis,
+                    options.update_access,
+                    options.update_modified,
+                );
                 host.set_directory_timestamps(&path, timestamps, Engine::Bash, depth)
                     .map(|_| ())
             } else {
                 Ok(())
             }
         } else {
-            let previous = host.file_timestamps(&path);
-            host.write_file(&path, &[], true, Engine::Bash, depth)
-                .and_then(|()| {
-                    if let Some(mut timestamps) = previous.or_else(|| host.file_timestamps(&path)) {
-                        let now = host.virtual_time().unix_millis;
-                        if options.update_access {
-                            timestamps.accessed_millis =
-                                reference.map_or(now, |time| time.accessed_millis);
-                        }
-                        if options.update_modified {
-                            timestamps.modified_millis =
-                                reference.map_or(now, |time| time.modified_millis);
-                        }
-                        host.set_file_timestamps(&path, timestamps, Engine::Bash, depth)?;
-                    }
-                    Ok(())
-                })
+            touch_file(
+                host,
+                &path,
+                reference,
+                options.update_access,
+                options.update_modified,
+                depth,
+            )
         };
         match touched {
             Ok(()) => {}
