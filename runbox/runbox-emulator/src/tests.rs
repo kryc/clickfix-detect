@@ -4771,7 +4771,7 @@ fn cooperative_bash_wait_honors_user_defined_function() {
 fn cooperative_bash_wait_reports_unsupported_options_without_spawning() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
-        .process_intent(scheduled_bash("wait -n; echo \"$?\""))
+        .process_intent(scheduled_bash("wait -p result; echo \"$?\""))
         .unwrap();
     let mut result = None;
     while let Some(slice) = runbox.run_next_process_slice().unwrap() {
@@ -4786,6 +4786,89 @@ fn cooperative_bash_wait_reports_unsupported_options_without_spawning() {
         .trace_events()
         .iter()
         .any(|event| { event.message == "wait options are not modeled" }));
+}
+
+#[test]
+fn cooperative_bash_wait_next_returns_one_unwaited_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false && echo skipped & wait -n; echo \"$?\"; wait -n; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"1\n127\n");
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
+fn cooperative_bash_wait_next_filters_and_tracks_children() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false && echo skipped & first=$!; true && true && true && true && true && true & second=$!; wait -nf -- \"$first\" \"$second\"; echo \"$?\"; wait -n \"$second\"; echo \"$?\"; wait -n; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"1\n0\n127\n");
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
+fn cooperative_bash_wait_next_excludes_explicitly_waited_children() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false & wait \"$!\"; wait -n; echo \"$?\"; true & wait; wait -n; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"127\n127\n");
+}
+
+#[test]
+fn cooperative_bash_wait_next_does_not_wait_for_every_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "true && true && true && true && true && true && true && true && true && true && true && true && true && true && true && true && true && true && true && true & slow=$!; false && echo skipped & fast=$!; wait -n \"$slow\" \"$fast\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let slow = runbox.host().processes()[1].id;
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        if slice.id == parent {
+            if let Some(result) = slice.result {
+                assert_eq!(result.stdout, b"1\n");
+                assert!(matches!(
+                    runbox.host().process_state(slow),
+                    Some(emulator_core::ProcessState::Suspended)
+                ));
+                break;
+            }
+        }
+    }
 }
 
 #[test]

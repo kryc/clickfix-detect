@@ -773,8 +773,9 @@ budget; their output is returned with the child's result. Nested background
 commands and non-cooperative execution remain synchronous
 and produce an unsupported observation. Plain cooperative top-level `wait`
 and `wait [-f] [--] PID...` suspend until the specified background jobs finish.
-Other wait options, pipelines, redirections, and other job-control commands
-are not yet modeled.
+`wait -n` returns after one unwaited child finishes, optionally restricted to
+specified PIDs; `-f` can be combined with `-n`. Other wait options, pipelines,
+redirections, and other job-control commands are not yet modeled.
 In cooperative Bash execution, `$!` is the most recently launched background
 process's session-local Runbox process ID.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP

@@ -94,6 +94,7 @@ pub struct BashExecution {
 enum WaitRequest {
     All(Vec<u64>),
     Processes(Vec<WaitTarget>),
+    Next(Vec<WaitTarget>),
     Invalid(i32, String),
 }
 
@@ -423,10 +424,15 @@ impl BashExecution {
             .with_data("arguments", arguments.join(" ")),
         );
         let mut option_count = 0;
+        let mut wait_next = false;
         while arguments.get(option_count).is_some_and(|argument| {
-            argument
-                .strip_prefix('-')
-                .is_some_and(|flags| !flags.is_empty() && flags.chars().all(|flag| flag == 'f'))
+            argument.strip_prefix('-').is_some_and(|flags| {
+                if flags.is_empty() || !flags.chars().all(|flag| matches!(flag, 'f' | 'n')) {
+                    return false;
+                }
+                wait_next |= flags.contains('n');
+                true
+            })
         }) {
             option_count += 1;
         }
@@ -439,6 +445,16 @@ impl BashExecution {
             &arguments[option_count..]
         };
         self.waiting = Some(match operands {
+            [] if wait_next => WaitRequest::Next(
+                self.emulator
+                    .runtime
+                    .background_jobs
+                    .iter()
+                    .filter(|id| !self.emulator.runtime.waited_background_jobs.contains(id))
+                    .copied()
+                    .map(WaitTarget::Process)
+                    .collect(),
+            ),
             [] => WaitRequest::All(self.emulator.runtime.background_jobs.clone()),
             arguments
                 if !options_ended && arguments.iter().any(|argument| argument.starts_with('-')) =>
@@ -446,11 +462,19 @@ impl BashExecution {
                 host.unsupported(Engine::Bash, self.depth, "wait options are not modeled");
                 WaitRequest::Invalid(2, "bash: wait: unsupported arguments".into())
             }
-            arguments => WaitRequest::Processes(
-                arguments
+            arguments => {
+                let targets = arguments
                     .iter()
                     .map(|argument| match argument.parse::<u64>() {
-                        Ok(pid) if self.emulator.runtime.background_jobs.contains(&pid) => {
+                        Ok(pid)
+                            if self.emulator.runtime.background_jobs.contains(&pid)
+                                && (!wait_next
+                                    || !self
+                                        .emulator
+                                        .runtime
+                                        .waited_background_jobs
+                                        .contains(&pid)) =>
+                        {
                             WaitTarget::Process(pid)
                         }
                         Ok(_) => WaitTarget::Invalid(
@@ -462,8 +486,13 @@ impl BashExecution {
                             format!("bash: wait: {argument}: numeric argument required"),
                         ),
                     })
-                    .collect(),
-            ),
+                    .collect();
+                if wait_next {
+                    WaitRequest::Next(targets)
+                } else {
+                    WaitRequest::Processes(targets)
+                }
+            }
         });
         Ok(())
     }
@@ -478,6 +507,7 @@ impl BashExecution {
                 Some(ProcessState::Queued | ProcessState::Running | ProcessState::Suspended)
             )
         };
+        let mut completed = Vec::new();
         let (code, messages) = match waiting {
             WaitRequest::All(ids) if ids.iter().any(|id| pending(*id)) => return false,
             WaitRequest::All(ids)
@@ -490,7 +520,10 @@ impl BashExecution {
             {
                 (127, vec!["bash: wait: process status unavailable".into()])
             }
-            WaitRequest::All(_) => (0, Vec::new()),
+            WaitRequest::All(ids) => {
+                completed.extend(ids.iter().copied());
+                (0, Vec::new())
+            }
             WaitRequest::Processes(targets) => {
                 if targets
                     .iter()
@@ -503,6 +536,7 @@ impl BashExecution {
                 for target in targets {
                     match target {
                         WaitTarget::Process(id) => {
+                            completed.push(*id);
                             code = match host.process_state(ProcessId(*id)) {
                                 Some(ProcessState::Exited(code)) => code,
                                 Some(ProcessState::Interrupted) => 1,
@@ -522,8 +556,21 @@ impl BashExecution {
                 }
                 (code, messages)
             }
+            WaitRequest::Next(targets) => {
+                let Some((code, messages, id)) = Self::poll_wait_next(targets, host) else {
+                    return false;
+                };
+                if let Some(id) = id {
+                    completed.push(id);
+                }
+                (code, messages)
+            }
             WaitRequest::Invalid(code, message) => (*code, vec![message.clone()]),
         };
+        self.emulator
+            .runtime
+            .waited_background_jobs
+            .extend(completed);
         if !messages.is_empty() {
             self.aggregate.append_stderr(&mut CommandOutput {
                 stderr: messages,
@@ -534,6 +581,41 @@ impl BashExecution {
         self.aggregate.code = code;
         self.emulator.runtime.last_status = code;
         true
+    }
+
+    fn poll_wait_next(
+        targets: &[WaitTarget],
+        host: &dyn Host,
+    ) -> Option<(i32, Vec<String>, Option<u64>)> {
+        let mut messages = Vec::new();
+        let mut pending_child = false;
+        let mut result = None;
+        for target in targets {
+            match target {
+                WaitTarget::Process(id) => match host.process_state(ProcessId(*id)) {
+                    Some(ProcessState::Exited(code)) if result.is_none() => {
+                        result = Some((*id, code));
+                    }
+                    Some(ProcessState::Interrupted) if result.is_none() => {
+                        result = Some((*id, 1));
+                    }
+                    Some(
+                        ProcessState::Queued | ProcessState::Running | ProcessState::Suspended,
+                    ) => {
+                        pending_child = true;
+                    }
+                    _ => {}
+                },
+                WaitTarget::Invalid(_, message) => messages.push(message.clone()),
+            }
+        }
+        if let Some((id, code)) = result {
+            Some((code, messages, Some(id)))
+        } else if pending_child {
+            None
+        } else {
+            Some((127, messages, None))
+        }
     }
 
     fn background_list_end(&self) -> Option<usize> {
@@ -570,6 +652,7 @@ impl BashExecution {
         let mut emulator = self.emulator.clone();
         emulator.set_stdin(Vec::new());
         emulator.runtime.background_jobs.clear();
+        emulator.runtime.waited_background_jobs.clear();
         self.background.push(BashBackground {
             command,
             current_directory: emulator.current_directory().to_owned(),
