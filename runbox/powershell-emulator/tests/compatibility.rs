@@ -1,6 +1,8 @@
 use base64::Engine as _;
-use emulator_core::{AnalysisLimits, EventKind, Host, NetworkResponse, VirtualHost};
-use powershell_emulator::PowerShellEmulator;
+use emulator_core::{
+    AnalysisLimits, Engine, EventKind, Host, HostError, NetworkResponse, VirtualHost,
+};
+use powershell_emulator::{PowerShellEmulator, PowerShellError};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
@@ -728,6 +730,40 @@ fn zip_expansion_preserves_posix_paths() {
             Some(b"archive data".as_slice()),
             "{script}"
         );
+    }
+}
+
+#[test]
+fn archive_file_reads_propagate_memory_exhaustion() {
+    for script in [
+        "Compress-Archive -Path '/tmp/input' -DestinationPath '/tmp/result.zip'",
+        "Expand-Archive -Path '/tmp/input' -DestinationPath '/tmp/out'",
+        "[IO.Compression.ZipFile]::ExtractToDirectory('/tmp/input', '/tmp/out')",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(3),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/input", b"data").unwrap();
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        assert!(
+            matches!(result, Err(PowerShellError::Host(HostError::MemoryLimit))),
+            "{script}: {result:?}"
+        );
+        assert!(host.snapshot().limits_reached > 0);
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+        for inaccessible in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits::default());
+            if inaccessible {
+                host.add_virtual_file("/tmp/input", b"data").unwrap();
+                host.set_file_mode("/tmp/input", 0, Engine::PowerShell, 0)
+                    .unwrap();
+            }
+            assert!(PowerShellEmulator::new()
+                .emulate(script, &mut host, 0)
+                .is_ok());
+        }
     }
 }
 

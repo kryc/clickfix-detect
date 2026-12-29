@@ -1,4 +1,4 @@
-use crate::archives::{archive_output_path, extract_zip, ArchiveError};
+use crate::archives::{archive_output_path, extract_zip, read_archive_file, ArchiveError};
 use crate::transforms::{gzip_compress, gzip_decompress, zlib_compress, zlib_decompress};
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{Engine, Host};
@@ -15,9 +15,7 @@ impl PowerShellEmulator {
             ("io.compression.zipfile", "extracttodirectory") => {
                 let archive = args.first().map_or_else(String::new, Value::as_string);
                 let destination = args.get(1).map_or_else(String::new, Value::as_string);
-                let bytes = host
-                    .read_file(&archive, Engine::PowerShell, depth)
-                    .unwrap_or_default();
+                let bytes = read_archive_file(host, &archive, depth)?.unwrap_or_default();
                 let files = match extract_zip(&bytes, host, depth) {
                     Ok(files) => files,
                     Err(ArchiveError::Limit | ArchiveError::Allocation) => {

@@ -3,7 +3,7 @@ mod output;
 mod paths;
 mod pipeline;
 
-use crate::archives::{archive_output_path, create_zip, extract_zip};
+use crate::archives::{archive_output_path, create_zip, extract_zip, read_archive_file};
 use crate::parser::ParsedSource;
 use crate::syntax::{find_switch, named_or_positional};
 use crate::transforms::{hex_encode, md5_hash, sha1_hash, sha256_hash};
@@ -180,7 +180,7 @@ impl PowerShellEmulator {
                 let destination = self
                     .eval_expression(parser, destination, host, depth)?
                     .as_string();
-                let Some(bytes) = host.read_file(&archive, Engine::PowerShell, depth) else {
+                let Some(bytes) = read_archive_file(host, &archive, depth)? else {
                     return Ok(BuiltinDispatch::Handled(Some(Value::Null)));
                 };
                 let files = match extract_zip(&bytes, host, depth) {
@@ -223,7 +223,7 @@ impl PowerShellEmulator {
                 let destination = self
                     .eval_expression(parser, destination, host, depth)?
                     .as_string();
-                let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) else {
+                let Some(bytes) = read_archive_file(host, &source, depth)? else {
                     return Ok(BuiltinDispatch::Handled(Some(Value::Null)));
                 };
                 let name = if host.platform() == emulator_core::HostPlatform::Windows {

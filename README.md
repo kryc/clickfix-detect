@@ -408,6 +408,7 @@ unlinked files and live-file range reads. Fallible recursive deletion reports a
 memory limit when staging a child fails; earlier deletions remain in evidence.
 Bash gzip and PowerShell gzip/zlib account for compressed input alongside
 decompressed output during expansion.
+PowerShell archive commands propagate resource errors from source-file reads.
 Host-trait handle reads report a host memory-limit error. The read-only range
 accessor returns a memory-limit error without recording an event. With a
 configured memory limit, unlinked-file handle reads and positioned writes bypass

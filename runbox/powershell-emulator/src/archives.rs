@@ -1,5 +1,5 @@
 use emulator_core::memory::{MemoryBudget, MemoryReservation};
-use emulator_core::{Engine, Host, HostPlatform};
+use emulator_core::{Engine, Host, HostError, HostPlatform};
 use std::io::{Cursor, Read, Write};
 use thiserror::Error;
 use zip::write::FileOptions;
@@ -14,6 +14,17 @@ pub(crate) enum ArchiveError {
     Limit,
     #[error("unable to allocate expanded archive")]
     Allocation,
+}
+
+pub(crate) fn read_archive_file(
+    host: &mut dyn Host,
+    path: &str,
+    depth: usize,
+) -> Result<Option<Vec<u8>>, HostError> {
+    match host.try_read_file(path, Engine::PowerShell, depth) {
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => Ok(None),
+        result => result,
+    }
 }
 
 pub(crate) fn extract_zip(

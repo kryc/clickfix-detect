@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate source-file resource errors from PowerShell archive commands.
 - Account for PowerShell gzip/zlib input while output is being decompressed.
 - Separate Windows Script member operations from runtime control flow.
 - Account for Bash gzip input while its output is being decompressed.
