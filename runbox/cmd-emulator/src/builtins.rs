@@ -2,7 +2,7 @@ use crate::batch::BatchAction;
 use crate::syntax::split_words;
 use crate::wildcard_match;
 use crate::{CmdEmulator, CmdError, CommandOutput};
-use emulator_core::{Engine, EventKind, Host, ProcessIntent, TraceEvent};
+use emulator_core::{Engine, EventKind, Host, HostError, ProcessIntent, TraceEvent};
 
 pub(crate) fn execute_parts(
     emulator: &mut CmdEmulator,
@@ -851,10 +851,24 @@ fn external(
 ) -> Result<CommandOutput, CmdError> {
     let args = split_words(rest);
     let inherited = emulator.pipe_input.is_none();
-    let stdin = emulator.pipe_input.as_ref().map_or_else(
-        || emulator.stdin[emulator.stdin_position..].to_vec(),
-        |pipe| pipe.bytes[pipe.position..].to_vec(),
+    let input = emulator.pipe_input.as_ref().map_or_else(
+        || &emulator.stdin[emulator.stdin_position..],
+        |pipe| &pipe.bytes[pipe.position..],
     );
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(input.len()))
+        .transpose();
+    let Ok(_reservation) = reservation else {
+        host.record_resource_limit(Engine::Cmd, depth, "cmd child stdin memory limit reached");
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut stdin = Vec::new();
+    if stdin.try_reserve_exact(input.len()).is_err() {
+        host.record_resource_limit(Engine::Cmd, depth, "cmd child stdin memory limit reached");
+        return Err(HostError::MemoryLimit.into());
+    }
+    stdin.extend_from_slice(input);
     let result = host.process_request(ProcessIntent {
         program: command.into(),
         args: args.clone(),
