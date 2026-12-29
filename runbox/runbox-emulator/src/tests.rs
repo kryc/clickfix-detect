@@ -121,6 +121,54 @@ fn tar_and_cab_source_reads_enforce_shared_memory_budget() {
 }
 
 #[test]
+fn archive_utility_input_and_extracted_files_share_memory_budget() {
+    let mut cab = b"CFX-CAB\0".to_vec();
+    cab.extend_from_slice(&5_u32.to_le_bytes());
+    cab.extend_from_slice(b"first");
+    cab.extend_from_slice(b"aaaa");
+    for (archive, output, size) in [
+        (make_test_zip(&[5_000]), r"C:\out\entry0.txt", 5_000),
+        (cab, r"C:\out\first", 4),
+    ] {
+        for scheduled in [false, true] {
+            for enough in [false, true] {
+                let mut runbox = Runbox::new(AnalysisLimits {
+                    max_accounted_memory_bytes: Some(archive.len() + size - usize::from(!enough)),
+                    ..AnalysisLimits::default()
+                });
+                runbox
+                    .host_mut()
+                    .add_virtual_file(r"C:\Temp\input.zip", &archive)
+                    .unwrap();
+                let intent = zip_test_intent();
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .unwrap()
+                        .unwrap()
+                        .result
+                        .unwrap()
+                } else {
+                    runbox.process_request(intent).unwrap().unwrap()
+                };
+                assert_eq!(result.exit_code == 0, enough);
+                if enough {
+                    assert_eq!(
+                        runbox.host().virtual_file(output),
+                        Some(vec![b'a'; size].as_slice())
+                    );
+                } else {
+                    assert!(runbox.host().snapshot().limits_reached > 0);
+                    assert!(runbox.host().virtual_file(output).is_none());
+                }
+                assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn zip_utility_staging_enforces_shared_and_file_budgets() {
     for (mut limits, sizes, held) in [
         (
@@ -150,11 +198,12 @@ fn zip_utility_staging_enforces_shared_and_file_budgets() {
     ] {
         limits.max_trace_events = 0;
         for scheduled in [false, true] {
-            let mut runbox = Runbox::new(limits.clone());
             let archive = make_test_zip(&sizes);
             if held != 0 {
-                assert!(archive.len() * 2 < 1000 - held);
+                limits.max_accounted_memory_bytes = Some(1_000 + archive.len());
+                assert!(archive.len() * 2 < 1_000 + archive.len() - held);
             }
+            let mut runbox = Runbox::new(limits.clone());
             runbox
                 .host_mut()
                 .add_virtual_file(r"C:\Temp\input.zip", &archive)
@@ -184,13 +233,14 @@ fn zip_utility_staging_enforces_shared_and_file_budgets() {
             drop(reservation);
         }
     }
+    let archive = make_test_zip(&[500, 500]);
     let mut runbox = Runbox::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(1000),
+        max_accounted_memory_bytes: Some(1_000 + archive.len()),
         ..AnalysisLimits::default()
     });
     runbox
         .host_mut()
-        .add_virtual_file(r"C:\Temp\input.zip", &make_test_zip(&[500, 500]))
+        .add_virtual_file(r"C:\Temp\input.zip", &archive)
         .unwrap();
     let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
     assert_eq!(result.exit_code, 0);

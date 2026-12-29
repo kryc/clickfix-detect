@@ -410,6 +410,7 @@ Bash gzip and PowerShell gzip/zlib account for compressed input alongside
 decompressed output during expansion.
 PowerShell ZIP extraction also accounts for its source archive while extracted
 files are staged and written.
+Runbox ZIP, TAR and synthetic CAB extraction do the same.
 PowerShell archive commands propagate resource errors from source-file reads.
 Runbox archive extraction and cabinet creation likewise propagate source-read
 resource errors instead of reporting those files as missing. TAR creation

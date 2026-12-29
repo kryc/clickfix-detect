@@ -146,29 +146,36 @@ impl Runbox {
         };
         let limits = self.host.limits();
         let budget = self.host.memory_budget();
-        let staged = if let Some((name, body)) = decode_synthetic_cab(&bytes) {
-            let mut staged = ArchiveStager::new(
-                limits.max_total_virtual_file_bytes,
-                limits.max_virtual_files,
-                budget,
-            );
-            staged.add(name, body).map(|()| staged.finish())
-        } else if bytes.starts_with(b"PK") {
-            extract_zip_entries(
-                &bytes,
-                limits.max_total_virtual_file_bytes,
-                limits.max_virtual_files,
-                budget,
-            )
-        } else {
-            extract_tar_entries(
-                &bytes,
-                limits.max_total_virtual_file_bytes,
-                limits.max_virtual_files,
-                budget,
-            )
-        };
-        let Ok((entries, _reservations)) = staged else {
+        let staged = budget
+            .map(|budget| budget.reserve(bytes.len()))
+            .transpose()
+            .map_err(|_| ())
+            .and_then(|input_reservation| {
+                let result = if let Some((name, body)) = decode_synthetic_cab(&bytes) {
+                    let mut staged = ArchiveStager::new(
+                        limits.max_total_virtual_file_bytes,
+                        limits.max_virtual_files,
+                        budget,
+                    );
+                    staged.add(name, body).map(|()| staged.finish())
+                } else if bytes.starts_with(b"PK") {
+                    extract_zip_entries(
+                        &bytes,
+                        limits.max_total_virtual_file_bytes,
+                        limits.max_virtual_files,
+                        budget,
+                    )
+                } else {
+                    extract_tar_entries(
+                        &bytes,
+                        limits.max_total_virtual_file_bytes,
+                        limits.max_virtual_files,
+                        budget,
+                    )
+                };
+                result.map(|(entries, reservations)| (entries, reservations, input_reservation))
+            });
+        let Ok((entries, _reservations, _input_reservation)) = staged else {
             self.host.record_resource_limit(
                 Engine::Runbox,
                 depth,
