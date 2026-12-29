@@ -55,6 +55,7 @@ Runbox's built-in platform defaults remain available through `VirtualHost`.
 Its snapshot and retained-evidence accessors remain on `VirtualHost`.
 Binary and script inspection methods also remain on `VirtualHost`.
 Process registration and lifecycle methods remain on `VirtualHost`.
+Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
