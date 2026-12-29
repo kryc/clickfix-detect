@@ -267,8 +267,15 @@ pub(super) fn touch(
             return Ok(failure("touch: '': No such file or directory"));
         }
         let path = emulator.runtime.resolve_access_path(path);
-        if !host.can_search_path(&path) {
-            return Ok(failure(format!("touch: {path}: Permission denied")));
+        match host.check_path_search(&path) {
+            Ok(()) => {}
+            Err(HostError::NotDirectory) => {
+                return Ok(failure(format!("touch: {path}: Not a directory")));
+            }
+            Err(HostError::AccessDenied) => {
+                return Ok(failure(format!("touch: {path}: Permission denied")));
+            }
+            Err(error) => return Err(error.into()),
         }
         let Some(timestamps) = host
             .file_timestamps(&path)

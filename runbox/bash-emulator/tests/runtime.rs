@@ -263,6 +263,21 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touch_reference_reports_file_parent_as_not_directory() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"file").unwrap();
+    let result = BashEmulator::new()
+        .emulate("touch -r /tmp/parent/child /tmp/new", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert!(host.virtual_file("/tmp/new").is_none());
+}
+
+#[test]
 fn touch_updates_read_only_file_metadata_without_writing_contents() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/read-only", b"unchanged")

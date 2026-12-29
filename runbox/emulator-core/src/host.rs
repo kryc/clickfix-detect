@@ -420,6 +420,19 @@ pub trait Host {
         true
     }
 
+    /// Check whether the path's parent directories can be traversed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error or an error for a non-directory path component.
+    fn check_path_search(&self, path: &str) -> Result<(), HostError> {
+        if self.can_search_path(path) {
+            Ok(())
+        } else {
+            Err(HostError::AccessDenied)
+        }
+    }
+
     /// Check directory access without exposing virtual-host internals.
     ///
     /// # Errors

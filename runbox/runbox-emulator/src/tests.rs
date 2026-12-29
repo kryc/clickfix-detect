@@ -106,6 +106,32 @@ fn bash_directory_reads_update_timestamps_through_runbox_host() {
 }
 
 #[test]
+fn host_path_search_reports_non_directory_components() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/parent", b"")
+        .unwrap();
+    assert!(matches!(
+        runbox.check_path_search("/tmp/parent/child"),
+        Err(emulator_core::HostError::NotDirectory)
+    ));
+    runbox
+        .host_mut()
+        .add_virtual_directory("/tmp/locked")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/locked", 0o600)
+        .unwrap();
+    assert!(matches!(
+        runbox.check_path_search("/tmp/locked/child"),
+        Err(emulator_core::HostError::AccessDenied)
+    ));
+    assert!(runbox.check_path_search("/tmp/missing").is_ok());
+}
+
+#[test]
 fn host_read_errors_are_forwarded_to_interpreters() {
     let mut runbox = Runbox::from_profile(RunboxProfile::linux());
     runbox

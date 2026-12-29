@@ -3579,6 +3579,16 @@ impl Host for VirtualHost {
         !self.parent_search_denied(path)
     }
 
+    fn check_path_search(&self, path: &str) -> Result<(), HostError> {
+        if self.parent_is_file(path) {
+            Err(HostError::NotDirectory)
+        } else if self.parent_search_denied(path) {
+            Err(HostError::AccessDenied)
+        } else {
+            Ok(())
+        }
+    }
+
     fn check_directory_access(
         &self,
         path: &str,

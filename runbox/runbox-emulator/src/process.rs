@@ -338,6 +338,10 @@ impl Host for Runbox {
         self.host.can_search_path(path)
     }
 
+    fn check_path_search(&self, path: &str) -> Result<(), HostError> {
+        self.host.check_path_search(path)
+    }
+
     fn check_directory_access(
         &self,
         path: &str,
