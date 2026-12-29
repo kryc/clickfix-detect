@@ -203,6 +203,8 @@ PowerShell file-stream length changes update the underlying virtual file.
 PowerShell stream writes honor the current position and zero-fill gaps.
 PowerShell stream seeks support beginning, current and end origins.
 Shortening a PowerShell stream moves a past-end position to the new end.
+PowerShell `BinaryReader.ReadBytes` advances its modeled stream cursor; the
+reader's stream object does not yet share identity with the original variable.
 PowerShell gzip and zlib decompression also respects the artifact-byte limit,
 including automatic decoding and modeled compression streams.
 Signature verification is isolated from script decoding and block parsing in

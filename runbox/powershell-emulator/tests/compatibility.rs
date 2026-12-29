@@ -95,6 +95,26 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
 }
 
 #[test]
+fn binary_reader_reads_sequential_bytes_from_stream_position() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3, 4))
+            $position = $stream.Seek(1, 0)
+            $reader = [IO.BinaryReader]::new($stream)
+            [Convert]::ToBase64String($reader.ReadBytes(2))
+            [Convert]::ToBase64String($reader.ReadBytes(2))
+            [Convert]::ToBase64String($reader.ReadBytes(2))
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["AgM=", "BA==", ""]);
+}
+
+#[test]
 fn shortening_stream_moves_position_to_new_end() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

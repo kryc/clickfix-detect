@@ -93,6 +93,34 @@ fn stream_seek_position(
 }
 
 impl PowerShellEmulator {
+    fn binary_reader_read(
+        &mut self,
+        receiver_expression: &str,
+        values: &BTreeMap<String, Value>,
+        count: usize,
+    ) -> Value {
+        let mut stream = values.get("Stream").cloned().unwrap_or(Value::Null);
+        let position = match &stream {
+            Value::Map(properties) => properties.get("Position"),
+            _ => values.get("Position"),
+        }
+        .and_then(Value::as_i64)
+        .and_then(|value| usize::try_from(value).ok())
+        .unwrap_or_default();
+        let data = stream_data(values);
+        let start = position.min(data.len());
+        let end = start.saturating_add(count).min(data.len());
+        let next = position.saturating_add(end - start);
+        let next = Value::Number(i64::try_from(next).unwrap_or(i64::MAX));
+        if let Value::Map(properties) = &mut stream {
+            properties.insert("Position".into(), next);
+            self.update_dotnet_properties(receiver_expression, [("Stream".into(), stream)]);
+        } else {
+            self.update_dotnet_properties(receiver_expression, [("Position".into(), next)]);
+        }
+        Value::Bytes(data[start..end].to_vec())
+    }
+
     pub(super) fn eval_instance_stream_call(
         &mut self,
         receiver_expression: &str,
@@ -149,7 +177,7 @@ impl PowerShellEmulator {
                     .and_then(Value::as_i64)
                     .and_then(|value| usize::try_from(value).ok())
                     .unwrap_or(usize::MAX);
-                Value::Bytes(stream_data(values).into_iter().take(count).collect())
+                self.binary_reader_read(receiver_expression, values, count)
             }
             (Value::Map(values), "seek")
                 if map_type(values).is_some_and(|value| {
