@@ -205,8 +205,8 @@ impl PowerShellEmulator {
                 let length = args
                     .first()
                     .and_then(Value::as_i64)
-                    .and_then(|value| usize::try_from(value.max(0)).ok())
-                    .unwrap_or_default();
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| PowerShellError::Evaluation("invalid stream length".into()))?;
                 let mut data = stream_data(values);
                 reserve_stream_length(&mut data, length, host, depth)?;
                 data.resize(length, 0);

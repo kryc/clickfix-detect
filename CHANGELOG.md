@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject invalid PowerShell stream lengths without erasing virtual files.
 - Bound staged PowerShell ZIP entries by the virtual-file count limit.
 - Track the modeled stream cursor across PowerShell `BinaryReader.ReadBytes` calls.
 - Move the PowerShell stream position when shortening past its current position.

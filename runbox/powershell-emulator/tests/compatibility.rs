@@ -42,6 +42,28 @@ fn powershell_decompression_respects_artifact_byte_limit() {
 }
 
 #[test]
+fn negative_file_stream_length_does_not_erase_the_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\file", b"AB").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\file')
+            try { $stream.SetLength(-1); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            try { $stream.SetLength('bad'); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            [Convert]::ToBase64String($stream.Data)
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["invalid", "invalid", "QUI="]);
+    assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"AB"[..]));
+}
+
+#[test]
 fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\file", b"ABCD").unwrap();
