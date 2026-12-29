@@ -2745,6 +2745,34 @@ fn virtual_host_enumerates_and_removes_provider_state() {
     );
 }
 #[test]
+fn timestamp_setters_reject_file_parent_components() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"").unwrap();
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let timestamps = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    let file_before = host.virtual_file_timestamps("/tmp/file");
+    let directory_before = host.virtual_directory_timestamps("/tmp/dir");
+    assert!(matches!(
+        host.set_virtual_file_timestamps("/tmp/parent/../file", timestamps),
+        Err(HostError::NotDirectory)
+    ));
+    assert!(matches!(
+        host.set_virtual_directory_timestamps("/tmp/parent/../dir", timestamps),
+        Err(HostError::NotDirectory)
+    ));
+    assert_eq!(host.virtual_file_timestamps("/tmp/file"), file_before);
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/dir"),
+        directory_before
+    );
+}
+
+#[test]
 fn file_timestamps_follow_reads_writes_and_moves() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/clock", b"first").unwrap();

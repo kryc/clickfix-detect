@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report invalid parent components in virtual timestamp setters.
 - Organize PowerShell conversion builtins separately from general dispatch.
 - Report invalid parent components in modeled POSIX `ls` and `find`.
 - Resume nested single-command cmd groups containing batch calls iteratively.

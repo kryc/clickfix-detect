@@ -53,6 +53,8 @@ Bash `touch -r` distinguishes invalid parent components from denied traversal.
 Bash `touch` reports invalid target parents even with `-c`.
 Bash `ls` also distinguishes invalid parents from denied traversal.
 The modeled external POSIX `ls` and `find` report the same distinction.
+Virtual timestamp setters report invalid parent components without changing
+the normalized target.
 Runbox process and network data types remain available from the `emulator-core`
 crate root.
 Runbox's built-in platform defaults remain available through `VirtualHost`.

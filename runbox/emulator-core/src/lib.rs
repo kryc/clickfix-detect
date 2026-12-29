@@ -1225,9 +1225,7 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if self.parent_search_denied(path) {
-            return Err(HostError::AccessDenied);
-        }
+        self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(file) = self.files.get(&normalized) else {
             return Ok(false);
@@ -1827,9 +1825,7 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if self.parent_search_denied(path) {
-            return Err(HostError::AccessDenied);
-        }
+        self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
             return Ok(false);
