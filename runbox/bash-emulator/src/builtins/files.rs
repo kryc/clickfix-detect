@@ -144,6 +144,7 @@ pub(super) fn rm(
 struct TouchOptions<'a> {
     paths: Vec<&'a String>,
     reference: Option<&'a str>,
+    timestamp: Option<&'a str>,
     update_access: bool,
     update_modified: bool,
     no_create: bool,
@@ -208,6 +209,7 @@ fn touch_options(arguments: &[String]) -> Result<TouchOptions<'_>, String> {
     let mut parse_options = true;
     let mut paths = Vec::new();
     let mut reference = None;
+    let mut timestamp = None;
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
         if parse_options && argument == "--" {
@@ -239,6 +241,18 @@ fn touch_options(arguments: &[String]) -> Result<TouchOptions<'_>, String> {
                         }
                         break;
                     }
+                    't' => {
+                        let inline = &argument[index + 2..];
+                        timestamp = if inline.is_empty() {
+                            arguments.next().map(String::as_str)
+                        } else {
+                            Some(inline)
+                        };
+                        if timestamp.is_none() {
+                            return Err("touch: -t requires an argument".into());
+                        }
+                        break;
+                    }
                     _ => return Err(format!("touch: invalid option -- '{flag}'")),
                 }
             }
@@ -249,6 +263,9 @@ fn touch_options(arguments: &[String]) -> Result<TouchOptions<'_>, String> {
     if paths.is_empty() {
         return Err("touch: missing operand".into());
     }
+    if reference.is_some() && timestamp.is_some() {
+        return Err("touch: cannot specify multiple time sources".into());
+    }
     if !update_access && !update_modified {
         update_access = true;
         update_modified = true;
@@ -256,10 +273,46 @@ fn touch_options(arguments: &[String]) -> Result<TouchOptions<'_>, String> {
     Ok(TouchOptions {
         paths,
         reference,
+        timestamp,
         update_access,
         update_modified,
         no_create,
     })
+}
+
+fn parse_touch_timestamp(stamp: &str, now: i64) -> Option<i64> {
+    use chrono::Datelike;
+
+    let (date, seconds) = stamp.split_once('.').map_or((stamp, "00"), |parts| parts);
+    if !date.bytes().all(|byte| byte.is_ascii_digit())
+        || seconds.len() != 2
+        || !seconds.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let (year, date) = match date.len() {
+        8 => (chrono::DateTime::from_timestamp_millis(now)?.year(), date),
+        10 => {
+            let year = date[..2].parse::<i32>().ok()?;
+            (
+                if year <= 68 { 2000 + year } else { 1900 + year },
+                &date[2..],
+            )
+        }
+        12 => (date[..4].parse().ok()?, &date[4..]),
+        _ => return None,
+    };
+    let month = date[..2].parse().ok()?;
+    let day = date[2..4].parse().ok()?;
+    let hour = date[4..6].parse().ok()?;
+    let minute = date[6..8].parse().ok()?;
+    let second = seconds.parse().ok()?;
+    Some(
+        chrono::NaiveDate::from_ymd_opt(year, month, day)?
+            .and_hms_opt(hour, minute, second)?
+            .and_utc()
+            .timestamp_millis(),
+    )
 }
 
 pub(super) fn touch(
@@ -295,6 +348,15 @@ pub(super) fn touch(
             return Ok(failure(format!("touch: {path}: No such file or directory")));
         };
         Some(timestamps)
+    } else if let Some(stamp) = options.timestamp {
+        let Some(millis) = parse_touch_timestamp(stamp, host.virtual_time().unix_millis) else {
+            return Ok(failure(format!("touch: invalid date format '{stamp}'")));
+        };
+        Some(VirtualTimestamps {
+            created_millis: millis,
+            modified_millis: millis,
+            accessed_millis: millis,
+        })
     } else {
         None
     };

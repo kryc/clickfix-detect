@@ -73,6 +73,7 @@ Cooperative Bash `wait -n` selects the first completed unwaited child when
 completion order is available.
 Top-level cooperative `wait` supports file and stream output redirections.
 Redirected input remains open while `wait` is suspended, without being read.
+Bash `touch -t` accepts POSIX numeric timestamps in UTC.
 Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.

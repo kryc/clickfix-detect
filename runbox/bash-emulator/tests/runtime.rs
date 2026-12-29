@@ -445,6 +445,60 @@ fn touch_reference_copies_selected_times_and_preserves_creation() {
 }
 
 #[test]
+fn touch_explicit_timestamp_updates_selected_times_and_validates_dates() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/target", b"data").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_file_timestamps("/tmp/target", original)
+        .unwrap();
+    host.set_virtual_directory_timestamps("/tmp/dir", original)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("touch -at2402291234.56 /tmp/target /tmp/dir", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    let expected = emulator_core::VirtualTimestamps {
+        accessed_millis: 1_709_210_096_000,
+        ..original
+    };
+    assert_eq!(host.virtual_file_timestamps("/tmp/target"), Some(expected));
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/dir"),
+        Some(expected)
+    );
+
+    for (stamp, millis) in [("7001010000", 0), ("01010000", 1_704_067_200_000)] {
+        let result = BashEmulator::new()
+            .emulate(&format!("touch -mt {stamp} /tmp/target"), &mut host, 0)
+            .unwrap();
+        assert_eq!(result.exit_code, 0, "{stamp}: {:?}", result.stderr);
+        assert_eq!(
+            host.virtual_file_timestamps("/tmp/target")
+                .unwrap()
+                .modified_millis,
+            millis
+        );
+    }
+    for stamp in ["202302290000", "202401012460", "202401010000.99", "abc"] {
+        let result = BashEmulator::new()
+            .emulate(&format!("touch -t {stamp} /tmp/new"), &mut host, 0)
+            .unwrap();
+        assert_ne!(result.exit_code, 0, "{stamp}");
+        assert!(host.virtual_file("/tmp/new").is_none(), "{stamp}");
+    }
+    for command in ["touch -t", "touch -r /tmp/target -t 202401010000 /tmp/new"] {
+        let result = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+        assert_ne!(result.exit_code, 0, "{command}");
+        assert!(host.virtual_file("/tmp/new").is_none(), "{command}");
+    }
+}
+
+#[test]
 fn touch_no_create_and_option_terminator_work_together() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/existing", b"data").unwrap();
