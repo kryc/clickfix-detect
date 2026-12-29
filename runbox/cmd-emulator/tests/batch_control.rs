@@ -682,10 +682,18 @@ fn grouped_calls_before_pipelines_preserve_results_and_short_circuits() {
             "((call :body)) && echo input | echo final && echo end",
             vec!["body", "final", "end"],
         ),
+        (
+            "(echo before & call :body & echo inside) & echo input | echo final & echo end",
+            vec!["before", "body", "inside", "final", "end"],
+        ),
+        (
+            "(echo before & call :body & missing-tool || echo recovered) & echo input | echo final",
+            vec!["before", "body", "recovered", "final"],
+        ),
     ] {
         for trace_limit in [0, 1000] {
             let script = format!("{command}\ngoto :eof\n:body\necho body\nexit /b\n");
-            let fallback = script.replace(":body)", ":body%UNSET%)");
+            let fallback = script.replace("call :body", "call :body%UNSET%");
             let mut fast_host = VirtualHost::new(AnalysisLimits {
                 max_trace_events: trace_limit,
                 ..AnalysisLimits::default()
@@ -850,7 +858,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..11 {
+    for mode in 0..12 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             let call = match mode {
@@ -867,7 +875,11 @@ fn check_deep_piped_calls() {
                 7 => format!("call :noop | call :level{}", index + 1),
                 8 => format!("call :level{} | call :noop", index + 1),
                 9 => format!("(call :level{}) & echo piped | echo final", index + 1),
-                _ => format!("((call :level{})) & echo piped | echo final", index + 1),
+                10 => format!("((call :level{})) & echo piped | echo final", index + 1),
+                _ => format!(
+                    "(echo before & call :level{} & echo inside) & echo piped | echo final",
+                    index + 1
+                ),
             };
             script.push_str(&format!(":level{index}\n{call} & echo returned\nexit /b\n"));
         }
@@ -892,6 +904,11 @@ fn check_deep_piped_calls() {
             9 | 10 => {
                 assert_eq!(result.stdout.len(), 801);
                 assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
+                assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
+            }
+            11 => {
+                assert_eq!(result.stdout.len(), 1601);
+                assert_eq!(result.stdout.first().map(String::as_str), Some("before"));
                 assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
             }
             _ => assert_eq!(result.stdout, ["piped", "returned"]),

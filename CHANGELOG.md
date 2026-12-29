@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Resume cmd batch calls with grouped echo preludes before pipelines without growing the native stack.
 - Resume grouped cmd batch calls before pipelines without growing the native stack.
 - Respect explicit Boolean values for PowerShell `Write-Host -NoNewline`.
 - Bound modeled archive-utility TAR and CAB staging by virtual-file and shared memory limits.

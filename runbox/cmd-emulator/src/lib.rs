@@ -485,8 +485,13 @@ impl CmdEmulator {
         };
         if render_core(document, candidate.call).contains(['%', '!'])
             || !self.batch_call_has_label(document, candidate.call)
-            || candidate.prelude.is_some()
-            || candidate.postlude.is_some()
+            || candidate.operator != ChainOperator::Always
+            || candidate.prelude.as_ref().is_some_and(|prelude| {
+                prelude.parts.iter().any(|part| {
+                    !matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                        if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("echo"))
+                })
+            })
         {
             return Ok(BatchCallStart::NotHandled);
         }
