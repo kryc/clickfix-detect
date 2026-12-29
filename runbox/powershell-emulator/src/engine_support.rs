@@ -353,7 +353,12 @@ impl PowerShellEmulator {
         self.variables
             .insert("?".into(), Value::Bool(result.exit_code == 0));
         let stderr = result.stderr_lines();
-        self.error_output.extend(stderr.iter().cloned());
+        self.error_output.extend(
+            result
+                .stderr
+                .split_inclusive(|byte| *byte == b'\n')
+                .map(crate::StderrEntry::native),
+        );
         for line in &stderr {
             host.emit(
                 TraceEvent::new(depth, Engine::PowerShell, EventKind::Output, line.clone())

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve native-child stderr bytes through PowerShell process results.
 - Move virtual-file handle methods into a dedicated module.
 - Account for positioned virtual-file write staging against the shared memory budget.
 - Resume cmd batch calls with grouped echo preludes before pipelines without growing the native stack.

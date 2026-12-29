@@ -212,7 +212,8 @@ impl PowerShellEmulator {
         if !action.eq_ignore_ascii_case("silentlycontinue")
             && !action.eq_ignore_ascii_case("ignore")
         {
-            self.error_output.push(message.clone());
+            self.error_output
+                .push(crate::StderrEntry::line(message.clone()));
             host.emit(
                 TraceEvent::new(depth, Engine::PowerShell, EventKind::Output, message)
                     .with_data("stream", "stderr"),

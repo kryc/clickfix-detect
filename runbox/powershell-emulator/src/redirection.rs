@@ -17,7 +17,7 @@ impl PowerShellEmulator {
             .error_output
             .split_off(error_start)
             .into_iter()
-            .map(Value::String)
+            .map(|entry| Value::String(entry.text))
             .collect::<Vec<_>>();
         let (result, mut output, execution_error) = match outcome {
             Ok((result, output)) => (result, output, None),

@@ -312,6 +312,8 @@ virtual directory; standalone embedders can set it with their
 `set_current_directory` methods.
 PowerShell propagates its current location through command, process, and
 modeled COM launch paths.
+Unredirected native-child stderr retains its bytes and newline boundaries
+through PowerShell process results; PowerShell redirection remains line-oriented.
 `RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;
 `Runbox::from_profile` accepts a profile with runtime limit overrides. Profiles
 are serializable and accept partial `limits` overrides when deserialized.

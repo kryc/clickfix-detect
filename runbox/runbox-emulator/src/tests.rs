@@ -6242,6 +6242,76 @@ fn process_result_exposes_exact_bash_stderr_bytes() {
 }
 
 #[test]
+fn powershell_child_preserves_nested_process_stderr_bytes() {
+    for (trace_limit, scheduled) in [(0, false), (100, false), (0, true), (100, true)] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_trace_events: trace_limit,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/nested.sh", b"printf AP8KQQ0KQg== | base64 -d 1>&2")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec![
+                "-command".into(),
+                "Write-Error before; & 'bash' '/tmp/nested.sh'; Write-Error after".into(),
+            ],
+            command_line: "pwsh -command nested-binary-stderr".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(
+            result.stderr, b"before\n\0\xff\nA\r\nBafter\n",
+            "trace {trace_limit}, scheduled {scheduled}"
+        );
+    }
+}
+
+#[test]
+fn powershell_stderr_byte_access_preserves_line_drain_and_redirection() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/nested.sh", b"printf AP8KQQ0KQg== | base64 -d 1>&2")
+        .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate(
+            "Write-Error before; & 'bash' '/tmp/nested.sh'; Write-Error after",
+            &mut runbox,
+            0,
+        )
+        .unwrap();
+    assert_eq!(emulator.stderr_bytes(), b"before\n\0\xff\nA\r\nBafter\n");
+    assert_eq!(
+        emulator.drain_stderr(),
+        ["before", "\0\u{fffd}", "A", "B", "after"]
+    );
+    assert!(emulator.stderr_bytes().is_empty());
+
+    emulator
+        .emulate("& 'bash' '/tmp/nested.sh' 2>/tmp/errors", &mut runbox, 0)
+        .unwrap();
+    assert!(emulator.stderr_bytes().is_empty());
+}
+
+#[test]
 fn posix_utilities_distinguish_unreadable_file_operands() {
     for (mut runbox, program) in [
         (Runbox::new_linux(AnalysisLimits::default()), "base64"),

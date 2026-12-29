@@ -17,7 +17,8 @@ impl PowerShellEmulator {
                 let message = self
                     .eval_joined_arguments(parser, arguments, host, depth)?
                     .as_string();
-                self.error_output.push(message.clone());
+                self.error_output
+                    .push(crate::StderrEntry::line(message.clone()));
                 self.variables
                     .entry("error".into())
                     .or_insert_with(|| Value::Array(Vec::new()));

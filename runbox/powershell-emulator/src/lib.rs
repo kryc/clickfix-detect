@@ -78,6 +78,32 @@ struct StdoutEntry {
     newline: bool,
 }
 
+#[derive(Debug, Clone)]
+struct StderrEntry {
+    text: String,
+    bytes: Vec<u8>,
+}
+
+impl StderrEntry {
+    fn line(text: String) -> Self {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(b'\n');
+        Self { text, bytes }
+    }
+
+    fn native(bytes: &[u8]) -> Self {
+        let text = if let Some(line) = bytes.strip_suffix(b"\n") {
+            line.strip_suffix(b"\r").unwrap_or(line)
+        } else {
+            bytes
+        };
+        Self {
+            text: String::from_utf8_lossy(text).into_owned(),
+            bytes: bytes.to_vec(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PowerShellParseSummary {
     pub bytes: usize,
@@ -110,7 +136,7 @@ pub struct PowerShellEmulator {
     temporary_file_counter: usize,
     web_sessions: HashMap<String, BTreeMap<String, Value>>,
     stdout: Vec<StdoutEntry>,
-    error_output: Vec<String>,
+    error_output: Vec<StderrEntry>,
     emitted_values: Vec<Value>,
     output_capture_depth: usize,
     flow: FlowControl,
@@ -256,6 +282,18 @@ impl PowerShellEmulator {
     #[must_use]
     pub fn drain_stderr(&mut self) -> Vec<String> {
         std::mem::take(&mut self.error_output)
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect()
+    }
+
+    /// Return the modeled stderr bytes without draining the output items.
+    #[must_use]
+    pub fn stderr_bytes(&self) -> Vec<u8> {
+        self.error_output
+            .iter()
+            .flat_map(|entry| entry.bytes.iter().copied())
+            .collect()
     }
 
     /// Parse and emulate a `PowerShell` script against the supplied virtual host.
