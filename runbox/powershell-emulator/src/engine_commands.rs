@@ -546,7 +546,8 @@ impl PowerShellEmulator {
             | "rundll32.exe" | "regsvr32" | "regsvr32.exe" | "regasm" | "regasm.exe"
             | "msbuild" | "msbuild.exe" | "wmic" | "wmic.exe" | "schtasks" | "schtasks.exe"
             | "cmdkey" | "cmdkey.exe" | "certutil" | "certutil.exe" | "bitsadmin"
-            | "bitsadmin.exe" => {
+            | "bitsadmin.exe" | "find" | "find.exe" | "findstr" | "findstr.exe" | "more"
+            | "more.com" | "sort.exe" => {
                 let mut args = Vec::new();
                 let mut verbatim = false;
                 for argument in arguments {

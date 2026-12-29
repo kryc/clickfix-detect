@@ -2977,6 +2977,26 @@ fn powershell_pipeline_memory_limit_propagates_through_runbox() {
 }
 
 #[test]
+fn powershell_can_pipe_to_argumentless_native_utility() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-Command".into(), "Write-Output 'pipe' | more.com".into()],
+            command_line: "powershell native utility test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"pipe\n");
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
 fn windows_text_utilities_report_access_denied() {
     for (program, args) in [
         ("find.exe", vec!["needle", "data.txt"]),

@@ -176,6 +176,26 @@ fn parse_statement_kind(parser: &ParsedSource, statement: &str) -> Option<Statem
             parser, statement,
         )?));
     }
+    if words.len() == 1
+        && parser
+            .window(statement)?
+            .tokens()
+            .iter()
+            .find(|token| {
+                !token.kind.is_trivia() && token.kind != crate::tokenizer::TokenKind::NewLine
+            })
+            .is_some_and(|token| {
+                matches!(
+                    token.kind,
+                    crate::tokenizer::TokenKind::Identifier | crate::tokenizer::TokenKind::Keyword
+                )
+            })
+    {
+        return Some(StatementKind::Command {
+            command: *split_powershell_word_ranges(parser, statement).first()?,
+            arguments: Vec::new(),
+        });
+    }
     if let Some(expression) = parse_expression(parser, statement) {
         if !matches!(expression.kind, crate::ast::ExpressionKind::Bare) {
             return Some(StatementKind::Expression(expression));
@@ -429,6 +449,19 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn parses_argumentless_dotted_command() {
+        let parser = ParsedSource::parse("Write-Output 'abcde' | more.com").unwrap();
+        let program = parse_program(&parser);
+        let StatementKind::Pipeline(segments) = &program.statements[0].kind else {
+            panic!("{program:?}");
+        };
+        assert!(
+            matches!(segments[1].kind, StatementKind::Command { .. }),
+            "{program:?}"
+        );
     }
 
     #[test]

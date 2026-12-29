@@ -97,6 +97,19 @@ fn native_pipeline_staging_respects_memory_budget() {
 }
 
 #[test]
+fn argumentless_native_pipeline_stage_receives_input() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    emulator
+        .emulate("Write-Output 'abcde' | more.com", &mut host, 0)
+        .unwrap();
+    let intents = host.take_process_intents();
+    assert_eq!(intents.len(), 1);
+    assert_eq!(intents[0].program, "more.com");
+    assert_eq!(intents[0].stdin, b"abcde\n");
+}
+
+#[test]
 fn write_output_enumerates_multiple_pipeline_values() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
