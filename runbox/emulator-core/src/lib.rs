@@ -1283,9 +1283,7 @@ impl VirtualHost {
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
         }
-        if self.parent_search_denied(path) {
-            return Err(HostError::AccessDenied);
-        }
+        self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(file) = self.files.get(&normalized) else {
             return Ok(false);
@@ -1872,9 +1870,7 @@ impl VirtualHost {
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
         }
-        if self.parent_search_denied(path) {
-            return Err(HostError::AccessDenied);
-        }
+        self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
             return Ok(false);
