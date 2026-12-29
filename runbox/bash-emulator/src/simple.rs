@@ -1,11 +1,10 @@
 use super::{
     builtins, is_assignment_word, is_declaration_word, parse_assignment, BashEmulator, BashError,
-    CommandOutput, Engine, EventKind, FlowControl, Host, InputStream, ParsedDocument,
+    BashFunction, CommandOutput, Engine, EventKind, FlowControl, Host, InputStream, ParsedDocument,
     SimpleCommand, TraceEvent,
 };
 
 impl BashEmulator {
-    #[allow(clippy::too_many_lines)]
     pub(super) fn execute_simple(
         &mut self,
         document: &ParsedDocument,
@@ -62,33 +61,7 @@ impl BashEmulator {
                     .with_data("arguments", arguments.join(" ")),
                 );
                 if let Some(function) = self.runtime.functions.get(name).cloned() {
-                    let previous =
-                        std::mem::replace(&mut self.runtime.positional, arguments.to_vec());
-                    let saved_flow = self.runtime.flow.clone();
-                    self.runtime.flow = FlowControl::None;
-                    let mut output = match self.execute_command(
-                        &function.document,
-                        &function.body,
-                        host,
-                        depth + 1,
-                    ) {
-                        Ok(output) => output,
-                        Err(error) => {
-                            self.runtime.positional = previous;
-                            self.runtime.flow = saved_flow;
-                            return Err(error);
-                        }
-                    };
-                    match self.runtime.flow {
-                        FlowControl::Return(code) => {
-                            output.code = code;
-                            self.runtime.flow = saved_flow;
-                        }
-                        FlowControl::None => self.runtime.flow = saved_flow,
-                        FlowControl::Break | FlowControl::Continue | FlowControl::Exit(_) => {}
-                    }
-                    self.runtime.positional = previous;
-                    output
+                    self.execute_function(&function, arguments, host, depth)?
                 } else if let Some(output) = builtins::execute(
                     self,
                     name,
@@ -129,6 +102,11 @@ impl BashEmulator {
         };
         Self::apply_output_redirections(output_redirections, &mut output, host, depth)?;
         self.flush_output_process_substitutions(&mut output, host, depth)?;
+        Self::emit_command_output(&output, host, depth);
+        Ok(output)
+    }
+
+    fn emit_command_output(output: &CommandOutput, host: &mut dyn Host, depth: usize) {
         for line in &output.stdout {
             host.emit(
                 TraceEvent::new(depth, Engine::Bash, EventKind::Output, line.clone())
@@ -143,6 +121,36 @@ impl BashEmulator {
                     .with_data("exit_code", output.code.to_string()),
             );
         }
+    }
+
+    fn execute_function(
+        &mut self,
+        function: &BashFunction,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<CommandOutput, BashError> {
+        let previous = std::mem::replace(&mut self.runtime.positional, arguments.to_vec());
+        let saved_flow = self.runtime.flow.clone();
+        self.runtime.flow = FlowControl::None;
+        let mut output =
+            match self.execute_command(&function.document, &function.body, host, depth + 1) {
+                Ok(output) => output,
+                Err(error) => {
+                    self.runtime.positional = previous;
+                    self.runtime.flow = saved_flow;
+                    return Err(error);
+                }
+            };
+        match self.runtime.flow {
+            FlowControl::Return(code) => {
+                output.code = code;
+                self.runtime.flow = saved_flow;
+            }
+            FlowControl::None => self.runtime.flow = saved_flow,
+            FlowControl::Break | FlowControl::Continue | FlowControl::Exit(_) => {}
+        }
+        self.runtime.positional = previous;
         Ok(output)
     }
 }
