@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate Runbox's platform defaults from the virtual host implementation.
 - Organize Runbox process and network data types into their respective modules.
 - Update existing Bash `touch` targets without requiring content write access.
 - Reject empty Bash `touch` reference paths.
