@@ -183,9 +183,17 @@ impl PowerShellEmulator {
                 reserve_stream_length(&mut data, length, host, depth)?;
                 data.resize(length, 0);
                 persist_file_stream(values, &data, host, depth)?;
+                let position = values
+                    .get("Position")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default()
+                    .min(i64::try_from(length).unwrap_or(i64::MAX));
                 self.update_dotnet_properties(
                     receiver_expression,
-                    [("Data".into(), Value::Bytes(data))],
+                    [
+                        ("Data".into(), Value::Bytes(data)),
+                        ("Position".into(), Value::Number(position)),
+                    ],
                 );
                 Value::Null
             }

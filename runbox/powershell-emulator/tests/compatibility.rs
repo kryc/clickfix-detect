@@ -57,15 +57,17 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
         .emulate(
             r"
             $stream = [IO.FileStream]::new('C:\Temp\file')
+            $position = $stream.Seek(3, 0)
             try { $stream.SetLength(2); Write-Output 'unexpected' }
             catch { Write-Output 'denied' }
             [Convert]::ToBase64String($stream.Data)
+            Write-Output $stream.Position
             ",
             &mut host,
             0,
         )
         .unwrap();
-    assert_eq!(result.stdout, ["denied", "QUJDRA=="]);
+    assert_eq!(result.stdout, ["denied", "QUJDRA==", "3"]);
     assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"ABCD"[..]));
     host.set_virtual_file_attributes(
         r"C:\Temp\file",
@@ -90,6 +92,26 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
         .unwrap();
     assert_eq!(result.stdout, ["QUIAAA=="]);
     assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"AB\0\0"[..]));
+}
+
+#[test]
+fn shortening_stream_moves_position_to_new_end() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3, 4))
+            $position = $stream.Seek(3, 0)
+            $stream.SetLength(2)
+            Write-Output $stream.Position
+            $stream.WriteByte(9)
+            [Convert]::ToBase64String($stream.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["2", "AQIJ"]);
 }
 
 #[test]
