@@ -153,6 +153,22 @@ impl PowerShellEmulator {
                     host,
                     depth,
                 )?;
+                let target = self.resolve_provider_path(&path);
+                if target.provider == Provider::FileSystem {
+                    match host.access_directory_for_read(&target.path, false) {
+                        Ok(_) => {}
+                        Err(HostError::AccessDenied) => {
+                            self.file_operation_error(
+                                format!("Get-ChildItem: access denied: {}", target.path),
+                                arguments,
+                                host,
+                                depth,
+                            )?;
+                            return Ok(ProviderDispatch::Handled(Some(Value::Array(Vec::new()))));
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
                 Some(self.get_provider_children(&path, arguments, host, depth))
             }
             "clear-content" | "clc" => {

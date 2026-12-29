@@ -461,6 +461,33 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn get_childitem_reports_unreadable_directory_and_honors_error_action() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\locked\secret.txt", b"secret")
+        .unwrap();
+    host.set_virtual_directory_mode(r"c:\locked", 0o100)
+        .unwrap();
+    let result = emulator
+        .emulate(
+            r#"Get-ChildItem "c:\locked" -Name; Write-Output after"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    let result = emulator
+        .emulate(
+            r#"try { Get-ChildItem "c:\locked" -ErrorAction Stop } catch { Write-Output caught }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
 fn filesystem_metadata_commands_do_not_read_file_contents() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
