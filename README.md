@@ -335,6 +335,7 @@ native child commands also share that inherited cursor; pipeline objects are
 rendered as UTF-8 lines for native children without consuming inherited stdin.
 PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
+Runbox also accounts cmd console input staging.
 Batch label calls with simple positional or environment expansions in pipelines
 use bounded-stack continuations when preceding commands are literal `echo` stages.
 Modeled native text utilities can also be used as pipeline stages, including

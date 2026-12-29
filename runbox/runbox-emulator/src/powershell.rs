@@ -182,29 +182,12 @@ impl Runbox {
         stdin: &[u8],
         depth: usize,
     ) -> Result<(), RunboxError> {
-        let reservation = self
-            .host
-            .memory_budget()
-            .map(|budget| budget.reserve(stdin.len()))
-            .transpose();
-        let Ok(_reservation) = reservation else {
-            self.host.record_resource_limit(
-                Engine::PowerShell,
-                depth,
-                "PowerShell stdin memory limit reached",
-            );
-            return Err(HostError::MemoryLimit.into());
-        };
-        let mut staged_stdin = Vec::new();
-        if staged_stdin.try_reserve_exact(stdin.len()).is_err() {
-            self.host.record_resource_limit(
-                Engine::PowerShell,
-                depth,
-                "PowerShell stdin memory limit reached",
-            );
-            return Err(HostError::MemoryLimit.into());
-        }
-        staged_stdin.extend_from_slice(stdin);
+        let (staged_stdin, _reservation) = self.stage_process_stdin(
+            stdin,
+            Engine::PowerShell,
+            depth,
+            "PowerShell stdin memory limit reached",
+        )?;
         let mut emulator = PowerShellEmulator::new();
         emulator.set_stdin(staged_stdin);
         if !current_directory.is_empty() {

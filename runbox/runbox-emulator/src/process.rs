@@ -9,6 +9,31 @@ use crate::command_line::quote_argument;
 use crate::{BashError, CmdError, PowerShellError, Runbox, RunboxError, ScriptError};
 
 impl Runbox {
+    pub(crate) fn stage_process_stdin(
+        &mut self,
+        stdin: &[u8],
+        engine: Engine,
+        depth: usize,
+        message: &str,
+    ) -> Result<(Vec<u8>, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
+        let reservation = self
+            .host
+            .memory_budget()
+            .map(|budget| budget.reserve(stdin.len()))
+            .transpose();
+        let Ok(reservation) = reservation else {
+            self.host.record_resource_limit(engine, depth, message);
+            return Err(HostError::MemoryLimit.into());
+        };
+        let mut staged = Vec::new();
+        if staged.try_reserve_exact(stdin.len()).is_err() {
+            self.host.record_resource_limit(engine, depth, message);
+            return Err(HostError::MemoryLimit.into());
+        }
+        staged.extend_from_slice(stdin);
+        Ok((staged, reservation))
+    }
+
     pub(crate) fn queue_process(
         &mut self,
         program: &str,
