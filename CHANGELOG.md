@@ -47,6 +47,7 @@ move the relevant entries into a dated section.
 - Account for PowerShell script text decoded from stdin during process execution.
 - Account for PowerShell `-File` script text alongside inherited stdin.
 - Account for PowerShell `-Command` text alongside inherited stdin.
+- Account for implicit PowerShell command text alongside inherited stdin.
 - Preserve carriage returns and non-IFS whitespace in Bash `read` input.
 - Honor `IFS` and preserve the final field remainder in Bash `read`.
 - Store unsplit Bash `read` input in `REPLY` when no names are supplied.

@@ -340,6 +340,7 @@ the optional soft memory budget.
 PowerShell scripts read from stdin also count their decoded text against it.
 PowerShell `-File` script text shares the budget with inherited stdin.
 PowerShell `-Command` text is also accounted alongside inherited stdin.
+The same applies when command arguments omit `-Command`.
 Runbox also accounts cmd console, associated batch and native child input staging.
 Inherited Bash input staged for a cooperative process remains accounted while
 the process is suspended. Bash scripts decoded from stdin are also accounted,

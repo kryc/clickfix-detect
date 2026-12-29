@@ -2644,6 +2644,55 @@ fn powershell_command_and_stdin_share_memory_budget() {
 }
 
 #[test]
+fn powershell_implicit_command_and_stdin_share_memory_budget() {
+    let command = "Write-Output 'ok'";
+    let input = b"input";
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(
+                    command.len() + input.len() - usize::from(!enough),
+                ),
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-NoProfile".into(), "Write-Output".into(), "'ok'".into()],
+                command_line: "pwsh implicit command memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: input.to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if enough {
+                assert_eq!(result.unwrap().stdout, b"ok\n");
+            } else {
+                assert!(matches!(result, Err(true)));
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn powershell_file_and_stdin_share_memory_budget() {
     let script = b"Write-Output ok\n";
     let input = b"input";

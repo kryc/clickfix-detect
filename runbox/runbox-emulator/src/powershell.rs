@@ -82,7 +82,7 @@ impl Runbox {
                 return self.emulate_powershell_stdin(intent);
             }
             let (script, _reservation) = self.stage_process_command(
-                &arguments[index + 1..],
+                arguments[index + 1..].iter().map(String::as_str),
                 Engine::PowerShell,
                 depth,
                 "PowerShell command memory limit reached",
@@ -95,12 +95,15 @@ impl Runbox {
             );
         }
 
-        let script = arguments
-            .iter()
-            .filter(|argument| !is_powershell_flag(argument))
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let (script, _reservation) = self.stage_process_command(
+            arguments
+                .iter()
+                .filter(|argument| !is_powershell_flag(argument))
+                .map(String::as_str),
+            Engine::PowerShell,
+            depth,
+            "PowerShell command memory limit reached",
+        )?;
         if !script.is_empty() {
             self.emulate_powershell_with_stdin(
                 &script,

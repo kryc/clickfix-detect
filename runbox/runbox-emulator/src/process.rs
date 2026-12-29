@@ -32,21 +32,24 @@ impl Runbox {
         Ok((script, reservation))
     }
 
-    pub(crate) fn stage_process_command(
+    pub(crate) fn stage_process_command<'a>(
         &mut self,
-        arguments: &[String],
+        arguments: impl Iterator<Item = &'a str> + Clone,
         engine: Engine,
         depth: usize,
         message: &str,
     ) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
         let length = arguments
-            .iter()
-            .try_fold(arguments.len().saturating_sub(1), |total, argument| {
-                total.checked_add(argument.len())
+            .clone()
+            .enumerate()
+            .try_fold(0usize, |total, (index, argument)| {
+                total
+                    .checked_add(usize::from(index != 0))?
+                    .checked_add(argument.len())
             });
         let (mut script, reservation) =
             self.allocate_process_script(length, engine, depth, message)?;
-        for (index, argument) in arguments.iter().enumerate() {
+        for (index, argument) in arguments.enumerate() {
             if index != 0 {
                 script.push(' ');
             }
