@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report file-valued parent components for Bash `ls` targets.
 - Report invalid target parents for Bash `touch`, including `-c`.
 - Report file-valued parent components for Bash `touch` references.
 - Separate Runbox's path normalization helpers into a focused module.

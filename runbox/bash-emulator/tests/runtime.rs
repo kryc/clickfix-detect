@@ -168,6 +168,22 @@ fn ls_lists_virtual_files_without_runbox_on_macos() {
 }
 
 #[test]
+fn ls_reports_invalid_file_parent_and_continues() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"file").unwrap();
+    host.add_virtual_file("/tmp/other", b"data").unwrap();
+    let result = BashEmulator::new()
+        .emulate("ls /tmp/parent/../other /tmp/other", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 2);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert_eq!(result.stdout, ["/tmp/other"]);
+}
+
+#[test]
 fn ls_lists_virtual_files_without_runbox_on_linux() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();

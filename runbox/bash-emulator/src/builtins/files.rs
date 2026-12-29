@@ -653,10 +653,15 @@ pub(super) fn ls(
     let mut output = CommandOutput::default();
     for (index, target) in targets.iter().enumerate() {
         let path = emulator.runtime.resolve_access_path(target);
-        if !host.can_search_path(&path) {
+        if let Err(error) = host.check_path_search(&path) {
+            let message = match error {
+                HostError::NotDirectory => "Not a directory",
+                HostError::AccessDenied => "Permission denied",
+                error => return Err(error.into()),
+            };
             output
                 .stderr
-                .push(format!("ls: cannot access '{target}': Permission denied"));
+                .push(format!("ls: cannot access '{target}': {message}"));
             output.code = 2;
             continue;
         }
