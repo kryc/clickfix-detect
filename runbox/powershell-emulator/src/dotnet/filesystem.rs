@@ -9,13 +9,7 @@ impl PowerShellEmulator {
         depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
         let value = match (type_name, method) {
-            ("io.path", "combine") => Value::String(
-                args.iter()
-                    .map(Value::as_string)
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\\"),
-            ),
+            ("io.path", "combine") => Value::String(combine_paths(args, host.platform())),
             ("io.path", "gettemppath") => {
                 Value::String(r"C:\Users\analysis\AppData\Local\Temp\".into())
             }
@@ -23,14 +17,15 @@ impl PowerShellEmulator {
                 || "cf_5f3759df.tmp".into(),
                 |random| format!("cf_{random:016x}.tmp"),
             )),
-            ("io.path", "getfilename") => Value::String(
-                args.first()
-                    .map_or_else(String::new, Value::as_string)
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or_default()
-                    .into(),
-            ),
+            ("io.path", "getfilename") => {
+                let path = args.first().map_or_else(String::new, Value::as_string);
+                let name = if host.platform() == emulator_core::HostPlatform::Windows {
+                    path.rsplit(['\\', '/']).next()
+                } else {
+                    path.rsplit('/').next()
+                };
+                Value::String(name.unwrap_or_default().into())
+            }
             ("io.file", "exists") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
                 Value::Bool(host.read_file(&path, Engine::PowerShell, depth).is_some())
@@ -80,6 +75,37 @@ impl PowerShellEmulator {
         };
         Ok(Some(value))
     }
+}
+
+fn combine_paths(args: &[Value], platform: emulator_core::HostPlatform) -> String {
+    let windows = platform == emulator_core::HostPlatform::Windows;
+    let mut result = String::new();
+    for part in args
+        .iter()
+        .map(Value::as_string)
+        .filter(|part| !part.is_empty())
+    {
+        let rooted = if windows {
+            part.starts_with(['/', '\\'])
+                || part.as_bytes().get(1) == Some(&b':') && part.as_bytes()[0].is_ascii_alphabetic()
+        } else {
+            part.starts_with('/')
+        };
+        if rooted {
+            result = part;
+        } else {
+            let ends_with_separator = if windows {
+                result.ends_with(['/', '\\', ':'])
+            } else {
+                result.ends_with('/')
+            };
+            if !result.is_empty() && !ends_with_separator {
+                result.push(if windows { '\\' } else { '/' });
+            }
+            result.push_str(&part);
+        }
+    }
+    result
 }
 
 fn get_files(args: &[Value], host: &mut dyn Host, depth: usize) -> Result<Value, PowerShellError> {

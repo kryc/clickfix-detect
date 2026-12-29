@@ -115,6 +115,8 @@ Recursive PowerShell transfers check destination traversal before normalization.
 Recursive PowerShell removal also checks the original path before deleting descendants.
 PowerShell renames preserve POSIX parent paths and literal backslashes in names.
 PowerShell path joining and splitting use the virtual host's separators.
+Modeled `.NET Path.Combine` and `GetFileName` also follow the virtual platform,
+including rooted path replacement and POSIX literal backslashes.
 PowerShell `.NET Directory.Exists` checks virtual directory metadata, including empty directories.
 PowerShell `.NET Directory.CreateDirectory` creates virtual directories and reports errors.
 PowerShell `.NET Directory.GetFiles` supports filename `*`/`?` patterns and

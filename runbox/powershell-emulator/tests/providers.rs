@@ -1058,6 +1058,44 @@ fn move_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn dotnet_path_combine_and_filename_use_host_platform() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            [IO.Path]::Combine('/tmp/base/', 'one\name')
+            [IO.Path]::Combine('/tmp/base', '/other', 'child')
+            [IO.Path]::GetFileName('/tmp/one\name')
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [r"/tmp/base/one\name", "/other/child", r"one\name"]
+    );
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            [IO.Path]::Combine('C:\base\', 'child')
+            [IO.Path]::Combine('C:\base', 'D:\other', 'child')
+            [IO.Path]::Combine('C:', 'child')
+            [IO.Path]::GetFileName('C:\folder\file.txt')
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [r"C:\base\child", r"D:\other\child", "C:child", "file.txt"]
+    );
+}
+
+#[test]
 fn dotnet_getfiles_lists_only_direct_files_in_the_requested_directory() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
