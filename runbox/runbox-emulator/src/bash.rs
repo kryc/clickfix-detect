@@ -57,26 +57,7 @@ impl Runbox {
                     && !argument.starts_with("--")
                     && argument.chars().skip(1).any(|flag| flag == 'c')
         }) {
-            let Some(script) = arguments.get(index + 1) else {
-                self.host
-                    .unsupported(Engine::Bash, depth, "shell -c command was empty");
-                self.record_process_error(
-                    Engine::Bash,
-                    depth,
-                    &format!("{shell}: -c: option requires an argument"),
-                    2,
-                );
-                return Ok(None);
-            };
-            return self
-                .bash_launch_with_stdin(
-                    intent,
-                    script.clone(),
-                    shell.into(),
-                    arguments[index + 2..].to_vec(),
-                    None,
-                )
-                .map(Some);
+            return self.bash_launch_from_command(shell, intent, index);
         }
 
         let script_index = arguments
@@ -149,6 +130,39 @@ impl Runbox {
             "interactive shell launch was not emulated",
         );
         Ok(None)
+    }
+
+    fn bash_launch_from_command(
+        &mut self,
+        shell: &str,
+        intent: &ProcessIntent,
+        index: usize,
+    ) -> Result<Option<BashLaunch>, RunboxError> {
+        let Some(script) = intent.args.get(index + 1) else {
+            self.host
+                .unsupported(Engine::Bash, intent.depth, "shell -c command was empty");
+            self.record_process_error(
+                Engine::Bash,
+                intent.depth,
+                &format!("{shell}: -c: option requires an argument"),
+                2,
+            );
+            return Ok(None);
+        };
+        let (script, script_reservation) = self.stage_process_script(
+            script.as_bytes(),
+            Engine::Bash,
+            intent.depth,
+            "Bash command memory limit reached",
+        )?;
+        self.bash_launch_with_stdin(
+            intent,
+            script,
+            shell.into(),
+            intent.args[index + 2..].to_vec(),
+            script_reservation,
+        )
+        .map(Some)
     }
 
     fn bash_launch_from_stdin(

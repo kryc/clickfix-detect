@@ -344,6 +344,7 @@ Inherited Bash input staged for a cooperative process remains accounted while
 the process is suspended. Bash scripts decoded from stdin are also accounted,
 including replacement characters for invalid UTF-8.
 Virtual-file Bash script text shares that budget with inherited stdin.
+Bash `-c` command text is also accounted for the lifetime of the process.
 Associated Bash, PowerShell and batch script text is also accounted.
 With default field splitting, Bash `read` preserves carriage returns and
 non-ASCII whitespace in input values.

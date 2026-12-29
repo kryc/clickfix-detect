@@ -3334,14 +3334,16 @@ fn associated_batch_input_staging_respects_memory_budget() {
 
 #[test]
 fn bash_input_staging_respects_memory_budget() {
+    let single = "echo first";
+    let multiple = "echo first; echo second";
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {
-            max_accounted_memory_bytes: Some(5),
+            max_accounted_memory_bytes: Some(multiple.len() + 5),
             ..AnalysisLimits::default()
         });
         let intent = ProcessIntent {
             program: "bash".into(),
-            args: vec!["-c".into(), "echo first; echo second".into()],
+            args: vec!["-c".into(), multiple.into()],
             command_line: "bash input memory test".into(),
             origin: "test".into(),
             depth: 0,
@@ -3364,25 +3366,28 @@ fn bash_input_staging_respects_memory_budget() {
     }
 
     let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
+        max_accounted_memory_bytes: Some(single.len() + 6),
         ..AnalysisLimits::default()
     });
-    let mut intent = scheduled_bash("echo first");
+    let mut intent = scheduled_bash(single);
     intent.stdin = b"abcdef".to_vec();
     let result = runbox.process_request(intent).unwrap().unwrap();
     assert_eq!(result.stdout, b"first\n");
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 
     let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
+        max_accounted_memory_bytes: Some(multiple.len() + 6),
         ..AnalysisLimits::default()
     });
-    let mut intent = scheduled_bash("echo first; echo second");
+    let mut intent = scheduled_bash(multiple);
     intent.stdin = b"abcdef".to_vec();
     runbox.process_intent(intent).unwrap();
     let slice = runbox.run_next_process_slice().unwrap().unwrap();
     assert!(slice.result.is_none());
-    assert_eq!(runbox.host().memory_budget().unwrap().used(), 6);
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        multiple.len() + 6
+    );
     let mut second = scheduled_bash("echo other");
     second.stdin = b"abcdef".to_vec();
     runbox.process_intent(second).unwrap();
@@ -3390,20 +3395,26 @@ fn bash_input_staging_respects_memory_budget() {
         runbox.run_next_process_slice(),
         Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
     ));
-    assert_eq!(runbox.host().memory_budget().unwrap().used(), 6);
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        multiple.len() + 6
+    );
     assert!(runbox.interrupt_suspended_process(slice.id).unwrap());
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 
     let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
+        max_accounted_memory_bytes: Some(multiple.len() + 6),
         ..AnalysisLimits::default()
     });
-    let mut intent = scheduled_bash("echo first; echo second");
+    let mut intent = scheduled_bash(multiple);
     intent.stdin = b"abcdef".to_vec();
     runbox.process_intent(intent).unwrap();
     let first = runbox.run_next_process_slice().unwrap().unwrap();
     assert!(first.result.is_none());
-    assert_eq!(runbox.host().memory_budget().unwrap().used(), 6);
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        multiple.len() + 6
+    );
     let second = runbox.run_next_process_slice().unwrap().unwrap();
     assert_eq!(second.result.unwrap().stdout, b"first\nsecond\n");
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
@@ -3488,6 +3499,57 @@ fn bash_script_from_stdin_respects_memory_budget() {
     assert_eq!(runbox.host().memory_budget().unwrap().used(), input.len());
     assert!(runbox.interrupt_suspended_process(first.id).unwrap());
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn bash_command_and_stdin_share_memory_budget() {
+    let script = "echo first; echo second";
+    let input = b"input";
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(script.len() + input.len() - usize::from(!enough)),
+                ..AnalysisLimits::default()
+            });
+            let mut intent = scheduled_bash(script);
+            intent.stdin = input.to_vec();
+            if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let result = runbox.run_next_process_slice();
+                if enough {
+                    let first = result.unwrap().unwrap();
+                    assert!(first.result.is_none());
+                    assert_eq!(
+                        runbox.host().memory_budget().unwrap().used(),
+                        script.len() + input.len()
+                    );
+                    assert_eq!(
+                        runbox
+                            .run_next_process_slice()
+                            .unwrap()
+                            .unwrap()
+                            .result
+                            .unwrap()
+                            .stdout,
+                        b"first\nsecond\n"
+                    );
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                    ));
+                }
+            } else {
+                let result = runbox.process_request(intent);
+                if enough {
+                    assert_eq!(result.unwrap().unwrap().stdout, b"first\nsecond\n");
+                } else {
+                    assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+                }
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
 }
 
 #[test]
