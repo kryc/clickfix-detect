@@ -1,0 +1,139 @@
+use super::BuiltinDispatch;
+use crate::parser::ParsedSource;
+use crate::syntax::{find_switch, named_or_positional};
+use crate::{PowerShellEmulator, PowerShellError, Value};
+use emulator_core::{Engine, Host};
+
+impl PowerShellEmulator {
+    pub(super) fn execute_path_builtins(
+        &mut self,
+        parser: &ParsedSource,
+        command: &str,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<BuiltinDispatch, PowerShellError> {
+        let value = match command {
+            "join-path" => {
+                let parent = named_or_positional(arguments, &["-path"], 0).unwrap_or_default();
+                let child = named_or_positional(arguments, &["-childpath"], 1).unwrap_or_default();
+                let parent = self
+                    .eval_expression(parser, parent, host, depth)?
+                    .as_string();
+                let child = self
+                    .eval_expression(parser, child, host, depth)?
+                    .as_string();
+                Some(Value::String(format!(
+                    "{}\\{}",
+                    parent.trim_end_matches(['\\', '/']),
+                    child.trim_start_matches(['\\', '/'])
+                )))
+            }
+            "split-path" => {
+                let path = named_or_positional(arguments, &["-path"], 0).unwrap_or_default();
+                let path = self.eval_expression(parser, path, host, depth)?.as_string();
+                if find_switch(arguments, "-leaf").is_some() {
+                    Some(Value::String(
+                        path.rsplit(['\\', '/']).next().unwrap_or_default().into(),
+                    ))
+                } else {
+                    Some(Value::String(
+                        path.rsplit_once(['\\', '/'])
+                            .map_or_else(String::new, |(parent, _)| parent.into()),
+                    ))
+                }
+            }
+            "resolve-path" => {
+                let path = named_or_positional(arguments, &["-path", "-literalpath"], 0)
+                    .unwrap_or_default();
+                let path = self.eval_expression(parser, path, host, depth)?.as_string();
+                Some(Value::Map(
+                    [("Path".into(), Value::String(path))].into_iter().collect(),
+                ))
+            }
+            "test-path" => {
+                let path = named_or_positional(arguments, &["-path", "-literalpath"], 0)
+                    .unwrap_or_default();
+                let path = self.eval_expression(parser, path, host, depth)?.as_string();
+                let path = self.resolve_provider_path(&path).path;
+                Some(Value::Bool(
+                    host.can_search_path(&path)
+                        && (host.virtual_file_size(&path).is_some()
+                            || host.directory_exists(&path)
+                            || host.read_file(&path, Engine::PowerShell, depth).is_some()),
+                ))
+            }
+            "copy-item" | "copy" | "cp" | "move-item" | "move" | "mv" => {
+                let source = named_or_positional(arguments, &["-path", "-literalpath"], 0)
+                    .unwrap_or_default();
+                let destination =
+                    named_or_positional(arguments, &["-destination"], 1).unwrap_or_default();
+                let source = self
+                    .eval_expression(parser, source, host, depth)?
+                    .as_string();
+                let destination = self
+                    .eval_expression(parser, destination, host, depth)?
+                    .as_string();
+                let result = self.copy_filesystem_item(
+                    &source,
+                    &destination,
+                    command.starts_with("move") || command == "mv",
+                    find_switch(arguments, "-recurse").is_some(),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                let value = if find_switch(arguments, "-passthru").is_some() {
+                    result.unwrap_or(Value::Null)
+                } else {
+                    Value::Null
+                };
+                return Ok(BuiltinDispatch::Handled(Some(value)));
+            }
+            "rename-item" | "ren" => {
+                Some(self.rename_path_builtin(parser, arguments, host, depth)?)
+            }
+            _ => return Ok(BuiltinDispatch::NotHandled),
+        };
+        Ok(BuiltinDispatch::Handled(value))
+    }
+
+    fn rename_path_builtin(
+        &mut self,
+        parser: &ParsedSource,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Value, PowerShellError> {
+        let source =
+            named_or_positional(arguments, &["-path", "-literalpath"], 0).unwrap_or_default();
+        let new_name = named_or_positional(arguments, &["-newname"], 1).unwrap_or_default();
+        let source = self
+            .eval_expression(parser, source, host, depth)?
+            .as_string();
+        let new_name = self
+            .eval_expression(parser, new_name, host, depth)?
+            .as_string();
+        let parent = source
+            .rsplit_once(['\\', '/'])
+            .map_or("", |(parent, _)| parent);
+        let destination = if parent.is_empty() {
+            new_name
+        } else {
+            format!("{parent}\\{new_name}")
+        };
+        if host.can_search_path(&source)
+            && (host.virtual_file_size(&source).is_some()
+                || host.read_file(&source, Engine::PowerShell, depth).is_some())
+        {
+            if !host.move_file(&source, &destination, Engine::PowerShell, depth)? {
+                return Err(PowerShellError::Evaluation(
+                    "virtual file rename failed".into(),
+                ));
+            }
+            Ok(Value::String(destination))
+        } else {
+            Ok(Value::Null)
+        }
+    }
+}

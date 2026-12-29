@@ -186,6 +186,8 @@ Bash file utility implementations are grouped in
 Bash text utility implementations are in `runbox/bash-emulator/src/builtins/text.rs`.
 PowerShell output-command dispatch lives in
 `runbox/powershell-emulator/src/builtins/output.rs`.
+PowerShell path-command dispatch lives in
+`runbox/powershell-emulator/src/builtins/paths.rs`.
 PowerShell .NET text and encoding dispatch lives in
 `runbox/powershell-emulator/src/dotnet/text.rs`.
 PowerShell .NET filesystem dispatch lives in

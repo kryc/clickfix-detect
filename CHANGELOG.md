@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate PowerShell path command dispatch into a dedicated module.
 - Reject invalid PowerShell `BinaryReader.ReadBytes` counts without consuming data.
 - Reject invalid PowerShell stream lengths without erasing virtual files.
 - Bound staged PowerShell ZIP entries by the virtual-file count limit.
