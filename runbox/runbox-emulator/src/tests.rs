@@ -2749,6 +2749,42 @@ fn windows_text_utilities_report_missing_file_errors() {
 }
 
 #[test]
+fn child_memory_limit_is_not_converted_to_process_failure() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(5),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/data.ps1", b"Write-Output ok")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-File".into(), "/data.ps1".into()],
+            command_line: "pwsh -File /data.ps1".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+    }
+}
+
+#[test]
 fn windows_text_utilities_report_access_denied() {
     for (program, args) in [
         ("find.exe", vec!["needle", "data.txt"]),
