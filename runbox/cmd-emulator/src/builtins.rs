@@ -853,13 +853,7 @@ fn external(
     let inherited = emulator.pipe_input.is_none();
     let stdin = emulator.pipe_input.as_ref().map_or_else(
         || emulator.stdin[emulator.stdin_position..].to_vec(),
-        |lines| {
-            if lines.is_empty() {
-                Vec::new()
-            } else {
-                format!("{}\r\n", lines.join("\r\n")).into_bytes()
-            }
-        },
+        |pipe| pipe.bytes[pipe.position..].to_vec(),
     );
     let result = host.process_request(ProcessIntent {
         program: command.into(),
@@ -874,8 +868,8 @@ fn external(
         current_directory: emulator.runtime.current_directory.clone(),
         causes: Vec::new(),
     })?;
-    if inherited {
-        if let Some(result) = &result {
+    if let Some(result) = &result {
+        if inherited {
             let remaining = emulator.stdin.len() - emulator.stdin_position;
             match result.stdin_consumed {
                 Some(consumed) => emulator.stdin_position += consumed.min(remaining),
@@ -885,6 +879,9 @@ fn external(
                 }
                 None => {}
             }
+        } else if let Some(pipe) = &mut emulator.pipe_input {
+            let remaining = pipe.bytes.len() - pipe.position;
+            pipe.position += result.stdin_consumed.unwrap_or(remaining).min(remaining);
         }
     }
     Ok(result.map_or_else(

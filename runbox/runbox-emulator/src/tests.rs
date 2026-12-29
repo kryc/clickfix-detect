@@ -2662,30 +2662,35 @@ fn windows_script_hosts_report_unread_stdin() {
     assert_eq!(result.stdout, b"retained\n");
 }
 
+struct ReadOne;
+impl crate::CommandHandler for ReadOne {
+    fn execute(
+        &self,
+        intent: &ProcessIntent,
+        host: &mut dyn Host,
+    ) -> Result<ProcessResult, emulator_core::HostError> {
+        host.write_file("/seen", &intent.stdin, true, Engine::Runbox, intent.depth)?;
+        host.write_file("/seen", b"|", true, Engine::Runbox, intent.depth)?;
+        Ok(ProcessResult {
+            stdin_consumed: Some(intent.stdin.len().min(1)),
+            ..ProcessResult::default()
+        })
+    }
+}
+
 #[test]
 fn cmd_inherits_stdin_for_external_children() {
-    struct ReadOne;
-    impl crate::CommandHandler for ReadOne {
-        fn execute(
-            &self,
-            intent: &ProcessIntent,
-            host: &mut dyn Host,
-        ) -> Result<ProcessResult, emulator_core::HostError> {
-            host.write_file("/seen", &intent.stdin, true, Engine::Runbox, intent.depth)?;
-            host.write_file("/seen", b"|", true, Engine::Runbox, intent.depth)?;
-            Ok(ProcessResult {
-                stdin_consumed: Some(intent.stdin.len().min(1)),
-                ..ProcessResult::default()
-            })
-        }
-    }
-
     for (script, expected_seen, expected_consumed) in [
         ("readone & readone", b"a\xffz|\xffz|".as_slice(), 2),
         (
             "echo piped | readone & readone",
             b"piped\r\n|a\xffz|".as_slice(),
             1,
+        ),
+        (
+            "echo abc | (readone & readone)",
+            b"abc\r\n|bc\r\n|".as_slice(),
+            0,
         ),
     ] {
         for scheduled in [false, true] {
@@ -2716,6 +2721,22 @@ fn cmd_inherits_stdin_for_external_children() {
             assert_eq!(runbox.host().virtual_file("/seen"), Some(expected_seen));
         }
     }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.register_command("readone", ReadOne);
+    let mut cmd = cmd_emulator::CmdEmulator::new();
+    cmd.set_stdin(b"input".to_vec());
+    cmd.emulate_batch(
+        "@echo abc | call :work\n@goto :eof\n:work\n@readone & readone\n@exit /b",
+        &mut runbox,
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        runbox.host().virtual_file("/seen"),
+        Some(b"abc\r\n|bc\r\n|".as_slice())
+    );
+    assert_eq!(cmd.stdin_consumed(), Some(0));
 
     let mut runbox = Runbox::new(AnalysisLimits::default());
     runbox

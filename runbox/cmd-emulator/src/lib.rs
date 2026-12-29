@@ -52,10 +52,27 @@ pub struct CmdEmulator {
     runtime: Runtime,
     batch: Option<BatchContext>,
     loop_variables: BTreeMap<char, String>,
-    pipe_input: Option<Vec<String>>,
+    pipe_input: Option<PipeInput>,
     stdin: Vec<u8>,
     stdin_position: usize,
     stdin_consumption_unknown: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PipeInput {
+    bytes: Vec<u8>,
+    position: usize,
+}
+
+impl From<Vec<String>> for PipeInput {
+    fn from(lines: Vec<String>) -> Self {
+        let bytes = if lines.is_empty() {
+            Vec::new()
+        } else {
+            format!("{}\r\n", lines.join("\r\n")).into_bytes()
+        };
+        Self { bytes, position: 0 }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -85,7 +102,7 @@ enum BatchResume {
     Program(BatchContinuation),
     GroupTraces(Vec<(usize, usize, usize)>),
     Pipe(BatchContinuation, usize),
-    RestorePipe(Option<Vec<String>>),
+    RestorePipe(Option<PipeInput>),
 }
 
 struct BatchCallCandidate<'a> {
@@ -592,8 +609,10 @@ impl CmdEmulator {
                 Self::append_command_output(&mut prefix, prelude);
                 return Ok(BatchCallStart::Completed(prefix));
             }
-            let previous_pipe = (call_index > pipeline_start)
-                .then(|| self.pipe_input.replace(std::mem::take(&mut prelude.stdout)));
+            let previous_pipe = (call_index > pipeline_start).then(|| {
+                self.pipe_input
+                    .replace(std::mem::take(&mut prelude.stdout).into())
+            });
             let call = ParsedDocument::parse(&render_core(document, command));
             let started = self.start_plain_batch_call(
                 &call,
@@ -1243,7 +1262,7 @@ impl CmdEmulator {
                 BatchResume::Pipe(continuation, stdout_start) => {
                     resumed = true;
                     let input = result.stdout.split_off(stdout_start);
-                    let previous = self.pipe_input.replace(input);
+                    let previous = self.pipe_input.replace(input.into());
                     let mut program = continuation.program.clone();
                     if let Some(first) = program.parts.first_mut() {
                         first.operator = ChainOperator::Always;
@@ -1445,7 +1464,7 @@ impl CmdEmulator {
                 && !self.has_batch_action()
             {
                 aggregate.stderr.append(&mut output.stderr);
-                self.pipe_input = Some(std::mem::take(&mut output.stdout));
+                self.pipe_input = Some(std::mem::take(&mut output.stdout).into());
                 index += 1;
                 output = self.execute_ast_command(document, &parts[index].command, host, depth)?;
             }
