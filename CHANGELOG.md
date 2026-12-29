@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate PowerShell .NET environment dispatch into a dedicated handler.
 - Separate PowerShell .NET filesystem dispatch into a dedicated handler.
 - Separate PowerShell .NET text and encoding dispatch into focused handlers.
 - Process skipped conditional cmd call pipelines without growing the native stack.
