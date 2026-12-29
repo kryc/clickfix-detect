@@ -89,6 +89,7 @@ pub struct BashExecution {
     background: Vec<BashBackground>,
     waiting: Option<WaitRequest>,
     wait_variable: Option<String>,
+    wait_input: Option<RedirectInput>,
     wait_redirections: Option<OutputRedirections>,
 }
 
@@ -158,6 +159,7 @@ struct OutputRedirections {
     redirected: bool,
 }
 
+#[derive(Debug)]
 enum RedirectInput {
     Bytes(InputStream),
     File(VirtualReadLease),
@@ -283,9 +285,7 @@ impl BashExecution {
         }
         if self.waiting.is_some() {
             if let Err(error) = host.check_analysis_limit() {
-                if let Some(redirections) = self.wait_redirections.take() {
-                    redirections.close(host);
-                }
+                self.close_wait_redirections(host);
                 self.failed = true;
                 return Err(error.into());
             }
@@ -432,13 +432,16 @@ impl BashExecution {
                 self.depth,
             )?);
         }
-        match self.emulator.prepare_redirections(
+        match self.emulator.open_redirections(
             &self.document,
             &command.redirections,
             host,
             self.depth,
         )? {
-            Ok((_, redirections)) => self.wait_redirections = Some(redirections),
+            Ok((input, redirections)) => {
+                self.wait_input = input;
+                self.wait_redirections = Some(redirections);
+            }
             Err(output) => {
                 self.waiting = Some(WaitRequest::Immediate(output));
                 return Ok(());
@@ -709,6 +712,9 @@ impl BashExecution {
         mut output: CommandOutput,
         host: &mut dyn Host,
     ) -> Result<(), BashError> {
+        if let Some(input) = self.wait_input.take() {
+            input.close(host);
+        }
         if let Some(redirections) = self.wait_redirections.take() {
             BashEmulator::apply_output_redirections(redirections, &mut output, host, self.depth)?;
         }
@@ -787,6 +793,13 @@ impl BashExecution {
 
     /// Abandon execution and close any redirections held across a suspension.
     pub fn cancel(mut self, host: &mut dyn Host) {
+        self.close_wait_redirections(host);
+    }
+
+    fn close_wait_redirections(&mut self, host: &mut dyn Host) {
+        if let Some(input) = self.wait_input.take() {
+            input.close(host);
+        }
         if let Some(redirections) = self.wait_redirections.take() {
             redirections.close(host);
         }
@@ -826,6 +839,7 @@ impl BashExecution {
                 background: Vec::new(),
                 waiting: None,
                 wait_variable: None,
+                wait_input: None,
                 wait_redirections: None,
             },
         });
@@ -924,6 +938,7 @@ impl BashEmulator {
             background: Vec::new(),
             waiting: None,
             wait_variable: None,
+            wait_input: None,
             wait_redirections: None,
         })
     }
@@ -1652,6 +1667,26 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Result<(Option<InputStream>, OutputRedirections), CommandOutput>, BashError> {
+        let (input, prepared) = match self.open_redirections(document, redirections, host, depth)? {
+            Ok(opened) => opened,
+            Err(output) => return Ok(Err(output)),
+        };
+        match Self::materialize_redirect_input(input.as_ref(), host, depth) {
+            Ok(input) => Ok(Ok((input, prepared))),
+            Err(error) => {
+                prepared.close(host);
+                Err(error)
+            }
+        }
+    }
+
+    fn open_redirections(
+        &mut self,
+        document: &ParsedDocument,
+        redirections: &[Redirection],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Result<(Option<RedirectInput>, OutputRedirections), CommandOutput>, BashError> {
         let mut input: Option<RedirectInput> = None;
         let mut prepared = OutputRedirections {
             destinations: [RedirectDestination::Stdout, RedirectDestination::Stderr],
@@ -1730,13 +1765,7 @@ impl BashEmulator {
                 return Err(error);
             }
         }
-        match Self::materialize_redirect_input(input.as_ref(), host, depth) {
-            Ok(input) => Ok(Ok((input, prepared))),
-            Err(error) => {
-                prepared.close(host);
-                Err(error)
-            }
-        }
+        Ok(Ok((input, prepared)))
     }
 
     fn materialize_redirect_input(

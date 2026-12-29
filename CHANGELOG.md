@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Keep redirected Bash `wait` input open without reading it.
 - Resume commands after grouped cmd batch calls without growing the native stack.
 - Resume cmd batch calls after simple grouped preludes without growing the native stack.
 - Support output redirection for cooperative Bash `wait`.

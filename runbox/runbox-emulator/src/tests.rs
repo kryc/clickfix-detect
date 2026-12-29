@@ -4941,6 +4941,55 @@ fn cooperative_bash_wait_input_failure_does_not_consume_child() {
 }
 
 #[test]
+fn cooperative_bash_wait_keeps_input_open_without_reading_it() {
+    use emulator_core::{Engine, Host, VirtualTimestamps};
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file("/tmp/wait-input", b"data", false, Engine::Bash, 0)
+        .unwrap();
+    let times = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    runbox
+        .host_mut()
+        .set_virtual_file_timestamps("/tmp/wait-input", times)
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "true && true && true && true & wait < /tmp/wait-input > /tmp/wait-output",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    runbox.run_next_process_slice().unwrap().unwrap();
+    let waiting = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(waiting.id, parent);
+    assert!(waiting.result.is_none());
+    assert_eq!(
+        runbox.host().virtual_file_timestamps("/tmp/wait-input"),
+        Some(times)
+    );
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(2));
+    assert!(runbox.interrupt_suspended_process(parent).unwrap());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    runbox
+        .process_intent(scheduled_bash(
+            "true && true & wait < /tmp/wait-input > /tmp/wait-output",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file_timestamps("/tmp/wait-input"),
+        Some(times)
+    );
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn cooperative_bash_wait_next_prefers_first_completed_child() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
