@@ -23,8 +23,12 @@ impl PowerShellEmulator {
             if !seen.insert(text.clone()) {
                 break;
             }
-            let Some((label, bytes)) = decode_candidate(&text, host.limits().max_artifact_bytes)
-                .map_err(|error| Self::decompression_error(&error, host, depth))?
+            let Some((label, bytes)) = decode_candidate(
+                &text,
+                host.limits().max_artifact_bytes,
+                host.memory_budget(),
+            )
+            .map_err(|error| Self::decompression_error(&error, host, depth))?
             else {
                 break;
             };

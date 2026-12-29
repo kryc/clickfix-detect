@@ -12,6 +12,38 @@ fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
 }
 
 #[test]
+fn powershell_decompression_uses_shared_memory_budget() {
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(&[b'a'; 128]).unwrap();
+    let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    zlib.write_all(&[b'a'; 128]).unwrap();
+    for (bytes, type_name) in [
+        (gzip.finish().unwrap(), "GzipStream"),
+        (zlib.finish().unwrap(), "ZlibStream"),
+    ] {
+        let payload = base64::engine::general_purpose::STANDARD.encode(bytes);
+        for script in [
+            format!("$data = [Convert]::FromBase64String('{payload}'); try {{ [IO.Compression.{type_name}]::Decompress($data); Write-Output 'unexpected' }} catch {{ Write-Output 'limited' }}"),
+            format!("$data = [Convert]::FromBase64String('{payload}'); try {{ $stream = New-Object -TypeName IO.Compression.{type_name} -ArgumentList $data; Write-Output 'unexpected' }} catch {{ Write-Output 'limited' }}"),
+            format!("try {{ $data = '{payload}'; Write-Output 'unexpected' }} catch {{ Write-Output 'limited' }}"),
+        ] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(128),
+                ..AnalysisLimits::default()
+            });
+            let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+            let result = PowerShellEmulator::new()
+                .emulate(&script, &mut host, 0)
+                .unwrap();
+            assert_eq!(result.stdout, ["limited"], "{type_name}: {script}");
+            assert!(host.snapshot().limits_reached > 0);
+            assert_eq!(host.memory_budget().unwrap().used(), 1);
+            drop(reservation);
+        }
+    }
+}
+
+#[test]
 fn powershell_decompression_respects_artifact_byte_limit() {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&[b'a'; 6_000]).unwrap();

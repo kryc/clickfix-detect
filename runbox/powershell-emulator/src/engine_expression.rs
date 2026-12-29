@@ -531,9 +531,17 @@ impl PowerShellEmulator {
                     value => value.as_bytes(),
                 };
                 let result = if normalized.contains("gzip") {
-                    transforms::gzip_decompress(&bytes, host.limits().max_artifact_bytes)
+                    transforms::gzip_decompress(
+                        &bytes,
+                        host.limits().max_artifact_bytes,
+                        host.memory_budget(),
+                    )
                 } else {
-                    transforms::zlib_decompress(&bytes, host.limits().max_artifact_bytes)
+                    transforms::zlib_decompress(
+                        &bytes,
+                        host.limits().max_artifact_bytes,
+                        host.memory_budget(),
+                    )
                 };
                 let decompressed = match result {
                     Ok(decompressed) => decompressed,

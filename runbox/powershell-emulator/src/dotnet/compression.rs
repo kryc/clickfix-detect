@@ -48,6 +48,7 @@ impl PowerShellEmulator {
                 gzip_decompress(
                     &args.first().map_or_else(Vec::new, Value::as_bytes),
                     host.limits().max_artifact_bytes,
+                    host.memory_budget(),
                 )
                 .map_err(|error| Self::decompression_error(&error, host, depth))?,
             ),
@@ -62,6 +63,7 @@ impl PowerShellEmulator {
                     zlib_decompress(
                         &args.first().map_or_else(Vec::new, Value::as_bytes),
                         host.limits().max_artifact_bytes,
+                        host.memory_budget(),
                     )
                     .map_err(|error| Self::decompression_error(&error, host, depth))?,
                 )
