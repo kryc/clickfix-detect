@@ -1927,6 +1927,49 @@ fn powershell_launch_errors_fail_without_depending_on_trace() {
 }
 
 #[test]
+fn powershell_child_exit_status_is_preserved_without_tracing() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    for (script, expected) in [
+        ("exit 7", 7),
+        ("exit -4", -4),
+        ("exit 0", 0),
+        ("exit", 0),
+        ("Write-Output ok", 0),
+    ] {
+        for scheduled in [false, true] {
+            let intent = ProcessIntent {
+                program: "powershell".into(),
+                args: vec!["-Command".into(), script.into()],
+                command_line: format!("powershell -Command {script}"),
+                origin: "test".into(),
+                depth: 1,
+                stdin: Vec::new(),
+                current_directory: r"C:\Temp".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(
+                result.exit_code, expected,
+                "{script}, scheduled {scheduled}"
+            );
+        }
+    }
+}
+
+#[test]
 fn powershell_file_launch_reports_unreadable_script() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

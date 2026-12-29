@@ -68,6 +68,8 @@ static XML_ELEMENT_RE: LazyLock<Regex> = LazyLock::new(|| {
 pub struct PowerShellResult {
     pub stdout: Vec<String>,
     pub last_value: Option<Value>,
+    #[serde(default)]
+    pub exit_code: i32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -285,9 +287,17 @@ impl PowerShellEmulator {
             );
         }
         let last_value = self.execute_script(&parsed, parsed.source(), host, depth)?;
+        let exit_code = match &self.flow {
+            FlowControl::Exit(Some(value)) => value
+                .as_i64()
+                .and_then(|code| i32::try_from(code).ok())
+                .unwrap_or_default(),
+            _ => 0,
+        };
         Ok(PowerShellResult {
             stdout: self.stdout.clone(),
             last_value,
+            exit_code,
         })
     }
 }

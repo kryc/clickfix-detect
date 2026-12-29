@@ -140,7 +140,7 @@ impl Runbox {
             emulator.set_current_directory(current_directory);
         }
         let result = emulator.emulate(script, self, depth)?;
-        self.record_process_result(&result.stdout, &emulator.drain_stderr(), 0);
+        self.record_process_result(&result.stdout, &emulator.drain_stderr(), result.exit_code);
         Ok(())
     }
 }
