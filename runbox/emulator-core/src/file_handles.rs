@@ -119,13 +119,24 @@ impl VirtualHost {
                 .get(path)
                 .ok_or(content::ContentStoreError::InvalidChunk)?
                 .content
-                .read_range(state.position, length)?
+                .read_range_with_budget(state.position, length, Some(&self.memory_budget))
         } else if let Some(orphan) = self.orphaned_file_content.get(&state.file_id) {
             self.evidence
                 .read_range(orphan.content_id, state.position, length)?
-                .ok_or(content::ContentStoreError::InvalidChunk)?
+                .ok_or(content::ContentStoreError::InvalidChunk)
         } else {
             return Err(content::ContentStoreError::InvalidChunk);
+        };
+        let bytes = match bytes {
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(
+                    Engine::Runbox,
+                    0,
+                    "file handle read exceeds accounted memory limit",
+                );
+                return Err(content::ContentStoreError::MemoryLimit);
+            }
+            other => other?,
         };
         if !bytes.is_empty() {
             let now = self.virtual_time().unix_millis;

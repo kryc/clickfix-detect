@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 use thiserror::Error;
 
+use crate::memory::{MemoryBudget, MemoryReservation};
+
 /// Logical size of a complete content chunk.
 pub const CHUNK_SIZE: usize = 64 * 1024;
 const MIN_COMPRESSIBLE_SIZE: usize = 256;
@@ -113,6 +115,21 @@ impl Chunk {
                 Ok(Arc::from(output.into_boxed_slice()))
             }
         }
+    }
+
+    fn decompress_accounted(
+        &self,
+        budget: Option<&MemoryBudget>,
+    ) -> Result<(Option<MemoryReservation>, Arc<[u8]>), ContentStoreError> {
+        let reservation = match (self, budget) {
+            (Self::Compressed { len, .. }, Some(budget)) => Some(
+                budget
+                    .reserve(*len)
+                    .map_err(|_| ContentStoreError::MemoryLimit)?,
+            ),
+            _ => None,
+        };
+        Ok((reservation, self.decompress()?))
     }
 }
 
@@ -293,13 +310,15 @@ impl ContentBuilder {
         from: usize,
         to: usize,
         output: &mut Vec<u8>,
+        budget: Option<&MemoryBudget>,
     ) -> Result<(), ContentStoreError> {
         let block_bytes = self.pending_blocks.len() * LIVE_TAIL_BLOCK_SIZE;
         if from < block_bytes {
             let block_end = to.min(block_bytes);
             for index in from / LIVE_TAIL_BLOCK_SIZE..=(block_end - 1) / LIVE_TAIL_BLOCK_SIZE {
                 let block_start = index * LIVE_TAIL_BLOCK_SIZE;
-                let bytes = self.pending_blocks[index].1.decompress()?;
+                let (_reservation, bytes) =
+                    self.pending_blocks[index].1.decompress_accounted(budget)?;
                 output.extend_from_slice(
                     bytes
                         .get(
@@ -355,6 +374,15 @@ impl ContentBuilder {
     ///
     /// Returns an allocation or invalid-chunk error.
     pub fn read_range(&self, offset: usize, length: usize) -> Result<Vec<u8>, ContentStoreError> {
+        self.read_range_with_budget(offset, length, None)
+    }
+
+    pub(crate) fn read_range_with_budget(
+        &self,
+        offset: usize,
+        length: usize,
+        budget: Option<&MemoryBudget>,
+    ) -> Result<Vec<u8>, ContentStoreError> {
         let start = offset.min(self.len);
         let end = offset.saturating_add(length).min(self.len);
         let mut output = Vec::new();
@@ -369,7 +397,7 @@ impl ContentBuilder {
             let from = start.saturating_sub(chunk_start);
             let to = end - chunk_start;
             if let Some((_, chunk)) = self.chunks.get(index) {
-                let bytes = chunk.decompress()?;
+                let (_reservation, bytes) = chunk.decompress_accounted(budget)?;
                 output.extend_from_slice(
                     bytes
                         .get(from..to.min(bytes.len()))
@@ -378,7 +406,7 @@ impl ContentBuilder {
             } else if index == self.chunks.len() {
                 let pending_len =
                     self.pending_blocks.len() * LIVE_TAIL_BLOCK_SIZE + self.tail.len();
-                self.append_pending_range(from, to.min(pending_len), &mut output)?;
+                self.append_pending_range(from, to.min(pending_len), &mut output, budget)?;
             } else {
                 return Err(ContentStoreError::InvalidChunk);
             }
@@ -724,6 +752,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn failed_chunk_decompression_releases_memory_reservation() {
+        let chunk = Chunk::Compressed {
+            bytes: vec![0xff].into_boxed_slice(),
+            len: 1024,
+        };
+        let budget = MemoryBudget::new(Some(1024));
+        assert!(matches!(
+            chunk.decompress_accounted(Some(&budget)),
+            Err(ContentStoreError::InvalidChunk)
+        ));
+        assert_eq!(budget.used(), 0);
     }
 
     #[test]

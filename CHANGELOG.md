@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for live-file chunk decompression during virtual-file handle reads.
 - Avoid materializing unrelated unfinished live-file blocks for range reads.
 - Move virtual network request bookkeeping into a dedicated module.
 - Account for virtual-file handle read buffers against the shared memory budget.

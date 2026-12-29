@@ -1831,6 +1831,66 @@ fn file_handle_read_buffers_respect_shared_memory_budget() {
 }
 
 #[test]
+fn file_handle_reads_account_for_live_chunk_decompression() {
+    for size in [1024, content::CHUNK_SIZE] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(size + 1),
+            max_trace_events: 0,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", &vec![b'x'; size]).unwrap();
+        let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        let limits_before = host.snapshot().limits_reached;
+        let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+        assert!(matches!(
+            host.read_virtual_file_handle(reader, 1),
+            Err(content::ContentStoreError::MemoryLimit)
+        ));
+        assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+        drop(reservation);
+        assert_eq!(
+            host.read_virtual_file_handle(reader, 1).unwrap(),
+            Some(b"x".to_vec())
+        );
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut state = 0x1234_5678_u32;
+    let bytes = (0..1024)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state.to_le_bytes()[0]
+        })
+        .collect::<Vec<_>>();
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(1),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\raw", &bytes).unwrap();
+    let reader = host.open_virtual_file_read(r"C:\raw").unwrap().unwrap();
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 1).unwrap(),
+        Some(vec![bytes[0]])
+    );
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(content::CHUNK_SIZE + 2),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\chunks", &vec![b'x'; content::CHUNK_SIZE * 2])
+        .unwrap();
+    let reader = host.open_virtual_file_read(r"C:\chunks").unwrap().unwrap();
+    assert!(host.seek_virtual_file_handle(reader, content::CHUNK_SIZE - 1));
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 2).unwrap(),
+        Some(b"xx".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn write_handle_to_displaced_file_does_not_change_replacement() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\a", b"source").unwrap();
