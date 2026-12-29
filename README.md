@@ -247,6 +247,7 @@ nonzero exit statuses for both synchronous and scheduled launches.
 PowerShell launch errors likewise return diagnostics and nonzero status,
 including missing or unreadable files and invalid or missing command arguments.
 PowerShell `exit` values propagate to Runbox child process results.
+Exit values are not written to the PowerShell success stream.
 On POSIX platforms, explicit process paths also require searchable parent
 directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield

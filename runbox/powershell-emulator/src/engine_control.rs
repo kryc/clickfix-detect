@@ -805,6 +805,7 @@ impl PowerShellEmulator {
                 | StatementKind::Try(_)
                 | StatementKind::Break
                 | StatementKind::Continue
+                | StatementKind::Exit(_)
         )
     }
 

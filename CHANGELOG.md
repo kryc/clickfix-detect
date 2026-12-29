@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Keep PowerShell `exit` values out of the success output stream.
 - Preserve PowerShell `exit` values in child process results.
 - Report PowerShell child launch errors through stderr and nonzero exit status.
 - Move the `VirtualHost` host-trait implementation into a separate module.

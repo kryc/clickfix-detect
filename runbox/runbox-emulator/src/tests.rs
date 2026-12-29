@@ -1965,6 +1965,15 @@ fn powershell_child_exit_status_is_preserved_without_tracing() {
                 result.exit_code, expected,
                 "{script}, scheduled {scheduled}"
             );
+            assert_eq!(
+                result.stdout_lines(),
+                if script == "Write-Output ok" {
+                    vec!["ok"]
+                } else {
+                    vec![]
+                },
+                "{script}, scheduled {scheduled}"
+            );
         }
     }
 }
