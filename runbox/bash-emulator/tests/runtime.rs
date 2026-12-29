@@ -263,6 +263,63 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touch_can_update_only_access_or_modification_time() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    let now = emulator_core::Host::virtual_time(&host).unix_millis;
+    for (flag, expected) in [
+        (
+            "-a",
+            emulator_core::VirtualTimestamps {
+                accessed_millis: now,
+                ..original
+            },
+        ),
+        (
+            "-m",
+            emulator_core::VirtualTimestamps {
+                modified_millis: now,
+                ..original
+            },
+        ),
+        (
+            "-am",
+            emulator_core::VirtualTimestamps {
+                accessed_millis: now,
+                modified_millis: now,
+                ..original
+            },
+        ),
+    ] {
+        host.set_virtual_file_timestamps("/tmp/file", original)
+            .unwrap();
+        host.set_virtual_directory_timestamps("/tmp/dir", original)
+            .unwrap();
+        let output = BashEmulator::new()
+            .emulate(&format!("touch {flag} /tmp/file /tmp/dir"), &mut host, 0)
+            .unwrap();
+        assert_eq!(output.exit_code, 0, "{flag}");
+        assert_eq!(
+            host.virtual_file_timestamps("/tmp/file"),
+            Some(expected),
+            "{flag}"
+        );
+        assert_eq!(
+            host.virtual_directory_timestamps("/tmp/dir"),
+            Some(expected),
+            "{flag}"
+        );
+        assert_eq!(host.virtual_file("/tmp/file"), Some(&b"data"[..]));
+    }
+}
+
+#[test]
 fn glob_expansion_updates_readable_directory_access_time() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/glob/file.txt", b"data")

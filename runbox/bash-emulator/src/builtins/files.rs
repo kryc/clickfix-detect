@@ -148,6 +148,19 @@ pub(super) fn touch(
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
     let mut output = CommandOutput::default();
+    let update_access = arguments.iter().any(|argument| {
+        argument.starts_with('-')
+            && argument.len() > 1
+            && argument[1..].chars().all(|flag| matches!(flag, 'a' | 'm'))
+            && argument.contains('a')
+    });
+    let update_modified = arguments.iter().any(|argument| {
+        argument.starts_with('-')
+            && argument.len() > 1
+            && argument[1..].chars().all(|flag| matches!(flag, 'a' | 'm'))
+            && argument.contains('m')
+    });
+    let update_both = !update_access && !update_modified;
     for path in arguments
         .iter()
         .filter(|argument| !argument.starts_with('-'))
@@ -158,20 +171,29 @@ pub(super) fn touch(
                 Err(HostError::AccessDenied)
             } else if let Some(mut timestamps) = host.directory_timestamps(&path) {
                 let now = host.virtual_time().unix_millis;
-                timestamps.accessed_millis = now;
-                timestamps.modified_millis = now;
+                if update_access || update_both {
+                    timestamps.accessed_millis = now;
+                }
+                if update_modified || update_both {
+                    timestamps.modified_millis = now;
+                }
                 host.set_directory_timestamps(&path, timestamps, Engine::Bash, depth)
                     .map(|_| ())
             } else {
                 Ok(())
             }
         } else {
+            let previous = host.file_timestamps(&path);
             host.write_file(&path, &[], true, Engine::Bash, depth)
                 .and_then(|()| {
-                    if let Some(mut timestamps) = host.file_timestamps(&path) {
+                    if let Some(mut timestamps) = previous.or_else(|| host.file_timestamps(&path)) {
                         let now = host.virtual_time().unix_millis;
-                        timestamps.accessed_millis = now;
-                        timestamps.modified_millis = now;
+                        if update_access || update_both {
+                            timestamps.accessed_millis = now;
+                        }
+                        if update_modified || update_both {
+                            timestamps.modified_millis = now;
+                        }
                         host.set_file_timestamps(&path, timestamps, Engine::Bash, depth)?;
                     }
                     Ok(())
