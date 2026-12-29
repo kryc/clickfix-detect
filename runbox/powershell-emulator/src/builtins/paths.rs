@@ -2,7 +2,7 @@ use super::BuiltinDispatch;
 use crate::parser::ParsedSource;
 use crate::syntax::{find_switch, named_or_positional};
 use crate::{PowerShellEmulator, PowerShellError, Value};
-use emulator_core::{Engine, Host};
+use emulator_core::{Engine, Host, HostPlatform};
 
 impl PowerShellEmulator {
     pub(super) fn execute_path_builtins(
@@ -111,16 +111,22 @@ impl PowerShellEmulator {
         let source = self
             .eval_expression(parser, source, host, depth)?
             .as_string();
+        let source = self.resolve_provider_path(&source).path;
         let new_name = self
             .eval_expression(parser, new_name, host, depth)?
             .as_string();
-        let parent = source
-            .rsplit_once(['\\', '/'])
-            .map_or("", |(parent, _)| parent);
-        let destination = if parent.is_empty() {
-            new_name
+        let destination = if host.platform() == HostPlatform::Windows {
+            let parent = source
+                .rsplit_once(['\\', '/'])
+                .map_or("", |(parent, _)| parent);
+            if parent.is_empty() {
+                new_name
+            } else {
+                format!("{parent}\\{new_name}")
+            }
         } else {
-            format!("{parent}\\{new_name}")
+            let parent = source.rsplit_once('/').map_or("", |(parent, _)| parent);
+            format!("{parent}/{new_name}")
         };
         if host.can_search_path(&source)
             && (host.virtual_file_size(&source).is_some()

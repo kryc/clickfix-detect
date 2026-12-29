@@ -1058,17 +1058,62 @@ fn move_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn powershell_posix_rename_preserves_parent_and_literal_backslashes() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"/tmp/old\name", b"private").unwrap();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Rename-Item '/tmp/old\name' 'new\name'",
+    );
+    assert_eq!(host.virtual_file(r"/tmp/old\name"), None);
+    assert_eq!(
+        host.virtual_file(r"/tmp/new\name"),
+        Some(b"private".as_slice())
+    );
+    run(
+        &mut emulator,
+        &mut host,
+        r"Set-Location '/tmp'; Rename-Item 'new\name' 'relative\name'",
+    );
+    assert_eq!(host.virtual_file(r"/tmp/new\name"), None);
+    assert_eq!(
+        host.virtual_file(r"/tmp/relative\name"),
+        Some(b"private".as_slice())
+    );
+}
+
+#[test]
+fn powershell_windows_rename_preserves_parent() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\old.txt", b"private")
+        .unwrap();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Rename-Item 'C:\Temp\old.txt' 'new.txt'",
+    );
+    assert_eq!(host.virtual_file(r"C:\Temp\old.txt"), None);
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\new.txt"),
+        Some(b"private".as_slice())
+    );
+}
+
+#[test]
 fn rename_item_does_not_require_file_read_permission() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
-    let source = r"c:\users\analysis\private.txt";
-    let destination = r"c:\users\analysis\renamed.txt";
+    let source = "/tmp/private.txt";
+    let destination = "/tmp/renamed.txt";
     host.add_virtual_file(source, b"private").unwrap();
     host.set_virtual_file_mode(source, 0).unwrap();
     run(
         &mut emulator,
         &mut host,
-        r#"Rename-Item "c:\users\analysis\private.txt" "renamed.txt""#,
+        r#"Rename-Item "/tmp/private.txt" "renamed.txt""#,
     );
     assert_eq!(host.virtual_file(source), None);
     assert_eq!(host.virtual_file(destination), Some(b"private".as_slice()));
