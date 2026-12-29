@@ -82,13 +82,13 @@ fn extract_zip_with_limit(
     platform: HostPlatform,
     budget: Option<&MemoryBudget>,
 ) -> Result<ExtractedArchive, ArchiveError> {
+    let mut reservation = budget
+        .map(|budget| budget.reserve(bytes.len()))
+        .transpose()
+        .map_err(|_| ArchiveError::Limit)?;
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut files = Vec::new();
     let mut total = 0usize;
-    let mut reservation = budget
-        .map(|budget| budget.reserve(0))
-        .transpose()
-        .map_err(|_| ArchiveError::Limit)?;
     for index in 0..archive.len() {
         let mut file = archive.by_index(index)?;
         if file.is_dir() {
@@ -165,6 +165,41 @@ pub(crate) fn create_zip(name: &str, bytes: &[u8]) -> Result<Vec<u8>, ArchiveErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zip_input_and_extracted_files_share_memory_budget() {
+        let contents = vec![b'a'; 9_000];
+        let archive = create_zip("data.txt", &contents).unwrap();
+        let total = archive.len() + contents.len();
+        let budget = MemoryBudget::new(Some(total - 1));
+        assert!(matches!(
+            extract_zip_with_limit(
+                &archive,
+                contents.len(),
+                1,
+                HostPlatform::Windows,
+                Some(&budget)
+            ),
+            Err(ArchiveError::Limit)
+        ));
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(Some(total));
+        let files = extract_zip_with_limit(
+            &archive,
+            contents.len(),
+            1,
+            HostPlatform::Windows,
+            Some(&budget),
+        )
+        .unwrap();
+        assert_eq!(budget.used(), total);
+        assert_eq!(
+            files.into_iter().collect::<Vec<_>>(),
+            vec![("data.txt".into(), contents)]
+        );
+        assert_eq!(budget.used(), 0);
+    }
 
     #[test]
     fn zip_round_trip_is_deterministic() {
