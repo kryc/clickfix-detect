@@ -69,6 +69,12 @@ struct PendingBatchCall {
     stdout_start: usize,
     stderr_start: usize,
     trace_layers: usize,
+    continuation: Option<BatchContinuation>,
+}
+
+struct BatchContinuation {
+    document: ParsedDocument,
+    program: Program,
 }
 
 enum BatchCallStart {
@@ -328,7 +334,10 @@ impl CmdEmulator {
                     .as_mut()
                     .expect("batch context exists")
                     .return_from_call();
-                self.finish_plain_batch_calls(&mut pending, &result, host)?;
+                self.finish_plain_batch_calls(&mut pending, &mut result, host)?;
+                if result.exited {
+                    break;
+                }
                 continue;
             }
             let execution_depth = context.depth.saturating_add(context.call_depth());
@@ -341,6 +350,9 @@ impl CmdEmulator {
             self.batch.as_mut().expect("batch context exists").pc += 1;
             let trimmed = line.source().trim();
             if trimmed.is_empty() || line.is_non_executable() {
+                continue;
+            }
+            if self.start_chained_batch_call(&line, execution_depth, &result, &mut pending, host)? {
                 continue;
             }
             let line_output = match self.start_plain_batch_call(
@@ -370,12 +382,74 @@ impl CmdEmulator {
                 .action
                 .take();
             self.apply_batch_action(action, &mut result);
-            self.finish_plain_batch_calls(&mut pending, &result, host)?;
+            self.finish_plain_batch_calls(&mut pending, &mut result, host)?;
             if result.exited {
                 break;
             }
         }
         Ok(result)
+    }
+
+    fn start_chained_batch_call(
+        &mut self,
+        document: &ParsedDocument,
+        depth: usize,
+        result: &CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<bool, CmdError> {
+        let parts = &document.program().parts;
+        if parts.len() < 2
+            || parts
+                .iter()
+                .any(|part| part.operator == ChainOperator::Pipe)
+        {
+            return Ok(false);
+        }
+        let first = &parts[0].command;
+        if first.group.is_some() || !first.redirections.is_empty() {
+            return Ok(false);
+        }
+        let raw = render_core(document, first);
+        if raw.contains(['%', '!']) {
+            return Ok(false);
+        }
+        let first_document = ParsedDocument::parse(&raw);
+        let Some((_, arguments)) = plain_batch_call(&first_document) else {
+            return Ok(false);
+        };
+        let rest = arguments
+            .iter()
+            .map(|argument| first_document.text(*argument))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let label = rest
+            .trim()
+            .strip_prefix(':')
+            .and_then(|label| syntax::split_words(label).into_iter().next());
+        if !label.is_some_and(|label| {
+            self.batch
+                .as_ref()
+                .expect("batch context exists")
+                .labels
+                .contains_key(&label.to_ascii_lowercase())
+        }) {
+            return Ok(false);
+        }
+        let started = self.start_plain_batch_call(&first_document, depth, result, pending, host)?;
+        if !matches!(started, BatchCallStart::Started) {
+            unreachable!("validated label call must start");
+        }
+        pending
+            .last_mut()
+            .expect("pending call exists")
+            .continuation = Some(BatchContinuation {
+            document: document.clone(),
+            program: Program {
+                parts: parts[1..].to_vec(),
+            },
+        });
+        Ok(true)
     }
 
     fn start_plain_batch_call(
@@ -476,6 +550,7 @@ impl CmdEmulator {
             stdout_start: result.stdout.len(),
             stderr_start: result.stderr.len(),
             trace_layers,
+            continuation: None,
         });
         Ok(BatchCallStart::Started)
     }
@@ -530,20 +605,20 @@ impl CmdEmulator {
     }
 
     fn finish_plain_batch_calls(
-        &self,
+        &mut self,
         pending: &mut Vec<PendingBatchCall>,
-        result: &CommandOutput,
+        result: &mut CommandOutput,
         host: &mut dyn Host,
     ) -> Result<(), CmdError> {
-        let depth = self
-            .batch
-            .as_ref()
-            .expect("batch context exists")
-            .call_depth();
-        while pending
-            .last()
-            .is_some_and(|call| result.exited || call.call_depth > depth)
-        {
+        while pending.last().is_some_and(|call| {
+            result.exited
+                || call.call_depth
+                    > self
+                        .batch
+                        .as_ref()
+                        .expect("batch context exists")
+                        .call_depth()
+        }) {
             let call = pending.pop().expect("pending call exists");
             for _ in 0..call.trace_layers {
                 host.check_analysis_limit()?;
@@ -564,6 +639,25 @@ impl CmdEmulator {
                         );
                     }
                 }
+            }
+            if let Some(continuation) = call.continuation.filter(|_| !result.exited) {
+                let output = self.execute_program(
+                    &continuation.document,
+                    &continuation.program,
+                    host,
+                    call.execution_depth,
+                )?;
+                result.stdout.extend(output.stdout);
+                result.stderr.extend(output.stderr);
+                result.code = output.code;
+                result.exited = output.exited;
+                let action = self
+                    .batch
+                    .as_mut()
+                    .expect("batch context exists")
+                    .action
+                    .take();
+                self.apply_batch_action(action, result);
             }
         }
         Ok(())

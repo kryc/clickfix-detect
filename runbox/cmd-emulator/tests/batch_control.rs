@@ -128,6 +128,76 @@ fn nested_calls_preserve_output_trace() {
 }
 
 #[test]
+fn chained_calls_preserve_output_trace_and_exit_status() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :first && echo wrong || echo failed\ngoto :eof\n:first\necho inner\nexit /b 3\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["inner", "failed"]);
+    let output_events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        output_events,
+        [
+            (1, "inner".into()),
+            (0, "inner".into()),
+            (0, "failed".into())
+        ]
+    );
+}
+
+#[test]
+fn chained_call_continuation_can_exit_after_subroutine_reaches_eof() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :last & exit\necho unreachable\ngoto :eof\n:last\necho inner\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["inner"]);
+    assert!(result.exited);
+}
+
+#[test]
+fn chained_call_continuation_can_return_from_enclosing_subroutine() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :outer\necho after-%ERRORLEVEL%\ngoto :eof\n:outer\ncall :inner & exit /b 7\necho unreachable\nexit /b\n:inner\necho inner\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["inner", "after-7"]);
+}
+
+#[test]
+fn chained_call_fallback_preserves_missing_labels_and_expansion() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :missing & echo after-missing\nset NAME=present\ncall :%NAME% & echo after-call\ngoto :eof\n:present\necho body\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after-missing", "body", "after-call"]);
+    assert_eq!(result.stderr.len(), 1);
+    assert!(result.stderr[0].contains("missing"));
+}
+
+#[test]
 fn expanded_batch_calls_preserve_output_trace() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -283,6 +353,26 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
                     .emulate_batch(&script, &mut host, 0)
                     .unwrap();
                 assert_eq!(result.stdout, ["double-expanded"]);
+
+                let mut script = String::from("call :level0\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\ncall :level{} & echo returned\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho inner\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout.len(), 401);
+                assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
+                assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
             })
             .unwrap()
             .join()
