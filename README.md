@@ -92,6 +92,8 @@ Bash simple-command execution is organized in its `simple` module.
 Function invocation retains its positional and flow-state restoration behavior.
 Bash compound-command dispatch delegates loop forms, case and redirection to
 focused handlers in the `compound` module.
+Windows Script member operations are organized separately from runtime control
+flow.
 Bash `touch -t` accepts POSIX numeric timestamps in UTC.
 Bash `touch` treats an empty target as a missing path, not the current directory.
 Linux and macOS virtual paths preserve spaces, quotes and literal backslashes.
@@ -415,6 +417,7 @@ Gzip/zlib and virtual-file read reservations end when the operation returns, so
 returned values and other allocations are not covered; this is not a total
 memory or WASM memory limit. Custom hosts must provide a shared
 `Host::memory_budget` to participate.
+
 `limits.max_steps` is a cumulative session budget; optional
 `limits.max_execution_steps` limits each top-level submission separately,
 including nested interpreters and child processes. It defaults to `None`, and

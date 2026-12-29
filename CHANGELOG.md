@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate Windows Script member operations from runtime control flow.
 - Account for Bash gzip input while its output is being decompressed.
 - Separate cooperative Bash wait handling into a focused module.
 - Separate Bash redirection handling into a focused module.
