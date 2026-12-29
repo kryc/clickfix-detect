@@ -541,9 +541,11 @@ fn read(emulator: &mut BashEmulator, arguments: &[String], host: &dyn Host) -> C
         .iter()
         .filter(|argument| !argument.starts_with('-'))
         .collect::<Vec<_>>();
-    let Some((line, terminated)) = emulator.stdin.as_mut().and_then(InputStream::read_line) else {
-        return status(1);
-    };
+    let (line, terminated) = emulator
+        .stdin
+        .as_mut()
+        .and_then(InputStream::read_line)
+        .unwrap_or_default();
     if names.is_empty() {
         emulator.runtime.variables.insert("REPLY".into(), line);
         return status(i32::from(!terminated));

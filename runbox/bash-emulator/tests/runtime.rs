@@ -2020,6 +2020,24 @@ fn read_without_names_sets_reply_without_splitting() {
 }
 
 #[test]
+fn read_at_eof_clears_destination_variables() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(Vec::new());
+    let result = emulator
+        .emulate(
+            r#"x=old; y=old; REPLY=old; read -r x y; printf '<%s>|<%s>|%s\n' "$x" "$y" "$?"; read -r; printf '<%s>|%s\n' "$REPLY" "$?""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout_bytes.as_deref(),
+        Some(b"<>|<>|1\n<>|1\n".as_slice())
+    );
+}
+
+#[test]
 fn failed_redirected_commands_restore_stdin() {
     for source in [
         "{ while true; do echo loop; done; } < /tmp/lines",
