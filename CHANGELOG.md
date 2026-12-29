@@ -14,6 +14,7 @@ move the relevant entries into a dated section.
 - Separate Bash simple-command execution into a focused module.
 - Separate Bash function invocation from simple-command dispatch.
 - Separate Bash loop, case and redirection handling from compound-command dispatch.
+- Group Bash compound-command handlers in a focused module.
 - Account for virtual-file move inspection and displaced-file staging and decompression.
 - Account for legacy virtual-file move comparison and displaced-file staging.
 - Account for virtual-file deletion staging and decompression.

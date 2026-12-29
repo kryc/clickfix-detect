@@ -91,7 +91,7 @@ Bash stream and file redirection handling is organized in its `redirections` mod
 Bash simple-command execution is organized in its `simple` module.
 Function invocation retains its positional and flow-state restoration behavior.
 Bash compound-command dispatch delegates loop forms, case and redirection to
-focused handlers.
+focused handlers in the `compound` module.
 Bash `touch -t` accepts POSIX numeric timestamps in UTC.
 Bash `touch` treats an empty target as a missing path, not the current directory.
 Linux and macOS virtual paths preserve spaces, quotes and literal backslashes.
