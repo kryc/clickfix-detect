@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Treat empty Bash `touch` targets as missing paths.
 - Support UTC numeric timestamps for Bash `touch -t`.
 - Resume conditional cmd batch calls in supported groups without growing the native stack.
 - Keep redirected Bash `wait` input open without reading it.

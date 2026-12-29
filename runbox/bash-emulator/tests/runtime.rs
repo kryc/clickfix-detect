@@ -377,6 +377,37 @@ fn touch_rejects_empty_reference_without_creating_target() {
 }
 
 #[test]
+fn touch_rejects_empty_target_without_touching_working_directory() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/home/analysis", original)
+        .unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/home/analysis");
+    let result = emulator.emulate("touch '' /tmp/new", &mut host, 0).unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("No such file")));
+    assert_eq!(
+        host.virtual_directory_timestamps("/home/analysis"),
+        Some(original)
+    );
+    assert!(host.virtual_file("/tmp/new").is_some());
+    let result = emulator.emulate("touch -c ''", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_directory_timestamps("/home/analysis"),
+        Some(original)
+    );
+}
+
+#[test]
 fn touch_reference_copies_selected_times_and_preserves_creation() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/reference", b"ref").unwrap();

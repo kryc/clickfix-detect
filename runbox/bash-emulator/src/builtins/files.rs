@@ -361,6 +361,15 @@ pub(super) fn touch(
         None
     };
     for path in options.paths {
+        if path.is_empty() {
+            if !options.no_create {
+                output
+                    .stderr
+                    .push("touch: '': No such file or directory".into());
+                output.code = 1;
+            }
+            continue;
+        }
         let path = emulator.runtime.resolve_access_path(path);
         if let Err(error) = host.check_path_search(&path) {
             touch_error(&mut output, &path, error)?;
