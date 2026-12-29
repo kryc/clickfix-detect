@@ -59,13 +59,28 @@ impl PowerShellEmulator {
                         TextEncoding::Utf8
                     },
                 );
-                let include_preamble = if append {
-                    append_needs_preamble(host, &target.path, depth)?
-                } else {
-                    true
-                };
-                let bytes = encode_text(&text, encoding, include_preamble);
-                host.write_file(&target.path, &bytes, append, Engine::PowerShell, depth)?;
+                let result = (|| {
+                    let include_preamble = if append {
+                        append_needs_preamble(host, &target.path, depth)?
+                    } else {
+                        true
+                    };
+                    let bytes = encode_text(&text, encoding, include_preamble);
+                    host.write_file(&target.path, &bytes, append, Engine::PowerShell, depth)
+                })();
+                match result {
+                    Ok(()) => {}
+                    Err(HostError::NotDirectory) => self.file_operation_error(
+                        format!(
+                            "{command}: path component is not a directory: {}",
+                            target.path
+                        ),
+                        arguments,
+                        host,
+                        depth,
+                    )?,
+                    Err(error) => return Err(error.into()),
+                }
                 Ok(ContentDispatch::Handled(Some(Value::Null)))
             }
             "get-content" => {

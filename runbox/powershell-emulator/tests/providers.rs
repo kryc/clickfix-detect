@@ -461,6 +461,36 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn content_writes_report_file_valued_parent_components() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\file", b"parent").unwrap();
+    for command in [
+        r#"Set-Content "c:\file\child" data"#,
+        r#"Add-Content "c:\file\child" data"#,
+        r#"Out-File -FilePath "c:\file\child" -InputObject data"#,
+    ] {
+        let mut emulator = PowerShellEmulator::new();
+        let result = emulator
+            .emulate(&format!("{command}; Write-Output after"), &mut host, 0)
+            .unwrap_or_else(|error| panic!("{command}: {error}"));
+        assert_eq!(result.stdout, ["after"], "{command}");
+        assert!(
+            emulator.drain_stderr()[0].contains("not a directory"),
+            "{command}"
+        );
+        let result = emulator
+            .emulate(
+                &format!("try {{ {command} -ErrorAction Stop }} catch {{ Write-Output caught }}"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+    }
+    assert_eq!(host.virtual_file(r"c:\file"), Some(&b"parent"[..]));
+}
+
+#[test]
 fn move_item_reports_file_valued_destination_parent() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
