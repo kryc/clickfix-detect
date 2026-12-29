@@ -336,7 +336,7 @@ rendered as UTF-8 lines for native children without consuming inherited stdin.
 PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
 Batch label calls that forward simple positional arguments at the start of a
-pipeline use bounded-stack continuations.
+pipeline or after literal `echo` stages use bounded-stack continuations.
 Modeled native text utilities can also be used as pipeline stages, including
 argumentless invocations.
 PowerShell output commands enumerate incoming pipeline values without inventing

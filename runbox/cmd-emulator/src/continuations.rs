@@ -352,12 +352,22 @@ impl CmdEmulator {
         let expanded = render_core(document, command).contains(['%', '!']);
         let safe_expansion = expanded
             && start == 0
-            && relative == 0
+            && parts[start..index].iter().all(|part| {
+                part.command.group.is_none()
+                    && part.command.redirections.is_empty()
+                    && !render_core(document, &part.command).contains(['%', '!'])
+                    && matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                        if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("echo"))
+            })
             && self.safe_pipeline_call_arguments(document, candidate.call);
         if !candidate.groups.is_empty()
             || (expanded && !safe_expansion)
             || !self.batch_call_has_label(document, candidate.call)
-            || !self.pipeline_call_stages_supported(document, &parts[start..end], safe_expansion)
+            || !self.pipeline_call_stages_supported(
+                document,
+                &parts[start..end],
+                safe_expansion.then_some(relative),
+            )
         {
             return None;
         }
@@ -381,7 +391,7 @@ impl CmdEmulator {
         &self,
         document: &ParsedDocument,
         parts: &[ast::ChainPart],
-        safe_first_expansion: bool,
+        safe_expansion_index: Option<usize>,
     ) -> bool {
         parts.iter().enumerate().all(|(index, part)| {
             if part.command.group.is_some() {
@@ -396,7 +406,7 @@ impl CmdEmulator {
             batch_call_candidate(document, &part.command).is_some_and(|candidate| {
                 candidate.groups.is_empty()
                     && (!render_core(document, candidate.call).contains(['%', '!'])
-                        || (index == 0 && safe_first_expansion))
+                        || Some(index) == safe_expansion_index)
                     && self.batch_call_has_label(document, candidate.call)
             })
         })
