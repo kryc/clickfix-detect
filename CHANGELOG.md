@@ -9,7 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
-- Account for virtual-file move inspection staging and decompression.
+- Account for virtual-file move inspection and displaced-file staging and decompression.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

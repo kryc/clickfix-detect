@@ -498,16 +498,6 @@ impl Host for VirtualHost {
 
         let target_file = self.files.get(&destination_key);
         let target_len = target_file.map_or(0, |file| file.content.len());
-        let open_target = target_file
-            .filter(|file| self.open_file_counts.contains_key(&file.id))
-            .map(|file| {
-                (
-                    file.id,
-                    file.content
-                        .read()
-                        .expect("virtual file decompression failed"),
-                )
-            });
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
         let count = self.retained_file_count - source_count - target_count + 1;
@@ -534,6 +524,33 @@ impl Host for VirtualHost {
             );
             return Err(HostError::DiskFull);
         };
+        let open_target = if let Some(file) =
+            target_file.filter(|file| self.open_file_counts.contains_key(&file.id))
+        {
+            let Ok(reservation) = self.memory_budget.reserve(target_len) else {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return Err(HostError::MemoryLimit);
+            };
+            let bytes =
+                match file
+                    .content
+                    .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))
+                {
+                    Ok(bytes) => bytes,
+                    Err(content::ContentStoreError::MemoryLimit) => {
+                        self.record_limit(
+                            engine,
+                            depth,
+                            "file move exceeds accounted memory limit",
+                        );
+                        return Err(HostError::MemoryLimit);
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+            Some((file.id, bytes, reservation))
+        } else {
+            None
+        };
         let _reservation = if needs_inspection {
             let Ok(reservation) = self.memory_budget.reserve(source_len) else {
                 self.record_limit(engine, depth, "file move exceeds accounted memory limit");
@@ -559,7 +576,7 @@ impl Host for VirtualHost {
         } else {
             None
         };
-        let orphan_target = if let Some((id, bytes)) = open_target {
+        let orphan_target = if let Some((id, bytes, _reservation)) = open_target {
             let content_id = self
                 .evidence
                 .retain(&bytes)

@@ -1845,6 +1845,121 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn move_displaced_file_staging_respects_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source.txt", b"new").unwrap();
+    host.add_virtual_file(r"C:\target.txt", b"old!!").unwrap();
+    let reader = host
+        .open_virtual_file_read(r"C:\target.txt")
+        .unwrap()
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    assert!(matches!(
+        host.move_file(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+    assert_eq!(host.virtual_file(r"C:\source.txt"), Some(b"new".as_slice()));
+    assert_eq!(
+        host.virtual_file(r"C:\target.txt"),
+        Some(b"old!!".as_slice())
+    );
+    assert!(host.displaced_files().is_empty());
+    drop(held);
+    assert!(host
+        .move_file(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(b"old!!".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 5).unwrap(),
+        Some(b"old!!".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn move_displaced_compressed_file_accounts_for_decompression() {
+    let mut compressed = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    compressed
+        .add_virtual_file(r"C:\source.txt", b"new")
+        .unwrap();
+    compressed
+        .add_virtual_file(r"C:\target.txt", &vec![b'x'; 1024])
+        .unwrap();
+    let reader = compressed
+        .open_virtual_file_read(r"C:\target.txt")
+        .unwrap()
+        .unwrap();
+    let held = compressed.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        compressed.move_file(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(
+        compressed.virtual_file(r"C:\source.txt"),
+        Some(b"new".as_slice())
+    );
+    assert_eq!(
+        compressed.virtual_file(r"C:\target.txt"),
+        Some(vec![b'x'; 1024].as_slice())
+    );
+    assert!(compressed.displaced_files().is_empty());
+    drop(held);
+    assert!(compressed
+        .move_file(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        compressed.read_virtual_file_handle(reader, 1024).unwrap(),
+        Some(vec![b'x'; 1024])
+    );
+    assert_eq!(compressed.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn move_displaced_file_and_inspection_share_memory_budget() {
+    let mut inspected = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(10),
+        ..AnalysisLimits::default()
+    });
+    inspected
+        .add_virtual_file(r"C:\source.tmp", b"new!!")
+        .unwrap();
+    inspected
+        .add_virtual_file(r"C:\target.ps1", b"old!!")
+        .unwrap();
+    inspected.open_virtual_file_read(r"C:\target.ps1").unwrap();
+    let held = inspected.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        inspected.move_file(r"C:\source.tmp", r"C:\target.ps1", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(
+        inspected.virtual_file(r"C:\source.tmp"),
+        Some(b"new!!".as_slice())
+    );
+    assert_eq!(
+        inspected.virtual_file(r"C:\target.ps1"),
+        Some(b"old!!".as_slice())
+    );
+    assert!(inspected.displaced_files().is_empty());
+    drop(held);
+    assert!(inspected
+        .move_file(r"C:\source.tmp", r"C:\target.ps1", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(inspected.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn move_inspection_staging_respects_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),

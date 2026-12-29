@@ -353,7 +353,7 @@ records a resource limit and stops analysis.
 Optional `limits.max_accounted_memory_bytes` limits explicitly reserved logical
 bytes across a Runbox host. PowerShell ZIP staging, modeled archive-utility
 ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion,
-positioned virtual-file write staging, move-inspection staging, virtual-file read buffers and
+positioned virtual-file write staging, move-inspection and displaced-file staging, virtual-file read buffers and
 chunks decompressed for those operations use this budget, including unlinked
 files and live-file range reads. The read-only range accessor returns a
 memory-limit error without recording an event. With a configured memory limit,
