@@ -1514,7 +1514,64 @@ impl VirtualHost {
     }
 }
 
+enum WriteInspection {
+    None,
+    Input,
+    Staged(Vec<u8>, memory::MemoryReservation),
+}
+
 impl VirtualHost {
+    fn prepare_write_inspection(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        append: bool,
+        new_len: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<WriteInspection, HostError> {
+        let existing = append.then(|| self.files.get(path)).flatten();
+        let old_prefix = existing.map_or(&[][..], |file| file.prefix.as_slice());
+        let mut prefix = [0; 4];
+        let old_prefix_len = old_prefix.len().min(prefix.len());
+        prefix[..old_prefix_len].copy_from_slice(&old_prefix[..old_prefix_len]);
+        let added = bytes.len().min(prefix.len() - old_prefix_len);
+        prefix[old_prefix_len..old_prefix_len + added].copy_from_slice(&bytes[..added]);
+        let needs_inspection = probe_format(&prefix[..old_prefix_len + added]).is_some()
+            || path
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| script_extension_supported(extension));
+        let Some(file) = existing.filter(|file| needs_inspection && !file.content.is_empty())
+        else {
+            return Ok(if needs_inspection {
+                WriteInspection::Input
+            } else {
+                WriteInspection::None
+            });
+        };
+        let Ok(reservation) = self.memory_budget.reserve(new_len) else {
+            self.record_limit(engine, depth, "file write exceeds accounted memory limit");
+            return Err(HostError::MemoryLimit);
+        };
+        let mut staged =
+            match file
+                .content
+                .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))
+            {
+                Ok(staged) => staged,
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file write exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            };
+        staged
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| content::ContentStoreError::Allocation)?;
+        staged.extend_from_slice(bytes);
+        Ok(WriteInspection::Staged(staged, reservation))
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn write_file_internal(
         &mut self,
@@ -1574,6 +1631,8 @@ impl VirtualHost {
         };
         let old_len = existing.map_or(0, |file| file.content.len());
         let volume_used = self.volume_after_write(old_len, new_len, engine, depth)?;
+        let inspection_stage =
+            self.prepare_write_inspection(&normalized, bytes, append, new_len, engine, depth)?;
         let new_id = if self.files.contains_key(&normalized) {
             None
         } else {
@@ -1610,15 +1669,11 @@ impl VirtualHost {
             .extend(bytes.iter().copied().take(4 - file.prefix.len()));
         file.content.append_shared(bytes, &mut self.live_chunks);
         let final_sha256 = file.sha256();
-        let needs_inspection = probe_format(&file.prefix).is_some()
-            || normalized
-                .rsplit_once('.')
-                .is_some_and(|(_, extension)| script_extension_supported(extension));
-        let inspection_bytes = needs_inspection.then(|| {
-            file.content
-                .read()
-                .expect("virtual file decompression failed")
-        });
+        let inspection_bytes = match &inspection_stage {
+            WriteInspection::None => None,
+            WriteInspection::Input => Some(bytes),
+            WriteInspection::Staged(staged, _reservation) => Some(staged.as_slice()),
+        };
         if prune_replaced {
             self.live_chunks.prune();
         }
@@ -1629,9 +1684,8 @@ impl VirtualHost {
             self.mark_parent_directory_modified(&normalized);
         }
         let binary_inspection_sha256 = inspection_bytes
-            .as_deref()
             .and_then(|bytes| self.inspect_binary_bytes(&normalized, bytes, engine, depth));
-        let script_signature_sha256 = inspection_bytes.as_deref().and_then(|bytes| {
+        let script_signature_sha256 = inspection_bytes.and_then(|bytes| {
             self.inspect_script_signature_bytes(&normalized, bytes, engine, depth)
         });
         if let Some(file) = self.files.get_mut(&normalized) {

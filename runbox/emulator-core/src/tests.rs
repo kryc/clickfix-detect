@@ -1845,6 +1845,72 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn append_inspection_staging_respects_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.ps1", b"ab").unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    assert!(matches!(
+        host.write_file(r"C:\target.ps1", b"cd", true, Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+    assert_eq!(host.virtual_file(r"C:\target.ps1"), Some(b"ab".as_slice()));
+    drop(held);
+    host.write_file(r"C:\target.ps1", b"cd", true, Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.virtual_file(r"C:\target.ps1"),
+        Some(b"abcd".as_slice())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn append_inspection_accounts_for_compressed_chunks() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2050),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.ps1", &vec![b'x'; 1024])
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.write_file(r"C:\target.ps1", b"yz", true, Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\target.ps1").unwrap(), &[b'x'; 1024]);
+    drop(held);
+    host.write_file(r"C:\target.ps1", b"yz", true, Engine::Runbox, 0)
+        .unwrap();
+    let mut expected = vec![b'x'; 1024];
+    expected.extend_from_slice(b"yz");
+    assert_eq!(
+        host.virtual_file(r"C:\target.ps1"),
+        Some(expected.as_slice())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn inspectable_replacement_reuses_input_without_staging() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.ps1", b"first").unwrap();
+    host.write_file(r"C:\target.ps1", b"second", false, Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.virtual_file(r"C:\target.ps1"),
+        Some(b"second".as_slice())
+    );
+}
+
+#[test]
 fn delete_file_staging_respects_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),
