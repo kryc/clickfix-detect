@@ -4976,6 +4976,11 @@ impl Host for VirtualHost {
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }
+        if self.parent_search_denied(path)
+            || (!self.files.contains_key(&normalized) && self.parent_write_denied(path))
+        {
+            return Err(HostError::AccessDenied);
+        }
         if self.directories.contains_key(&normalized) {
             return Err(HostError::IsDirectory);
         }

@@ -2878,6 +2878,33 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
 }
 
 #[test]
+fn executable_registration_respects_parent_directory_access() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/locked/existing", b"data")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o500)
+        .unwrap();
+    assert!(matches!(
+        host.register_executable("/tmp/locked/new", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert!(host.virtual_file("/tmp/locked/new").is_none());
+    host.register_executable("/tmp/locked/existing", Engine::Runbox, 0)
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o600)
+        .unwrap();
+    assert!(matches!(
+        host.register_executable("/tmp/locked/existing", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert!(matches!(
+        host.register_executable("/tmp/locked/new", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+}
+
+#[test]
 fn rejected_executable_registration_does_not_create_parent_directories() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_virtual_files: 0,
