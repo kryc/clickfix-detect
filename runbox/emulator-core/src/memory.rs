@@ -81,6 +81,10 @@ impl MemoryBudget {
         self.used.load(Ordering::Relaxed)
     }
 
+    pub(crate) const fn is_limited(&self) -> bool {
+        self.limit.is_some()
+    }
+
     /// Reserve accounted bytes until the returned guard is dropped.
     ///
     /// # Errors

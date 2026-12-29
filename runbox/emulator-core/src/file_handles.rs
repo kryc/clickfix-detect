@@ -122,8 +122,13 @@ impl VirtualHost {
                 .read_range_with_budget(state.position, length, Some(&self.memory_budget))
         } else if let Some(orphan) = self.orphaned_file_content.get(&state.file_id) {
             self.evidence
-                .read_range(orphan.content_id, state.position, length)?
-                .ok_or(content::ContentStoreError::InvalidChunk)
+                .read_range_with_budget(
+                    orphan.content_id,
+                    state.position,
+                    length,
+                    &self.memory_budget,
+                )
+                .and_then(|bytes| bytes.ok_or(content::ContentStoreError::InvalidChunk))
         } else {
             return Err(content::ContentStoreError::InvalidChunk);
         };

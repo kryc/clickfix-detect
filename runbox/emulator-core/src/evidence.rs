@@ -1,6 +1,7 @@
 //! Compressed evidence storage with a logical-byte budget.
 
 use crate::content::{ContentId, ContentStore, ContentStoreConfig, ContentStoreError};
+use crate::memory::MemoryBudget;
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -85,6 +86,17 @@ impl EvidenceStore {
         length: usize,
     ) -> Result<Option<Vec<u8>>, ContentStoreError> {
         self.content.read_range(id, offset, length)
+    }
+
+    pub(crate) fn read_range_with_budget(
+        &self,
+        id: ContentId,
+        offset: usize,
+        length: usize,
+        budget: &MemoryBudget,
+    ) -> Result<Option<Vec<u8>>, ContentStoreError> {
+        self.content
+            .read_range_with_budget(id, offset, length, Some(budget))
     }
 }
 

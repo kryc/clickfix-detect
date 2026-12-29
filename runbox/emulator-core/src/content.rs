@@ -604,6 +604,16 @@ impl ContentStore {
         offset: usize,
         length: usize,
     ) -> Result<Option<Vec<u8>>, ContentStoreError> {
+        self.read_range_with_budget(id, offset, length, None)
+    }
+
+    pub(crate) fn read_range_with_budget(
+        &self,
+        id: ContentId,
+        offset: usize,
+        length: usize,
+        budget: Option<&MemoryBudget>,
+    ) -> Result<Option<Vec<u8>>, ContentStoreError> {
         let Some(blob) = self.blobs.get(&id) else {
             return Ok(None);
         };
@@ -623,7 +633,14 @@ impl ContentStore {
                 .chunks
                 .get(index)
                 .ok_or(ContentStoreError::InvalidChunk)?;
-            let chunk = self.read_chunk(chunk_id)?;
+            let (_reservation, chunk) = if let Some(budget) = budget.filter(|b| b.is_limited()) {
+                self.chunks
+                    .get(&chunk_id)
+                    .ok_or(ContentStoreError::InvalidChunk)?
+                    .decompress_accounted(Some(budget))?
+            } else {
+                (None, self.read_chunk(chunk_id)?)
+            };
             let chunk_start = index * CHUNK_SIZE;
             let from = start.saturating_sub(chunk_start);
             let to = (end - chunk_start).min(chunk.len());
@@ -918,6 +935,23 @@ mod tests {
         let extra = cloned.insert(b"clone-only");
         assert!(!store.contains(extra));
         assert_eq!(cloned.read(id).unwrap(), Some(bytes));
+    }
+
+    #[test]
+    fn limited_reads_do_not_populate_the_decompression_cache() {
+        let mut store = ContentStore::default();
+        let id = store.insert(&vec![b'x'; 1024]);
+        let budget = MemoryBudget::new(Some(1024));
+        assert_eq!(
+            store
+                .read_range_with_budget(id, 0, 1, Some(&budget))
+                .unwrap(),
+            Some(b"x".to_vec())
+        );
+        assert!(store.cache.lock().unwrap().entries.is_empty());
+        assert_eq!(budget.used(), 0);
+        assert_eq!(store.read_range(id, 0, 1).unwrap(), Some(b"x".to_vec()));
+        assert_eq!(store.cache.lock().unwrap().entries.len(), 1);
     }
 
     #[test]

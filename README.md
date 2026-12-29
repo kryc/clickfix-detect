@@ -329,8 +329,10 @@ Optional `limits.max_accounted_memory_bytes` limits explicitly reserved logical
 bytes across a Runbox host. PowerShell ZIP staging, modeled archive-utility
 ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion,
 positioned virtual-file write staging, virtual-file handle read buffers and
-live-file chunks decompressed for handle reads use this budget. Archive staging
-is also bounded by virtual-file byte and count limits before extraction.
+chunks decompressed for handle reads use this budget, including unlinked files.
+With a configured memory limit, unlinked-file handle reads bypass the evidence
+decompression cache. Archive staging is also bounded by virtual-file byte and
+count limits before extraction.
 Gzip/zlib and handle-read reservations end when the operation returns, so
 returned values and other allocations are not covered; this is not a total
 memory or WASM memory limit. Custom hosts must provide a shared

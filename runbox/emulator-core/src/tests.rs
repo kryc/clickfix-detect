@@ -1831,8 +1831,13 @@ fn file_handle_read_buffers_respect_shared_memory_budget() {
 }
 
 #[test]
-fn file_handle_reads_account_for_live_chunk_decompression() {
-    for size in [1024, content::CHUNK_SIZE] {
+fn file_handle_reads_account_for_chunk_decompression() {
+    for (size, unlinked) in [
+        (1024, false),
+        (content::CHUNK_SIZE, false),
+        (1024, true),
+        (content::CHUNK_SIZE, true),
+    ] {
         let mut host = VirtualHost::new(AnalysisLimits {
             max_accounted_memory_bytes: Some(size + 1),
             max_trace_events: 0,
@@ -1840,6 +1845,10 @@ fn file_handle_reads_account_for_live_chunk_decompression() {
         });
         host.add_virtual_file(r"C:\a", &vec![b'x'; size]).unwrap();
         let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+        if unlinked {
+            assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+            assert_eq!(host.deleted_file_content(1).unwrap().unwrap().len(), size);
+        }
         let limits_before = host.snapshot().limits_reached;
         let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
         assert!(matches!(
