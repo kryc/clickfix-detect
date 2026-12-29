@@ -1058,6 +1058,23 @@ fn move_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn dotnet_directory_exists_detects_empty_directories() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/empty").unwrap();
+    host.add_virtual_directory("/tmp/locked/child").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0).unwrap();
+    let result = emulator
+        .emulate(
+            "[IO.Directory]::Exists('/tmp/empty'); [IO.Directory]::Exists('/tmp/missing'); [IO.Directory]::Exists('/tmp/locked/child')",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["True", "False", "False"]);
+}
+
+#[test]
 fn powershell_posix_path_cmdlets_preserve_literal_backslashes() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

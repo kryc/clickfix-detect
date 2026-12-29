@@ -65,7 +65,7 @@ impl PowerShellEmulator {
             }
             ("io.directory", "exists") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(!host.list_files(&path, Engine::PowerShell, depth).is_empty())
+                Value::Bool(host.can_search_path(&path) && host.directory_exists(&path))
             }
             ("io.directory", "getfiles") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);

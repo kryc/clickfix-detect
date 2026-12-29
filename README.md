@@ -106,6 +106,7 @@ Recursive PowerShell transfers check destination traversal before normalization.
 Recursive PowerShell removal also checks the original path before deleting descendants.
 PowerShell renames preserve POSIX parent paths and literal backslashes in names.
 PowerShell path joining and splitting use the virtual host's separators.
+PowerShell `.NET Directory.Exists` checks virtual directory metadata, including empty directories.
 PowerShell ZIP extraction preserves POSIX directory and filename separators.
 PowerShell ZIP creation also preserves literal backslashes in POSIX filenames.
 Path normalization helpers remain available from the `emulator-core` crate root.
