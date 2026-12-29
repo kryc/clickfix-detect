@@ -358,18 +358,20 @@ impl Runbox {
             }
             Err(error) => return Err(error.into()),
         };
-        let (content, _reservation) =
-            if matches!(extension.as_str(), "ps1" | "sh" | "command" | "cmd" | "bat") {
-                let (script, reservation) = self.stage_process_script(
-                    &bytes,
-                    Engine::ShellAssociation,
-                    depth,
-                    "associated script memory limit reached",
-                )?;
-                (std::borrow::Cow::Owned(script), reservation)
-            } else {
-                (String::from_utf8_lossy(&bytes), None)
-            };
+        let (content, _reservation) = if matches!(
+            extension.as_str(),
+            "ps1" | "sh" | "command" | "cmd" | "bat" | "js"
+        ) {
+            let (script, reservation) = self.stage_process_script(
+                &bytes,
+                Engine::ShellAssociation,
+                depth,
+                "associated script memory limit reached",
+            )?;
+            (std::borrow::Cow::Owned(script), reservation)
+        } else {
+            (String::from_utf8_lossy(&bytes), None)
+        };
         if extension == "ps1" {
             self.emulate_powershell_with_stdin(
                 &content,

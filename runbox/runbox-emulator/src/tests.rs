@@ -2777,6 +2777,58 @@ fn windows_script_host_text_shares_child_memory_budget() {
 }
 
 #[test]
+fn associated_windows_script_text_shares_child_memory_budget() {
+    let script = br#"var shell = new ActiveXObject("WScript.Shell"); shell.Run("cmd.exe /c echo ok", 0, true);"#;
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(
+                    script.len() + "echo ok".len() - usize::from(!enough),
+                ),
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\test.js", script)
+                .unwrap();
+            let intent = ProcessIntent {
+                program: r"C:\test.js".into(),
+                args: Vec::new(),
+                command_line: "associated Windows Script memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if enough {
+                assert_eq!(result.unwrap().exit_code, 0);
+            } else {
+                assert!(matches!(result, Err(true)));
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn powershell_command_and_stdin_share_memory_budget() {
     let command = "Write-Output 'ok'";
     let input = b"input";

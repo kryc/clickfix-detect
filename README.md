@@ -349,7 +349,7 @@ the process is suspended. Bash scripts decoded from stdin are also accounted,
 including replacement characters for invalid UTF-8.
 Virtual-file Bash script text shares that budget with inherited stdin.
 Bash `-c` command text is also accounted for the lifetime of the process.
-Associated Bash, PowerShell and batch script text is also accounted.
+Associated Bash, PowerShell, batch and JScript text is also accounted.
 WScript and MSHTA propagate virtual-file resource errors instead of treating
 them as missing files.
 Decoded WScript and MSHTA virtual-file text shares the budget with child processes.
