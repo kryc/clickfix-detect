@@ -3226,7 +3226,7 @@ fn cmd_child_input_staging_shares_parent_memory_budget() {
 fn associated_batch_input_staging_respects_memory_budget() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new(AnalysisLimits {
-            max_accounted_memory_bytes: Some(9),
+            max_accounted_memory_bytes: Some(18),
             ..AnalysisLimits::default()
         });
         runbox
@@ -3257,7 +3257,7 @@ fn associated_batch_input_staging_respects_memory_budget() {
         }
     }
     let mut runbox = Runbox::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(10),
+        max_accounted_memory_bytes: Some(19),
         ..AnalysisLimits::default()
     });
     runbox
@@ -3491,6 +3491,65 @@ fn bash_script_file_and_stdin_share_memory_budget() {
     let second = runbox.run_next_process_slice().unwrap().unwrap();
     assert_eq!(second.result.unwrap().stdout, b"first\nsecond\n");
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn associated_script_text_shares_the_input_memory_budget() {
+    for (path, script) in [
+        ("/test.sh", b"echo ok\n".as_slice()),
+        ("/test.ps1", b"Write-Output ok\n".as_slice()),
+        ("/test.bat", b"echo ok\n".as_slice()),
+    ] {
+        let input = b"input";
+        for scheduled in [false, true] {
+            for enough in [false, true] {
+                let mut runbox = Runbox::new_linux(AnalysisLimits {
+                    max_accounted_memory_bytes: Some(
+                        script.len() + input.len() - usize::from(!enough),
+                    ),
+                    ..AnalysisLimits::default()
+                });
+                runbox.host_mut().add_virtual_file(path, script).unwrap();
+                runbox
+                    .host_mut()
+                    .set_virtual_file_mode(path, 0o755)
+                    .unwrap();
+                let intent = ProcessIntent {
+                    program: path.into(),
+                    args: Vec::new(),
+                    command_line: "associated script memory test".into(),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: input.to_vec(),
+                    current_directory: "/".into(),
+                    causes: Vec::new(),
+                };
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .map(|slice| slice.unwrap().result.unwrap())
+                        .map_err(|error| {
+                            matches!(
+                                error,
+                                RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                            )
+                        })
+                } else {
+                    runbox
+                        .process_request(intent)
+                        .map(|result| result.unwrap())
+                        .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+                };
+                if enough {
+                    assert_eq!(result.unwrap().stdout, b"ok\n", "{path}");
+                } else {
+                    assert!(matches!(result, Err(true)), "{path}");
+                }
+                assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+            }
+        }
+    }
 }
 
 #[test]

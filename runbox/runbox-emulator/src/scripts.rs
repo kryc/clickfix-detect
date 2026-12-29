@@ -336,7 +336,18 @@ impl Runbox {
             }
             Err(error) => return Err(error.into()),
         };
-        let content = String::from_utf8_lossy(&bytes);
+        let (content, _reservation) =
+            if matches!(extension.as_str(), "ps1" | "sh" | "command" | "cmd" | "bat") {
+                let (script, reservation) = self.stage_process_script(
+                    &bytes,
+                    Engine::ShellAssociation,
+                    depth,
+                    "associated script memory limit reached",
+                )?;
+                (std::borrow::Cow::Owned(script), reservation)
+            } else {
+                (String::from_utf8_lossy(&bytes), None)
+            };
         if extension == "ps1" {
             self.emulate_powershell_with_stdin(
                 &content,
@@ -354,24 +365,7 @@ impl Runbox {
                 depth + 1,
             )
         } else if matches!(extension.as_str(), "cmd" | "bat") {
-            let (stdin, _reservation) = self.stage_process_stdin(
-                &intent.stdin,
-                Engine::Cmd,
-                depth + 1,
-                "batch stdin memory limit reached",
-            )?;
-            let mut emulator = CmdEmulator::new();
-            emulator.set_stdin(stdin);
-            if !intent.current_directory.is_empty() {
-                emulator.set_current_directory(&intent.current_directory);
-            }
-            let result =
-                emulator.emulate_batch_with_args(&content, path, arguments, self, depth + 1)?;
-            if let Some(frame) = self.process_frames.last_mut() {
-                frame.stdin_consumed = emulator.stdin_consumed();
-            }
-            self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
-            Ok(())
+            self.emulate_associated_batch(&content, path, intent)
         } else if extension == "js" {
             self.emulate_windows_script(
                 &content,
@@ -398,6 +392,32 @@ impl Runbox {
             );
             Ok(())
         }
+    }
+
+    fn emulate_associated_batch(
+        &mut self,
+        content: &str,
+        path: &str,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
+        let depth = intent.depth + 1;
+        let (stdin, _reservation) = self.stage_process_stdin(
+            &intent.stdin,
+            Engine::Cmd,
+            depth,
+            "batch stdin memory limit reached",
+        )?;
+        let mut emulator = CmdEmulator::new();
+        emulator.set_stdin(stdin);
+        if !intent.current_directory.is_empty() {
+            emulator.set_current_directory(&intent.current_directory);
+        }
+        let result = emulator.emulate_batch_with_args(content, path, &intent.args, self, depth)?;
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = emulator.stdin_consumed();
+        }
+        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
+        Ok(())
     }
 }
 

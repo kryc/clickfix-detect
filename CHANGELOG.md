@@ -42,6 +42,7 @@ move the relevant entries into a dated section.
 - Account for inherited Bash input across cooperative scheduler slices.
 - Account for Bash script text decoded from stdin during process execution.
 - Account for virtual-file Bash script text alongside inherited stdin.
+- Account for decoded text of associated script launches.
 - Account for PowerShell script text decoded from stdin during process execution.
 - Preserve carriage returns and non-IFS whitespace in Bash `read` input.
 - Honor `IFS` and preserve the final field remainder in Bash `read`.
