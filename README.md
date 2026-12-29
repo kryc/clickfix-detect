@@ -227,6 +227,10 @@ moves and changes when a file is removed and recreated.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
 archive attributes on files and directories; file attributes follow identity
 across moves and are retained in deleted and displaced file metadata.
+Runbox records file creation, modification, and access times in milliseconds,
+using the configured virtual clock. They follow file identity across moves and
+are retained in Runbox file snapshots and deleted/displaced metadata. ClickFix's
+existing report format does not yet include these timestamps.
 PowerShell recursive directory copies and moves retain directory attributes and
 empty directories; PowerShell file copies retain file attributes. Directory
 traversal is bounded by the loop-iteration limit and stops before copying if
@@ -722,8 +726,8 @@ d-----               01/01/2024     00:00                appdata
 -a----               01/01/2024     00:00              4 note.txt
 ```
 
-The timestamp is deterministic because the virtual filesystem does not use
-host timestamps. `ls -Name` continues to print names only.
+The displayed timestamp is deterministic under the default virtual clock.
+`ls -Name` continues to print names only.
 
 Pass `--trace` to print the emulation trace to stderr.
 

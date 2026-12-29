@@ -79,6 +79,8 @@ pub struct VirtualFileSnapshot {
     pub path: String,
     pub size: usize,
     pub sha256: String,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub truncated: bool,
@@ -103,6 +105,24 @@ pub struct VirtualFileAttributes {
 /// Windows-style directory attributes, recorded without access enforcement.
 pub type VirtualDirectoryAttributes = VirtualFileAttributes;
 
+/// Virtual file times in milliseconds since the Unix epoch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualTimestamps {
+    pub created_millis: i64,
+    pub modified_millis: i64,
+    pub accessed_millis: i64,
+}
+
+impl VirtualTimestamps {
+    const fn at(unix_millis: i64) -> Self {
+        Self {
+            created_millis: unix_millis,
+            modified_millis: unix_millis,
+            accessed_millis: unix_millis,
+        }
+    }
+}
+
 /// Metadata for a file retained after its removal from the virtual filesystem.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeletedFile {
@@ -111,6 +131,8 @@ pub struct DeletedFile {
     pub size: usize,
     pub sha256: String,
     pub executable: bool,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
     #[serde(default)]
     pub attributes: VirtualFileAttributes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,6 +147,8 @@ pub struct DisplacedFile {
     pub size: usize,
     pub sha256: String,
     pub executable: bool,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
     #[serde(default)]
     pub attributes: VirtualFileAttributes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -461,6 +485,7 @@ struct VirtualFile {
     executable: bool,
     attributes: VirtualFileAttributes,
     posix_mode: u16,
+    timestamps: VirtualTimestamps,
     baseline: bool,
     binary_inspection_sha256: Option<String>,
     script_signature_sha256: Option<String>,
@@ -478,6 +503,7 @@ impl Clone for VirtualFile {
             executable: self.executable,
             attributes: self.attributes,
             posix_mode: self.posix_mode,
+            timestamps: self.timestamps,
             baseline: self.baseline,
             binary_inspection_sha256: self.binary_inspection_sha256.clone(),
             script_signature_sha256: self.script_signature_sha256.clone(),
@@ -492,6 +518,7 @@ impl VirtualFile {
         executable: bool,
         baseline: bool,
         display_path: String,
+        created_millis: i64,
     ) -> Self {
         let mut content = content::ContentBuilder::new(true);
         content.append(&bytes);
@@ -509,6 +536,7 @@ impl VirtualFile {
             } else {
                 default_file_mode()
             },
+            timestamps: VirtualTimestamps::at(created_millis),
             baseline,
             binary_inspection_sha256: None,
             script_signature_sha256: None,
@@ -539,6 +567,7 @@ impl DisplacedFile {
             size: file.content.len(),
             sha256: file.sha256(),
             executable: file.executable,
+            timestamps: file.timestamps,
             attributes: file.attributes,
             posix_mode: Some(file.posix_mode),
             move_completed: true,
@@ -857,6 +886,7 @@ impl VirtualHost {
             HostPlatform::MacOs => Self::macos_executables(),
             HostPlatform::Linux => Self::linux_executables(),
         };
+        let baseline_time = VirtualTime::deterministic().unix_millis;
         let directories = directory_paths
             .into_iter()
             .map(|path| {
@@ -879,7 +909,14 @@ impl VirtualHost {
                 next_file_id += 1;
                 (
                     normalize_path_for(platform, path),
-                    VirtualFile::new(id, Vec::new(), true, true, display_path_for(platform, path)),
+                    VirtualFile::new(
+                        id,
+                        Vec::new(),
+                        true,
+                        true,
+                        display_path_for(platform, path),
+                        baseline_time,
+                    ),
                 )
             })
             .collect();
@@ -889,7 +926,14 @@ impl VirtualHost {
                 next_file_id += 1;
                 files.insert(
                     normalize_posix_path(path),
-                    VirtualFile::new(id, bytes.as_bytes().to_vec(), false, true, path.into()),
+                    VirtualFile::new(
+                        id,
+                        bytes.as_bytes().to_vec(),
+                        false,
+                        true,
+                        path.into(),
+                        baseline_time,
+                    ),
                 );
             }
         }
@@ -1876,6 +1920,68 @@ impl VirtualHost {
             .map(|file| file.posix_mode)
     }
 
+    /// Returns timestamps for a live virtual file without changing its access time.
+    #[must_use]
+    pub fn virtual_file_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.timestamps)
+    }
+
+    /// Sets virtual file timestamps, returning false if the file is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error.
+    pub fn set_virtual_file_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_timestamps_from(path, timestamps, Engine::Runbox, 0)
+    }
+
+    fn set_virtual_file_timestamps_from(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if self.parent_search_denied(path) {
+            return Err(HostError::AccessDenied);
+        }
+        let normalized = self.normalize_path(path);
+        let Some(file) = self.files.get(&normalized) else {
+            return Ok(false);
+        };
+        if file.timestamps == timestamps {
+            return Ok(true);
+        }
+        let baseline = file.baseline;
+        if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
+        let file = self.files.get_mut(&normalized).expect("file exists");
+        file.timestamps = timestamps;
+        file.baseline = false;
+        self.retained_file_count += usize::from(baseline);
+        self.retained_file_bytes += promoted_len;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual file timestamps",
+            )
+            .with_data("path", normalized),
+        );
+        Ok(true)
+    }
+
     /// Sets POSIX file mode metadata, updating modeled executable status.
     ///
     /// Returns false if the file does not exist.
@@ -2109,6 +2215,14 @@ impl VirtualHost {
         } else {
             return Err(content::ContentStoreError::InvalidChunk);
         };
+        if !bytes.is_empty() {
+            let now = self.virtual_time().unix_millis;
+            if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+                if let Some(file) = self.files.get_mut(path) {
+                    file.timestamps.accessed_millis = now;
+                }
+            }
+        }
         if let Some(state) = self.open_read_handles.get_mut(&handle) {
             state.position = state.position.saturating_add(bytes.len());
         }
@@ -3006,6 +3120,7 @@ impl VirtualHost {
                 path: path.clone(),
                 size: file.content.len(),
                 sha256: file.sha256(),
+                timestamps: file.timestamps,
                 text: String::from_utf8(
                     file.content
                         .read()
@@ -3554,6 +3669,7 @@ impl VirtualHost {
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
+        let now = self.virtual_time().unix_millis;
         let file = self.files.entry(normalized.clone()).or_insert_with(|| {
             VirtualFile::new(
                 new_id.expect("new file identity"),
@@ -3561,12 +3677,14 @@ impl VirtualHost {
                 false,
                 false,
                 display,
+                now,
             )
         });
         if let Some(id) = new_id {
             self.file_paths_by_id.insert(id, normalized.clone());
         }
         file.baseline = false;
+        file.timestamps.modified_millis = now;
         if !append {
             file.content = content::ContentBuilder::new(true);
             file.prefix.clear();
@@ -3687,6 +3805,7 @@ impl VirtualHost {
                 size: file.content.len(),
                 sha256: file.sha256(),
                 executable: file.executable,
+                timestamps: file.timestamps,
                 attributes: file.attributes,
                 posix_mode: Some(file.posix_mode),
             });
@@ -4078,6 +4197,12 @@ impl Host for VirtualHost {
                 .map(|file| file.content.read())
                 .transpose()?
         };
+        if bytes.is_some() {
+            let now = self.virtual_time().unix_millis;
+            if let Some(file) = self.files.get_mut(&normalized) {
+                file.timestamps.accessed_millis = now;
+            }
+        }
         let mut event = TraceEvent::new(
             depth,
             engine,
@@ -4385,6 +4510,7 @@ impl Host for VirtualHost {
                 destination_file.executable = file.executable;
                 destination_file.attributes = file.attributes;
                 destination_file.posix_mode = file.posix_mode;
+                destination_file.timestamps = file.timestamps;
             }
             self.volume_used_bytes -= file.content.len();
             if !file.baseline {
@@ -4428,6 +4554,20 @@ impl Host for VirtualHost {
 
     fn file_mode(&self, path: &str) -> Option<u16> {
         self.virtual_file_mode(path)
+    }
+
+    fn file_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        self.virtual_file_timestamps(path)
+    }
+
+    fn set_file_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_timestamps_from(path, timestamps, engine, depth)
     }
 
     fn set_file_mode(
@@ -4679,6 +4819,7 @@ impl Host for VirtualHost {
         } else {
             Some(self.allocate_file_id(engine, depth)?)
         };
+        let now = self.virtual_time().unix_millis;
         let file = self.files.entry(normalized.clone()).or_insert_with(|| {
             VirtualFile::new(
                 new_id.expect("new file identity"),
@@ -4686,6 +4827,7 @@ impl Host for VirtualHost {
                 true,
                 false,
                 display,
+                now,
             )
         });
         if let Some(id) = new_id {

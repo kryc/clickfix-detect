@@ -5835,3 +5835,20 @@ fn readonly_deletion_force_passes_through_runbox_host() {
     assert!(runbox.delete_file_force(r"C:\file", Engine::Runbox, 0));
     assert!(runbox.host().deleted_files()[0].attributes.read_only);
 }
+#[test]
+fn host_file_timestamps_are_forwarded_through_runbox() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/clock", b"clock")
+        .unwrap();
+    let timestamps = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    assert!(runbox
+        .set_file_timestamps("/tmp/clock", timestamps, Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(runbox.file_timestamps("/tmp/clock"), Some(timestamps));
+}

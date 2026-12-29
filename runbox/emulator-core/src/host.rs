@@ -3,7 +3,7 @@ use super::{
     HostError, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessId,
     ProcessIntent, ProcessResult, ProcessState, ScriptSignatureInspection, TraceEvent,
     VirtualDirectoryAttributes, VirtualFileAttributes, VirtualReadHandle, VirtualReadLease,
-    VirtualTime, VirtualVolume, VirtualWriteHandle, VirtualWriteLease,
+    VirtualTime, VirtualTimestamps, VirtualVolume, VirtualWriteHandle, VirtualWriteLease,
 };
 
 pub trait Host {
@@ -325,6 +325,26 @@ pub trait Host {
     /// Returns POSIX file mode bits if the host supports them.
     fn file_mode(&self, _path: &str) -> Option<u16> {
         None
+    }
+
+    /// Returns timestamps for a live virtual file, when supported.
+    fn file_timestamps(&self, _path: &str) -> Option<VirtualTimestamps> {
+        None
+    }
+
+    /// Sets timestamps on a live virtual file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error.
+    fn set_file_timestamps(
+        &mut self,
+        _path: &str,
+        _timestamps: VirtualTimestamps,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
     }
 
     /// Sets POSIX file mode bits when supported by the host.

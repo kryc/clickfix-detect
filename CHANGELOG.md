@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Track virtual file creation, modification, and access timestamps in Runbox.
 - Support cooperative Bash `wait -p` result variables.
 - Support cooperative top-level Bash `wait -n` for unwaited children.
 - Continue simple grouped batch calls without native recursion.

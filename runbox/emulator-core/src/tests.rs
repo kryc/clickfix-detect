@@ -2744,3 +2744,135 @@ fn virtual_host_enumerates_and_removes_provider_state() {
         Some("other".into())
     );
 }
+#[test]
+fn file_timestamps_follow_reads_writes_and_moves() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/clock", b"first").unwrap();
+    let now = host.virtual_time().unix_millis;
+    let original = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    assert!(host
+        .set_virtual_file_timestamps("/tmp/clock", original)
+        .unwrap());
+    assert_eq!(
+        host.try_read_file("/tmp/clock", Engine::Runbox, 0).unwrap(),
+        Some(b"first".to_vec())
+    );
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/clock"),
+        Some(VirtualTimestamps {
+            accessed_millis: now,
+            ..original
+        })
+    );
+    host.write_file("/tmp/clock", b"!", true, Engine::Runbox, 0)
+        .unwrap();
+    let updated = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: now,
+        accessed_millis: now,
+    };
+    assert_eq!(host.virtual_file_timestamps("/tmp/clock"), Some(updated));
+    assert!(host
+        .move_file("/tmp/clock", "/tmp/moved-clock", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/moved-clock"),
+        Some(updated)
+    );
+    assert_eq!(
+        host.snapshot()
+            .virtual_files
+            .iter()
+            .find(|file| file.path == "/tmp/moved-clock")
+            .unwrap()
+            .timestamps,
+        updated
+    );
+    assert!(host.delete_file("/tmp/moved-clock", Engine::Runbox, 0));
+    assert_eq!(host.deleted_files().last().unwrap().timestamps, updated);
+}
+
+#[test]
+fn file_handle_timestamps_follow_identity_and_failed_writes_do_not_change_them() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/clock", b"first").unwrap();
+    let original = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_file_timestamps("/tmp/clock", original)
+        .unwrap();
+    let reader = host.open_virtual_file_read("/tmp/clock").unwrap().unwrap();
+    let writer = host
+        .open_virtual_file_write("/tmp/clock", false)
+        .unwrap()
+        .unwrap();
+    assert!(host
+        .move_file("/tmp/clock", "/tmp/moved-clock", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 1).unwrap(),
+        Some(b"f".to_vec())
+    );
+    let now = host.virtual_time().unix_millis;
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/moved-clock"),
+        Some(VirtualTimestamps {
+            accessed_millis: now,
+            ..original
+        })
+    );
+    assert!(host.write_virtual_file_handle(writer, b"z").unwrap());
+    let updated = VirtualTimestamps {
+        created_millis: 10,
+        accessed_millis: now,
+        modified_millis: now,
+    };
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/moved-clock"),
+        Some(updated)
+    );
+    host.set_virtual_file_mode("/tmp/moved-clock", 0).unwrap();
+    assert!(matches!(
+        host.write_file("/tmp/moved-clock", b"failure", false, Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/moved-clock"),
+        Some(updated)
+    );
+}
+
+#[test]
+fn setting_file_timestamps_checks_search_and_baseline_limits() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    let before = host.virtual_file_timestamps("/etc/os-release").unwrap();
+    let changed = VirtualTimestamps {
+        modified_millis: before.modified_millis - 1,
+        ..before
+    };
+    assert!(matches!(
+        host.set_virtual_file_timestamps("/etc/os-release", changed),
+        Err(HostError::FileLimit)
+    ));
+    assert_eq!(
+        host.virtual_file_timestamps("/etc/os-release"),
+        Some(before)
+    );
+
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/clock", b"first").unwrap();
+    host.set_virtual_directory_mode("/tmp", 0).unwrap();
+    assert!(matches!(
+        host.set_virtual_file_timestamps("/tmp/clock", changed),
+        Err(HostError::AccessDenied)
+    ));
+}

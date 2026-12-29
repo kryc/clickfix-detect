@@ -125,13 +125,15 @@ mod tests {
             path: "/tmp/example".into(),
             size: 5,
             sha256: "hash".into(),
+            timestamps: emulator_core::VirtualTimestamps::default(),
             text: Some("hello".into()),
             truncated: false,
             executable: true,
             binary_inspection_sha256: Some("binary".into()),
             script_signature_sha256: Some("script".into()),
         };
-        let before = serde_json::to_value(&file).unwrap();
+        let mut before = serde_json::to_value(&file).unwrap();
+        before.as_object_mut().unwrap().remove("timestamps");
         assert_eq!(
             serde_json::to_value(ReportVirtualFile::from(file)).unwrap(),
             before

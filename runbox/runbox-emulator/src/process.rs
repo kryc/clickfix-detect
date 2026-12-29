@@ -270,6 +270,21 @@ impl Host for Runbox {
         self.host.file_mode(path)
     }
 
+    fn file_timestamps(&self, path: &str) -> Option<emulator_core::VirtualTimestamps> {
+        self.host.file_timestamps(path)
+    }
+
+    fn set_file_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: emulator_core::VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host
+            .set_file_timestamps(path, timestamps, engine, depth)
+    }
+
     fn set_file_mode(
         &mut self,
         path: &str,
