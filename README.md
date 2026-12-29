@@ -37,6 +37,7 @@ distinguish missing files from access denial and support `-ErrorAction` for
 those failures.
 PowerShell `Test-Path` checks file and directory metadata without requiring
 file-read permission, while respecting parent-directory search permissions.
+PowerShell `Move-Item` can move unreadable files when directory permissions allow.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the

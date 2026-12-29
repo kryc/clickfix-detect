@@ -1021,7 +1021,15 @@ impl PowerShellEmulator {
             );
             return Ok(Some(Value::Null));
         }
-        if let Some(bytes) = host.read_file(&source.path, Engine::PowerShell, depth) {
+        let move_source = move_item
+            && host.can_search_path(&source.path)
+            && host.virtual_file_size(&source.path).is_some();
+        let bytes = if move_source {
+            None
+        } else {
+            host.read_file(&source.path, Engine::PowerShell, depth)
+        };
+        if move_source || bytes.is_some() {
             let destination_path =
                 if self.filesystem_directory_exists(&destination.path, host, depth) {
                     format!(
@@ -1035,7 +1043,13 @@ impl PowerShellEmulator {
             if move_item {
                 finish_move(host, &source.path, &destination_path, depth)?;
             } else {
-                host.write_file(&destination_path, &bytes, false, Engine::PowerShell, depth)?;
+                host.write_file(
+                    &destination_path,
+                    bytes.as_deref().expect("copy source was read"),
+                    false,
+                    Engine::PowerShell,
+                    depth,
+                )?;
                 if let Some(attributes) = host.file_attributes(&source.path) {
                     host.set_file_attributes(
                         &destination_path,
