@@ -5043,6 +5043,45 @@ fn batch_label_calls_receive_pipeline_input() {
 }
 
 #[test]
+fn batch_call_continuations_enter_pipelines() {
+    for (setup_status, chain, body, expected) in [
+        (
+            0,
+            "& call :body | findstr needle && echo matched",
+            "echo needle",
+            vec!["setup", "needle", "matched"],
+        ),
+        (
+            0,
+            "& echo needle | call :body && echo matched",
+            "findstr needle",
+            vec!["setup", "needle", "matched"],
+        ),
+        (
+            1,
+            "&& call :body | findstr needle",
+            "echo needle",
+            vec!["setup"],
+        ),
+    ] {
+        let mut results = Vec::new();
+        for setup in [":setup", ":%SETUP%"] {
+            let script = format!(
+                "set SETUP=setup\ncall {setup} {chain}\ngoto :eof\n:setup\necho setup\nexit /b {setup_status}\n:body\n{body}\nexit /b\n"
+            );
+            let mut runbox = Runbox::new(AnalysisLimits::default());
+            results.push(
+                cmd_emulator::CmdEmulator::new()
+                    .emulate_batch(&script, &mut runbox, 0)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0].stdout, expected);
+    }
+}
+
+#[test]
 fn failed_piped_batch_call_restores_inherited_input() {
     let mut emulator = cmd_emulator::CmdEmulator::new();
     let mut limited = Runbox::new(AnalysisLimits {

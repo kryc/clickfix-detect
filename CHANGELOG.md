@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Resume supported cmd pipelines after a preceding literal batch call without growing the native stack.
 - Resume supported cmd pipelines after simple commands without growing the native stack.
 - Resume literal cmd batch calls receiving pipeline input without growing the native stack.
 - Resume literal cmd batch calls at the start of supported pipelines without growing the native stack.

@@ -392,25 +392,14 @@ impl CmdEmulator {
             if trimmed.is_empty() || line.is_non_executable() {
                 continue;
             }
-            let piped = self.start_piped_batch_call(
+            let chained = self.start_continuable_batch_call(
                 &line,
+                line.program(),
                 execution_depth,
                 &mut result,
                 &mut pending,
                 host,
             )?;
-            let chained = if matches!(piped, BatchCallStart::NotHandled) {
-                self.start_chained_batch_call(
-                    &line,
-                    line.program(),
-                    execution_depth,
-                    &mut result,
-                    &mut pending,
-                    host,
-                )?
-            } else {
-                piped
-            };
             let started = if matches!(chained, BatchCallStart::NotHandled) {
                 self.start_plain_batch_call(
                     &line,
@@ -451,16 +440,91 @@ impl CmdEmulator {
         Ok(result)
     }
 
-    fn start_piped_batch_call(
+    fn start_continuable_batch_call(
         &mut self,
         document: &ParsedDocument,
+        program: &Program,
         depth: usize,
         result: &mut CommandOutput,
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
-        let parts = &document.program().parts;
-        let Some((pipeline_start, call_index, end)) = self.find_pipeline_call(document) else {
+        let piped = self.start_piped_batch_call(document, program, depth, result, pending, host)?;
+        if !matches!(piped, BatchCallStart::NotHandled) {
+            return Ok(piped);
+        }
+        let prefix =
+            self.start_call_before_pipeline(document, program, depth, result, pending, host)?;
+        if !matches!(prefix, BatchCallStart::NotHandled) {
+            return Ok(prefix);
+        }
+        self.start_chained_batch_call(document, program, depth, result, pending, host)
+    }
+
+    fn start_call_before_pipeline(
+        &mut self,
+        document: &ParsedDocument,
+        program: &Program,
+        depth: usize,
+        result: &CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        let parts = &program.parts;
+        if parts.len() < 3
+            || parts[0].operator != ChainOperator::Always
+            || parts[1].operator == ChainOperator::Pipe
+            || !parts
+                .iter()
+                .any(|part| part.operator == ChainOperator::Pipe)
+        {
+            return Ok(BatchCallStart::NotHandled);
+        }
+        let Some(candidate) = batch_call_candidate(document, &parts[0].command) else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        if !candidate.groups.is_empty()
+            || render_core(document, candidate.call).contains(['%', '!'])
+            || !self.batch_call_has_label(document, candidate.call)
+        {
+            return Ok(BatchCallStart::NotHandled);
+        }
+        let call = ParsedDocument::parse(&render_core(document, candidate.call));
+        let started = self.start_plain_batch_call(
+            &call,
+            depth,
+            (result.stdout.len(), result.stderr.len()),
+            pending,
+            host,
+        )?;
+        if matches!(started, BatchCallStart::Started) {
+            pending
+                .last_mut()
+                .expect("pending call exists")
+                .continuations
+                .push_back(BatchResume::Program(BatchContinuation {
+                    document: document.clone(),
+                    program: Program {
+                        parts: parts[1..].to_vec(),
+                    },
+                    depth,
+                }));
+        }
+        Ok(started)
+    }
+
+    fn start_piped_batch_call(
+        &mut self,
+        document: &ParsedDocument,
+        program: &Program,
+        depth: usize,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        let parts = &program.parts;
+        let Some((pipeline_start, call_index, end)) = self.find_pipeline_call(document, program)
+        else {
             return Ok(BatchCallStart::NotHandled);
         };
         let command = &parts[call_index].command;
@@ -553,8 +617,12 @@ impl CmdEmulator {
         Ok(BatchCallStart::Started)
     }
 
-    fn find_pipeline_call(&self, document: &ParsedDocument) -> Option<(usize, usize, usize)> {
-        let parts = &document.program().parts;
+    fn find_pipeline_call(
+        &self,
+        document: &ParsedDocument,
+        program: &Program,
+    ) -> Option<(usize, usize, usize)> {
+        let parts = &program.parts;
         let start = parts
             .windows(2)
             .position(|window| window[1].operator == ChainOperator::Pipe)?;
@@ -1085,7 +1153,7 @@ impl CmdEmulator {
                 }
                 BatchResume::Program(continuation) => {
                     resumed = true;
-                    match self.start_chained_batch_call(
+                    match self.start_continuable_batch_call(
                         &continuation.document,
                         &continuation.program,
                         continuation.depth,
