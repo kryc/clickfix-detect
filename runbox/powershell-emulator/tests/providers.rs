@@ -461,6 +461,32 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn recursive_get_childitem_skips_unreadable_directories() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\tree\open\visible.txt", b"open")
+        .unwrap();
+    host.add_virtual_file(r"c:\tree\locked\secret.txt", b"secret")
+        .unwrap();
+    host.set_virtual_directory_mode(r"c:\tree\locked", 0o100)
+        .unwrap();
+    let result = emulator
+        .emulate(r#"Get-ChildItem "c:\tree" -Recurse -Name"#, &mut host, 0)
+        .unwrap();
+    assert!(result.stdout.iter().any(|line| line == "visible.txt"));
+    assert!(!result.stdout.iter().any(|line| line == "secret.txt"));
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    let result = emulator
+        .emulate(
+            r#"try { Get-ChildItem "c:\tree" -Recurse -ErrorAction Stop } catch { Write-Output caught }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
 fn get_childitem_reports_unreadable_directory_and_honors_error_action() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
