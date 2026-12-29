@@ -2489,6 +2489,87 @@ fn windows_text_utilities_report_stdin_consumption() {
 }
 
 #[test]
+fn windows_text_utilities_with_file_operands_leave_stdin_unread() {
+    for (program, args, expected) in [
+        (
+            "find.exe",
+            vec!["needle", "data.txt"],
+            b"needle file\n".as_slice(),
+        ),
+        (
+            "findstr.exe",
+            vec!["needle", "data.txt"],
+            b"needle file\n".as_slice(),
+        ),
+        ("more.com", vec!["data.txt"], b"needle file\n".as_slice()),
+        ("sort.exe", vec!["data.txt"], b"needle file\n".as_slice()),
+        ("find.exe", vec!["needle", "missing.txt"], b"".as_slice()),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/data.txt", b"needle file\n")
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: program.into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: program.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"needle stdin\n".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdin_consumed, Some(0), "{program}: {args:?}");
+        assert_eq!(result.stdout, expected, "{program}: {args:?}");
+    }
+
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\data.txt", b"needle file\r\n")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "findstr.exe".into(),
+            args: vec!["needle".into(), "data.txt".into()],
+            command_line: "findstr needle data.txt".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"ignored\n".to_vec(),
+            current_directory: r"C:\Temp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"needle file\n");
+    assert_eq!(result.stdin_consumed, Some(0));
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/data.txt", b"needle file\n")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "find.exe needle data.txt; cat".into()],
+            command_line: "bash -c find-file-test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"needle file\nretained\n");
+}
+
+#[test]
 fn powershell_child_exit_status_is_preserved_without_tracing() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,

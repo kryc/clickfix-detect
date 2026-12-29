@@ -293,12 +293,17 @@ impl Runbox {
             );
             return;
         };
+        let use_stdin = values.len() == 1;
         if let Some(frame) = self.process_frames.last_mut() {
-            frame.stdin_consumed = Some(intent.stdin.len());
+            frame.stdin_consumed = Some(if use_stdin { intent.stdin.len() } else { 0 });
         }
-        let mut input = intent.stdin_lines();
+        let mut input = if use_stdin {
+            intent.stdin_lines()
+        } else {
+            Vec::new()
+        };
         for file in values.iter().skip(1) {
-            let path = resolve_process_path(&intent.current_directory, file);
+            let path = self.resolve_launch_path(&intent.current_directory, file);
             if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
                 input.extend(
                     String::from_utf8_lossy(&bytes)
@@ -343,16 +348,22 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_more(&mut self, intent: &ProcessIntent) {
-        if let Some(frame) = self.process_frames.last_mut() {
-            frame.stdin_consumed = Some(intent.stdin.len());
-        }
-        let mut stdout = intent.stdin_lines();
-        for argument in intent
+        let files = intent
             .args
             .iter()
             .filter(|argument| !argument.starts_with('/'))
-        {
-            let path = resolve_process_path(&intent.current_directory, argument);
+            .collect::<Vec<_>>();
+        let use_stdin = files.is_empty();
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(if use_stdin { intent.stdin.len() } else { 0 });
+        }
+        let mut stdout = if use_stdin {
+            intent.stdin_lines()
+        } else {
+            Vec::new()
+        };
+        for argument in files {
+            let path = self.resolve_launch_path(&intent.current_directory, argument);
             if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
                 stdout.extend(
                     String::from_utf8_lossy(&bytes)
@@ -366,25 +377,29 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_sort(&mut self, intent: &ProcessIntent) {
+        let files = intent
+            .args
+            .iter()
+            .filter(|argument| !argument.starts_with('/'))
+            .collect::<Vec<_>>();
+        let use_stdin = files.is_empty();
         if let Some(frame) = self.process_frames.last_mut() {
-            frame.stdin_consumed = Some(intent.stdin.len());
+            frame.stdin_consumed = Some(if use_stdin { intent.stdin.len() } else { 0 });
         }
-        let mut stdout = intent.stdin_lines();
-        if stdout.is_empty() {
-            for argument in intent
-                .args
-                .iter()
-                .filter(|argument| !argument.starts_with('/'))
-            {
-                let path = resolve_process_path(&intent.current_directory, argument);
-                if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
-                    stdout.extend(
-                        String::from_utf8_lossy(&bytes)
-                            .replace("\r\n", "\n")
-                            .lines()
-                            .map(str::to_string),
-                    );
-                }
+        let mut stdout = if use_stdin {
+            intent.stdin_lines()
+        } else {
+            Vec::new()
+        };
+        for argument in files {
+            let path = self.resolve_launch_path(&intent.current_directory, argument);
+            if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
+                stdout.extend(
+                    String::from_utf8_lossy(&bytes)
+                        .replace("\r\n", "\n")
+                        .lines()
+                        .map(str::to_string),
+                );
             }
         }
         stdout.sort_by_key(|line| line.to_ascii_lowercase());

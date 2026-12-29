@@ -318,7 +318,7 @@ modeled COM launch paths.
 PowerShell and cmd child launches currently leave inherited stdin unread and
 report zero bytes consumed; their emulators do not yet model inherited stdin.
 Modeled Windows `find`, `findstr`, `more` and `sort` report the stdin they
-consume; a `find` invocation without a pattern leaves it unread.
+consume; file operands and a `find` invocation without a pattern leave it unread.
 Unredirected native-child stderr retains its bytes and newline boundaries
 through PowerShell process results; PowerShell redirection remains line-oriented.
 `RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;

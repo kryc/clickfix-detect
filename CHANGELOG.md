@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Make Windows text utilities read file operands instead of inherited stdin.
 - Report modeled Windows text utility stdin consumption, including find errors.
 - Group virtual-file and directory metadata operations in a dedicated module.
 - Account for ordinary virtual-file read buffers and decompression against the shared memory budget.
