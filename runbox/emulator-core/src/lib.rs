@@ -4454,9 +4454,9 @@ impl Host for VirtualHost {
         let normalized = self.normalize_path(prefix);
         let files = self
             .files
-            .keys()
-            .filter(|path| path.starts_with(&normalized))
-            .cloned()
+            .range(normalized.clone()..)
+            .take_while(|(path, _)| path.starts_with(&normalized))
+            .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         self.emit(
             TraceEvent::new(
@@ -4567,9 +4567,9 @@ impl Host for VirtualHost {
         let normalized = self.normalize_path(prefix);
         let directories = self
             .directories
-            .keys()
-            .filter(|path| path.starts_with(&normalized))
-            .cloned()
+            .range(normalized.clone()..)
+            .take_while(|(path, _)| path.starts_with(&normalized))
+            .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         self.emit(
             TraceEvent::new(

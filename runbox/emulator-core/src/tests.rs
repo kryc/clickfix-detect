@@ -532,6 +532,28 @@ fn posix_relative_paths_round_trip_through_create_list_and_remove() {
 }
 
 #[test]
+fn listings_preserve_raw_prefix_matches_and_order() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    for path in ["/tmp/tree/a/file", "/tmp/tree/ab/file", "/tmp/tree/b/file"] {
+        host.add_virtual_file(path, b"x").unwrap();
+    }
+    assert_eq!(
+        host.list_files("/tmp/tree/a", Engine::Runbox, 0),
+        ["/tmp/tree/a/file", "/tmp/tree/ab/file"]
+    );
+    assert_eq!(
+        host.list_directories("/tmp/tree/a", Engine::Runbox, 0),
+        ["/tmp/tree/a", "/tmp/tree/ab"]
+    );
+    assert!(host
+        .list_files("/tmp/tree/aa", Engine::Runbox, 0)
+        .is_empty());
+    assert!(host
+        .list_directories("/tmp/tree/z", Engine::Runbox, 0)
+        .is_empty());
+}
+
+#[test]
 fn virtual_environment_mutation_api_adds_and_removes_entries() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"C:\Tools").unwrap();

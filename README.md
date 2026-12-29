@@ -166,6 +166,7 @@ bounded decompression caching and incremental content building.
 their complete bytes through `artifact_content` and `artifact_content_range`.
 Executable path lookup uses file metadata, and binary inspection probes the
 stored prefix before decompressing a virtual file.
+Virtual file and directory prefix listings seek directly to the matching range.
 Deleted virtual files also remain available through `deleted_files`,
 `deleted_file_content`, and `deleted_file_content_range`, while freeing their
 virtual-disk capacity. Artefacts and deleted files share the runtime-configurable

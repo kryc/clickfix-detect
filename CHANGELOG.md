@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Seek directly to virtual file and directory prefix matches during listings.
 - Separate PowerShell pipeline collection builtins from extended command dispatch.
 - Use iterative continuations for supported double-expanded batch label calls.
 - Avoid decompressing nonbinary virtual files during executable dispatch.
