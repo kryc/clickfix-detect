@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for Bash gzip expansion against the shared memory budget.
 - Account for PowerShell gzip/zlib expansion against the shared memory budget.
 - Preserve PowerShell `Write-Host -NoNewline` in child stdout bytes.
 - Keep PowerShell `exit` values out of the success output stream.

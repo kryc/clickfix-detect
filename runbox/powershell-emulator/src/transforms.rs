@@ -4,7 +4,7 @@ use crate::Value;
 use aes::{Aes128, Aes192, Aes256};
 use base64::Engine as _;
 use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit as _};
-use emulator_core::memory::MemoryBudget;
+use emulator_core::memory::{read_bounded, BoundedReadError, MemoryBudget};
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::write::{GzEncoder, ZlibEncoder};
 use flate2::Compression;
@@ -278,35 +278,15 @@ pub(crate) fn gzip_compress(input: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 fn read_decompressed(
-    mut reader: impl Read,
+    reader: impl Read,
     limit: usize,
     budget: Option<&MemoryBudget>,
 ) -> Result<Vec<u8>, DecompressionError> {
-    let mut output = Vec::new();
-    let mut buffer = [0; 8192];
-    let mut reservation = budget
-        .map(|budget| budget.reserve(0))
-        .transpose()
-        .map_err(|_| DecompressionError::Limit)?;
-    loop {
-        let count = reader.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        if count > limit.saturating_sub(output.len()) {
-            return Err(DecompressionError::Limit);
-        }
-        if let Some(reservation) = &mut reservation {
-            reservation
-                .grow(count)
-                .map_err(|_| DecompressionError::Limit)?;
-        }
-        output
-            .try_reserve(count)
-            .map_err(|_| DecompressionError::Allocation)?;
-        output.extend_from_slice(&buffer[..count]);
-    }
-    Ok(output)
+    read_bounded(reader, limit, budget).map_err(|error| match error {
+        BoundedReadError::Io(error) => DecompressionError::Io(error),
+        BoundedReadError::Limit => DecompressionError::Limit,
+        BoundedReadError::Allocation => DecompressionError::Allocation,
+    })
 }
 
 pub(crate) fn gzip_decompress(

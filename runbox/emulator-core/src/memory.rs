@@ -2,6 +2,54 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 
+#[derive(Debug, Error)]
+pub enum BoundedReadError {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("bounded read limit reached")]
+    Limit,
+    #[error("unable to allocate bounded read buffer")]
+    Allocation,
+}
+
+/// Read a stream into a fallibly allocated buffer, reserving logical bytes
+/// against the optional shared budget until the read finishes.
+///
+/// # Errors
+///
+/// Returns an error if reading fails, either limit is exceeded, or allocation fails.
+pub fn read_bounded(
+    mut reader: impl std::io::Read,
+    limit: usize,
+    budget: Option<&MemoryBudget>,
+) -> Result<Vec<u8>, BoundedReadError> {
+    let mut output = Vec::new();
+    let mut buffer = [0; 8192];
+    let mut reservation = budget
+        .map(|budget| budget.reserve(0))
+        .transpose()
+        .map_err(|_| BoundedReadError::Limit)?;
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        if count > limit.saturating_sub(output.len()) {
+            return Err(BoundedReadError::Limit);
+        }
+        if let Some(reservation) = &mut reservation {
+            reservation
+                .grow(count)
+                .map_err(|_| BoundedReadError::Limit)?;
+        }
+        output
+            .try_reserve(count)
+            .map_err(|_| BoundedReadError::Allocation)?;
+        output.extend_from_slice(&buffer[..count]);
+    }
+    Ok(output)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("accounted memory limit reached")]
 pub struct MemoryLimitExceeded;
@@ -84,6 +132,28 @@ impl Drop for MemoryReservation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_read_releases_reservations_on_io_error() {
+        struct FailingReader(bool);
+        impl std::io::Read for FailingReader {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 {
+                    return Err(std::io::Error::other("read failed"));
+                }
+                self.0 = true;
+                buffer[..4].copy_from_slice(b"data");
+                Ok(4)
+            }
+        }
+
+        let budget = MemoryBudget::new(Some(4));
+        assert!(matches!(
+            read_bounded(FailingReader(false), 4, Some(&budget)),
+            Err(BoundedReadError::Io(_))
+        ));
+        assert_eq!(budget.used(), 0);
+    }
 
     #[test]
     fn reservations_share_limit_and_release_on_drop() {

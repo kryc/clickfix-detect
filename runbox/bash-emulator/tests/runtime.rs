@@ -2139,6 +2139,36 @@ fn output_process_substitution_consumes_virtual_output() {
 }
 
 #[test]
+fn gzip_expansion_uses_shared_memory_budget() {
+    let data = vec![b'a'; 9_000];
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&data).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(data.len()),
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/input.gz", &compressed).unwrap();
+    let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+    let result = BashEmulator::new()
+        .emulate("gzip -dc /tmp/input.gz", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result.stdout.is_empty());
+    assert!(host.snapshot().limits_reached > 0);
+    assert_eq!(host.memory_budget().unwrap().used(), 1);
+
+    drop(reservation);
+    let result = BashEmulator::new()
+        .emulate("gzip -dc /tmp/input.gz", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout_bytes.as_deref(), Some(data.as_slice()));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn gzip_builtin_preserves_binary_input_and_emits_decoded_text() {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(b"echo gzip-stage\n").unwrap();

@@ -1,13 +1,13 @@
 use super::{failure, line, success, virtual_file_size};
 use crate::{BashEmulator, BashError, CommandOutput};
 use base64::Engine as _;
+use emulator_core::memory::{read_bounded, BoundedReadError};
 use emulator_core::{
     ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError,
     TraceEvent, VirtualTimestamps,
 };
 use flate2::read::GzDecoder;
 use std::collections::BTreeMap;
-use std::io::Read;
 
 pub(super) fn mkdir(
     emulator: &BashEmulator,
@@ -640,23 +640,26 @@ pub(super) fn gzip_command(
     } else {
         (input.join("\n").into_bytes(), input_causes.to_vec())
     };
-    let mut decoded = Vec::new();
     let limit = host.limits().max_artifact_bytes;
-    match GzDecoder::new(compressed.as_slice())
-        .take(limit.saturating_add(1) as u64)
-        .read_to_end(&mut decoded)
-    {
-        Ok(_) if decoded.len() <= limit => {}
-        Ok(_) => {
+    let decoded = match read_bounded(
+        GzDecoder::new(compressed.as_slice()),
+        limit,
+        host.memory_budget(),
+    ) {
+        Ok(decoded) => decoded,
+        Err(BoundedReadError::Limit | BoundedReadError::Allocation) => {
+            host.record_resource_limit(Engine::Bash, depth, "gzip expansion limit reached");
             host.warning(format!(
-                "gzip output exceeded the {limit}-byte artifact limit"
+                "gzip expansion exceeded a resource limit or could not allocate (artifact limit: {limit} bytes)"
             ));
             return Ok(failure(
                 "gzip: decompressed output exceeded analysis limits",
             ));
         }
-        Err(error) => return Ok(failure(format!("gzip: invalid compressed data: {error}"))),
-    }
+        Err(BoundedReadError::Io(error)) => {
+            return Ok(failure(format!("gzip: invalid compressed data: {error}")))
+        }
+    };
     let artifact_id = host.add_artifact(
         if std::str::from_utf8(&decoded).is_ok() {
             ArtifactKind::DecodedText
