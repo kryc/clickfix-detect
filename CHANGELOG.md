@@ -29,6 +29,7 @@ move the relevant entries into a dated section.
 - Avoid emitting a blank line for empty PowerShell pipeline input.
 - Account for native PowerShell pipeline input staging in the soft memory budget.
 - Dispatch modeled native text utilities, including argumentless PowerShell pipeline stages.
+- Account for inherited PowerShell native stdin staging in the soft memory budget.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

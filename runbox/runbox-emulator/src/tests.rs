@@ -2977,6 +2977,38 @@ fn powershell_pipeline_memory_limit_propagates_through_runbox() {
 }
 
 #[test]
+fn powershell_inherited_stdin_memory_limit_propagates_through_runbox() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(5),
+            ..AnalysisLimits::default()
+        });
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-Command".into(), "cmd.exe /c echo test".into()],
+            command_line: "powershell inherited stdin memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"abcdef".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+    }
+}
+
+#[test]
 fn powershell_can_pipe_to_argumentless_native_utility() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let result = runbox

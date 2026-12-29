@@ -97,6 +97,36 @@ fn native_pipeline_staging_respects_memory_budget() {
 }
 
 #[test]
+fn inherited_native_stdin_staging_respects_memory_budget() {
+    let mut emulator = PowerShellEmulator::new();
+    emulator.set_stdin(b"abcdef".to_vec());
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    let result = emulator.emulate("cmd.exe /c echo test", &mut host, 0);
+    assert!(matches!(
+        result,
+        Err(powershell_emulator::PowerShellError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert!(host.take_process_intents().is_empty());
+    assert_eq!(emulator.stdin_consumed(), Some(0));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    assert_eq!(host.snapshot().limits_reached, 1);
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(6),
+        ..AnalysisLimits::default()
+    });
+    emulator
+        .emulate("cmd.exe /c echo test", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.take_process_intents()[0].stdin, b"abcdef");
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn argumentless_native_pipeline_stage_receives_input() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

@@ -352,7 +352,28 @@ impl PowerShellEmulator {
         }
 
         let remaining = self.stdin.len() - self.stdin_position;
-        let stdin = self.stdin[self.stdin_position..].to_vec();
+        let reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(remaining))
+            .transpose();
+        let Ok(_reservation) = reservation else {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "inherited stdin memory limit reached",
+            );
+            return Err(HostError::MemoryLimit.into());
+        };
+        let mut stdin = Vec::new();
+        if stdin.try_reserve_exact(remaining).is_err() {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "inherited stdin memory limit reached",
+            );
+            return Err(HostError::MemoryLimit.into());
+        }
+        stdin.extend_from_slice(&self.stdin[self.stdin_position..]);
         let intent = self.process_request_intent(program, args, origin, depth, stdin);
         let result = host.process_request(intent)?;
         match result.as_ref().and_then(|result| result.stdin_consumed) {
