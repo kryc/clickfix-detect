@@ -530,10 +530,15 @@ impl PowerShellEmulator {
                     Value::Map(stream) => stream.get("data").map_or_else(Vec::new, Value::as_bytes),
                     value => value.as_bytes(),
                 };
-                let decompressed = if normalized.contains("gzip") {
-                    transforms::gzip_decompress(&bytes).unwrap_or(bytes)
+                let result = if normalized.contains("gzip") {
+                    transforms::gzip_decompress(&bytes, host.limits().max_artifact_bytes)
                 } else {
-                    transforms::zlib_decompress(&bytes).unwrap_or(bytes)
+                    transforms::zlib_decompress(&bytes, host.limits().max_artifact_bytes)
+                };
+                let decompressed = match result {
+                    Ok(decompressed) => decompressed,
+                    Err(transforms::DecompressionError::Io(_)) => bytes,
+                    Err(error) => return Err(Self::decompression_error(&error, host, depth)),
                 };
                 Ok(object_map("CompressionStream", Value::Bytes(decompressed)))
             }

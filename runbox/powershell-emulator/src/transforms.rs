@@ -29,6 +29,16 @@ pub(crate) enum TransformError {
     InvalidPkcs7Padding,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DecompressionError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("decompressed output limit reached")]
+    Limit,
+    #[error("unable to allocate decompressed output")]
+    Allocation,
+}
+
 pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, base64::DecodeError> {
     decode_base64_standard(input, false)
 }
@@ -77,7 +87,10 @@ fn recover_base64_padding(input: &str, recover_padding: bool) -> Cow<'_, str> {
     Cow::Owned(padded)
 }
 
-pub(crate) fn decode_candidate(input: &str) -> Option<(&'static str, Vec<u8>)> {
+pub(crate) fn decode_candidate(
+    input: &str,
+    limit: usize,
+) -> Result<Option<(&'static str, Vec<u8>)>, DecompressionError> {
     let trimmed = input.trim();
     if trimmed.len() >= 12
         && trimmed.len() % 4 == 0
@@ -87,7 +100,7 @@ pub(crate) fn decode_candidate(input: &str) -> Option<(&'static str, Vec<u8>)> {
     {
         if let Ok(bytes) = decode_base64(trimmed) {
             if is_meaningful_decoded(&bytes) {
-                return Some(("base64", decompress_if_needed(bytes)));
+                return Ok(Some(("base64", decompress_if_needed(bytes, limit)?)));
             }
         }
     }
@@ -97,31 +110,35 @@ pub(crate) fn decode_candidate(input: &str) -> Option<(&'static str, Vec<u8>)> {
     {
         if let Some(bytes) = hex_decode(trimmed) {
             if is_meaningful_decoded(&bytes) {
-                return Some(("hex", decompress_if_needed(bytes)));
+                return Ok(Some(("hex", decompress_if_needed(bytes, limit)?)));
             }
         }
     }
     if trimmed.contains('%') {
         let decoded = percent_decode(trimmed);
         if decoded != trimmed {
-            return Some(("url", decoded.into_bytes()));
+            return Ok(Some(("url", decoded.into_bytes())));
         }
     }
-    None
+    Ok(None)
 }
 
-fn decompress_if_needed(bytes: Vec<u8>) -> Vec<u8> {
+fn decompress_if_needed(bytes: Vec<u8>, limit: usize) -> Result<Vec<u8>, DecompressionError> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
-        if let Ok(output) = gzip_decompress(&bytes) {
-            return output;
+        match gzip_decompress(&bytes, limit) {
+            Ok(output) => return Ok(output),
+            Err(DecompressionError::Io(_)) => {}
+            Err(error) => return Err(error),
         }
     }
     if bytes.first() == Some(&0x78) {
-        if let Ok(output) = zlib_decompress(&bytes) {
-            return output;
+        match zlib_decompress(&bytes, limit) {
+            Ok(output) => return Ok(output),
+            Err(DecompressionError::Io(_)) => {}
+            Err(error) => return Err(error),
         }
     }
-    bytes
+    Ok(bytes)
 }
 
 fn is_meaningful_decoded(bytes: &[u8]) -> bool {
@@ -251,10 +268,27 @@ pub(crate) fn gzip_compress(input: &[u8]) -> io::Result<Vec<u8>> {
     encoder.finish()
 }
 
-pub(crate) fn gzip_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
+fn read_decompressed(mut reader: impl Read, limit: usize) -> Result<Vec<u8>, DecompressionError> {
     let mut output = Vec::new();
-    GzDecoder::new(input).read_to_end(&mut output)?;
+    let mut buffer = [0; 8192];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        if count > limit.saturating_sub(output.len()) {
+            return Err(DecompressionError::Limit);
+        }
+        output
+            .try_reserve(count)
+            .map_err(|_| DecompressionError::Allocation)?;
+        output.extend_from_slice(&buffer[..count]);
+    }
     Ok(output)
+}
+
+pub(crate) fn gzip_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, DecompressionError> {
+    read_decompressed(GzDecoder::new(input), limit)
 }
 
 pub(crate) fn zlib_compress(input: &[u8]) -> io::Result<Vec<u8>> {
@@ -263,10 +297,8 @@ pub(crate) fn zlib_compress(input: &[u8]) -> io::Result<Vec<u8>> {
     encoder.finish()
 }
 
-pub(crate) fn zlib_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
-    let mut output = Vec::new();
-    ZlibDecoder::new(input).read_to_end(&mut output)?;
-    Ok(output)
+pub(crate) fn zlib_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, DecompressionError> {
+    read_decompressed(ZlibDecoder::new(input), limit)
 }
 
 pub(crate) fn reverse_string(input: &str) -> String {
@@ -504,14 +536,22 @@ mod tests {
 
         let gzip = gzip_compress(input).unwrap();
         assert!(gzip.starts_with(&[0x1f, 0x8b]));
-        assert_eq!(gzip_decompress(&gzip).unwrap(), input);
+        assert_eq!(gzip_decompress(&gzip, input.len()).unwrap(), input);
+        assert!(matches!(
+            gzip_decompress(&gzip, input.len() - 1),
+            Err(DecompressionError::Limit)
+        ));
 
         let zlib = zlib_compress(input).unwrap();
         assert_eq!(zlib.first(), Some(&0x78));
-        assert_eq!(zlib_decompress(&zlib).unwrap(), input);
+        assert_eq!(zlib_decompress(&zlib, input.len()).unwrap(), input);
+        assert!(matches!(
+            zlib_decompress(&zlib, input.len() - 1),
+            Err(DecompressionError::Limit)
+        ));
 
-        assert!(gzip_decompress(b"not gzip").is_err());
-        assert!(zlib_decompress(b"not zlib").is_err());
+        assert!(gzip_decompress(b"not gzip", usize::MAX).is_err());
+        assert!(zlib_decompress(b"not zlib", usize::MAX).is_err());
     }
 
     #[test]

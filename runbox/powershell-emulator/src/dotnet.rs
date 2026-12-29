@@ -277,8 +277,11 @@ impl PowerShellEmulator {
                     .map_err(|error| PowerShellError::Evaluation(error.to_string()))?,
             ),
             ("io.compression.gzipstream", "decompress") => Value::Bytes(
-                gzip_decompress(&args.first().map_or_else(Vec::new, Value::as_bytes))
-                    .map_err(|error| PowerShellError::Evaluation(error.to_string()))?,
+                gzip_decompress(
+                    &args.first().map_or_else(Vec::new, Value::as_bytes),
+                    host.limits().max_artifact_bytes,
+                )
+                .map_err(|error| Self::decompression_error(&error, host, depth))?,
             ),
             ("io.compression.deflatestream" | "io.compression.zlibstream", "compress") => {
                 Value::Bytes(
@@ -288,8 +291,11 @@ impl PowerShellEmulator {
             }
             ("io.compression.deflatestream" | "io.compression.zlibstream", "decompress") => {
                 Value::Bytes(
-                    zlib_decompress(&args.first().map_or_else(Vec::new, Value::as_bytes))
-                        .map_err(|error| PowerShellError::Evaluation(error.to_string()))?,
+                    zlib_decompress(
+                        &args.first().map_or_else(Vec::new, Value::as_bytes),
+                        host.limits().max_artifact_bytes,
+                    )
+                    .map_err(|error| Self::decompression_error(&error, host, depth))?,
                 )
             }
             ("emulator.transforms", "reverse") => {

@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use emulator_core::{AnalysisLimits, EventKind, NetworkResponse, VirtualHost};
 use powershell_emulator::PowerShellEmulator;
 use std::collections::BTreeMap;
@@ -8,6 +9,36 @@ fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = emulator.emulate(script, &mut host, 0).unwrap();
     (result.stdout, host)
+}
+
+#[test]
+fn powershell_decompression_respects_artifact_byte_limit() {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&[b'a'; 6_000]).unwrap();
+    let compressed = encoder.finish().unwrap();
+    assert!(compressed.len() < 64);
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&[b'a'; 6_000]).unwrap();
+    let zlib = encoder.finish().unwrap();
+    assert!(zlib.len() < 64);
+    for (bytes, type_name) in [(compressed, "GzipStream"), (zlib, "ZlibStream")] {
+        let payload = base64::engine::general_purpose::STANDARD.encode(bytes);
+        for script in [
+            format!("$data = [Convert]::FromBase64String('{payload}'); try {{ [IO.Compression.{type_name}]::Decompress($data); Write-Output 'unexpected' }} catch {{ Write-Output 'limited' }}"),
+            format!("$data = [Convert]::FromBase64String('{payload}'); try {{ $stream = New-Object -TypeName IO.Compression.{type_name} -ArgumentList $data; Write-Output 'unexpected' }} catch {{ Write-Output 'limited' }}"),
+            format!("try {{ $data = '{payload}'; Write-Output 'unexpected' }} catch {{ Write-Output 'limited' }}"),
+        ] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_artifact_bytes: 64,
+                ..AnalysisLimits::default()
+            });
+            let result = PowerShellEmulator::new()
+                .emulate(&script, &mut host, 0)
+                .unwrap();
+            assert_eq!(result.stdout, ["limited"], "{type_name}");
+            assert!(host.snapshot().limits_reached > 0, "{type_name}");
+        }
+    }
 }
 
 #[test]

@@ -23,7 +23,9 @@ impl PowerShellEmulator {
             if !seen.insert(text.clone()) {
                 break;
             }
-            let Some((label, bytes)) = decode_candidate(&text) else {
+            let Some((label, bytes)) = decode_candidate(&text, host.limits().max_artifact_bytes)
+                .map_err(|error| Self::decompression_error(&error, host, depth))?
+            else {
                 break;
             };
             Self::record_decode(label, &bytes, host, depth)?;
@@ -40,6 +42,17 @@ impl PowerShellEmulator {
             candidate = bytes_to_value(&bytes);
         }
         Ok(original)
+    }
+
+    pub(crate) fn decompression_error(
+        error: &crate::transforms::DecompressionError,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> PowerShellError {
+        if !matches!(error, crate::transforms::DecompressionError::Io(_)) {
+            host.record_resource_limit(Engine::PowerShell, depth, &error.to_string());
+        }
+        PowerShellError::Evaluation(error.to_string())
     }
 
     pub(crate) fn record_decode(
