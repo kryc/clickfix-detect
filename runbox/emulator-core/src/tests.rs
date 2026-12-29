@@ -2878,6 +2878,43 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
 }
 
 #[test]
+fn creating_directories_updates_each_parent_modification_time() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/clock-dir").unwrap();
+    let original = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/tmp/clock-dir", original)
+        .unwrap();
+    host.add_virtual_directory("/tmp/clock-dir/nested/child")
+        .unwrap();
+    let updated = VirtualTimestamps {
+        modified_millis: host.virtual_time().unix_millis,
+        ..original
+    };
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(updated)
+    );
+    host.set_virtual_directory_timestamps("/tmp/clock-dir/nested", original)
+        .unwrap();
+    host.add_virtual_directory("/tmp/clock-dir/nested/child")
+        .unwrap();
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir/nested"),
+        Some(original)
+    );
+    host.add_virtual_directory("/tmp/clock-dir/nested/second")
+        .unwrap();
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir/nested"),
+        Some(updated)
+    );
+}
+
+#[test]
 fn moving_file_updates_both_parent_directory_modification_times() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/from").unwrap();

@@ -3344,10 +3344,11 @@ impl VirtualHost {
 
     fn remember_parent_directory(&mut self, current: &mut String) {
         let key = self.normalize_path(current);
+        let is_new = !self.directories.contains_key(&key);
         let now = self.virtual_time().unix_millis;
         let directory = self
             .directories
-            .entry(key)
+            .entry(key.clone())
             .or_insert_with(|| VirtualDirectory {
                 baseline: false,
                 display_path: current.clone(),
@@ -3356,6 +3357,9 @@ impl VirtualHost {
                 timestamps: VirtualTimestamps::at(now),
             });
         current.clone_from(&directory.display_path);
+        if is_new {
+            self.mark_parent_directory_modified(&key);
+        }
     }
 
     fn mark_parent_directory_modified(&mut self, path: &str) {
@@ -4763,6 +4767,7 @@ impl Host for VirtualHost {
         if self.files.contains_key(&normalized) {
             return Err(HostError::AlreadyExists);
         }
+        let is_new = !self.directories.contains_key(&normalized);
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
@@ -4776,6 +4781,9 @@ impl Host for VirtualHost {
                 posix_mode: 0o755,
                 timestamps: VirtualTimestamps::at(now),
             });
+        if is_new {
+            self.mark_parent_directory_modified(&normalized);
+        }
         self.emit(
             TraceEvent::new(
                 depth,
