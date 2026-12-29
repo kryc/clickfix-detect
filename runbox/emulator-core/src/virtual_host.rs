@@ -1159,6 +1159,26 @@ impl Host for VirtualHost {
             return Err(HostError::FileLimit);
         }
         let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
+        let inspection = if let Some(file) = self
+            .files
+            .get(&normalized)
+            .filter(|file| probe_format(&file.prefix).is_some())
+        {
+            match read_file_staging(file, &self.memory_budget) {
+                Ok(staging) => Some(staging),
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(
+                        engine,
+                        depth,
+                        "executable registration exceeds accounted memory limit",
+                    );
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
+        };
         let new_id = if self.files.contains_key(&normalized) {
             None
         } else {
@@ -1186,15 +1206,12 @@ impl Host for VirtualHost {
         file.baseline = false;
         self.retained_file_count += usize::from(consumes_slot);
         self.retained_file_bytes += promoted_len;
-        let bytes = file
-            .content
-            .read()
-            .expect("virtual file decompression failed");
         if new_id.is_some() {
             self.mark_parent_directory_modified(&normalized);
         }
-        let binary_inspection_sha256 =
-            self.inspect_binary_bytes(&normalized, &bytes, engine, depth);
+        let binary_inspection_sha256 = inspection
+            .as_ref()
+            .and_then(|(bytes, _)| self.inspect_binary_bytes(&normalized, bytes, engine, depth));
         if let Some(file) = self.files.get_mut(&normalized) {
             file.binary_inspection_sha256 = binary_inspection_sha256;
         }

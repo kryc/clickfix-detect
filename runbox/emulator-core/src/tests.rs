@@ -1845,6 +1845,59 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn executable_registration_inspection_respects_memory_budget() {
+    let data = minimal_elf64();
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(data.len()),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.bin", &data).unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    assert!(matches!(
+        host.register_executable(r"C:\target.bin", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+    assert!(!host.is_executable(r"C:\target.bin"));
+    assert_eq!(host.virtual_file(r"C:\target.bin"), Some(data.as_slice()));
+    drop(held);
+    host.register_executable(r"C:\target.bin", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.is_executable(r"C:\target.bin"));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    host.add_virtual_file(r"C:\plain.txt", b"plain").unwrap();
+    let held = host.memory_budget().unwrap().reserve(data.len()).unwrap();
+    host.register_executable(r"C:\plain.txt", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.is_executable(r"C:\plain.txt"));
+    drop(held);
+}
+
+#[test]
+fn executable_registration_accounts_for_compressed_chunks() {
+    let mut data = minimal_elf64();
+    data.resize(1024, b'x');
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.bin", &data).unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.register_executable(r"C:\target.bin", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(!host.is_executable(r"C:\target.bin"));
+    drop(held);
+    host.register_executable(r"C:\target.bin", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.is_executable(r"C:\target.bin"));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn append_inspection_staging_respects_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(4),

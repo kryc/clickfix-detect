@@ -13,6 +13,7 @@ move the relevant entries into a dated section.
 - Account for legacy virtual-file move comparison and displaced-file staging.
 - Account for virtual-file deletion staging and decompression.
 - Account for inspectable virtual-file append staging and decompression.
+- Account for executable registration inspection staging and decompression.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.
