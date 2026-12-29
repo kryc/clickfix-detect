@@ -479,6 +479,9 @@ impl Runbox {
             .find(|argument| !argument.starts_with('-'))
             .map_or(".", String::as_str);
         let root = resolve_linux_access_path(&intent.current_directory, requested);
+        if !self.linux_search_path(&root, requested, "ls", 2, intent.depth)? {
+            return Ok(());
+        }
         match self.host.access_directory_for_read(&root, false) {
             Ok(true) => {}
             Ok(false) if self.host.virtual_file_id(&root).is_some() => {
@@ -537,13 +540,7 @@ impl Runbox {
             .windows(2)
             .find(|pair| pair[0] == "-name")
             .map(|pair| pair[1].as_str());
-        if !self.host.can_search_path(&root) {
-            self.emit_linux_output(
-                &[],
-                &[format!("find: {root}: Permission denied")],
-                1,
-                intent.depth,
-            );
+        if !self.linux_search_path(&root, &root, "find", 1, intent.depth)? {
             return Ok(());
         }
         let root = emulator_core::normalize_posix_path(&root);
@@ -557,6 +554,7 @@ impl Runbox {
             );
             return Ok(());
         }
+
         let mut paths = vec![root.clone()];
         let mut directories = if is_directory { vec![root] } else { Vec::new() };
         let mut errors = Vec::new();
@@ -601,6 +599,29 @@ impl Runbox {
         paths.dedup();
         self.emit_linux_output(&paths, &errors, i32::from(!errors.is_empty()), intent.depth);
         Ok(())
+    }
+
+    fn linux_search_path(
+        &mut self,
+        path: &str,
+        displayed: &str,
+        program: &str,
+        code: i32,
+        depth: usize,
+    ) -> Result<bool, RunboxError> {
+        let message = match self.host.check_path_search(path) {
+            Ok(()) => return Ok(true),
+            Err(HostError::NotDirectory) => "Not a directory",
+            Err(HostError::AccessDenied) => "Permission denied",
+            Err(error) => return Err(error.into()),
+        };
+        self.emit_linux_output(
+            &[],
+            &[format!("{program}: {displayed}: {message}")],
+            code,
+            depth,
+        );
+        Ok(false)
     }
 
     fn emulate_linux_network_tool(&mut self, program: &str, intent: &ProcessIntent) {

@@ -5527,6 +5527,42 @@ fn linux_external_directory_reads_update_access_timestamps() {
 }
 
 #[test]
+fn linux_external_ls_and_find_report_file_parent_components() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/parent", b"")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/other", b"")
+        .unwrap();
+    for (program, code) in [("ls", 2), ("find", 1)] {
+        let intent = ProcessIntent {
+            program: format!("/usr/bin/{program}"),
+            args: vec!["/tmp/parent/../other".into()],
+            command_line: format!("{program} /tmp/parent/../other"),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = runbox.process_request(intent).unwrap().unwrap();
+        assert_eq!(result.exit_code, code, "{program}");
+        assert!(result.stdout.is_empty(), "{program}");
+        assert!(
+            result
+                .stderr_lines()
+                .iter()
+                .any(|line| line.contains("Not a directory")),
+            "{program}: {:?}",
+            result.stderr_lines()
+        );
+    }
+}
+
+#[test]
 fn linux_external_find_does_not_traverse_denied_directories() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
