@@ -2683,6 +2683,106 @@ fn windows_text_utilities_with_file_operands_leave_stdin_unread() {
 }
 
 #[test]
+fn windows_text_utilities_report_missing_file_errors() {
+    for (program, args, expected) in [
+        (
+            "find.exe",
+            vec!["needle", "data.txt", "missing.txt"],
+            b"needle\n".as_slice(),
+        ),
+        (
+            "findstr.exe",
+            vec!["needle", "data.txt", "missing.txt"],
+            b"needle\n".as_slice(),
+        ),
+        (
+            "more.com",
+            vec!["data.txt", "missing.txt"],
+            b"needle\n".as_slice(),
+        ),
+        (
+            "sort.exe",
+            vec!["data.txt", "missing.txt"],
+            b"needle\n".as_slice(),
+        ),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox
+                .host_mut()
+                .add_virtual_file("/data.txt", b"needle\n")
+                .unwrap();
+            let intent = ProcessIntent {
+                program: program.into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: program.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"retained\n".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_ne!(result.exit_code, 0, "{program}, scheduled {scheduled}");
+            assert!(
+                !result.stderr.is_empty(),
+                "{program}, scheduled {scheduled}"
+            );
+            assert_eq!(result.stdout, expected, "{program}, scheduled {scheduled}");
+            assert_eq!(
+                result.stdin_consumed,
+                Some(0),
+                "{program}, scheduled {scheduled}"
+            );
+        }
+    }
+}
+
+#[test]
+fn windows_text_utilities_report_access_denied() {
+    for (program, args) in [
+        ("find.exe", vec!["needle", "data.txt"]),
+        ("findstr.exe", vec!["needle", "data.txt"]),
+        ("more.com", vec!["data.txt"]),
+        ("sort.exe", vec!["data.txt"]),
+    ] {
+        let intent = ProcessIntent {
+            program: program.into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            command_line: program.into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let mut denied = Runbox::new_linux(AnalysisLimits::default());
+        denied
+            .host_mut()
+            .add_virtual_file("/data.txt", b"needle")
+            .unwrap();
+        denied
+            .host_mut()
+            .set_virtual_file_mode("/data.txt", 0o200)
+            .unwrap();
+        let result = denied.process_request(intent).unwrap().unwrap();
+        assert_ne!(result.exit_code, 0, "{program}");
+        assert!(!result.stderr.is_empty(), "{program}");
+        assert_eq!(result.stdin_consumed, Some(0), "{program}");
+    }
+}
+
+#[test]
 fn windows_text_utilities_accept_absolute_posix_file_operands() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         for (program, args, expected) in [

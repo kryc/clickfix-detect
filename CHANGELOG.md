@@ -19,6 +19,7 @@ move the relevant entries into a dated section.
 - Execute PowerShell `-File -` input from inherited stdin in Runbox.
 - Preserve POSIX absolute file operands for modeled Windows text utilities.
 - Propagate staging memory-limit errors from recursive virtual-directory deletion.
+- Report missing or unreadable modeled Windows text-utility file operands.
 - Avoid decompressing ordinary virtual-file moves when inspection is unnecessary.
 - Correct PowerShell .NET File.Delete output and access errors.
 - Respect overwrite arguments and missing sources in PowerShell .NET file transfers.

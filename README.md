@@ -339,6 +339,7 @@ those models do not yet support inherited stdin.
 Modeled Windows `find`, `findstr`, `more` and `sort` report the stdin they
 consume; file operands and a `find` invocation without a pattern leave it unread.
 On POSIX virtual hosts these utilities also accept absolute virtual-file operands.
+Unreadable or missing file operands produce a nonzero result and diagnostic.
 Unredirected native-child stderr retains its bytes and newline boundaries
 through PowerShell process results; PowerShell redirection remains line-oriented.
 `RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;

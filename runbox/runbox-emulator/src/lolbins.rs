@@ -1,7 +1,7 @@
 use base64::Engine as _;
 use emulator_core::{
     normalize_path_for, ArtifactKind, CausalEntity, CausalRelation, Engine, EventKind, Host,
-    HostPlatform, NetworkIntent, ProcessIntent, TraceEvent, VirtualFileAttributes,
+    HostError, HostPlatform, NetworkIntent, ProcessIntent, TraceEvent, VirtualFileAttributes,
 };
 use std::collections::BTreeSet;
 use windows_script_emulator::ScriptLanguage;
@@ -270,7 +270,36 @@ impl Runbox {
         Ok(())
     }
 
-    pub(crate) fn emulate_find(&mut self, intent: &ProcessIntent, regex_mode: bool) {
+    fn windows_text_file_lines(
+        &mut self,
+        files: &[&String],
+        intent: &ProcessIntent,
+    ) -> Result<(Vec<String>, Vec<String>), RunboxError> {
+        let mut lines = Vec::new();
+        let mut errors = Vec::new();
+        for file in files {
+            let path = self.resolve_launch_path(&intent.current_directory, file);
+            match self.host.try_read_file(&path, Engine::Runbox, intent.depth) {
+                Ok(Some(bytes)) => lines.extend(
+                    String::from_utf8_lossy(&bytes)
+                        .replace("\r\n", "\n")
+                        .lines()
+                        .map(str::to_string),
+                ),
+                Ok(None) | Err(HostError::AccessDenied | HostError::NotDirectory) => {
+                    errors.push(format!("{}: cannot read {path}", intent.program));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok((lines, errors))
+    }
+
+    pub(crate) fn emulate_find(
+        &mut self,
+        intent: &ProcessIntent,
+        regex_mode: bool,
+    ) -> Result<(), RunboxError> {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(0);
         }
@@ -308,28 +337,17 @@ impl Runbox {
                 1,
                 intent.depth,
             );
-            return;
+            return Ok(());
         };
         let use_stdin = values.len() == 1;
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(if use_stdin { intent.stdin.len() } else { 0 });
         }
-        let mut input = if use_stdin {
-            intent.stdin_lines()
+        let (input, errors) = if use_stdin {
+            (intent.stdin_lines(), Vec::new())
         } else {
-            Vec::new()
+            self.windows_text_file_lines(&values[1..], intent)?
         };
-        for file in values.iter().skip(1) {
-            let path = self.resolve_launch_path(&intent.current_directory, file);
-            if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
-                input.extend(
-                    String::from_utf8_lossy(&bytes)
-                        .replace("\r\n", "\n")
-                        .lines()
-                        .map(str::to_string),
-                );
-            }
-        }
         let pattern_value = pattern.trim_matches('"');
         let regex = (!literal)
             .then(|| {
@@ -360,11 +378,16 @@ impl Runbox {
                 matched != invert
             })
             .collect::<Vec<_>>();
-        let exit_code = i32::from(stdout.is_empty());
-        self.emit_utility_result(&stdout, &[], exit_code, intent.depth);
+        let exit_code = if errors.is_empty() {
+            i32::from(stdout.is_empty())
+        } else {
+            2
+        };
+        self.emit_utility_result(&stdout, &errors, exit_code, intent.depth);
+        Ok(())
     }
 
-    pub(crate) fn emulate_more(&mut self, intent: &ProcessIntent) {
+    pub(crate) fn emulate_more(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         let files = intent
             .args
             .iter()
@@ -380,26 +403,21 @@ impl Runbox {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(if use_stdin { intent.stdin.len() } else { 0 });
         }
-        let mut stdout = if use_stdin {
-            intent.stdin_lines()
+        let (stdout, errors) = if use_stdin {
+            (intent.stdin_lines(), Vec::new())
         } else {
-            Vec::new()
+            self.windows_text_file_lines(&files, intent)?
         };
-        for argument in files {
-            let path = self.resolve_launch_path(&intent.current_directory, argument);
-            if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
-                stdout.extend(
-                    String::from_utf8_lossy(&bytes)
-                        .replace("\r\n", "\n")
-                        .lines()
-                        .map(str::to_string),
-                );
-            }
-        }
-        self.emit_utility_result(&stdout, &[], 0, intent.depth);
+        self.emit_utility_result(
+            &stdout,
+            &errors,
+            i32::from(!errors.is_empty()),
+            intent.depth,
+        );
+        Ok(())
     }
 
-    pub(crate) fn emulate_sort(&mut self, intent: &ProcessIntent) {
+    pub(crate) fn emulate_sort(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         let files = intent
             .args
             .iter()
@@ -415,22 +433,11 @@ impl Runbox {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(if use_stdin { intent.stdin.len() } else { 0 });
         }
-        let mut stdout = if use_stdin {
-            intent.stdin_lines()
+        let (mut stdout, errors) = if use_stdin {
+            (intent.stdin_lines(), Vec::new())
         } else {
-            Vec::new()
+            self.windows_text_file_lines(&files, intent)?
         };
-        for argument in files {
-            let path = self.resolve_launch_path(&intent.current_directory, argument);
-            if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
-                stdout.extend(
-                    String::from_utf8_lossy(&bytes)
-                        .replace("\r\n", "\n")
-                        .lines()
-                        .map(str::to_string),
-                );
-            }
-        }
         stdout.sort_by_key(|line| line.to_ascii_lowercase());
         if intent
             .args
@@ -439,7 +446,13 @@ impl Runbox {
         {
             stdout.reverse();
         }
-        self.emit_utility_result(&stdout, &[], 0, intent.depth);
+        self.emit_utility_result(
+            &stdout,
+            &errors,
+            i32::from(!errors.is_empty()),
+            intent.depth,
+        );
+        Ok(())
     }
 
     pub(crate) fn emulate_where(&mut self, intent: &ProcessIntent) {

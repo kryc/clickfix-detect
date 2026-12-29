@@ -564,22 +564,10 @@ impl Runbox {
                 self.emulate_reg(&intent.args, intent.depth);
                 Ok(())
             }
-            "find" | "find.exe" => {
-                self.emulate_find(intent, false);
-                Ok(())
-            }
-            "findstr" | "findstr.exe" => {
-                self.emulate_find(intent, true);
-                Ok(())
-            }
-            "more" | "more.com" => {
-                self.emulate_more(intent);
-                Ok(())
-            }
-            "sort" | "sort.exe" => {
-                self.emulate_sort(intent);
-                Ok(())
-            }
+            "find" | "find.exe" => self.emulate_find(intent, false),
+            "findstr" | "findstr.exe" => self.emulate_find(intent, true),
+            "more" | "more.com" => self.emulate_more(intent),
+            "sort" | "sort.exe" => self.emulate_sort(intent),
             "xcopy" | "xcopy.exe" | "robocopy" | "robocopy.exe" => {
                 self.emulate_copy_utility(program, intent)
             }
