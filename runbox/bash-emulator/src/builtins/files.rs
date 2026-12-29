@@ -141,7 +141,18 @@ pub(super) fn touch(
         .filter(|argument| !argument.starts_with('-'))
     {
         let path = emulator.runtime.resolve_access_path(path);
-        match host.write_file(&path, &[], true, Engine::Bash, depth) {
+        let touched = host
+            .write_file(&path, &[], true, Engine::Bash, depth)
+            .and_then(|()| {
+                if let Some(mut timestamps) = host.file_timestamps(&path) {
+                    let now = host.virtual_time().unix_millis;
+                    timestamps.accessed_millis = now;
+                    timestamps.modified_millis = now;
+                    host.set_file_timestamps(&path, timestamps, Engine::Bash, depth)?;
+                }
+                Ok(())
+            });
+        match touched {
             Ok(()) => {}
             Err(HostError::AccessDenied) => {
                 output

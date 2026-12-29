@@ -266,7 +266,8 @@ access denied. Bash `cat` reports permission errors separately from missing
 files. PowerShell copies preserve file modes and recursive directory copies and
 moves preserve directory modes.
 Bash `touch` creates missing files without replacing the contents of existing
-files, even when their contents are not readable.
+files, even when their contents are not readable. It updates file access and
+modification times using the virtual clock.
 Missing or unreadable Bash input redirections fail without executing the command.
 Bash opens output redirects before running the command, and preserves opened
 virtual write handles across permission changes.

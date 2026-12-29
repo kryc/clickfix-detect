@@ -869,6 +869,34 @@ fn touching_unreadable_files_preserves_their_contents() {
 }
 
 #[test]
+fn touch_updates_access_and_modification_times_without_changing_creation() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/clock", b"unchanged").unwrap();
+    host.set_virtual_file_timestamps(
+        "/tmp/clock",
+        emulator_core::VirtualTimestamps {
+            created_millis: 10,
+            modified_millis: 20,
+            accessed_millis: 30,
+        },
+    )
+    .unwrap();
+    BashEmulator::new()
+        .emulate("touch /tmp/clock", &mut host, 0)
+        .unwrap();
+    let now = host.virtual_time().unix_millis;
+    assert_eq!(
+        host.virtual_file_timestamps("/tmp/clock"),
+        Some(emulator_core::VirtualTimestamps {
+            created_millis: 10,
+            modified_millis: now,
+            accessed_millis: now,
+        })
+    );
+    assert_eq!(host.virtual_file("/tmp/clock"), Some(&b"unchanged"[..]));
+}
+
+#[test]
 fn chmod_readonly_blocks_redirected_writes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/protected", b"original")
