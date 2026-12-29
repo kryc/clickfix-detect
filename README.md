@@ -411,6 +411,8 @@ decompressed output during expansion.
 PowerShell ZIP extraction also accounts for its source archive while extracted
 files are staged and written.
 PowerShell archive commands propagate resource errors from source-file reads.
+Runbox archive extraction and cabinet creation likewise propagate source-read
+resource errors instead of reporting those files as missing.
 Host-trait handle reads report a host memory-limit error. The read-only range
 accessor returns a memory-limit error without recording an event. With a
 configured memory limit, unlinked-file handle reads and positioned writes bypass

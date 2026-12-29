@@ -2,7 +2,8 @@ use std::io::{Cursor, Read};
 
 use emulator_core::memory::{MemoryBudget, MemoryReservation};
 use emulator_core::{
-    ArtifactKind, CausalEntity, CausalRelation, Engine, Host, HostPlatform, ProcessIntent,
+    ArtifactKind, CausalEntity, CausalRelation, Engine, Host, HostError, HostPlatform,
+    ProcessIntent,
 };
 use zip::ZipArchive;
 
@@ -23,7 +24,7 @@ impl Runbox {
             || replace_extension(&source, "cab"),
             |path| resolve_process_path(&intent.current_directory, path),
         );
-        let Some(bytes) = self.host.read_file(&source, Engine::Runbox, intent.depth) else {
+        let Some(bytes) = self.read_archive_source(&source, intent.depth)? else {
             self.emit_utility_result(&[], &[format!("File not found: {source}")], 1, intent.depth);
             return Ok(());
         };
@@ -139,7 +140,7 @@ impl Runbox {
         destination: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
-        let Some(bytes) = self.host.read_file(source, Engine::Runbox, depth) else {
+        let Some(bytes) = self.read_archive_source(source, depth)? else {
             self.emit_utility_result(&[], &[format!("File not found: {source}")], 1, depth);
             return Ok(());
         };
@@ -219,6 +220,19 @@ impl Runbox {
         }
         self.emit_utility_result(&["Archive expanded.".into()], &[], 0, depth);
         Ok(())
+    }
+
+    fn read_archive_source(
+        &mut self,
+        path: &str,
+        depth: usize,
+    ) -> Result<Option<Vec<u8>>, RunboxError> {
+        match self.host.try_read_file(path, Engine::Runbox, depth) {
+            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+                Ok(None)
+            }
+            result => result.map_err(Into::into),
+        }
     }
 
     fn create_tar(&mut self, inputs: &[String], current_directory: &str, depth: usize) -> Vec<u8> {

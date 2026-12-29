@@ -43,7 +43,7 @@ fn zip_test_intent() -> ProcessIntent {
 }
 
 #[test]
-fn tar_and_cab_staging_enforces_shared_memory_budget() {
+fn tar_and_cab_source_reads_enforce_shared_memory_budget() {
     let mut source = Runbox::default();
     source
         .host_mut()
@@ -102,8 +102,10 @@ fn tar_and_cab_staging_enforces_shared_memory_budget() {
             .unwrap()
             .reserve(budget - 3)
             .unwrap();
-        let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
-        assert_ne!(result.exit_code, 0);
+        assert!(matches!(
+            runbox.process_request(zip_test_intent()),
+            Err(emulator_core::HostError::MemoryLimit)
+        ));
         assert!(runbox.host().snapshot().limits_reached > 0);
         assert!(runbox.host().virtual_file(r"C:\out\first").is_none());
         assert_eq!(runbox.host().memory_budget().unwrap().used(), budget - 3);
@@ -2672,6 +2674,58 @@ fn powershell_encoded_command_preserves_lossy_text_decoding() {
             .unwrap()
             .unwrap();
         assert_eq!(result.stdout, "\u{fffd}\n".as_bytes());
+    }
+}
+
+#[test]
+fn archive_utilities_propagate_source_read_memory_errors() {
+    for (program, args) in [
+        ("makecab.exe", vec![r"C:\input"]),
+        ("expand.exe", vec![r"C:\input"]),
+        ("extrac32.exe", vec![r"C:\input"]),
+        ("tar.exe", vec!["-xf", r"C:\input"]),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(3),
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\input", b"data")
+                .unwrap();
+            let intent = ProcessIntent {
+                program: program.into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: "archive source memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            if scheduled {
+                runbox.process_intent(intent.clone()).unwrap();
+                assert!(
+                    matches!(
+                        runbox.run_next_process_slice(),
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                    ),
+                    "{program}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        runbox.process_request(intent.clone()),
+                        Err(emulator_core::HostError::MemoryLimit)
+                    ),
+                    "{program}"
+                );
+            }
+            let mut missing = Runbox::new(AnalysisLimits::default());
+            let result = missing.process_request(intent).unwrap().unwrap();
+            assert_ne!(result.exit_code, 0, "{program}");
+        }
     }
 }
 
