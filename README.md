@@ -100,6 +100,8 @@ Recursive PowerShell copies and moves preserve POSIX subtree boundaries and
 virtual directory modes.
 Recursive PowerShell removal also distinguishes POSIX backslashes in filenames
 from directory separators.
+PowerShell direct POSIX access checks traversal permissions before resolving
+parent components.
 Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.

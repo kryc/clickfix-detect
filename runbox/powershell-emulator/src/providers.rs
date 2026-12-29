@@ -1008,7 +1008,11 @@ impl PowerShellEmulator {
             };
             return ProviderPath {
                 provider: Provider::FileSystem,
-                path: emulator_core::normalize_posix_path(&path),
+                path: if path.split('/').any(|component| component == "..") {
+                    path
+                } else {
+                    emulator_core::normalize_posix_path(&path)
+                },
             };
         }
         let input = input.trim().trim_matches(['\'', '"']);

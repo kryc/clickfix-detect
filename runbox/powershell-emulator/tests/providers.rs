@@ -7,6 +7,23 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
+fn powershell_posix_paths_check_search_before_parent_components() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/data", b"private").unwrap();
+    assert!(host.set_virtual_directory_mode("/tmp/locked", 0).unwrap());
+    assert_eq!(
+        run(&mut emulator, &mut host, "Test-Path '/tmp/locked/../data'"),
+        Some(Value::Bool(false))
+    );
+    emulator
+        .emulate("Get-Content '/tmp/locked/../data'", &mut host, 0)
+        .unwrap();
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+}
+
+#[test]
 fn powershell_file_content_preserves_posix_paths() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

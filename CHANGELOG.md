@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Check POSIX traversal permissions before resolving PowerShell parent path components.
 - Prevent recursive PowerShell removal from selecting unrelated POSIX backslash-named files.
 - Preserve POSIX paths and permissions in recursive PowerShell copies and moves.
 - Enumerate POSIX PowerShell directories with correct names, boundaries and access checks.
