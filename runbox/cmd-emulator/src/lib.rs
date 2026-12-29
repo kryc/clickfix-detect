@@ -416,10 +416,7 @@ impl CmdEmulator {
             return Ok(BatchCallStart::NotHandled);
         }
         let Some((index, call_document)) = parts.iter().enumerate().find_map(|(index, part)| {
-            if part.operator != ChainOperator::Always
-                || part.command.group.is_some()
-                || !part.command.redirections.is_empty()
-            {
+            if part.command.group.is_some() || !part.command.redirections.is_empty() {
                 return None;
             }
             let CommandKind::Simple { command, .. } = &part.command.kind else {
@@ -446,6 +443,21 @@ impl CmdEmulator {
         if prelude.exited || self.has_batch_action() {
             return Ok(BatchCallStart::Completed(prelude));
         }
+        let continuation = BatchContinuation {
+            document: document.clone(),
+            program: Program {
+                parts: parts[index + 1..].to_vec(),
+            },
+        };
+        let should_run = match parts[index].operator {
+            ChainOperator::Always | ChainOperator::Pipe => true,
+            ChainOperator::OnSuccess => prelude.code == 0,
+            ChainOperator::OnFailure => prelude.code != 0,
+        };
+        if !should_run {
+            self.resume_batch_continuation(&continuation, &mut prelude, host, depth)?;
+            return Ok(BatchCallStart::Completed(prelude));
+        }
         let started = self.start_plain_batch_call(
             &call_document,
             depth,
@@ -456,12 +468,6 @@ impl CmdEmulator {
             pending,
             host,
         )?;
-        let continuation = BatchContinuation {
-            document: document.clone(),
-            program: Program {
-                parts: parts[index + 1..].to_vec(),
-            },
-        };
         match started {
             BatchCallStart::Started => {
                 result.stdout.extend(prelude.stdout);

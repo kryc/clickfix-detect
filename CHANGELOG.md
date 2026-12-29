@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Continue conditional batch label calls without native recursion.
 - Continue unconditional label calls later in non-pipeline command chains.
 - Extend chained batch call continuations to supported expanded labels.
 - Use iterative continuations for literal leading batch calls in command chains.

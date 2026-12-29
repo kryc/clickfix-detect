@@ -185,6 +185,38 @@ fn later_chained_calls_preserve_prelude_and_output_trace() {
 }
 
 #[test]
+fn conditional_chained_calls_follow_prior_status_without_extra_expansion() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "echo pass && call :ok & echo A\nmissing-tool && call :bad & echo B\nmissing-tool || call :ok & echo C\necho pass || call :bad & echo D\ngoto :eof\n:ok\necho ok\nexit /b\n:bad\necho wrong\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["pass", "ok", "A", "B", "ok", "C", "pass", "D"]
+    );
+
+    let mut expected_host = self::host();
+    let expected = CmdEmulator::new()
+        .emulate_batch("echo pass & echo %RANDOM%", &mut expected_host, 0)
+        .unwrap()
+        .stdout;
+    let mut actual_host = self::host();
+    let actual = CmdEmulator::new()
+        .emulate_batch(
+            "echo pass || call :%RANDOM% & echo %RANDOM%",
+            &mut actual_host,
+            0,
+        )
+        .unwrap()
+        .stdout;
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn chained_prelude_can_return_before_call() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -461,7 +493,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_chained_calls() {
-    for mode in 0..4 {
+    for mode in 0..5 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             match mode {
@@ -475,6 +507,10 @@ fn check_deep_chained_calls() {
                 )),
                 3 => script.push_str(&format!(
                     ":level{index}\necho before & call :level{} & echo returned\nexit /b\n",
+                    index + 1
+                )),
+                4 => script.push_str(&format!(
+                    ":level{index}\necho before && call :level{} & echo returned\nexit /b\n",
                     index + 1
                 )),
                 _ => script.push_str(&format!(
@@ -492,10 +528,10 @@ fn check_deep_chained_calls() {
         let result = CmdEmulator::new()
             .emulate_batch(&script, &mut host, 0)
             .unwrap();
-        assert_eq!(result.stdout.len(), if mode == 3 { 801 } else { 401 });
+        assert_eq!(result.stdout.len(), if mode >= 3 { 801 } else { 401 });
         assert_eq!(
             result.stdout.first().map(String::as_str),
-            Some(if mode == 3 { "before" } else { "inner" })
+            Some(if mode >= 3 { "before" } else { "inner" })
         );
         assert_eq!(
             result.stdout.iter().filter(|line| *line == "inner").count(),
