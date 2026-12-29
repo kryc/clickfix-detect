@@ -352,6 +352,7 @@ Bash `-c` command text is also accounted for the lifetime of the process.
 Associated Bash, PowerShell and batch script text is also accounted.
 WScript and MSHTA propagate virtual-file resource errors instead of treating
 them as missing files.
+Decoded WScript and MSHTA virtual-file text shares the budget with child processes.
 With default field splitting, Bash `read` preserves carriage returns and
 non-ASCII whitespace in input values.
 Bash `read` uses the configured `IFS` and preserves the final variable's remainder.

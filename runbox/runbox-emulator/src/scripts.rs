@@ -110,7 +110,13 @@ impl Runbox {
             Err(error) => return Err(error.into()),
         };
         if let Some(bytes) = bytes {
-            let document = String::from_utf8_lossy(&bytes);
+            let (document, _reservation) = self.stage_process_script(
+                &bytes,
+                Engine::Mshta,
+                depth,
+                "MSHTA document memory limit reached",
+            )?;
+            drop(bytes);
             self.emulate_windows_script(
                 &document,
                 ScriptLanguage::JScript,
@@ -163,7 +169,13 @@ impl Runbox {
             );
             return Ok(());
         };
-        let script = String::from_utf8_lossy(&bytes);
+        let (script, _reservation) = self.stage_process_script(
+            &bytes,
+            Engine::Wscript,
+            depth,
+            "WSH script memory limit reached",
+        )?;
+        drop(bytes);
         let language = if extension(path) == "vbs" {
             ScriptLanguage::VBScript
         } else {
