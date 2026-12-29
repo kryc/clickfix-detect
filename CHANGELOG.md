@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support filename patterns and recursive PowerShell .NET directory searches.
 - Move cmd batch continuation machinery into a dedicated module.
 - Account for live-file range reads against the shared memory budget.
 - Support cmd input redirection from virtual files.

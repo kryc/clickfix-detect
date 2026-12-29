@@ -1087,6 +1087,94 @@ fn dotnet_getfiles_lists_only_direct_files_in_the_requested_directory() {
 }
 
 #[test]
+fn dotnet_getfiles_applies_patterns_and_search_scope() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    for path in [
+        "/tmp/base/root.txt",
+        "/tmp/base/UPPER.TXT",
+        "/tmp/base/nested/child.txt",
+        "/tmp/base-sibling/not.txt",
+    ] {
+        host.add_virtual_file(path, b"x").unwrap();
+    }
+    let result = emulator
+        .emulate(
+            r"
+            [IO.Directory]::GetFiles('/tmp/base', '*.txt')
+            '---'
+            [IO.Directory]::GetFiles('/tmp/base', '*.txt', [IO.SearchOption]::AllDirectories)
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "/tmp/base/root.txt",
+            "---",
+            "/tmp/base/nested/child.txt",
+            "/tmp/base/root.txt"
+        ]
+    );
+
+    host.set_virtual_directory_mode("/tmp/base/nested", 0)
+        .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator
+        .emulate(
+            r"try { [IO.Directory]::GetFiles('/tmp/base', '*', [IO.SearchOption]::AllDirectories) } catch { 'denied' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["denied"]);
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"try { [IO.Directory]::GetFiles('/tmp/base', '*', 42) } catch { 'invalid' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["invalid"]);
+}
+
+#[test]
+fn dotnet_getfiles_windows_patterns_ignore_case() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\base\UPPER.TXT", b"x")
+        .unwrap();
+    host.add_virtual_file(r"C:\Temp\base\sub\child.txt", b"x")
+        .unwrap();
+    host.add_virtual_file(r"C:\Temp\base\plain", b"x").unwrap();
+    let result = emulator
+        .emulate(
+            r"[IO.Directory]::GetFiles('C:\Temp\base', '*.txt', [IO.SearchOption]::AllDirectories)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [r"c:\temp\base\sub\child.txt", r"c:\temp\base\upper.txt"]
+    );
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator
+        .emulate(
+            r"[IO.Directory]::GetFiles('C:\Temp\base', '*.*')",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [r"c:\temp\base\plain", r"c:\temp\base\upper.txt"]
+    );
+}
+
+#[test]
 fn dotnet_getfiles_preserves_windows_directory_boundaries() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
