@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use base64::Engine as _;
 use emulator_core::{
-    AnalysisLimits, BinaryFormat, CausalRelation, Engine, EventKind, Host, NetworkResponse,
-    ProcessIntent, ProcessResult,
+    AnalysisLimits, BinaryFormat, CausalRelation, Engine, EventKind, Host, HostPlatform,
+    NetworkResponse, ProcessIntent, ProcessResult,
 };
 use flate2::{write::GzEncoder, Compression};
 use powershell_emulator::PowerShellEmulator;
@@ -2680,6 +2680,70 @@ fn windows_text_utilities_with_file_operands_leave_stdin_unread() {
         .unwrap()
         .unwrap();
     assert_eq!(result.stdout, b"needle file\nretained\n");
+}
+
+#[test]
+fn windows_text_utilities_accept_absolute_posix_file_operands() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        for (program, args, expected) in [
+            (
+                "find.exe",
+                vec!["/i", "needle", "/data.txt"],
+                b"Needle file\n".as_slice(),
+            ),
+            (
+                "findstr.exe",
+                vec!["/i", "needle", "/data.txt"],
+                b"Needle file\n".as_slice(),
+            ),
+            ("more.com", vec!["/data.txt"], b"Needle file\n".as_slice()),
+            (
+                "sort.exe",
+                vec!["/r", "/data.txt"],
+                b"Needle file\n".as_slice(),
+            ),
+            ("find.exe", vec!["needle", "/missing.txt"], b"".as_slice()),
+        ] {
+            for scheduled in [false, true] {
+                let mut runbox = match platform {
+                    HostPlatform::Linux => Runbox::new_linux(AnalysisLimits::default()),
+                    HostPlatform::MacOs => Runbox::new_macos(AnalysisLimits::default()),
+                    HostPlatform::Windows => unreachable!(),
+                };
+                runbox
+                    .host_mut()
+                    .add_virtual_file("/data.txt", b"Needle file\n")
+                    .unwrap();
+                let intent = ProcessIntent {
+                    program: program.into(),
+                    args: args.iter().map(|arg| (*arg).into()).collect(),
+                    command_line: program.into(),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: b"needle stdin\n".to_vec(),
+                    current_directory: "/".into(),
+                    causes: Vec::new(),
+                };
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .unwrap()
+                        .unwrap()
+                        .result
+                        .unwrap()
+                } else {
+                    runbox.process_request(intent).unwrap().unwrap()
+                };
+                assert_eq!(
+                    result.stdin_consumed,
+                    Some(0),
+                    "{platform:?}: {program} {args:?}"
+                );
+                assert_eq!(result.stdout, expected, "{platform:?}: {program} {args:?}");
+            }
+        }
+    }
 }
 
 #[test]

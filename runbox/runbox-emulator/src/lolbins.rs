@@ -10,6 +10,14 @@ use crate::artifacts::{first_url, urls};
 use crate::command_line::{find_argument, infer_http_method, resolve_process_path, wildcard_match};
 use crate::{Runbox, RunboxError};
 
+fn text_utility_operand(argument: &str, platform: HostPlatform, options: &[&str]) -> bool {
+    !argument.starts_with('/')
+        || (platform != HostPlatform::Windows
+            && !options
+                .iter()
+                .any(|option| argument.eq_ignore_ascii_case(option)))
+}
+
 impl Runbox {
     pub(crate) fn dispatch_lolbin_utility(
         &mut self,
@@ -282,7 +290,16 @@ impl Runbox {
         let values = intent
             .args
             .iter()
-            .filter(|argument| !argument.starts_with('/'))
+            .filter(|argument| {
+                text_utility_operand(
+                    argument,
+                    self.host.platform(),
+                    &[
+                        "/b", "/c", "/e", "/i", "/l", "/m", "/n", "/o", "/p", "/r", "/s", "/v",
+                        "/x", "/off", "/offline", "/?",
+                    ],
+                )
+            })
             .collect::<Vec<_>>();
         let Some(pattern) = values.first() else {
             self.emit_utility_result(
@@ -351,7 +368,13 @@ impl Runbox {
         let files = intent
             .args
             .iter()
-            .filter(|argument| !argument.starts_with('/'))
+            .filter(|argument| {
+                text_utility_operand(
+                    argument,
+                    self.host.platform(),
+                    &["/c", "/e", "/p", "/s", "/t", "/?"],
+                )
+            })
             .collect::<Vec<_>>();
         let use_stdin = files.is_empty();
         if let Some(frame) = self.process_frames.last_mut() {
@@ -380,7 +403,13 @@ impl Runbox {
         let files = intent
             .args
             .iter()
-            .filter(|argument| !argument.starts_with('/'))
+            .filter(|argument| {
+                text_utility_operand(
+                    argument,
+                    self.host.platform(),
+                    &["/r", "/m", "/l", "/rec", "/t", "/o", "/?"],
+                )
+            })
             .collect::<Vec<_>>();
         let use_stdin = files.is_empty();
         if let Some(frame) = self.process_frames.last_mut() {
