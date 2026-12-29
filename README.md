@@ -413,6 +413,8 @@ files are staged and written.
 Runbox ZIP, TAR and synthetic CAB extraction do the same.
 Runbox cabinet creation reserves its source and encoded output together and
 uses fallible staging before writing the destination.
+Runbox TAR creation also uses fallible, budgeted staging for the archive and
+each source file.
 PowerShell archive commands propagate resource errors from source-file reads.
 Runbox archive extraction and cabinet creation likewise propagate source-read
 resource errors instead of reporting those files as missing. TAR creation

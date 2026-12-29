@@ -141,7 +141,8 @@ impl Runbox {
         }
         if operation.contains('c') {
             let inputs = tar_input_arguments(&intent.args, operation);
-            let bytes = self.create_tar(&inputs, &intent.current_directory, intent.depth)?;
+            let (bytes, _reservation) =
+                self.create_tar(&inputs, &intent.current_directory, intent.depth)?;
             self.host
                 .write_file(&archive, &bytes, false, Engine::Runbox, intent.depth)?;
             self.host.add_artifact(
@@ -273,13 +274,33 @@ impl Runbox {
         inputs: &[String],
         current_directory: &str,
         depth: usize,
-    ) -> Result<Vec<u8>, RunboxError> {
+    ) -> Result<(Vec<u8>, Option<MemoryReservation>), RunboxError> {
         let mut archive = Vec::new();
+        let reservation = self
+            .host
+            .memory_budget()
+            .map(|budget| budget.reserve(0))
+            .transpose();
+        let mut reservation = reservation.map_err(|_| self.tar_memory_error(depth))?;
         for input in inputs {
             let path = resolve_archive_path(self.host.platform(), current_directory, input);
             let Some(bytes) = self.read_archive_source(&path, depth)? else {
                 continue;
             };
+            let input_reservation = self
+                .host
+                .memory_budget()
+                .map(|budget| budget.reserve(bytes.len()))
+                .transpose();
+            let _input_reservation = input_reservation.map_err(|_| self.tar_memory_error(depth))?;
+            let entry_len = bytes
+                .len()
+                .div_ceil(512)
+                .checked_mul(512)
+                .and_then(|length| length.checked_add(512))
+                .ok_or_else(|| self.tar_memory_error(depth))?;
+            grow_tar_buffer(&mut archive, &mut reservation, entry_len)
+                .map_err(|()| self.tar_memory_error(depth))?;
             let separator = if self.host.platform() == HostPlatform::Windows {
                 '\\'
             } else {
@@ -288,9 +309,28 @@ impl Runbox {
             let name = path.rsplit(separator).next().unwrap_or("file.bin");
             append_tar_entry(&mut archive, name, &bytes);
         }
+        grow_tar_buffer(&mut archive, &mut reservation, 1_024)
+            .map_err(|()| self.tar_memory_error(depth))?;
         archive.resize(archive.len() + 1_024, 0);
-        Ok(archive)
+        Ok((archive, reservation))
     }
+
+    fn tar_memory_error(&mut self, depth: usize) -> RunboxError {
+        self.host
+            .record_resource_limit(Engine::Runbox, depth, "tar memory limit reached");
+        HostError::MemoryLimit.into()
+    }
+}
+
+fn grow_tar_buffer(
+    archive: &mut Vec<u8>,
+    reservation: &mut Option<MemoryReservation>,
+    additional: usize,
+) -> Result<(), ()> {
+    if let Some(reservation) = reservation {
+        reservation.grow(additional).map_err(|_| ())?;
+    }
+    archive.try_reserve_exact(additional).map_err(|_| ())
 }
 
 fn positional_arguments(arguments: &[String]) -> Vec<&str> {

@@ -2847,6 +2847,66 @@ fn archive_utilities_propagate_source_read_memory_errors() {
 }
 
 #[test]
+fn tar_creation_staging_respects_memory_budget() {
+    for (size, output_len, high_water, scheduled, enough) in [
+        (1, 2_048, 2_048, false, false),
+        (1, 2_048, 2_048, true, true),
+        (2_000, 3_584, 4_560, false, false),
+        (2_000, 3_584, 4_560, true, true),
+    ] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(high_water - usize::from(!enough)),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\first", &vec![b'a'; size])
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "tar.exe".into(),
+            args: ["-cf", r"C:\out.tar", r"C:\first"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            command_line: "tar staging memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .map(|record| record.and_then(|record| record.result))
+                .map_err(|error| {
+                    matches!(
+                        error,
+                        RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                    )
+                })
+        } else {
+            runbox
+                .process_request(intent)
+                .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+        };
+        if enough {
+            assert_eq!(result.unwrap().unwrap().exit_code, 0);
+            assert_eq!(
+                runbox.host().virtual_file(r"C:\out.tar").unwrap().len(),
+                output_len
+            );
+        } else {
+            assert!(matches!(result, Err(true)));
+            assert!(runbox.host().snapshot().limits_reached > 0);
+            assert!(runbox.host().virtual_file(r"C:\out.tar").is_none());
+        }
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn tar_creation_propagates_source_read_memory_errors_without_partial_output() {
     for (scheduled, existing) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut runbox = Runbox::new(AnalysisLimits {
