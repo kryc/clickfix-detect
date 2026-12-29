@@ -331,8 +331,9 @@ PowerShell propagates its current location through command, process, and
 modeled COM launch paths.
 PowerShell `-Command -` and `-File -` read command text from inherited stdin;
 `[Console]::ReadLine()` consumes inherited input line by line. Direct modeled
-native child commands also share that inherited cursor; pipeline input and other
-PowerShell stdin uses are not yet modeled. Cmd and batch scripts pass inherited stdin
+native child commands also share that inherited cursor; pipeline objects are
+rendered as UTF-8 lines for native children without consuming inherited stdin.
+Other PowerShell stdin uses are not yet modeled. Cmd and batch scripts pass inherited stdin
 to external children and track reported consumption, but cmd's internal pipe
 model remains line-oriented. Cmd pipeline readers share a cursor, and input
 redirection reads virtual files without consuming inherited stdin.

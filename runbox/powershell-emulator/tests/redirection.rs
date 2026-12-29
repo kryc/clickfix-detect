@@ -27,6 +27,20 @@ fn success_output_redirects_to_a_utf16le_virtual_file() {
 }
 
 #[test]
+fn pipeline_output_redirects_without_leaking_intermediate_values() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator
+        .emulate("Write-Output 'abc' | Write-Output > test.txt", &mut host, 0)
+        .unwrap();
+    assert!(result.stdout.is_empty());
+    let result = emulator
+        .emulate("Get-Content test.txt", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["abc"]);
+}
+
+#[test]
 fn append_redirection_preserves_existing_content_and_one_bom() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

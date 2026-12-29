@@ -34,8 +34,58 @@ fn native_command_stdin_tracks_deferred_and_pipeline_inputs() {
         .unwrap();
     let intents = host.take_process_intents();
     assert_eq!(intents.len(), 1);
-    assert!(intents[0].stdin.is_empty());
+    assert_eq!(intents[0].stdin, b"generated\n");
     assert_eq!(emulator.stdin_consumed(), Some(9));
+}
+
+#[test]
+fn host_output_is_not_sent_to_native_pipeline_stdin() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator
+        .emulate("Write-Host 'display' | cmd.exe /c echo test", &mut host, 0)
+        .unwrap();
+    let intents = host.take_process_intents();
+    assert_eq!(result.stdout.first().map(String::as_str), Some("display"));
+    assert_eq!(intents.len(), 1);
+    assert!(intents[0].stdin.is_empty());
+}
+
+#[test]
+fn native_pipeline_receives_each_output_value_as_a_line() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    emulator
+        .emulate(
+            "Write-Output 'one' 'two' | cmd.exe /c echo test",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let intents = host.take_process_intents();
+    assert_eq!(intents.len(), 1);
+    assert_eq!(intents[0].stdin, b"one\ntwo\n");
+}
+
+#[test]
+fn nested_pipeline_preserves_host_output_and_forwards_objects() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator
+        .emulate(
+            "function produce { Write-Host 'display'; Write-Output 'one' 'two' }; produce | cmd.exe /c echo test",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let intents = host.take_process_intents();
+    assert_eq!(
+        result.stdout.first().map(String::as_str),
+        Some("display"),
+        "{intents:?}"
+    );
+    assert_eq!(intents.len(), 1);
+    assert_eq!(intents[0].stdin, b"one\ntwo\n");
 }
 
 #[test]

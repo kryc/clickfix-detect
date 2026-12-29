@@ -261,7 +261,7 @@ impl PowerShellEmulator {
                     })
                     .collect::<Result<Vec<_>, _>>()?
                     .join(" ");
-                self.push_stdout(output.clone(), !no_newline);
+                self.push_host_stdout(output.clone(), !no_newline);
                 host.emit(
                     TraceEvent::new(
                         depth,
@@ -271,7 +271,7 @@ impl PowerShellEmulator {
                     )
                     .with_data("value", limited(&output, 1_024)),
                 );
-                Ok(Some(Value::String(output)))
+                Ok(Some(Value::Null))
             }
             "invoke-expression" | "iex" => {
                 let value = self.eval_joined_arguments(parser, arguments, host, depth)?;

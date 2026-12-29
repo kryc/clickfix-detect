@@ -68,7 +68,7 @@ impl PowerShellEmulator {
                 if Self::parsed_statement_emits_value(statement) {
                     self.emit_value(value.clone());
                     if self.output_capture_depth == 0
-                        && !self.statement_writes_stdout(parser, statement_text)
+                        && !self.parsed_statement_writes_stdout(parser, statement)
                     {
                         self.append_stdout(value);
                     }
@@ -253,9 +253,12 @@ impl PowerShellEmulator {
                     self.variables.insert("input".into(), input.clone());
                     let start = self.emitted_values.len();
                     let previous = self.pipeline_input_active;
+                    let previous_output = self.pipeline_output_suppressed;
                     self.pipeline_input_active = previous || index > 0;
+                    self.pipeline_output_suppressed = previous_output || index + 1 < segments.len();
                     let result = self.execute_parsed_statement(parser, segment, host, depth);
                     self.pipeline_input_active = previous;
+                    self.pipeline_output_suppressed = previous_output;
                     let result = result?;
                     let output = self.emitted_values.split_off(start);
                     input = if output.is_empty() {
@@ -761,11 +764,9 @@ impl PowerShellEmulator {
         depth: usize,
     ) -> Result<(Option<Value>, Vec<Value>), PowerShellError> {
         let start = self.emitted_values.len();
-        let stdout_start = self.stdout.len();
         self.output_capture_depth += 1;
         let result = self.execute_script(parser, script, host, depth);
         self.output_capture_depth = self.output_capture_depth.saturating_sub(1);
-        self.stdout.truncate(stdout_start);
         let output = self.emitted_values.split_off(start);
         Ok((result?, output))
     }
@@ -831,5 +832,14 @@ impl PowerShellEmulator {
                     "write-output" | "write-host"
                 )
             })
+    }
+
+    fn parsed_statement_writes_stdout(&self, parser: &ParsedSource, statement: &Statement) -> bool {
+        if let StatementKind::Pipeline(segments) = &statement.kind {
+            return segments
+                .last()
+                .is_some_and(|last| self.parsed_statement_writes_stdout(parser, last));
+        }
+        self.statement_writes_stdout(parser, parser.text(statement.range).trim())
     }
 }

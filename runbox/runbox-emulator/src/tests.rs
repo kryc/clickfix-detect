@@ -2286,6 +2286,27 @@ fn powershell_child_stdout_preserves_no_newline() {
 }
 
 #[test]
+fn powershell_pipeline_input_is_distinct_from_inherited_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let intent = ProcessIntent {
+        program: "pwsh".into(),
+        args: vec![
+            "-Command".into(),
+            r#"Write-Output 'pipe' | pwsh -Command "Write-Output ('child:' + [Console]::ReadLine())"; Write-Output ([Console]::ReadLine())"#.into(),
+        ],
+        command_line: "powershell pipeline stdin test".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: b"outside\n".to_vec(),
+        current_directory: "/".into(),
+        causes: Vec::new(),
+    };
+    let result = runbox.process_request(intent).unwrap().unwrap();
+    assert_eq!(result.stdout, b"child:pipe\noutside\n");
+    assert_eq!(result.stdin_consumed, Some(8));
+}
+
+#[test]
 fn powershell_native_children_share_inherited_stdin_cursor() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let intent = ProcessIntent {

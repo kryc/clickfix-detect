@@ -8,6 +8,21 @@ use crate::parser::ParsedSource;
 use crate::tokenizer::{is_double_quote, is_single_quote};
 use std::collections::HashSet;
 
+fn append_native_pipeline_input(value: &Value, bytes: &mut Vec<u8>) {
+    match value {
+        Value::Null => {}
+        Value::Array(values) | Value::TypedArray { values, .. } => {
+            for value in values {
+                append_native_pipeline_input(value, bytes);
+            }
+        }
+        value => {
+            bytes.extend_from_slice(value.as_string().as_bytes());
+            bytes.push(b'\n');
+        }
+    }
+}
+
 impl PowerShellEmulator {
     pub(crate) fn decode_layers(
         value: Value,
@@ -296,8 +311,14 @@ impl PowerShellEmulator {
         depth: usize,
     ) -> Result<Option<ProcessResult>, PowerShellError> {
         if self.pipeline_input_active {
-            return self.request_process(program, args, origin, host, depth);
+            let mut input = Vec::new();
+            if let Some(value) = self.variables.get("input") {
+                append_native_pipeline_input(value, &mut input);
+            }
+            let intent = self.process_request_intent(program, args, origin, depth, input);
+            return Ok(host.process_request(intent)?);
         }
+
         let remaining = self.stdin.len() - self.stdin_position;
         let stdin = self.stdin[self.stdin_position..].to_vec();
         let intent = self.process_request_intent(program, args, origin, depth, stdin);

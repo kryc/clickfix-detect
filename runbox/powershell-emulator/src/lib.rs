@@ -141,6 +141,7 @@ pub struct PowerShellEmulator {
     stdin_position: usize,
     stdin_consumption_unknown: bool,
     pipeline_input_active: bool,
+    pipeline_output_suppressed: bool,
     emitted_values: Vec<Value>,
     output_capture_depth: usize,
     flow: FlowControl,
@@ -312,6 +313,13 @@ impl PowerShellEmulator {
     }
 
     fn push_stdout(&mut self, text: String, newline: bool) {
+        if self.pipeline_output_suppressed || self.output_capture_depth > 0 {
+            return;
+        }
+        self.push_host_stdout(text, newline);
+    }
+
+    fn push_host_stdout(&mut self, text: String, newline: bool) {
         self.stdout.push(StdoutEntry { text, newline });
     }
 
