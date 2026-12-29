@@ -148,39 +148,12 @@ impl Runbox {
         shell: &str,
         intent: &ProcessIntent,
     ) -> Result<BashLaunch, RunboxError> {
-        let message = "Bash stdin script memory limit reached";
-        let length = intent.stdin.utf8_chunks().try_fold(0usize, |total, chunk| {
-            total
-                .checked_add(chunk.valid().len())?
-                .checked_add(if chunk.invalid().is_empty() { 0 } else { 3 })
-        });
-        let Some(length) = length else {
-            self.host
-                .record_resource_limit(Engine::Bash, intent.depth, message);
-            return Err(HostError::MemoryLimit.into());
-        };
-        let reservation = self
-            .host
-            .memory_budget()
-            .map(|budget| budget.reserve(length))
-            .transpose();
-        let Ok(reservation) = reservation else {
-            self.host
-                .record_resource_limit(Engine::Bash, intent.depth, message);
-            return Err(HostError::MemoryLimit.into());
-        };
-        let mut script = String::new();
-        if script.try_reserve_exact(length).is_err() {
-            self.host
-                .record_resource_limit(Engine::Bash, intent.depth, message);
-            return Err(HostError::MemoryLimit.into());
-        }
-        for chunk in intent.stdin.utf8_chunks() {
-            script.push_str(chunk.valid());
-            if !chunk.invalid().is_empty() {
-                script.push('\u{fffd}');
-            }
-        }
+        let (script, reservation) = self.stage_process_script(
+            &intent.stdin,
+            Engine::Bash,
+            intent.depth,
+            "Bash stdin script memory limit reached",
+        )?;
         Ok(BashLaunch {
             script,
             name: shell.into(),

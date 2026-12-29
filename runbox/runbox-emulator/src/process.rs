@@ -9,6 +9,45 @@ use crate::command_line::quote_argument;
 use crate::{BashError, CmdError, PowerShellError, Runbox, RunboxError, ScriptError};
 
 impl Runbox {
+    pub(crate) fn stage_process_script(
+        &mut self,
+        input: &[u8],
+        engine: Engine,
+        depth: usize,
+        message: &str,
+    ) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
+        let length = input.utf8_chunks().try_fold(0usize, |total, chunk| {
+            total
+                .checked_add(chunk.valid().len())?
+                .checked_add(if chunk.invalid().is_empty() { 0 } else { 3 })
+        });
+        let Some(length) = length else {
+            self.host.record_resource_limit(engine, depth, message);
+            return Err(HostError::MemoryLimit.into());
+        };
+        let reservation = self
+            .host
+            .memory_budget()
+            .map(|budget| budget.reserve(length))
+            .transpose();
+        let Ok(reservation) = reservation else {
+            self.host.record_resource_limit(engine, depth, message);
+            return Err(HostError::MemoryLimit.into());
+        };
+        let mut script = String::new();
+        if script.try_reserve_exact(length).is_err() {
+            self.host.record_resource_limit(engine, depth, message);
+            return Err(HostError::MemoryLimit.into());
+        }
+        for chunk in input.utf8_chunks() {
+            script.push_str(chunk.valid());
+            if !chunk.invalid().is_empty() {
+                script.push('\u{fffd}');
+            }
+        }
+        Ok((script, reservation))
+    }
+
     pub(crate) fn stage_process_stdin(
         &mut self,
         stdin: &[u8],

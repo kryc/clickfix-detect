@@ -337,6 +337,7 @@ native child commands also share that inherited cursor; pipeline objects are
 rendered as UTF-8 lines for native children without consuming inherited stdin.
 PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
+PowerShell scripts read from stdin also count their decoded text against it.
 Runbox also accounts cmd console, associated batch and native child input staging.
 Inherited Bash input staged for a cooperative process remains accounted while
 the process is suspended. Bash scripts decoded from stdin are also accounted,

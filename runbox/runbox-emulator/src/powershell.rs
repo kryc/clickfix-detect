@@ -155,11 +155,13 @@ impl Runbox {
     }
 
     fn emulate_powershell_stdin(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
-        let result = self.emulate_powershell(
-            &String::from_utf8_lossy(&intent.stdin),
-            &intent.current_directory,
+        let (script, _reservation) = self.stage_process_script(
+            &intent.stdin,
+            Engine::PowerShell,
             intent.depth,
-        );
+            "PowerShell stdin script memory limit reached",
+        )?;
+        let result = self.emulate_powershell(&script, &intent.current_directory, intent.depth);
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(intent.stdin.len());
         }

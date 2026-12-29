@@ -2522,6 +2522,79 @@ fn powershell_file_dash_executes_inherited_stdin() {
 }
 
 #[test]
+fn powershell_script_from_stdin_respects_memory_budget() {
+    let input = b"Write-Output 'ok'\n";
+    for option in ["-Command", "-File"] {
+        for scheduled in [false, true] {
+            for limit in [input.len() - 1, input.len()] {
+                let mut runbox = Runbox::new_linux(AnalysisLimits {
+                    max_accounted_memory_bytes: Some(limit),
+                    ..AnalysisLimits::default()
+                });
+                let intent = ProcessIntent {
+                    program: "pwsh".into(),
+                    args: vec![option.into(), "-".into()],
+                    command_line: "pwsh stdin memory test".into(),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: input.to_vec(),
+                    current_directory: "/".into(),
+                    causes: Vec::new(),
+                };
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .map(|slice| slice.unwrap().result.unwrap())
+                        .map_err(|error| {
+                            matches!(
+                                error,
+                                RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                            )
+                        })
+                } else {
+                    runbox
+                        .process_request(intent)
+                        .map(|result| result.unwrap())
+                        .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+                };
+                if limit < input.len() {
+                    assert!(matches!(result, Err(true)));
+                } else {
+                    let result = result.unwrap();
+                    assert_eq!(result.stdout, b"ok\n");
+                    assert_eq!(result.stdin_consumed, Some(input.len()));
+                }
+                assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+            }
+        }
+        for (limit, succeeds) in [(4, false), (5, true)] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-Command".into(), "-".into()],
+                command_line: "pwsh stdin memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"#\xff\n".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = runbox.process_request(intent);
+            if succeeds {
+                assert_eq!(result.unwrap().unwrap().stdin_consumed, Some(3));
+            } else {
+                assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn powershell_child_reports_unconsumed_stdin() {
     for (args, expected_code) in [
         (vec!["-Command", "Write-Output ok"], 0),
