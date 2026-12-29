@@ -65,6 +65,7 @@ Its snapshot and retained-evidence accessors remain on `VirtualHost`.
 Binary and script inspection methods also remain on `VirtualHost`.
 Process registration and lifecycle methods remain on `VirtualHost`.
 Virtual-file handle methods also remain on `VirtualHost`.
+Network request recording remains part of `VirtualHost`.
 PowerShell conversion builtins retain their existing behavior.
 Nested single-command cmd groups containing batch calls resume without growing
 the native call stack. Groups with simple command preludes followed by a
