@@ -193,8 +193,14 @@ impl PowerShellEmulator {
                 let bytes = host
                     .read_file(&archive, Engine::PowerShell, depth)
                     .unwrap_or_default();
-                let files = match extract_zip(&bytes) {
+                let files = match extract_zip(&bytes, host, depth) {
                     Ok(files) => files,
+                    Err(
+                        crate::archives::ArchiveError::Limit
+                        | crate::archives::ArchiveError::Allocation,
+                    ) => {
+                        return Ok(DotNetDispatch::Handled(Value::Null));
+                    }
                     Err(error) => {
                         host.unsupported(
                             Engine::PowerShell,

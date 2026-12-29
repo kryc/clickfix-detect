@@ -1,4 +1,4 @@
-use crate::archives::extract_zip;
+use crate::archives::{extract_zip, ArchiveError};
 use crate::syntax::{normalize_variable, split_windows_command_line};
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{windows::classify_com_progid, Engine, Host, NetworkRequest};
@@ -145,29 +145,33 @@ impl PowerShellEmulator {
                 let destination = property(properties, "Path").as_string();
                 let source = args.first().map_or_else(String::new, Value::as_string);
                 if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
-                    if let Ok(files) = extract_zip(&bytes) {
-                        for (entry, bytes) in files {
+                    match extract_zip(&bytes, host, depth) {
+                        Ok(files) => {
+                            for (entry, bytes) in files {
+                                host.write_file(
+                                    &format!(
+                                        "{}\\{}",
+                                        destination.trim_end_matches(['\\', '/']),
+                                        entry
+                                    ),
+                                    &bytes,
+                                    false,
+                                    Engine::PowerShell,
+                                    depth,
+                                )?;
+                            }
+                        }
+                        Err(ArchiveError::Limit | ArchiveError::Allocation) => {}
+                        Err(_) => {
+                            let name = source.rsplit(['\\', '/']).next().unwrap_or("artifact.bin");
                             host.write_file(
-                                &format!(
-                                    "{}\\{}",
-                                    destination.trim_end_matches(['\\', '/']),
-                                    entry
-                                ),
+                                &format!("{}\\{name}", destination.trim_end_matches(['\\', '/'])),
                                 &bytes,
                                 false,
                                 Engine::PowerShell,
                                 depth,
                             )?;
                         }
-                    } else {
-                        let name = source.rsplit(['\\', '/']).next().unwrap_or("artifact.bin");
-                        host.write_file(
-                            &format!("{}\\{name}", destination.trim_end_matches(['\\', '/'])),
-                            &bytes,
-                            false,
-                            Engine::PowerShell,
-                            depth,
-                        )?;
                     }
                 }
                 Value::Null

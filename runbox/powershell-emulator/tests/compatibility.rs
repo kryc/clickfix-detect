@@ -1,12 +1,49 @@
 use emulator_core::{AnalysisLimits, EventKind, NetworkResponse, VirtualHost};
 use powershell_emulator::PowerShellEmulator;
 use std::collections::BTreeMap;
+use std::io::{Cursor, Write};
 
 fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = emulator.emulate(script, &mut host, 0).unwrap();
     (result.stdout, host)
+}
+
+#[test]
+fn zip_expansion_respects_virtual_file_byte_budget_before_writing() {
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    archive.start_file("small.txt", options).unwrap();
+    archive.write_all(&[b'a'; 80]).unwrap();
+    archive.start_file("large.txt", options).unwrap();
+    archive.write_all(&[b'b'; 6_000]).unwrap();
+    let bytes = archive.finish().unwrap().into_inner();
+    assert!(bytes.len() < 2_048);
+
+    for script in [
+        r"Expand-Archive -Path 'C:\Temp\archive.zip' -DestinationPath 'C:\out'",
+        r"[IO.Compression.ZipFile]::ExtractToDirectory('C:\Temp\archive.zip', 'C:\out')",
+        r"$shell = New-Object -ComObject Shell.Application; $dir = $shell.Namespace('C:\out'); $dir.CopyHere('C:\Temp\archive.zip')",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_total_virtual_file_bytes: 2_048,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\Temp\archive.zip", &bytes)
+            .unwrap();
+        PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert!(host.virtual_file(r"C:\out\small.txt").is_none(), "{script}");
+        assert!(host.virtual_file(r"C:\out\large.txt").is_none(), "{script}");
+        assert!(
+            host.virtual_file(r"C:\out\archive.zip").is_none(),
+            "{script}"
+        );
+        assert!(host.snapshot().limits_reached > 0, "{script}");
+    }
 }
 
 #[test]

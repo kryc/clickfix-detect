@@ -1,3 +1,4 @@
+use emulator_core::{Engine, Host};
 use std::io::{Cursor, Read, Write};
 use thiserror::Error;
 use zip::write::FileOptions;
@@ -8,11 +9,31 @@ pub(crate) enum ArchiveError {
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("expanded archive byte limit reached")]
+    Limit,
+    #[error("unable to allocate expanded archive")]
+    Allocation,
 }
 
-pub(crate) fn extract_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+pub(crate) fn extract_zip(
+    bytes: &[u8],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+    let result = extract_zip_with_limit(bytes, host.limits().max_total_virtual_file_bytes);
+    if matches!(result, Err(ArchiveError::Limit | ArchiveError::Allocation)) {
+        host.record_resource_limit(Engine::PowerShell, depth, "expanded archive limit reached");
+    }
+    result
+}
+
+fn extract_zip_with_limit(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut files = Vec::new();
+    let mut total = 0usize;
     for index in 0..archive.len() {
         let mut file = archive.by_index(index)?;
         if file.is_dir() {
@@ -22,7 +43,22 @@ pub(crate) fn extract_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Archiv
             continue;
         };
         let mut contents = Vec::new();
-        file.read_to_end(&mut contents)?;
+        let mut buffer = [0; 8192];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            if count > limit.saturating_sub(total) {
+                return Err(ArchiveError::Limit);
+            }
+            contents
+                .try_reserve(count)
+                .map_err(|_| ArchiveError::Allocation)?;
+            contents.extend_from_slice(&buffer[..count]);
+            total += count;
+        }
+        files.try_reserve(1).map_err(|_| ArchiveError::Allocation)?;
         files.push((path.to_string_lossy().replace('/', "\\"), contents));
     }
     Ok(files)
@@ -46,8 +82,12 @@ mod tests {
     #[test]
     fn zip_round_trip_is_deterministic() {
         let archive = create_zip("safe.txt", b"safe").unwrap();
-        let files = extract_zip(&archive).unwrap();
+        let files = extract_zip_with_limit(&archive, 4).unwrap();
 
         assert_eq!(files, vec![("safe.txt".into(), b"safe".to_vec())]);
+        assert!(matches!(
+            extract_zip_with_limit(&archive, 3),
+            Err(ArchiveError::Limit)
+        ));
     }
 }

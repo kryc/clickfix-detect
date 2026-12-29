@@ -192,6 +192,8 @@ PowerShell .NET filesystem dispatch lives in
 `runbox/powershell-emulator/src/dotnet/filesystem.rs`.
 PowerShell .NET environment dispatch lives in
 `runbox/powershell-emulator/src/dotnet/environment.rs`.
+PowerShell ZIP extraction bounds staged expanded bytes by the configured
+virtual-file byte limit and rejects an over-limit archive without partial writes.
 Signature verification is isolated from script decoding and block parsing in
 `runbox/script-signature-inspector/src/verification.rs`.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every
