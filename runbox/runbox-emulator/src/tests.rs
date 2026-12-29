@@ -2728,6 +2728,73 @@ fn powershell_encoded_command_preserves_lossy_text_decoding() {
 }
 
 #[test]
+fn makecab_input_and_output_share_memory_budget() {
+    let total = 4 + b"CFX-CAB\0".len() + 4 + "first".len() + 4;
+    for (scheduled, enough, existing) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, false),
+        (true, true, false),
+    ] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(total - usize::from(!enough)),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\first", b"data")
+            .unwrap();
+        if existing {
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\out.cab", b"old")
+                .unwrap();
+        }
+        let intent = ProcessIntent {
+            program: "makecab.exe".into(),
+            args: vec![r"C:\first".into(), r"C:\out.cab".into()],
+            command_line: "makecab memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .map(|record| record.and_then(|record| record.result))
+                .map_err(|error| {
+                    matches!(
+                        error,
+                        RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                    )
+                })
+        } else {
+            runbox
+                .process_request(intent)
+                .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+        };
+        if enough {
+            assert_eq!(result.unwrap().unwrap().exit_code, 0);
+            assert_eq!(
+                runbox.host().virtual_file(r"C:\out.cab"),
+                Some(b"CFX-CAB\0\x05\0\0\0firstdata".as_slice())
+            );
+        } else {
+            assert!(matches!(result, Err(true)));
+            assert!(runbox.host().snapshot().limits_reached > 0);
+            assert_eq!(
+                runbox.host().virtual_file(r"C:\out.cab"),
+                existing.then_some(b"old".as_slice())
+            );
+        }
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn archive_utilities_propagate_source_read_memory_errors() {
     for (program, args) in [
         ("makecab.exe", vec![r"C:\input"]),

@@ -411,6 +411,8 @@ decompressed output during expansion.
 PowerShell ZIP extraction also accounts for its source archive while extracted
 files are staged and written.
 Runbox ZIP, TAR and synthetic CAB extraction do the same.
+Runbox cabinet creation reserves its source and encoded output together and
+uses fallible staging before writing the destination.
 PowerShell archive commands propagate resource errors from source-file reads.
 Runbox archive extraction and cabinet creation likewise propagate source-read
 resource errors instead of reporting those files as missing. TAR creation

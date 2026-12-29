@@ -29,7 +29,7 @@ impl Runbox {
             return Ok(());
         };
         let name = source.rsplit('\\').next().unwrap_or("payload.bin");
-        let cabinet = encode_synthetic_cab(name, &bytes);
+        let (cabinet, _reservation) = self.stage_synthetic_cab(name, &bytes, intent.depth)?;
         self.host
             .write_file(&destination, &cabinet, false, Engine::Runbox, intent.depth)?;
         self.host.add_artifact(
@@ -47,6 +47,32 @@ impl Runbox {
             intent.depth,
         );
         Ok(())
+    }
+
+    fn stage_synthetic_cab(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        depth: usize,
+    ) -> Result<(Vec<u8>, Option<MemoryReservation>), RunboxError> {
+        let total = synthetic_cab_len(name, bytes)
+            .and_then(|length| length.checked_add(bytes.len()))
+            .ok_or_else(|| self.makecab_memory_error(depth))?;
+        let reservation = self
+            .host
+            .memory_budget()
+            .map(|budget| budget.reserve(total))
+            .transpose();
+        let reservation = reservation.map_err(|_| self.makecab_memory_error(depth))?;
+        let cabinet =
+            encode_synthetic_cab(name, bytes).map_err(|()| self.makecab_memory_error(depth))?;
+        Ok((cabinet, reservation))
+    }
+
+    fn makecab_memory_error(&mut self, depth: usize) -> RunboxError {
+        self.host
+            .record_resource_limit(Engine::Runbox, depth, "makecab memory limit reached");
+        HostError::MemoryLimit.into()
     }
 
     pub(crate) fn emulate_expand(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
@@ -322,13 +348,25 @@ fn tar_input_arguments(arguments: &[String], operation: &str) -> Vec<String> {
         .collect()
 }
 
-fn encode_synthetic_cab(name: &str, bytes: &[u8]) -> Vec<u8> {
-    let mut output = SYNTHETIC_CAB_MAGIC.to_vec();
+fn synthetic_cab_len(name: &str, bytes: &[u8]) -> Option<usize> {
+    SYNTHETIC_CAB_MAGIC
+        .len()
+        .checked_add(4)?
+        .checked_add(name.len())?
+        .checked_add(bytes.len())
+}
+
+fn encode_synthetic_cab(name: &str, bytes: &[u8]) -> Result<Vec<u8>, ()> {
+    let length = synthetic_cab_len(name, bytes).ok_or(())?;
+    let name_length = u32::try_from(name.len()).map_err(|_| ())?;
+    let mut output = Vec::new();
+    output.try_reserve_exact(length).map_err(|_| ())?;
+    output.extend_from_slice(SYNTHETIC_CAB_MAGIC);
     let name = name.as_bytes();
-    output.extend(u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
+    output.extend(name_length.to_le_bytes());
     output.extend(name);
     output.extend(bytes);
-    output
+    Ok(output)
 }
 
 fn decode_synthetic_cab(bytes: &[u8]) -> Option<(String, &[u8])> {
@@ -558,7 +596,7 @@ mod tests {
         append_tar_entry(&mut tar, "second", b"bb");
         assert!(extract_tar_entries(&tar, usize::MAX, usize::MAX, Some(&budget)).is_err());
         assert_eq!(budget.used(), 1);
-        let cabinet = encode_synthetic_cab("first", b"aaaa");
+        let cabinet = encode_synthetic_cab("first", b"aaaa").unwrap();
         let (name, body) = decode_synthetic_cab(&cabinet).unwrap();
         let mut staged = ArchiveStager::new(usize::MAX, usize::MAX, Some(&budget));
         assert!(staged.add(name, body).is_err());
