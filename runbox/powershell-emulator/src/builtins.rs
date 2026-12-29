@@ -1,4 +1,5 @@
 mod conversion;
+mod output;
 mod pipeline;
 
 use crate::archives::{create_zip, extract_zip};
@@ -35,57 +36,13 @@ impl PowerShellEmulator {
         {
             return Ok(BuiltinDispatch::Handled(value));
         }
+        if let BuiltinDispatch::Handled(value) =
+            self.execute_output_builtins(parser, command, arguments, host, depth)?
+        {
+            return Ok(BuiltinDispatch::Handled(value));
+        }
         let value = match command {
             "new-object" => Some(self.eval_new_object(parser, statement, host, depth)?),
-            "write-error" => {
-                let message = self
-                    .eval_joined_arguments(parser, arguments, host, depth)?
-                    .as_string();
-                self.error_output.push(message.clone());
-                self.variables
-                    .entry("error".into())
-                    .or_insert_with(|| Value::Array(Vec::new()));
-                if let Some(Value::Array(errors)) = self.variables.get_mut("error") {
-                    errors.insert(0, Value::String(message.clone()));
-                }
-                host.emit(
-                    TraceEvent::new(
-                        depth,
-                        Engine::PowerShell,
-                        EventKind::Output,
-                        "captured PowerShell error output",
-                    )
-                    .with_data("value", message),
-                );
-                Some(Value::Null)
-            }
-            "write-warning" | "write-verbose" | "write-information" | "write-debug" => {
-                let message = self
-                    .eval_joined_arguments(parser, arguments, host, depth)?
-                    .as_string();
-                host.emit(
-                    TraceEvent::new(
-                        depth,
-                        Engine::PowerShell,
-                        EventKind::Output,
-                        format!("captured {command} output"),
-                    )
-                    .with_data("value", message.clone()),
-                );
-                Some(Value::String(message))
-            }
-            "write-progress" => {
-                host.emit(
-                    TraceEvent::new(
-                        depth,
-                        Engine::PowerShell,
-                        EventKind::Output,
-                        "captured PowerShell progress output",
-                    )
-                    .with_data("arguments", arguments.join(" ")),
-                );
-                Some(Value::Null)
-            }
             "start-sleep" | "sleep" => {
                 let duration = named_or_positional(arguments, &["-seconds", "-milliseconds"], 0)
                     .unwrap_or_default();
