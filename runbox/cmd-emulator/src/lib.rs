@@ -352,10 +352,21 @@ impl CmdEmulator {
             if trimmed.is_empty() || line.is_non_executable() {
                 continue;
             }
-            let chained =
-                self.start_chained_batch_call(&line, execution_depth, &result, &mut pending, host)?;
+            let chained = self.start_chained_batch_call(
+                &line,
+                execution_depth,
+                &mut result,
+                &mut pending,
+                host,
+            )?;
             let started = if matches!(chained, BatchCallStart::NotHandled) {
-                self.start_plain_batch_call(&line, execution_depth, &result, &mut pending, host)?
+                self.start_plain_batch_call(
+                    &line,
+                    execution_depth,
+                    (result.stdout.len(), result.stderr.len()),
+                    &mut pending,
+                    host,
+                )?
             } else {
                 chained
             };
@@ -392,7 +403,7 @@ impl CmdEmulator {
         &mut self,
         document: &ParsedDocument,
         depth: usize,
-        result: &CommandOutput,
+        result: &mut CommandOutput,
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
@@ -404,38 +415,76 @@ impl CmdEmulator {
         {
             return Ok(BatchCallStart::NotHandled);
         }
-        let first = &parts[0].command;
-        if first.group.is_some() || !first.redirections.is_empty() {
+        let Some((index, call_document)) = parts.iter().enumerate().find_map(|(index, part)| {
+            if part.operator != ChainOperator::Always
+                || part.command.group.is_some()
+                || !part.command.redirections.is_empty()
+            {
+                return None;
+            }
+            let CommandKind::Simple { command, .. } = &part.command.kind else {
+                return None;
+            };
+            if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call") {
+                return None;
+            }
+            Some((
+                index,
+                ParsedDocument::parse(&render_core(document, &part.command)),
+            ))
+        }) else {
             return Ok(BatchCallStart::NotHandled);
+        };
+        let mut prelude = self.execute_program(
+            document,
+            &Program {
+                parts: parts[..index].to_vec(),
+            },
+            host,
+            depth,
+        )?;
+        if prelude.exited || self.has_batch_action() {
+            return Ok(BatchCallStart::Completed(prelude));
         }
-        let raw = render_core(document, first);
-        let first_document = ParsedDocument::parse(&raw);
-        if plain_batch_call(&first_document).is_none() {
-            return Ok(BatchCallStart::NotHandled);
-        }
-        let started = self.start_plain_batch_call(&first_document, depth, result, pending, host)?;
+        let started = self.start_plain_batch_call(
+            &call_document,
+            depth,
+            (
+                result.stdout.len() + prelude.stdout.len(),
+                result.stderr.len() + prelude.stderr.len(),
+            ),
+            pending,
+            host,
+        )?;
         let continuation = BatchContinuation {
             document: document.clone(),
             program: Program {
-                parts: parts[1..].to_vec(),
+                parts: parts[index + 1..].to_vec(),
             },
         };
         match started {
             BatchCallStart::Started => {
+                result.stdout.extend(prelude.stdout);
+                result.stderr.extend(prelude.stderr);
+                result.code = prelude.code;
                 pending
                     .last_mut()
                     .expect("pending call exists")
                     .continuation = Some(continuation);
                 Ok(BatchCallStart::Started)
             }
-            BatchCallStart::Completed(mut output) => {
+            BatchCallStart::Completed(output) => {
                 self.runtime.error_level = output.code;
-                if !output.exited && !self.has_batch_action() {
-                    self.resume_batch_continuation(&continuation, &mut output, host, depth)?;
+                prelude.stdout.extend(output.stdout);
+                prelude.stderr.extend(output.stderr);
+                prelude.code = output.code;
+                prelude.exited = output.exited;
+                if !prelude.exited && !self.has_batch_action() {
+                    self.resume_batch_continuation(&continuation, &mut prelude, host, depth)?;
                 }
-                Ok(BatchCallStart::Completed(output))
+                Ok(BatchCallStart::Completed(prelude))
             }
-            BatchCallStart::NotHandled => Ok(BatchCallStart::NotHandled),
+            BatchCallStart::NotHandled => unreachable!("selected call must be handled"),
         }
     }
 
@@ -443,7 +492,7 @@ impl CmdEmulator {
         &mut self,
         document: &ParsedDocument,
         depth: usize,
-        result: &CommandOutput,
+        output_start: (usize, usize),
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
@@ -534,8 +583,8 @@ impl CmdEmulator {
         pending.push(PendingBatchCall {
             call_depth,
             execution_depth: depth,
-            stdout_start: result.stdout.len(),
-            stderr_start: result.stderr.len(),
+            stdout_start: output_start.0,
+            stderr_start: output_start.1,
             trace_layers,
             continuation: None,
         });
