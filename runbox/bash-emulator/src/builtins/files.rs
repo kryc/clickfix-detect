@@ -111,6 +111,12 @@ pub(super) fn rm(
         .iter()
         .filter(|argument| !argument.starts_with('-'))
     {
+        if path.is_empty() {
+            if force {
+                continue;
+            }
+            return Ok(failure("rm: '': No such file or directory"));
+        }
         let path = emulator.runtime.resolve_access_path(path);
         if host.directory_exists(&path) {
             let removed = match host.try_delete_directory(&path, recursive, Engine::Bash, depth) {

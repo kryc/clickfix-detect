@@ -77,6 +77,7 @@ Bash `touch -t` accepts POSIX numeric timestamps in UTC.
 Bash `touch` treats an empty target as a missing path, not the current directory.
 Linux and macOS virtual paths preserve spaces, quotes and literal backslashes.
 Bash `ls` rejects an explicitly empty operand instead of listing the current directory.
+Bash `rm` never interprets an empty operand as the current directory.
 Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Prevent empty Bash `rm` operands from removing the current directory.
 - Reject explicitly empty Bash `ls` operands.
 - Preserve spaces, quotes and backslashes in POSIX virtual paths.
 - Treat empty Bash `touch` targets as missing paths.

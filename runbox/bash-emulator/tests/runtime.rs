@@ -433,6 +433,21 @@ fn touch_rejects_empty_target_without_touching_working_directory() {
 }
 
 #[test]
+fn rm_does_not_remove_working_directory_for_empty_operand() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/work").unwrap();
+    host.add_virtual_file("/tmp/work/data", b"data").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/tmp/work");
+    let result = emulator.emulate("rm -r ''", &mut host, 0).unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/work/data"), Some(&b"data"[..]));
+    let result = emulator.emulate("rm -rf ''", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(host.virtual_file("/tmp/work/data"), Some(&b"data"[..]));
+}
+
+#[test]
 fn bash_paths_preserve_spaces_in_quoted_file_operands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"parent").unwrap();
