@@ -1,5 +1,6 @@
 mod environment;
 mod filesystem;
+mod streams;
 mod text;
 
 use crate::archives::extract_zip;
@@ -414,156 +415,17 @@ impl PowerShellEmulator {
         depth: usize,
     ) -> Result<DotNetDispatch, PowerShellError> {
         let method = method.to_ascii_lowercase();
+        if let Some(value) = self.eval_instance_stream_call(
+            receiver_expression,
+            receiver,
+            &method,
+            args,
+            host,
+            depth,
+        )? {
+            return Ok(DotNetDispatch::Handled(value));
+        }
         let value = match (receiver, method.as_str()) {
-            (Value::Map(values), "write" | "writebyte")
-                if map_type(values).is_some_and(|value| {
-                    matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "memorystream" | "filestream" | "binarywriter"
-                    )
-                }) =>
-            {
-                let mut data = stream_data(values);
-                let bytes = if method == "writebyte" {
-                    args.first()
-                        .and_then(Value::as_i64)
-                        .and_then(|value| u8::try_from(value).ok())
-                        .map_or_else(Vec::new, |value| vec![value])
-                } else {
-                    let bytes = args.first().map_or_else(Vec::new, Value::as_bytes);
-                    let offset = args
-                        .get(1)
-                        .and_then(Value::as_i64)
-                        .and_then(|value| usize::try_from(value).ok())
-                        .unwrap_or_default();
-                    let count = args
-                        .get(2)
-                        .and_then(Value::as_i64)
-                        .and_then(|value| usize::try_from(value).ok())
-                        .unwrap_or_else(|| bytes.len().saturating_sub(offset));
-                    bytes
-                        .get(offset..offset.saturating_add(count).min(bytes.len()))
-                        .unwrap_or_default()
-                        .to_vec()
-                };
-                if !bytes.is_empty()
-                    && data
-                        .len()
-                        .checked_add(bytes.len())
-                        .is_none_or(|length| length > host.limits().max_artifact_bytes)
-                {
-                    host.record_resource_limit(
-                        Engine::PowerShell,
-                        depth,
-                        "stream length limit reached",
-                    );
-                    return Err(PowerShellError::Evaluation(
-                        "stream length limit reached".into(),
-                    ));
-                }
-                if data.try_reserve(bytes.len()).is_err() {
-                    host.record_resource_limit(
-                        Engine::PowerShell,
-                        depth,
-                        "stream allocation failed",
-                    );
-                    return Err(PowerShellError::Evaluation(
-                        "stream allocation failed".into(),
-                    ));
-                }
-                data.extend(bytes);
-                if map_type(values).is_some_and(|value| value.eq_ignore_ascii_case("FileStream")) {
-                    let path = values
-                        .get("Path")
-                        .map_or_else(String::new, Value::as_string);
-                    host.write_file(&path, &data, false, Engine::PowerShell, depth)?;
-                }
-                self.update_dotnet_properties(
-                    receiver_expression,
-                    [
-                        ("Data".into(), Value::Bytes(data.clone())),
-                        (
-                            "Position".into(),
-                            Value::Number(i64::try_from(data.len()).unwrap_or(i64::MAX)),
-                        ),
-                    ],
-                );
-                Value::Null
-            }
-            (Value::Map(values), "readbytes")
-                if map_type(values)
-                    .is_some_and(|value| value.eq_ignore_ascii_case("BinaryReader")) =>
-            {
-                let count = args
-                    .first()
-                    .and_then(Value::as_i64)
-                    .and_then(|value| usize::try_from(value).ok())
-                    .unwrap_or(usize::MAX);
-                Value::Bytes(stream_data(values).into_iter().take(count).collect())
-            }
-            (Value::Map(values), "seek")
-                if map_type(values).is_some_and(|value| {
-                    matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "memorystream" | "filestream"
-                    )
-                }) =>
-            {
-                let position = args.first().and_then(Value::as_i64).unwrap_or_default();
-                self.update_dotnet_properties(
-                    receiver_expression,
-                    [("Position".into(), Value::Number(position.max(0)))],
-                );
-                Value::Number(position.max(0))
-            }
-            (Value::Map(values), "setlength")
-                if map_type(values).is_some_and(|value| {
-                    matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "memorystream" | "filestream"
-                    )
-                }) =>
-            {
-                let length = args
-                    .first()
-                    .and_then(Value::as_i64)
-                    .and_then(|value| usize::try_from(value.max(0)).ok())
-                    .unwrap_or_default();
-                let mut data = stream_data(values);
-                if length > data.len() && length > host.limits().max_artifact_bytes {
-                    host.record_resource_limit(
-                        Engine::PowerShell,
-                        depth,
-                        "stream length limit reached",
-                    );
-                    return Err(PowerShellError::Evaluation(
-                        "stream length limit reached".into(),
-                    ));
-                }
-                if data.try_reserve(length.saturating_sub(data.len())).is_err() {
-                    host.record_resource_limit(
-                        Engine::PowerShell,
-                        depth,
-                        "stream allocation failed",
-                    );
-                    return Err(PowerShellError::Evaluation(
-                        "stream allocation failed".into(),
-                    ));
-                }
-                data.resize(length, 0);
-                if map_type(values).is_some_and(|value| value.eq_ignore_ascii_case("FileStream")) {
-                    let path = values
-                        .get("Path")
-                        .map_or_else(String::new, Value::as_string);
-                    host.write_file(&path, &data, false, Engine::PowerShell, depth)?;
-                }
-                self.update_dotnet_properties(
-                    receiver_expression,
-                    [("Data".into(), Value::Bytes(data))],
-                );
-                Value::Null
-            }
-            (Value::Map(_), "close" | "dispose" | "flush") => Value::Null,
             (Value::Map(values), "downloadstring" | "downloaddata" | "downloadfile")
                 if map_type(values)
                     .is_some_and(|value| value.eq_ignore_ascii_case("WebClient")) =>

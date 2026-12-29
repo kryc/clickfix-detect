@@ -1,0 +1,159 @@
+use super::{map_type, stream_data, Engine, Host, PowerShellEmulator, PowerShellError, Value};
+use std::collections::BTreeMap;
+
+fn stream_limit_error(host: &mut dyn Host, depth: usize, message: &str) -> PowerShellError {
+    host.record_resource_limit(Engine::PowerShell, depth, message);
+    PowerShellError::Evaluation(message.into())
+}
+
+fn reserve_stream_length(
+    data: &mut Vec<u8>,
+    length: usize,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), PowerShellError> {
+    if length > data.len() && length > host.limits().max_artifact_bytes {
+        return Err(stream_limit_error(
+            host,
+            depth,
+            "stream length limit reached",
+        ));
+    }
+    data.try_reserve(length.saturating_sub(data.len()))
+        .map_err(|_| stream_limit_error(host, depth, "stream allocation failed"))
+}
+
+fn persist_file_stream(
+    values: &BTreeMap<String, Value>,
+    data: &[u8],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), PowerShellError> {
+    if map_type(values).is_some_and(|value| value.eq_ignore_ascii_case("FileStream")) {
+        let path = values
+            .get("Path")
+            .map_or_else(String::new, Value::as_string);
+        host.write_file(&path, data, false, Engine::PowerShell, depth)?;
+    }
+    Ok(())
+}
+
+fn stream_write_bytes(method: &str, args: &[Value]) -> Vec<u8> {
+    if method == "writebyte" {
+        return args
+            .first()
+            .and_then(Value::as_i64)
+            .and_then(|value| u8::try_from(value).ok())
+            .map_or_else(Vec::new, |value| vec![value]);
+    }
+    let bytes = args.first().map_or_else(Vec::new, Value::as_bytes);
+    let offset = args
+        .get(1)
+        .and_then(Value::as_i64)
+        .and_then(|value| usize::try_from(value).ok())
+        .unwrap_or_default();
+    let count = args
+        .get(2)
+        .and_then(Value::as_i64)
+        .and_then(|value| usize::try_from(value).ok())
+        .unwrap_or_else(|| bytes.len().saturating_sub(offset));
+    bytes
+        .get(offset..offset.saturating_add(count).min(bytes.len()))
+        .unwrap_or_default()
+        .to_vec()
+}
+
+impl PowerShellEmulator {
+    pub(super) fn eval_instance_stream_call(
+        &mut self,
+        receiver_expression: &str,
+        receiver: &Value,
+        method: &str,
+        args: &[Value],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<Value>, PowerShellError> {
+        let value = match (receiver, method) {
+            (Value::Map(values), "write" | "writebyte")
+                if map_type(values).is_some_and(|value| {
+                    matches!(
+                        value.to_ascii_lowercase().as_str(),
+                        "memorystream" | "filestream" | "binarywriter"
+                    )
+                }) =>
+            {
+                let mut data = stream_data(values);
+                let bytes = stream_write_bytes(method, args);
+                let length = data.len().checked_add(bytes.len()).ok_or_else(|| {
+                    stream_limit_error(host, depth, "stream length limit reached")
+                })?;
+                reserve_stream_length(&mut data, length, host, depth)?;
+                data.extend(bytes);
+                persist_file_stream(values, &data, host, depth)?;
+                self.update_dotnet_properties(
+                    receiver_expression,
+                    [
+                        ("Data".into(), Value::Bytes(data.clone())),
+                        (
+                            "Position".into(),
+                            Value::Number(i64::try_from(data.len()).unwrap_or(i64::MAX)),
+                        ),
+                    ],
+                );
+                Value::Null
+            }
+            (Value::Map(values), "readbytes")
+                if map_type(values)
+                    .is_some_and(|value| value.eq_ignore_ascii_case("BinaryReader")) =>
+            {
+                let count = args
+                    .first()
+                    .and_then(Value::as_i64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(usize::MAX);
+                Value::Bytes(stream_data(values).into_iter().take(count).collect())
+            }
+            (Value::Map(values), "seek")
+                if map_type(values).is_some_and(|value| {
+                    matches!(
+                        value.to_ascii_lowercase().as_str(),
+                        "memorystream" | "filestream"
+                    )
+                }) =>
+            {
+                let position = args.first().and_then(Value::as_i64).unwrap_or_default();
+                self.update_dotnet_properties(
+                    receiver_expression,
+                    [("Position".into(), Value::Number(position.max(0)))],
+                );
+                Value::Number(position.max(0))
+            }
+            (Value::Map(values), "setlength")
+                if map_type(values).is_some_and(|value| {
+                    matches!(
+                        value.to_ascii_lowercase().as_str(),
+                        "memorystream" | "filestream"
+                    )
+                }) =>
+            {
+                let length = args
+                    .first()
+                    .and_then(Value::as_i64)
+                    .and_then(|value| usize::try_from(value.max(0)).ok())
+                    .unwrap_or_default();
+                let mut data = stream_data(values);
+                reserve_stream_length(&mut data, length, host, depth)?;
+                data.resize(length, 0);
+                persist_file_stream(values, &data, host, depth)?;
+                self.update_dotnet_properties(
+                    receiver_expression,
+                    [("Data".into(), Value::Bytes(data))],
+                );
+                Value::Null
+            }
+            (Value::Map(_), "close" | "dispose" | "flush") => Value::Null,
+            _ => return Ok(None),
+        };
+        Ok(Some(value))
+    }
+}
