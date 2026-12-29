@@ -9,6 +9,7 @@ pub(crate) struct BashLaunch {
     pub arguments: Vec<String>,
     pub stdin: Vec<u8>,
     pub stdin_consumed: Option<usize>,
+    pub stdin_reservation: Option<emulator_core::memory::MemoryReservation>,
 }
 
 impl Runbox {
@@ -20,15 +21,23 @@ impl Runbox {
         let Some(launch) = self.prepare_bash_launch(shell, intent)? else {
             return Ok(());
         };
-        self.emulate_bash_with_args_and_stdin(
-            &launch.script,
-            &launch.name,
-            &launch.arguments,
+        let BashLaunch {
+            script,
+            name,
+            arguments,
+            stdin,
+            stdin_consumed,
+            stdin_reservation: _reservation,
+        } = launch;
+        self.emulate_bash_with_owned_stdin(
+            &script,
+            &name,
+            &arguments,
             &intent.current_directory,
-            &launch.stdin,
+            stdin,
             intent.depth,
         )?;
-        if let Some(consumed) = launch.stdin_consumed {
+        if let Some(consumed) = stdin_consumed {
             if let Some(frame) = self.process_frames.last_mut() {
                 frame.stdin_consumed = Some(consumed);
             }
@@ -59,13 +68,14 @@ impl Runbox {
                 );
                 return Ok(None);
             };
-            return Ok(Some(BashLaunch {
-                script: script.clone(),
-                name: shell.into(),
-                arguments: arguments[index + 2..].to_vec(),
-                stdin: intent.stdin.clone(),
-                stdin_consumed: None,
-            }));
+            return self
+                .bash_launch_with_stdin(
+                    intent,
+                    script.clone(),
+                    shell.into(),
+                    arguments[index + 2..].to_vec(),
+                )
+                .map(Some);
         }
 
         let script_index = arguments
@@ -111,13 +121,14 @@ impl Runbox {
                 depth,
             );
             self.host.check_analysis_limit()?;
-            return Ok(Some(BashLaunch {
-                script: script.into_owned(),
-                name: path.clone(),
-                arguments: arguments[index + 1..].to_vec(),
-                stdin: intent.stdin.clone(),
-                stdin_consumed: None,
-            }));
+            return self
+                .bash_launch_with_stdin(
+                    intent,
+                    script.into_owned(),
+                    path.clone(),
+                    arguments[index + 1..].to_vec(),
+                )
+                .map(Some);
         }
 
         if !intent.stdin.is_empty() {
@@ -127,6 +138,7 @@ impl Runbox {
                 arguments: Vec::new(),
                 stdin: Vec::new(),
                 stdin_consumed: Some(intent.stdin.len()),
+                stdin_reservation: None,
             }));
         }
 
@@ -136,6 +148,29 @@ impl Runbox {
             "interactive shell launch was not emulated",
         );
         Ok(None)
+    }
+
+    fn bash_launch_with_stdin(
+        &mut self,
+        intent: &ProcessIntent,
+        script: String,
+        name: String,
+        arguments: Vec<String>,
+    ) -> Result<BashLaunch, RunboxError> {
+        let (stdin, stdin_reservation) = self.stage_process_stdin(
+            &intent.stdin,
+            Engine::Bash,
+            intent.depth,
+            "Bash stdin memory limit reached",
+        )?;
+        Ok(BashLaunch {
+            script,
+            name,
+            arguments,
+            stdin,
+            stdin_consumed: None,
+            stdin_reservation,
+        })
     }
 
     pub(crate) fn emulate_bash(&mut self, script: &str, depth: usize) -> Result<(), RunboxError> {
@@ -169,11 +204,36 @@ impl Runbox {
         stdin: &[u8],
         depth: usize,
     ) -> Result<(), RunboxError> {
+        let (stdin, _reservation) = self.stage_process_stdin(
+            stdin,
+            Engine::Bash,
+            depth,
+            "Bash stdin memory limit reached",
+        )?;
+        self.emulate_bash_with_owned_stdin(
+            script,
+            script_name,
+            arguments,
+            current_directory,
+            stdin,
+            depth,
+        )
+    }
+
+    fn emulate_bash_with_owned_stdin(
+        &mut self,
+        script: &str,
+        script_name: &str,
+        arguments: &[String],
+        current_directory: &str,
+        stdin: Vec<u8>,
+        depth: usize,
+    ) -> Result<(), RunboxError> {
         let mut emulator = BashEmulator::new();
         if !current_directory.is_empty() {
             emulator.set_current_directory(current_directory);
         }
-        emulator.set_stdin(stdin.to_vec());
+        emulator.set_stdin(stdin);
         let result = emulator.emulate_with_args(script, script_name, arguments, self, depth)?;
         self.record_process_result_with_stream_bytes(
             &result.stdout,

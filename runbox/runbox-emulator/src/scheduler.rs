@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use bash_emulator::{BashEmulator, BashExecution, BashResult};
+use emulator_core::memory::MemoryReservation;
 use emulator_core::{
     Engine, EventKind, Host, ProcessId, ProcessIntent, ProcessResult, SuspendedExecution,
     TraceEvent,
@@ -28,13 +29,14 @@ struct SuspendedProcess {
     intent: ProcessIntent,
     execution: BashExecution,
     stdin_consumed: Option<usize>,
+    stdin_reservation: Option<MemoryReservation>,
     frame: ProcessResult,
     scope: SuspendedExecution,
 }
 
 enum Outcome {
     Complete,
-    Yield(BashExecution, Option<usize>),
+    Yield(BashExecution, Option<usize>, Option<MemoryReservation>),
 }
 
 impl Scheduler {
@@ -127,6 +129,7 @@ impl Runbox {
                 intent,
                 execution,
                 stdin_consumed,
+                stdin_reservation,
                 frame,
                 scope,
             } = process;
@@ -136,6 +139,7 @@ impl Runbox {
                     intent,
                     execution,
                     stdin_consumed,
+                    stdin_reservation,
                     frame,
                     scope,
                 });
@@ -146,7 +150,12 @@ impl Runbox {
                 return Err(RunboxError::SchedulerState);
             }
             self.process_frames.push(frame);
-            let outcome = self.step_scheduled_bash(execution, stdin_consumed, intent.depth);
+            let outcome = self.step_scheduled_bash(
+                execution,
+                stdin_consumed,
+                stdin_reservation,
+                intent.depth,
+            );
             (id, intent, outcome)
         } else {
             return Ok(None);
@@ -155,7 +164,7 @@ impl Runbox {
         let frame = self.process_frames.pop().unwrap_or_default();
         let outcome = outcome.map_err(|error| self.normalize_process_error(error));
         match outcome {
-            Ok(Outcome::Yield(execution, stdin_consumed)) => {
+            Ok(Outcome::Yield(execution, stdin_consumed, stdin_reservation)) => {
                 if !self.host.suspend_process(id) {
                     self.host.end_execution();
                     return Err(RunboxError::SchedulerState);
@@ -169,6 +178,7 @@ impl Runbox {
                     intent,
                     execution,
                     stdin_consumed,
+                    stdin_reservation,
                     frame,
                     scope,
                 });
@@ -250,7 +260,12 @@ impl Runbox {
                 )?;
                 let mut execution = execution;
                 execution.enable_cooperative_background();
-                return self.step_scheduled_bash(execution, launch.stdin_consumed, intent.depth);
+                return self.step_scheduled_bash(
+                    execution,
+                    launch.stdin_consumed,
+                    launch.stdin_reservation,
+                    intent.depth,
+                );
             }
             return Ok(Outcome::Complete);
         }
@@ -262,6 +277,7 @@ impl Runbox {
         &mut self,
         mut execution: BashExecution,
         stdin_consumed: Option<usize>,
+        stdin_reservation: Option<MemoryReservation>,
         depth: usize,
     ) -> Result<Outcome, RunboxError> {
         let result = execution.step(self)?;
@@ -289,12 +305,13 @@ impl Runbox {
                 intent,
                 execution: background.execution,
                 stdin_consumed: None,
+                stdin_reservation: None,
                 frame: ProcessResult::default(),
                 scope,
             });
         }
         let Some(mut result) = result else {
-            return Ok(Outcome::Yield(execution, stdin_consumed));
+            return Ok(Outcome::Yield(execution, stdin_consumed, stdin_reservation));
         };
         if let Some(consumed) = stdin_consumed {
             result.stdin_consumed = consumed;
