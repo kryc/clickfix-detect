@@ -2616,6 +2616,53 @@ fn associated_script_launches_report_unread_stdin() {
 }
 
 #[test]
+fn windows_script_hosts_report_unread_stdin() {
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\script.vbs", b"WScript.Echo \"ok\"")
+        .unwrap();
+    for (program, args) in [
+        ("cscript.exe", vec!["script.vbs"]),
+        ("wscript.exe", vec!["missing.vbs"]),
+        ("cscript.exe", vec![]),
+        ("mshta.exe", vec!["javascript:1"]),
+        ("mshta.exe", vec!["missing.hta"]),
+    ] {
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: program.into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: program.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"retained".to_vec(),
+                current_directory: r"C:\Temp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdin_consumed, Some(0), "{program}: {args:?}");
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "cscript.exe missing.vbs; cat".into()],
+            command_line: "bash -c wscript-stdin-test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"retained\n");
+}
+
+#[test]
 fn powershell_child_exit_status_is_preserved_without_tracing() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,

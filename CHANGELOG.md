@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report inherited stdin as unread for modeled Windows script hosts.
 - Preserve unread stdin when associated scripts fail to launch or use Windows Script.
 - Make Windows text utilities read file operands instead of inherited stdin.
 - Report modeled Windows text utility stdin consumption, including find errors.

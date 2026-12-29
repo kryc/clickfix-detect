@@ -35,6 +35,9 @@ impl Runbox {
         current_directory: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         self.host
             .consume_step(Engine::Mshta, depth, "emulating mshta")?;
         let target = arguments.join(" ");
@@ -126,6 +129,9 @@ impl Runbox {
         program: &str,
         intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         let (arguments, depth) = (&intent.args, intent.depth);
         self.host
             .consume_step(Engine::Wscript, depth, "emulating WSH")?;

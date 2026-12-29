@@ -318,7 +318,8 @@ modeled COM launch paths.
 PowerShell and cmd child launches currently leave inherited stdin unread and
 report zero bytes consumed; their emulators do not yet model inherited stdin.
 Failed associated-script launches and modeled Windows Script associations also
-leave inherited stdin unread.
+leave inherited stdin unread, as do modeled WScript, CScript and MSHTA launches;
+those models do not yet support inherited stdin.
 Modeled Windows `find`, `findstr`, `more` and `sort` report the stdin they
 consume; file operands and a `find` invocation without a pattern leave it unread.
 Unredirected native-child stderr retains its bytes and newline boundaries
