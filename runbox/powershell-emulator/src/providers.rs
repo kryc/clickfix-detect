@@ -476,7 +476,9 @@ impl PowerShellEmulator {
         let target = self.resolve_provider_path(path);
         match target.provider {
             Provider::FileSystem => {
-                let normalized = normalize_windows_path(&target.path);
+                let posix = host.platform() != emulator_core::HostPlatform::Windows
+                    && target.path.starts_with('/');
+                let normalized = normalize_filesystem_path(&target.path, posix);
                 if !host.can_search_path(&target.path) {
                     None
                 } else if self.directories.contains_key(&normalized)
@@ -590,12 +592,15 @@ impl PowerShellEmulator {
         let target = self.resolve_provider_path(path);
         match target.provider {
             Provider::FileSystem => {
-                let normalized = normalize_windows_path(&target.path);
-                let prefix = format!("{}\\", normalized.trim_end_matches('\\'));
+                let posix = host.platform() != emulator_core::HostPlatform::Windows
+                    && target.path.starts_with('/');
+                let separator = if posix { '/' } else { '\\' };
+                let normalized = normalize_filesystem_path(&target.path, posix);
+                let prefix = format!("{}{separator}", normalized.trim_end_matches(separator));
                 let listed = host.list_files(&target.path, Engine::PowerShell, depth);
                 let descendants = listed
                     .into_iter()
-                    .filter(|child| normalize_windows_path(child).starts_with(&prefix))
+                    .filter(|child| normalize_filesystem_path(child, posix).starts_with(&prefix))
                     .collect::<Vec<_>>();
                 let has_directory_descendants = self
                     .directories
@@ -604,7 +609,9 @@ impl PowerShellEmulator {
                     || host
                         .list_directories(&target.path, Engine::PowerShell, depth)
                         .iter()
-                        .any(|directory| normalize_windows_path(directory).starts_with(&prefix));
+                        .any(|directory| {
+                            normalize_filesystem_path(directory, posix).starts_with(&prefix)
+                        });
                 let is_directory = self.directories.contains_key(&normalized)
                     || host.directory_exists(&target.path)
                     || !descendants.is_empty();
@@ -968,7 +975,9 @@ impl PowerShellEmulator {
         let target = self.resolve_provider_path(path);
         if target.provider == Provider::FileSystem && matches!(item_type, "directory" | "container")
         {
-            let normalized = normalize_windows_path(&target.path);
+            let posix = host.platform() != emulator_core::HostPlatform::Windows
+                && target.path.starts_with('/');
+            let normalized = normalize_filesystem_path(&target.path, posix);
             host.create_directory(&target.path, Engine::PowerShell, depth)?;
             self.directories.insert(normalized, target.path.clone());
             return Ok(Some(Self::file_item(&target.path, 0, true)));

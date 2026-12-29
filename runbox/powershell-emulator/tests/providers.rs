@@ -491,6 +491,26 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn powershell_posix_recursive_remove_keeps_literal_backslash_sibling() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/file", b"inside").unwrap();
+    host.add_virtual_file(r"/tmp/tree\keep", b"outside")
+        .unwrap();
+    host.add_virtual_file("/tmp/tree-other/file", b"sibling")
+        .unwrap();
+    emulator
+        .emulate("Remove-Item '/tmp/tree' -Recurse", &mut host, 0)
+        .unwrap();
+    assert!(host.virtual_file("/tmp/tree/file").is_none());
+    assert_eq!(host.virtual_file(r"/tmp/tree\keep"), Some(&b"outside"[..]));
+    assert_eq!(
+        host.virtual_file("/tmp/tree-other/file"),
+        Some(&b"sibling"[..])
+    );
+}
+
+#[test]
 fn powershell_posix_recursive_copy_preserves_paths_and_boundaries() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
