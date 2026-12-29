@@ -1785,6 +1785,48 @@ fn positioned_write_staging_respects_shared_memory_budget() {
 }
 
 #[test]
+fn positioned_writes_account_for_source_chunk_decompression() {
+    for unlinked in [false, true] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2048),
+            max_trace_events: 0,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\a", &[b'x'; 1024]).unwrap();
+        let writer = host
+            .open_virtual_file_write(r"C:\a", false)
+            .unwrap()
+            .unwrap();
+        if unlinked {
+            assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+            assert_eq!(host.deleted_file_content(1).unwrap().unwrap().len(), 1024);
+        }
+        let before = host.snapshot().limits_reached;
+        let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+        assert!(matches!(
+            host.write_virtual_file_handle(writer, b"z"),
+            Err(HostError::MemoryLimit)
+        ));
+        assert_eq!(host.snapshot().limits_reached, before + 1);
+        if unlinked {
+            assert!(host.unlinked_file_writes().is_empty());
+        } else {
+            assert_eq!(host.virtual_file(r"C:\a").unwrap(), &[b'x'; 1024]);
+        }
+        drop(reservation);
+        assert!(host.write_virtual_file_handle(writer, b"z").unwrap());
+        let data = if unlinked {
+            host.unlinked_file_write_content(1).unwrap().unwrap()
+        } else {
+            host.virtual_file(r"C:\a").unwrap().to_vec()
+        };
+        assert_eq!(data[0], b'z');
+        assert!(data[1..].iter().all(|byte| *byte == b'x'));
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn file_handle_read_buffers_respect_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),

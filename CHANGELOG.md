@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for source chunk decompression during positioned virtual-file writes.
 - Account for unlinked-file chunk decompression during virtual-file handle reads.
 - Account for live-file chunk decompression during virtual-file handle reads.
 - Avoid materializing unrelated unfinished live-file blocks for range reads.

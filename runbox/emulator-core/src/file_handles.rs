@@ -349,20 +349,31 @@ impl VirtualHost {
             );
             return Err(HostError::MemoryLimit);
         };
-        let mut current = if let Some(path) = &path {
+        let current = if let Some(path) = &path {
             self.files
                 .get(path)
                 .ok_or(content::ContentStoreError::InvalidChunk)?
                 .content
-                .read()?
+                .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))
         } else {
             let orphan = self
                 .orphaned_file_content
                 .get(&state.file_id)
                 .ok_or(content::ContentStoreError::InvalidChunk)?;
             self.evidence
-                .read(orphan.content_id)?
-                .ok_or(content::ContentStoreError::InvalidChunk)?
+                .read_range_with_budget(orphan.content_id, 0, usize::MAX, &self.memory_budget)
+                .and_then(|bytes| bytes.ok_or(content::ContentStoreError::InvalidChunk))
+        };
+        let mut current = match current {
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(
+                    engine,
+                    depth,
+                    "positioned write exceeds accounted memory limit",
+                );
+                return Err(HostError::MemoryLimit);
+            }
+            other => other?,
         };
         current
             .try_reserve(new_len - current.len())
