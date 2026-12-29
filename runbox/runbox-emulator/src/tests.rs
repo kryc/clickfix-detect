@@ -4972,6 +4972,10 @@ fn cooperative_bash_wait_keeps_input_open_without_reading_it() {
         runbox.host().virtual_file_timestamps("/tmp/wait-input"),
         Some(times)
     );
+    assert!(!runbox.host().snapshot().trace.iter().any(|event| {
+        event.kind == emulator_core::EventKind::FileRead
+            && event.message.contains("/tmp/wait-input")
+    }));
     assert_eq!(runbox.host().open_virtual_file_count(), Some(2));
     assert!(runbox.interrupt_suspended_process(parent).unwrap());
     assert_eq!(runbox.host().open_virtual_file_count(), Some(0));

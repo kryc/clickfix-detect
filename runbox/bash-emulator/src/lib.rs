@@ -437,6 +437,7 @@ impl BashExecution {
             &command.redirections,
             host,
             self.depth,
+            false,
         )? {
             Ok((input, redirections)) => {
                 self.wait_input = input;
@@ -1667,10 +1668,11 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Result<(Option<InputStream>, OutputRedirections), CommandOutput>, BashError> {
-        let (input, prepared) = match self.open_redirections(document, redirections, host, depth)? {
-            Ok(opened) => opened,
-            Err(output) => return Ok(Err(output)),
-        };
+        let (input, prepared) =
+            match self.open_redirections(document, redirections, host, depth, true)? {
+                Ok(opened) => opened,
+                Err(output) => return Ok(Err(output)),
+            };
         match Self::materialize_redirect_input(input.as_ref(), host, depth) {
             Ok(input) => Ok(Ok((input, prepared))),
             Err(error) => {
@@ -1686,6 +1688,7 @@ impl BashEmulator {
         redirections: &[Redirection],
         host: &mut dyn Host,
         depth: usize,
+        record_input_read: bool,
     ) -> Result<Result<(Option<RedirectInput>, OutputRedirections), CommandOutput>, BashError> {
         let mut input: Option<RedirectInput> = None;
         let mut prepared = OutputRedirections {
@@ -1714,7 +1717,7 @@ impl BashEmulator {
                         };
                         let target = self.expand_word(document, target, host, depth)?;
                         let path = self.runtime.resolve_access_path(&target);
-                        match Self::open_input_redirection(&path, host, depth)? {
+                        match Self::open_input_redirection(&path, host, depth, record_input_read)? {
                             Ok(input) => Some(input),
                             Err(output) => return Ok(Some(output)),
                         }
@@ -1812,18 +1815,21 @@ impl BashEmulator {
         path: &str,
         host: &mut dyn Host,
         depth: usize,
+        record_read: bool,
     ) -> Result<Result<RedirectInput, CommandOutput>, BashError> {
         let reason = match host.lease_virtual_file_read(path, false, Engine::Bash, depth) {
             Ok(Some(lease)) => {
-                host.emit(
-                    TraceEvent::new(
-                        depth,
-                        Engine::Bash,
-                        EventKind::FileRead,
-                        format!("read virtual file {path}"),
-                    )
-                    .with_data("found", "true"),
-                );
+                if record_read {
+                    host.emit(
+                        TraceEvent::new(
+                            depth,
+                            Engine::Bash,
+                            EventKind::FileRead,
+                            format!("read virtual file {path}"),
+                        )
+                        .with_data("found", "true"),
+                    );
+                }
                 return Ok(Ok(RedirectInput::File(lease)));
             }
             Ok(None) => match host.try_read_file(path, Engine::Bash, depth) {
@@ -1834,16 +1840,18 @@ impl BashEmulator {
                 Err(error) => return Err(error.into()),
             },
             Err(HostError::AccessDenied) => {
-                host.emit(
-                    TraceEvent::new(
-                        depth,
-                        Engine::Bash,
-                        EventKind::FileRead,
-                        format!("read virtual file {path}"),
-                    )
-                    .with_data("found", "false")
-                    .with_data("access_denied", "true"),
-                );
+                if record_read {
+                    host.emit(
+                        TraceEvent::new(
+                            depth,
+                            Engine::Bash,
+                            EventKind::FileRead,
+                            format!("read virtual file {path}"),
+                        )
+                        .with_data("found", "false")
+                        .with_data("access_denied", "true"),
+                    );
+                }
                 "Permission denied"
             }
             Err(HostError::NotDirectory) => "Not a directory",

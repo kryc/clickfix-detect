@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid recording a file read when cooperative Bash `wait` only opens its input.
 - Reject empty Bash `chmod` operands without changing the current directory.
 - Reject empty Bash `mkdir` and `rmdir` operands.
 - Parse Bash `rm` flags separately from filenames.
