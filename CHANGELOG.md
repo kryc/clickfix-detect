@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support cooperative Bash `wait -p` result variables.
 - Support cooperative top-level Bash `wait -n` for unwaited children.
 - Continue simple grouped batch calls without native recursion.
 - Report missing PowerShell `Copy-Item` and `Move-Item` sources.

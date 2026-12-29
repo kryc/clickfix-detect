@@ -4771,7 +4771,7 @@ fn cooperative_bash_wait_honors_user_defined_function() {
 fn cooperative_bash_wait_reports_unsupported_options_without_spawning() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
-        .process_intent(scheduled_bash("wait -p result; echo \"$?\""))
+        .process_intent(scheduled_bash("wait -x; echo \"$?\""))
         .unwrap();
     let mut result = None;
     while let Some(slice) = runbox.run_next_process_slice().unwrap() {
@@ -4869,6 +4869,51 @@ fn cooperative_bash_wait_next_does_not_wait_for_every_child() {
             }
         }
     }
+}
+
+#[test]
+fn cooperative_bash_wait_next_sets_and_clears_result_variable() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false && echo skipped & wait -np result; echo \"$result:$?\"; result=old; wait -n -p result; echo \"<$result>:$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let child = runbox.host().processes()[1].id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(
+        String::from_utf8(result.unwrap().stdout).unwrap(),
+        format!("{}:1\n<>:127\n", child.0)
+    );
+}
+
+#[test]
+fn cooperative_bash_wait_result_variable_validates_arguments() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "wait -p; echo \"$?\"; wait -p 123; echo \"$?\"; wait -p result 999; echo \"<$result>:$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"2\n1\n<>:127\n");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("option requires an argument"));
+    assert!(stderr.contains("not a valid identifier"));
+    assert!(stderr.contains("not a child of this shell"));
 }
 
 #[test]

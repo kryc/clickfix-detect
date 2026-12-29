@@ -88,6 +88,7 @@ pub struct BashExecution {
     cooperative_background: bool,
     background: Vec<BashBackground>,
     waiting: Option<WaitRequest>,
+    wait_variable: Option<String>,
 }
 
 #[derive(Debug)]
@@ -101,6 +102,17 @@ enum WaitRequest {
 #[derive(Debug)]
 enum WaitTarget {
     Process(u64),
+    Invalid(i32, String),
+}
+
+struct WaitOptions {
+    count: usize,
+    next: bool,
+    variable: Option<String>,
+}
+
+enum WaitOptionError {
+    Unsupported,
     Invalid(i32, String),
 }
 
@@ -423,19 +435,31 @@ impl BashExecution {
             )
             .with_data("arguments", arguments.join(" ")),
         );
-        let mut option_count = 0;
-        let mut wait_next = false;
-        while arguments.get(option_count).is_some_and(|argument| {
-            argument.strip_prefix('-').is_some_and(|flags| {
-                if flags.is_empty() || !flags.chars().all(|flag| matches!(flag, 'f' | 'n')) {
-                    return false;
-                }
-                wait_next |= flags.contains('n');
-                true
-            })
-        }) {
-            option_count += 1;
+        let options = match Self::parse_wait_options(&arguments) {
+            Ok(options) => options,
+            Err(WaitOptionError::Unsupported) => {
+                host.unsupported(Engine::Bash, self.depth, "wait options are not modeled");
+                self.waiting = Some(WaitRequest::Invalid(
+                    2,
+                    "bash: wait: unsupported arguments".into(),
+                ));
+                return Ok(());
+            }
+            Err(WaitOptionError::Invalid(code, message)) => {
+                self.waiting = Some(WaitRequest::Invalid(code, message));
+                return Ok(());
+            }
+        };
+        let option_count = options.count;
+        let wait_next = options.next;
+        if let Some(name) = &options.variable {
+            self.emulator.runtime.variables.remove(name);
+            self.emulator.runtime.arrays.remove(name);
+            if self.emulator.runtime.exported.remove(name) {
+                host.remove_environment(name);
+            }
         }
+        self.wait_variable = options.variable;
         let options_ended = arguments
             .get(option_count)
             .is_some_and(|argument| argument == "--");
@@ -463,30 +487,7 @@ impl BashExecution {
                 WaitRequest::Invalid(2, "bash: wait: unsupported arguments".into())
             }
             arguments => {
-                let targets = arguments
-                    .iter()
-                    .map(|argument| match argument.parse::<u64>() {
-                        Ok(pid)
-                            if self.emulator.runtime.background_jobs.contains(&pid)
-                                && (!wait_next
-                                    || !self
-                                        .emulator
-                                        .runtime
-                                        .waited_background_jobs
-                                        .contains(&pid)) =>
-                        {
-                            WaitTarget::Process(pid)
-                        }
-                        Ok(_) => WaitTarget::Invalid(
-                            127,
-                            format!("bash: wait: {argument}: not a child of this shell"),
-                        ),
-                        Err(_) => WaitTarget::Invalid(
-                            1,
-                            format!("bash: wait: {argument}: numeric argument required"),
-                        ),
-                    })
-                    .collect();
+                let targets = self.wait_targets(arguments, wait_next);
                 if wait_next {
                     WaitRequest::Next(targets)
                 } else {
@@ -497,7 +498,83 @@ impl BashExecution {
         Ok(())
     }
 
-    fn poll_wait(&mut self, host: &dyn Host) -> bool {
+    fn wait_targets(&self, arguments: &[String], wait_next: bool) -> Vec<WaitTarget> {
+        arguments
+            .iter()
+            .map(|argument| match argument.parse::<u64>() {
+                Ok(pid)
+                    if self.emulator.runtime.background_jobs.contains(&pid)
+                        && (!wait_next
+                            || !self.emulator.runtime.waited_background_jobs.contains(&pid)) =>
+                {
+                    WaitTarget::Process(pid)
+                }
+                Ok(_) => WaitTarget::Invalid(
+                    127,
+                    format!("bash: wait: {argument}: not a child of this shell"),
+                ),
+                Err(_) => WaitTarget::Invalid(
+                    1,
+                    format!("bash: wait: {argument}: numeric argument required"),
+                ),
+            })
+            .collect()
+    }
+
+    fn parse_wait_options(arguments: &[String]) -> Result<WaitOptions, WaitOptionError> {
+        let mut options = WaitOptions {
+            count: 0,
+            next: false,
+            variable: None,
+        };
+        while let Some(argument) = arguments.get(options.count) {
+            let Some(flags) = argument.strip_prefix('-') else {
+                break;
+            };
+            if flags.is_empty() || flags == "-" {
+                break;
+            }
+            options.count += 1;
+            for (index, flag) in flags.char_indices() {
+                match flag {
+                    'f' => {}
+                    'n' => options.next = true,
+                    'p' => {
+                        let inline = &flags[index + 1..];
+                        let name = if inline.is_empty() {
+                            let Some(name) = arguments.get(options.count) else {
+                                return Err(WaitOptionError::Invalid(
+                                    2,
+                                    "bash: wait: -p: option requires an argument".into(),
+                                ));
+                            };
+                            options.count += 1;
+                            name.as_str()
+                        } else {
+                            inline
+                        };
+                        let mut characters = name.chars();
+                        if !characters
+                            .next()
+                            .is_some_and(|ch| ch == '_' || ch.is_ascii_alphabetic())
+                            || !characters.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+                        {
+                            return Err(WaitOptionError::Invalid(
+                                1,
+                                format!("bash: wait: {name}: not a valid identifier"),
+                            ));
+                        }
+                        options.variable = Some(name.into());
+                        break;
+                    }
+                    _ => return Err(WaitOptionError::Unsupported),
+                }
+            }
+        }
+        Ok(options)
+    }
+
+    fn poll_wait(&mut self, host: &mut dyn Host) -> bool {
         let Some(waiting) = &self.waiting else {
             return true;
         };
@@ -508,6 +585,7 @@ impl BashExecution {
             )
         };
         let mut completed = Vec::new();
+        let mut selected = None;
         let (code, messages) = match waiting {
             WaitRequest::All(ids) if ids.iter().any(|id| pending(*id)) => return false,
             WaitRequest::All(ids)
@@ -538,9 +616,16 @@ impl BashExecution {
                         WaitTarget::Process(id) => {
                             completed.push(*id);
                             code = match host.process_state(ProcessId(*id)) {
-                                Some(ProcessState::Exited(code)) => code,
-                                Some(ProcessState::Interrupted) => 1,
+                                Some(ProcessState::Exited(code)) => {
+                                    selected = Some(*id);
+                                    code
+                                }
+                                Some(ProcessState::Interrupted) => {
+                                    selected = Some(*id);
+                                    1
+                                }
                                 _ => {
+                                    selected = None;
                                     messages.push(format!(
                                         "bash: wait: {id}: process status unavailable"
                                     ));
@@ -549,6 +634,7 @@ impl BashExecution {
                             };
                         }
                         WaitTarget::Invalid(status, message) => {
+                            selected = None;
                             code = *status;
                             messages.push(message.clone());
                         }
@@ -562,6 +648,7 @@ impl BashExecution {
                 };
                 if let Some(id) = id {
                     completed.push(id);
+                    selected = Some(id);
                 }
                 (code, messages)
             }
@@ -571,6 +658,10 @@ impl BashExecution {
             .runtime
             .waited_background_jobs
             .extend(completed);
+        if let (Some(name), Some(id)) = (self.wait_variable.take(), selected) {
+            self.emulator
+                .assign_variable(&name, &id.to_string(), host, self.depth);
+        }
         if !messages.is_empty() {
             self.aggregate.append_stderr(&mut CommandOutput {
                 stderr: messages,
@@ -668,6 +759,7 @@ impl BashExecution {
                 cooperative_background: true,
                 background: Vec::new(),
                 waiting: None,
+                wait_variable: None,
             },
         });
     }
@@ -764,6 +856,7 @@ impl BashEmulator {
             cooperative_background: false,
             background: Vec::new(),
             waiting: None,
+            wait_variable: None,
         })
     }
 
