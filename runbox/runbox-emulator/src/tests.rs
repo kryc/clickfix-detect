@@ -2286,6 +2286,71 @@ fn powershell_child_stdout_preserves_no_newline() {
 }
 
 #[test]
+fn powershell_command_dash_executes_inherited_stdin() {
+    for (input, expected, code) in [
+        (
+            b"Write-Output 'first'\nWrite-Output 'second'\n".as_slice(),
+            b"first\nsecond\n".as_slice(),
+            0,
+        ),
+        (b"".as_slice(), b"".as_slice(), 0),
+        (b"exit 7\n".as_slice(), b"".as_slice(), 7),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_trace_events: 0,
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-Command".into(), "-".into()],
+                command_line: "pwsh -Command -".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: input.to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected, "scheduled {scheduled}");
+            assert_eq!(result.exit_code, code, "scheduled {scheduled}");
+            assert_eq!(
+                result.stdin_consumed,
+                Some(input.len()),
+                "scheduled {scheduled}"
+            );
+        }
+
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "bash".into(),
+                args: vec!["-c".into(), "pwsh -c -; cat".into()],
+                command_line: "bash stdin test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"Write-Output 'ok'\n".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdout, b"ok\n");
+        assert_eq!(result.stdin_consumed, Some(b"Write-Output 'ok'\n".len()));
+    }
+}
+
+#[test]
 fn powershell_child_reports_unconsumed_stdin() {
     for (args, expected_code) in [
         (vec!["-Command", "Write-Output ok"], 0),

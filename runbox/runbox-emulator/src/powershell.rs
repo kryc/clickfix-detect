@@ -73,6 +73,17 @@ impl Runbox {
                 );
                 return Ok(());
             }
+            if arguments[index + 1..] == ["-"] {
+                let result = self.emulate_powershell(
+                    &String::from_utf8_lossy(&intent.stdin),
+                    &intent.current_directory,
+                    depth,
+                );
+                if let Some(frame) = self.process_frames.last_mut() {
+                    frame.stdin_consumed = Some(intent.stdin.len());
+                }
+                return result;
+            }
             let script = arguments[index + 1..].join(" ");
             return self.emulate_powershell(&script, &intent.current_directory, depth);
         }
