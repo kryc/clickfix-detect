@@ -190,6 +190,17 @@ fn touch_file(
     Ok(())
 }
 
+fn touch_error(output: &mut CommandOutput, path: &str, error: HostError) -> Result<(), BashError> {
+    let message = match error {
+        HostError::AccessDenied => "Permission denied",
+        HostError::NotDirectory => "Not a directory",
+        error => return Err(error.into()),
+    };
+    output.stderr.push(format!("touch: {path}: {message}"));
+    output.code = 1;
+    Ok(())
+}
+
 fn touch_options(arguments: &[String]) -> Result<TouchOptions<'_>, String> {
     let mut update_access = false;
     let mut update_modified = false;
@@ -289,6 +300,10 @@ pub(super) fn touch(
     };
     for path in options.paths {
         let path = emulator.runtime.resolve_access_path(path);
+        if let Err(error) = host.check_path_search(&path) {
+            touch_error(&mut output, &path, error)?;
+            continue;
+        }
         if options.no_create
             && !host.directory_exists(&path)
             && host.virtual_file_size(&path).is_none()
@@ -325,21 +340,8 @@ pub(super) fn touch(
                 depth,
             )
         };
-        match touched {
-            Ok(()) => {}
-            Err(HostError::AccessDenied) => {
-                output
-                    .stderr
-                    .push(format!("touch: {path}: Permission denied"));
-                output.code = 1;
-            }
-            Err(HostError::NotDirectory) => {
-                output
-                    .stderr
-                    .push(format!("touch: {path}: Not a directory"));
-                output.code = 1;
-            }
-            Err(error) => return Err(error.into()),
+        if let Err(error) = touched {
+            touch_error(&mut output, &path, error)?;
         }
     }
     Ok(output)

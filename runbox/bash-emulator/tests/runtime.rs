@@ -263,6 +263,30 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn touch_rejects_file_parent_in_target_paths() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"file").unwrap();
+    host.add_virtual_file("/tmp/target", b"unchanged").unwrap();
+    for command in [
+        "touch /tmp/parent/child",
+        "touch -c /tmp/parent/child",
+        "touch /tmp/parent/../target",
+    ] {
+        let result = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+        assert_ne!(result.exit_code, 0, "{command}");
+        assert!(
+            result
+                .stderr
+                .iter()
+                .any(|line| line.contains("Not a directory")),
+            "{command}: {:?}",
+            result.stderr
+        );
+    }
+    assert_eq!(host.virtual_file("/tmp/target"), Some(&b"unchanged"[..]));
+}
+
+#[test]
 fn touch_reference_reports_file_parent_as_not_directory() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/parent", b"file").unwrap();
