@@ -4,33 +4,25 @@ use crate::wildcard_match;
 use crate::{CmdEmulator, CmdError, CommandOutput};
 use emulator_core::{Engine, Host};
 
-pub(crate) fn linear_values(source: &str, limit: usize) -> Vec<Vec<String>> {
-    let numbers = source
+pub(crate) fn linear_values(source: &str) -> impl Iterator<Item = Vec<String>> {
+    let mut range = source
         .split(',')
         .map(|value| value.trim().parse::<i64>())
-        .collect::<Result<Vec<_>, _>>();
-    let Ok(numbers) = numbers else {
-        return Vec::new();
-    };
-    if numbers.len() != 3 {
-        return Vec::new();
-    }
-    let (mut value, step, end) = (numbers[0], numbers[1], numbers[2]);
-    let mut values = Vec::new();
-    if step == 0 && value <= end {
-        for _ in 0..=limit {
-            values.push(vec![value.to_string()]);
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
+        .and_then(|numbers| match numbers.as_slice() {
+            [start, step, end] => Some((*start, *step, *end)),
+            _ => None,
+        });
+    std::iter::from_fn(move || {
+        let (value, step, end) = range?;
+        if (step >= 0 && value > end) || (step < 0 && value < end) {
+            range = None;
+            return None;
         }
-        return values;
-    }
-    while (step >= 0 && value <= end) || (step < 0 && value >= end) {
-        values.push(vec![value.to_string()]);
-        if values.len() > limit {
-            break;
-        }
-        value = value.saturating_add(step);
-    }
-    values
+        range = value.checked_add(step).map(|next| (next, step, end));
+        Some(vec![value.to_string()])
+    })
 }
 
 pub(crate) fn recursive_values(

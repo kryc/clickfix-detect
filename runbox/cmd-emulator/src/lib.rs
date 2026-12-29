@@ -1053,27 +1053,31 @@ impl CmdEmulator {
             ..CommandOutput::default()
         };
         let set = document.text(statement.set);
-        let values = match &statement.mode {
-            ForMode::Simple => syntax::split_words(set)
-                .into_iter()
-                .map(|value| vec![value])
-                .collect(),
-            ForMode::Linear => control::linear_values(set, host.limits().max_loop_iterations),
-            ForMode::Recursive { root } => control::recursive_values(
-                self,
-                root.map(|root| document.text(root).trim_matches('"'))
-                    .unwrap_or_default(),
-                set,
-                host,
-                depth,
+        let values: Box<dyn Iterator<Item = Vec<String>>> = match &statement.mode {
+            ForMode::Simple => Box::new(
+                syntax::split_words(set)
+                    .into_iter()
+                    .map(|value| vec![value]),
             ),
-            ForMode::Text { options } => {
-                control::text_values(self, set, options, host, depth, &mut prelude)?
-            }
+            ForMode::Linear => Box::new(control::linear_values(set)),
+            ForMode::Recursive { root } => Box::new(
+                control::recursive_values(
+                    self,
+                    root.map(|root| document.text(root).trim_matches('"'))
+                        .unwrap_or_default(),
+                    set,
+                    host,
+                    depth,
+                )
+                .into_iter(),
+            ),
+            ForMode::Text { options } => Box::new(
+                control::text_values(self, set, options, host, depth, &mut prelude)?.into_iter(),
+            ),
         };
         let mut output = prelude;
         let limit = host.limits().max_loop_iterations;
-        for (iteration, assignments) in values.into_iter().enumerate() {
+        for (iteration, assignments) in values.enumerate() {
             if iteration >= limit {
                 host.emit(
                     TraceEvent::new(

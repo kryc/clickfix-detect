@@ -746,6 +746,41 @@ fn zero_step_for_stops_at_loop_limit() {
 }
 
 #[test]
+fn linear_for_stops_when_increment_would_overflow() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: 4,
+        ..AnalysisLimits::default()
+    });
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "for /L %%A in (9223372036854775806,2,9223372036854775807) do echo %%A\nfor /L %%A in (-9223372036854775807,-2,-9223372036854775808) do echo %%A\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["9223372036854775806", "-9223372036854775807"]
+    );
+}
+
+#[test]
+fn linear_for_does_not_materialize_unused_iterations() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: usize::MAX,
+        ..AnalysisLimits::default()
+    });
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :first\necho returned\ngoto :eof\n:first\nfor /L %%A in (1,1,9223372036854775807) do exit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["returned"]);
+}
+
+#[test]
 fn recursive_batch_calls_stop_at_depth_limit() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_depth: 2,

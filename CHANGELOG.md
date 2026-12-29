@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Generate cmd `FOR /L` values on demand and stop at integer overflow.
 - Continue batch chains after skipped or unsuccessful calls without native recursion.
 - Resume successive batch label calls without native recursion.
 - Continue conditional batch label calls without native recursion.
