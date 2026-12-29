@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Create virtual directories through PowerShell `.NET Directory.CreateDirectory`.
 - Detect empty virtual directories in PowerShell `.NET Directory.Exists`.
 - Preserve literal backslashes in POSIX PowerShell ZIP source filenames.
 - Preserve POSIX paths when extracting PowerShell ZIP archives.

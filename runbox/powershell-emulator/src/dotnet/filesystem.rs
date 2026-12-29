@@ -77,7 +77,12 @@ impl PowerShellEmulator {
                 )
             }
             ("io.directory", "createdirectory") => {
-                Value::String(args.first().map_or_else(String::new, Value::as_string))
+                let path = args.first().map_or_else(String::new, Value::as_string);
+                if path.is_empty() {
+                    return Err(PowerShellError::Evaluation("invalid directory path".into()));
+                }
+                host.create_directory(&path, Engine::PowerShell, depth)?;
+                Value::String(path)
             }
             _ => return Ok(None),
         };

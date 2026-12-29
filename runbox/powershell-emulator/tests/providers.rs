@@ -1058,6 +1058,34 @@ fn move_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn dotnet_create_directory_creates_virtual_directory_and_reports_errors() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0).unwrap();
+    let result = emulator
+        .emulate(
+            r"
+            [IO.Directory]::CreateDirectory('/tmp/new/child')
+            try { [IO.Directory]::CreateDirectory('/tmp/locked/child') }
+            catch { Write-Output 'denied' }
+            try { [IO.Directory]::CreateDirectory('') }
+            catch { Write-Output 'invalid' }
+            [IO.Directory]::Exists('/tmp/new/child')
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["/tmp/new/child", "denied", "invalid", "True"]
+    );
+    assert!(host.directory_exists("/tmp/new/child"));
+    assert!(!host.directory_exists("/tmp/locked/child"));
+}
+
+#[test]
 fn dotnet_directory_exists_detects_empty_directories() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
