@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Bound modeled archive-utility ZIP staging by virtual-file and shared memory limits.
 - Account for Bash gzip expansion against the shared memory budget.
 - Account for PowerShell gzip/zlib expansion against the shared memory budget.
 - Preserve PowerShell `Write-Host -NoNewline` in child stdout bytes.

@@ -11,6 +11,118 @@ use std::io::Write;
 
 use crate::{Runbox, RunboxError, RunboxInput, RunboxProfile};
 
+fn make_test_zip(sizes: &[usize]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (index, size) in sizes.iter().copied().enumerate() {
+        writer
+            .start_file(
+                format!("entry{index}.txt"),
+                zip::write::FileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+        writer.write_all(&vec![b'a'; size]).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn zip_test_intent() -> ProcessIntent {
+    ProcessIntent {
+        program: "tar.exe".into(),
+        args: ["-xf", r"C:\Temp\input.zip", "-C", r"C:\out"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        command_line: "tar -xf".into(),
+        origin: "test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: r"C:\Temp".into(),
+        causes: Vec::new(),
+    }
+}
+
+#[test]
+fn zip_utility_staging_enforces_shared_and_file_budgets() {
+    for (mut limits, sizes, held) in [
+        (
+            AnalysisLimits {
+                max_total_virtual_file_bytes: 4096,
+                ..AnalysisLimits::default()
+            },
+            vec![1, 6000],
+            0,
+        ),
+        (
+            AnalysisLimits {
+                max_virtual_files: 2,
+                ..AnalysisLimits::default()
+            },
+            vec![1, 1, 1],
+            0,
+        ),
+        (
+            AnalysisLimits {
+                max_accounted_memory_bytes: Some(4),
+                ..AnalysisLimits::default()
+            },
+            vec![2, 2],
+            1,
+        ),
+    ] {
+        limits.max_trace_events = 0;
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new(limits.clone());
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\Temp\input.zip", &make_test_zip(&sizes))
+                .unwrap();
+            let reservation = runbox
+                .host()
+                .memory_budget()
+                .unwrap()
+                .reserve(held)
+                .unwrap();
+            let intent = zip_test_intent();
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_ne!(result.exit_code, 0);
+            assert!(runbox.host().snapshot().limits_reached > 0);
+            assert!(runbox.host().virtual_file(r"C:\out\entry0.txt").is_none());
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), held);
+            drop(reservation);
+        }
+    }
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\input.zip", &make_test_zip(&[2, 2]))
+        .unwrap();
+    let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\out\entry0.txt"),
+        Some(&b"aa"[..])
+    );
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\out\entry1.txt"),
+        Some(&b"aa"[..])
+    );
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
 #[test]
 fn powershell_zip_staging_uses_runbox_shared_memory_budget() {
     let mut runbox = Runbox::new(AnalysisLimits {

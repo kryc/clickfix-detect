@@ -1,5 +1,6 @@
 use std::io::{Cursor, Read};
 
+use emulator_core::memory::{MemoryBudget, MemoryReservation};
 use emulator_core::{ArtifactKind, CausalEntity, CausalRelation, Engine, Host, ProcessIntent};
 use zip::ZipArchive;
 
@@ -131,12 +132,32 @@ impl Runbox {
             self.emit_utility_result(&[], &[format!("File not found: {source}")], 1, depth);
             return Ok(());
         };
-        let entries = if let Some(entry) = decode_synthetic_cab(&bytes) {
-            vec![entry]
+        let (entries, _reservations) = if let Some(entry) = decode_synthetic_cab(&bytes) {
+            (vec![entry], Vec::new())
         } else if bytes.starts_with(b"PK") {
-            extract_zip_entries(&bytes)
+            if let Ok(entries) = extract_zip_entries(
+                &bytes,
+                self.host.limits().max_total_virtual_file_bytes,
+                self.host.limits().max_virtual_files,
+                self.host.memory_budget(),
+            ) {
+                entries
+            } else {
+                self.host.record_resource_limit(
+                    Engine::Runbox,
+                    depth,
+                    "expanded archive limit reached",
+                );
+                self.emit_utility_result(
+                    &[],
+                    &["Archive expansion exceeded analysis limits.".into()],
+                    1,
+                    depth,
+                );
+                return Ok(());
+            }
         } else {
-            extract_tar_entries(&bytes)
+            (extract_tar_entries(&bytes), Vec::new())
         };
         if entries.is_empty() {
             self.host.unsupported(
@@ -260,11 +281,20 @@ fn decode_synthetic_cab(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
     Some((name, header.get(4 + length..)?.to_vec()))
 }
 
-fn extract_zip_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+type StagedZip = (Vec<(String, Vec<u8>)>, Vec<MemoryReservation>);
+
+fn extract_zip_entries(
+    bytes: &[u8],
+    byte_limit: usize,
+    file_limit: usize,
+    budget: Option<&MemoryBudget>,
+) -> Result<StagedZip, ()> {
     let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
-        return Vec::new();
+        return Ok((Vec::new(), Vec::new()));
     };
     let mut entries = Vec::new();
+    let mut reservations = Vec::new();
+    let mut total = 0usize;
     for index in 0..archive.len() {
         let Ok(mut entry) = archive.by_index(index) else {
             continue;
@@ -272,12 +302,41 @@ fn extract_zip_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         if entry.is_dir() {
             continue;
         }
+        if entries.len() >= file_limit {
+            return Err(());
+        }
         let mut body = Vec::new();
-        if entry.read_to_end(&mut body).is_ok() {
+        let mut reservation = budget
+            .map(|budget| budget.reserve(0))
+            .transpose()
+            .map_err(|_| ())?;
+        let mut buffer = [0; 8192];
+        let valid = loop {
+            let count = match entry.read(&mut buffer) {
+                Ok(0) => break true,
+                Ok(count) => count,
+                Err(_) => break false,
+            };
+            if count > byte_limit.saturating_sub(total).saturating_sub(body.len()) {
+                return Err(());
+            }
+            if let Some(reservation) = &mut reservation {
+                reservation.grow(count).map_err(|_| ())?;
+            }
+            body.try_reserve(count).map_err(|_| ())?;
+            body.extend_from_slice(&buffer[..count]);
+        };
+        if valid {
+            entries.try_reserve(1).map_err(|_| ())?;
+            if let Some(reservation) = reservation {
+                reservations.try_reserve(1).map_err(|_| ())?;
+                reservations.push(reservation);
+            }
+            total += body.len();
             entries.push((entry.name().into(), body));
         }
     }
-    entries
+    Ok((entries, reservations))
 }
 
 fn extract_tar_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
