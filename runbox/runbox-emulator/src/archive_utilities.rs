@@ -423,10 +423,9 @@ fn safe_archive_path(path: &str, platform: HostPlatform) -> Option<String> {
     if platform == HostPlatform::Windows {
         let normalized = path.replace('\\', "/");
         (!normalized.starts_with('/')
-            && !normalized.contains("../")
-            && !normalized.contains(":/")
-            && normalized != "..")
-            .then_some(normalized)
+            && !normalized.split('/').any(|component| component == "..")
+            && !normalized.contains(":/"))
+        .then_some(normalized)
     } else {
         (!path.starts_with('/') && !path.split('/').any(|component| component == ".."))
             .then(|| path.to_owned())

@@ -1269,6 +1269,38 @@ fn extrac32_extracts_modeled_cabinets() {
 }
 
 #[test]
+fn windows_zip_entry_paths_validate_parent_components() {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("dir/..", b"unsafe".as_slice()),
+        ("sibling../file.txt", b"safe".as_slice()),
+    ] {
+        writer
+            .start_file(name, zip::write::FileOptions::default())
+            .unwrap();
+        writer.write_all(data).unwrap();
+    }
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\input.zip", &writer.finish().unwrap().into_inner())
+        .unwrap();
+    let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(runbox.host().virtual_file(r"C:\out").is_none());
+    assert!(runbox
+        .host()
+        .snapshot()
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("dir/..")));
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\out\sibling..\file.txt"),
+        Some(&b"safe"[..])
+    );
+}
+
+#[test]
 fn posix_zip_extraction_preserves_backslashes_and_rejects_parent_entries() {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, data) in [

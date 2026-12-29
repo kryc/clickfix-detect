@@ -85,6 +85,8 @@ Bash `touch` treats an empty target as a missing path, not the current directory
 Linux and macOS virtual paths preserve spaces, quotes and literal backslashes.
 Modeled POSIX `tar` resolves archive paths against the process working
 directory and preserves literal backslashes during creation and extraction.
+Windows archive extraction rejects `..` path components without rejecting
+ordinary names ending in dots.
 Bash `ls` rejects an explicitly empty operand instead of listing the current directory.
 Bash `rm` never interprets an empty operand as the current directory.
 Bash `rm` recognizes force and recursive flags only in the option portion.
