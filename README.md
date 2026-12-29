@@ -326,12 +326,14 @@ to 1 MiB, and can be raised or lowered per instance. Oversized child input
 records a resource limit and stops analysis.
 Optional `limits.max_accounted_memory_bytes` limits explicitly reserved logical
 bytes across a Runbox host. PowerShell ZIP staging, modeled archive-utility
-ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion and
-positioned virtual-file write staging use this budget. Archive staging is also
-bounded by virtual-file byte and count limits before extraction.
-Gzip/zlib reservations end when expansion returns, so resulting values and
-other allocations are not covered; this is not a total memory or WASM memory
-limit. Custom hosts must provide a shared `Host::memory_budget` to participate.
+ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion,
+positioned virtual-file write staging and virtual-file handle read buffers use
+this budget. Archive staging is also bounded by virtual-file byte and count
+limits before extraction.
+Gzip/zlib and handle-read reservations end when the operation returns, so
+returned values and other allocations are not covered; this is not a total
+memory or WASM memory limit. Custom hosts must provide a shared
+`Host::memory_budget` to participate.
 `limits.max_steps` is a cumulative session budget; optional
 `limits.max_execution_steps` limits each top-level submission separately,
 including nested interpreters and child processes. It defaults to `None`, and

@@ -1785,6 +1785,52 @@ fn positioned_write_staging_respects_shared_memory_budget() {
 }
 
 #[test]
+fn file_handle_read_buffers_respect_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abcde").unwrap();
+    let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    let timestamps_before = host.virtual_file_timestamps(r"C:\a");
+    let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.read_virtual_file_handle(reader, 5),
+        Err(content::ContentStoreError::MemoryLimit)
+    ));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+    assert_eq!(host.virtual_file_timestamps(r"C:\a"), timestamps_before);
+    drop(reservation);
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 5).unwrap(),
+        Some(b"abcde".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+    assert!(host.seek_virtual_file_handle(reader, 0));
+    let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.read_virtual_file_handle(reader, 20),
+        Err(content::ContentStoreError::MemoryLimit)
+    ));
+    drop(reservation);
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 20).unwrap(),
+        Some(b"abcde".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    let reservation = host.memory_budget().unwrap().reserve(5).unwrap();
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 20).unwrap(),
+        Some(vec![])
+    );
+    drop(reservation);
+}
+
+#[test]
 fn write_handle_to_displaced_file_does_not_change_replacement() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\a", b"source").unwrap();

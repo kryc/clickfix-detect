@@ -61,6 +61,8 @@ impl Default for ContentStoreConfig {
 pub enum ContentStoreError {
     #[error("unable to allocate content buffer")]
     Allocation,
+    #[error("accounted memory limit reached")]
+    MemoryLimit,
     #[error("stored content chunk is missing or invalid")]
     InvalidChunk,
     #[error("content builder uses a different compression setting")]

@@ -85,14 +85,34 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns an allocation or invalid-chunk error.
+    /// Returns a memory-limit, allocation, or invalid-chunk error.
     pub fn read_virtual_file_handle(
         &mut self,
         handle: VirtualReadHandle,
         length: usize,
     ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
-        let Some(state) = self.open_read_handles.get(&handle) else {
+        let Some(state) = self.open_read_handles.get(&handle).cloned() else {
             return Ok(None);
+        };
+        let size = if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+            self.files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?
+                .content
+                .len()
+        } else if let Some(orphan) = self.orphaned_file_content.get(&state.file_id) {
+            orphan.size
+        } else {
+            return Err(content::ContentStoreError::InvalidChunk);
+        };
+        let read_len = length.min(size.saturating_sub(state.position));
+        let Ok(_reservation) = self.memory_budget.reserve(read_len) else {
+            self.record_limit(
+                Engine::Runbox,
+                0,
+                "file handle read exceeds accounted memory limit",
+            );
+            return Err(content::ContentStoreError::MemoryLimit);
         };
         let bytes = if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
             self.files
