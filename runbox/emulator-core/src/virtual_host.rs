@@ -534,9 +534,31 @@ impl Host for VirtualHost {
             );
             return Err(HostError::DiskFull);
         };
-        let bytes = needs_inspection
-            .then(|| source_file.content.read())
-            .transpose()?;
+        let _reservation = if needs_inspection {
+            let Ok(reservation) = self.memory_budget.reserve(source_len) else {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return Err(HostError::MemoryLimit);
+            };
+            Some(reservation)
+        } else {
+            None
+        };
+        let bytes = if needs_inspection {
+            match source_file.content.read_range_with_budget(
+                0,
+                usize::MAX,
+                Some(&self.memory_budget),
+            ) {
+                Ok(bytes) => Some(bytes),
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
+        };
         let orphan_target = if let Some((id, bytes)) = open_target {
             let content_id = self
                 .evidence

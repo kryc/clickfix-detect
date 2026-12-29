@@ -1845,6 +1845,58 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn move_inspection_staging_respects_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source.tmp", b"abcde").unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    assert!(matches!(
+        host.move_file(r"C:\source.tmp", r"C:\target.ps1", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+    assert_eq!(
+        host.virtual_file(r"C:\source.tmp"),
+        Some(b"abcde".as_slice())
+    );
+    assert!(host.virtual_file(r"C:\target.ps1").is_none());
+    drop(held);
+    assert!(host
+        .move_file(r"C:\source.tmp", r"C:\target.ps1", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    host.add_virtual_file(r"C:\other.tmp", b"abcde").unwrap();
+    let held = host.memory_budget().unwrap().reserve(5).unwrap();
+    assert!(host
+        .move_file(r"C:\other.tmp", r"C:\other.txt", Engine::Runbox, 0)
+        .unwrap());
+    drop(held);
+
+    let mut compressed = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    compressed
+        .add_virtual_file(r"C:\source.tmp", &vec![b'x'; 1024])
+        .unwrap();
+    let held = compressed.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        compressed.move_file(r"C:\source.tmp", r"C:\target.ps1", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(compressed.virtual_file(r"C:\target.ps1").is_none());
+    drop(held);
+    assert!(compressed
+        .move_file(r"C:\source.tmp", r"C:\target.ps1", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(compressed.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn live_file_range_reads_respect_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),
