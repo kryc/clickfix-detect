@@ -23,23 +23,38 @@ impl PowerShellEmulator {
                 let child = self
                     .eval_expression(parser, child, host, depth)?
                     .as_string();
-                Some(Value::String(format!(
-                    "{}\\{}",
-                    parent.trim_end_matches(['\\', '/']),
-                    child.trim_start_matches(['\\', '/'])
-                )))
+                let path = if host.platform() == HostPlatform::Windows {
+                    format!(
+                        "{}\\{}",
+                        parent.trim_end_matches(['\\', '/']),
+                        child.trim_start_matches(['\\', '/'])
+                    )
+                } else {
+                    format!(
+                        "{}/{}",
+                        parent.trim_end_matches('/'),
+                        child.trim_start_matches('/')
+                    )
+                };
+                Some(Value::String(path))
             }
             "split-path" => {
                 let path = named_or_positional(arguments, &["-path"], 0).unwrap_or_default();
                 let path = self.eval_expression(parser, path, host, depth)?.as_string();
+                let windows = host.platform() == HostPlatform::Windows;
+                let parts = path.rsplit_once(|ch| ch == '/' || (windows && ch == '\\'));
                 if find_switch(arguments, "-leaf").is_some() {
                     Some(Value::String(
-                        path.rsplit(['\\', '/']).next().unwrap_or_default().into(),
+                        parts.map_or(path.as_str(), |(_, leaf)| leaf).into(),
                     ))
                 } else {
+                    let parent = parts.map_or("", |(parent, _)| parent);
                     Some(Value::String(
-                        path.rsplit_once(['\\', '/'])
-                            .map_or_else(String::new, |(parent, _)| parent.into()),
+                        if !windows && path.starts_with('/') && parent.is_empty() {
+                            "/".into()
+                        } else {
+                            parent.into()
+                        },
                     ))
                 }
             }

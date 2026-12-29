@@ -1058,6 +1058,46 @@ fn move_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn powershell_posix_path_cmdlets_preserve_literal_backslashes() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = emulator
+        .emulate(
+            r"
+        Join-Path '/tmp' 'child\name'
+        Split-Path '/tmp/child\name' -Leaf
+        Split-Path '/tmp/child\name'
+        Split-Path '/rootfile'
+        ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [r"/tmp/child\name", r"child\name", "/tmp", "/"]
+    );
+}
+
+#[test]
+fn powershell_windows_path_cmdlets_keep_windows_separators() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator
+        .emulate(
+            r"
+        Join-Path 'C:\Temp' 'file'
+        Split-Path 'C:\Temp\file' -Leaf
+        Split-Path 'C:\Temp\file'
+        ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, [r"C:\Temp\file", "file", r"C:\Temp"]);
+}
+
+#[test]
 fn powershell_posix_rename_preserves_parent_and_literal_backslashes() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

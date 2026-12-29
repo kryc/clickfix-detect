@@ -105,6 +105,7 @@ parent components.
 Recursive PowerShell transfers check destination traversal before normalization.
 Recursive PowerShell removal also checks the original path before deleting descendants.
 PowerShell renames preserve POSIX parent paths and literal backslashes in names.
+PowerShell path joining and splitting use the virtual host's separators.
 Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.

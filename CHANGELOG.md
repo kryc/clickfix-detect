@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Use host-specific separators in PowerShell `Join-Path` and `Split-Path`.
 - Preserve POSIX parent paths and literal backslashes in PowerShell renames.
 - Reject invalid PowerShell stream write ranges without mutating stream data.
 - Separate PowerShell path command dispatch into a dedicated module.
