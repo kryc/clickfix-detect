@@ -283,20 +283,58 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Option<ProcessResult>, PowerShellError> {
+        let intent = self.process_request_intent(program, args, origin, depth, Vec::new());
+        Ok(host.process_request(intent)?)
+    }
+
+    pub(crate) fn request_process_with_stdin(
+        &mut self,
+        program: &str,
+        args: Vec<String>,
+        origin: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<ProcessResult>, PowerShellError> {
+        if self.pipeline_input_active {
+            return self.request_process(program, args, origin, host, depth);
+        }
+        let remaining = self.stdin.len() - self.stdin_position;
+        let stdin = self.stdin[self.stdin_position..].to_vec();
+        let intent = self.process_request_intent(program, args, origin, depth, stdin);
+        let result = host.process_request(intent)?;
+        match result.as_ref().and_then(|result| result.stdin_consumed) {
+            Some(consumed) => self.stdin_position += consumed.min(remaining),
+            None if remaining > 0 => {
+                self.stdin_position = self.stdin.len();
+                self.stdin_consumption_unknown = true;
+            }
+            None => {}
+        }
+        Ok(result)
+    }
+
+    fn process_request_intent(
+        &self,
+        program: &str,
+        args: Vec<String>,
+        origin: &str,
+        depth: usize,
+        stdin: Vec<u8>,
+    ) -> ProcessIntent {
         let command_line = std::iter::once(program.to_owned())
             .chain(args.iter().map(|argument| quote_argument(argument)))
             .collect::<Vec<_>>()
             .join(" ");
-        Ok(host.process_request(ProcessIntent {
+        ProcessIntent {
             program: program.into(),
             args,
             command_line,
             origin: origin.into(),
             depth: depth + 1,
-            stdin: Vec::new(),
+            stdin,
             current_directory: self.current_location.clone(),
             causes: Vec::new(),
-        })?)
+        }
     }
 
     pub(crate) fn consume_process_output(

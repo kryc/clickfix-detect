@@ -554,7 +554,13 @@ impl PowerShellEmulator {
                         );
                     }
                 }
-                match self.request_process(&command, args, "PowerShell command", host, depth)? {
+                match self.request_process_with_stdin(
+                    &command,
+                    args,
+                    "PowerShell command",
+                    host,
+                    depth,
+                )? {
                     Some(result) => Ok(Some(self.consume_process_output(&result, host, depth))),
                     None => Ok(Some(Value::Object("BlockedProcess".into()))),
                 }

@@ -12,6 +12,33 @@ fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
 }
 
 #[test]
+fn native_command_stdin_tracks_deferred_and_pipeline_inputs() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    emulator.set_stdin(b"original\n".to_vec());
+    emulator
+        .emulate("cmd.exe /c echo test", &mut host, 0)
+        .unwrap();
+    let intents = host.take_process_intents();
+    assert_eq!(intents.len(), 1);
+    assert_eq!(intents[0].stdin, b"original\n");
+    assert_eq!(emulator.stdin_consumed(), None);
+
+    emulator.set_stdin(b"original\n".to_vec());
+    emulator
+        .emulate(
+            "Write-Output 'generated' | cmd.exe /c echo test; Write-Output ([Console]::ReadLine())",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let intents = host.take_process_intents();
+    assert_eq!(intents.len(), 1);
+    assert!(intents[0].stdin.is_empty());
+    assert_eq!(emulator.stdin_consumed(), Some(9));
+}
+
+#[test]
 fn console_readline_tracks_bytes_across_submissions_and_eof() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
@@ -21,14 +48,14 @@ fn console_readline_tracks_bytes_across_submissions_and_eof() {
             .emulate("Write-Output ([Console]::ReadLine())", &mut host, 0)
             .unwrap();
         assert_eq!(result.stdout, [expected]);
-        assert_eq!(emulator.stdin_consumed(), consumed);
+        assert_eq!(emulator.stdin_consumed(), Some(consumed));
         emulator.drain_stdout();
     }
     let result = emulator
         .emulate("$line = [Console]::ReadLine()", &mut host, 0)
         .unwrap();
     assert_eq!(result.last_value, Some(powershell_emulator::Value::Null));
-    assert_eq!(emulator.stdin_consumed(), 11);
+    assert_eq!(emulator.stdin_consumed(), Some(11));
 }
 
 #[test]

@@ -139,6 +139,8 @@ pub struct PowerShellEmulator {
     error_output: Vec<StderrEntry>,
     stdin: Vec<u8>,
     stdin_position: usize,
+    stdin_consumption_unknown: bool,
+    pipeline_input_active: bool,
     emitted_values: Vec<Value>,
     output_capture_depth: usize,
     flow: FlowControl,
@@ -268,12 +270,13 @@ impl PowerShellEmulator {
     pub fn set_stdin(&mut self, stdin: Vec<u8>) {
         self.stdin = stdin;
         self.stdin_position = 0;
+        self.stdin_consumption_unknown = false;
     }
 
-    /// Return the number of inherited input bytes read.
+    /// Return inherited bytes read, or `None` if a child did not report them.
     #[must_use]
-    pub fn stdin_consumed(&self) -> usize {
-        self.stdin_position
+    pub fn stdin_consumed(&self) -> Option<usize> {
+        (!self.stdin_consumption_unknown).then_some(self.stdin_position)
     }
 
     fn read_console_line(&mut self) -> Value {

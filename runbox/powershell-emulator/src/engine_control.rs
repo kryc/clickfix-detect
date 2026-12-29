@@ -249,10 +249,14 @@ impl PowerShellEmulator {
             } => self.execute_ast_invocation(parser, target, arguments, *dot_source, host, depth),
             StatementKind::Pipeline(segments) => {
                 let mut input = Value::Null;
-                for segment in segments {
+                for (index, segment) in segments.iter().enumerate() {
                     self.variables.insert("input".into(), input.clone());
                     let start = self.emitted_values.len();
-                    let result = self.execute_parsed_statement(parser, segment, host, depth)?;
+                    let previous = self.pipeline_input_active;
+                    self.pipeline_input_active = previous || index > 0;
+                    let result = self.execute_parsed_statement(parser, segment, host, depth);
+                    self.pipeline_input_active = previous;
+                    let result = result?;
                     let output = self.emitted_values.split_off(start);
                     input = if output.is_empty() {
                         result.unwrap_or(Value::Null)
@@ -327,7 +331,13 @@ impl PowerShellEmulator {
             "PowerShell invocation operator"
         };
         Ok(Some(
-            match self.request_process(&target_text, evaluated_arguments, origin, host, depth)? {
+            match self.request_process_with_stdin(
+                &target_text,
+                evaluated_arguments,
+                origin,
+                host,
+                depth,
+            )? {
                 Some(result) => self.consume_process_output(&result, host, depth),
                 None => Value::Object("BlockedProcess".into()),
             },

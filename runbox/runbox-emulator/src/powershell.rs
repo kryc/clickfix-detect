@@ -189,7 +189,7 @@ impl Runbox {
         }
         let result = emulator.emulate(script, self, depth);
         if let Some(frame) = self.process_frames.last_mut() {
-            frame.stdin_consumed = Some(emulator.stdin_consumed());
+            frame.stdin_consumed = emulator.stdin_consumed();
         }
         let result = result?;
         let stderr_bytes = emulator.stderr_bytes();

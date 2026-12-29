@@ -2286,6 +2286,27 @@ fn powershell_child_stdout_preserves_no_newline() {
 }
 
 #[test]
+fn powershell_native_children_share_inherited_stdin_cursor() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let intent = ProcessIntent {
+        program: "pwsh".into(),
+        args: vec![
+            "-Command".into(),
+            r#"pwsh -Command "Write-Output ([Console]::ReadLine())"; Write-Output ([Console]::ReadLine())"#.into(),
+        ],
+        command_line: "nested powershell stdin test".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: b"first\nsecond\nremaining".to_vec(),
+        current_directory: "/".into(),
+        causes: Vec::new(),
+    };
+    let result = runbox.process_request(intent).unwrap().unwrap();
+    assert_eq!(result.stdout, b"first\nsecond\n");
+    assert_eq!(result.stdin_consumed, Some(13));
+}
+
+#[test]
 fn powershell_console_readline_consumes_inherited_stdin() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());
