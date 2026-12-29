@@ -5433,6 +5433,74 @@ fn posix_base64_missing_file_fails_without_reading_stdin() {
 }
 
 #[test]
+fn linux_external_directory_reads_update_access_timestamps() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/walk/open/file", b"open")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_directory("/tmp/walk/locked")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/walk/locked", 0o100)
+        .unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    for path in ["/tmp/walk", "/tmp/walk/open", "/tmp/walk/locked"] {
+        runbox
+            .host_mut()
+            .set_virtual_directory_timestamps(path, original)
+            .unwrap();
+    }
+    let intent = |program: &str| ProcessIntent {
+        program: format!("/usr/bin/{program}"),
+        args: vec!["/tmp/walk".into()],
+        command_line: format!("{program} /tmp/walk"),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    runbox.process_request(intent("ls")).unwrap().unwrap();
+    let updated = emulator_core::VirtualTimestamps {
+        accessed_millis: runbox.virtual_time().unix_millis,
+        ..original
+    };
+    assert_eq!(
+        runbox.host().virtual_directory_timestamps("/tmp/walk"),
+        Some(updated)
+    );
+    assert_eq!(
+        runbox.host().virtual_directory_timestamps("/tmp/walk/open"),
+        Some(original)
+    );
+    runbox
+        .host_mut()
+        .set_virtual_directory_timestamps("/tmp/walk", original)
+        .unwrap();
+    runbox.process_request(intent("find")).unwrap().unwrap();
+    for path in ["/tmp/walk", "/tmp/walk/open"] {
+        assert_eq!(
+            runbox.host().virtual_directory_timestamps(path),
+            Some(updated)
+        );
+    }
+    assert_eq!(
+        runbox
+            .host()
+            .virtual_directory_timestamps("/tmp/walk/locked"),
+        Some(original)
+    );
+}
+
+#[test]
 fn linux_external_find_does_not_traverse_denied_directories() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

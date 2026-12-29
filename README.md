@@ -42,6 +42,7 @@ Creating virtual directories also updates their parent modification times,
 including parents created implicitly; removing a directory updates its parent.
 Bash `ls` updates access time for successfully read directories without
 changing timestamps for denied reads or file-only operands.
+Modeled external POSIX `ls` and `find` also record successful directory reads.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.

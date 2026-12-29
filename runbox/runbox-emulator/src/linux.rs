@@ -479,7 +479,7 @@ impl Runbox {
             .find(|argument| !argument.starts_with('-'))
             .map_or(".", String::as_str);
         let root = resolve_linux_access_path(&intent.current_directory, requested);
-        match self.host.check_directory_access(&root, true, false) {
+        match self.host.access_directory_for_read(&root, false) {
             Ok(true) => {}
             Ok(false) if self.host.virtual_file_id(&root).is_some() => {
                 self.emit_linux_output(&[requested.into()], &[], 0, intent.depth);
@@ -563,7 +563,7 @@ impl Runbox {
         while let Some(directory) = directories.pop() {
             self.host
                 .consume_step(Engine::Runbox, intent.depth, "traversing find directory")?;
-            match self.host.check_directory_access(&directory, true, true) {
+            match self.host.access_directory_for_read(&directory, true) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(HostError::AccessDenied) => {
