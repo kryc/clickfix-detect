@@ -461,6 +461,40 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn filesystem_metadata_commands_do_not_read_file_contents() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = r"c:\users\analysis\metadata.txt";
+    host.add_virtual_file(path, b"private").unwrap();
+    host.set_virtual_file_mode(path, 0).unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_file_timestamps(path, original).unwrap();
+    let item = run(
+        &mut emulator,
+        &mut host,
+        r#"Get-Item "c:\users\analysis\metadata.txt""#,
+    )
+    .expect("metadata is accessible without file-read permission");
+    assert_eq!(property(&item, "Length"), &Value::Number(7));
+    let children = run(
+        &mut emulator,
+        &mut host,
+        r#"Get-ChildItem "c:\users\analysis""#,
+    )
+    .expect("directory listing");
+    assert!(
+        matches!(children, Value::Array(values) if values.iter().any(|value|
+        property(value, "Name") == &Value::String("metadata.txt".into())
+            && property(value, "Length") == &Value::Number(7)))
+    );
+    assert_eq!(host.virtual_file_timestamps(path), Some(original));
+}
+
+#[test]
 fn new_item_reports_invalid_path_without_aborting() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

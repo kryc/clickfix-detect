@@ -57,6 +57,8 @@ those failures and file-valued parent components.
 components as command errors and respect `-ErrorAction`.
 PowerShell `Test-Path` checks file and directory metadata without requiring
 file-read permission, while respecting parent-directory search permissions.
+`Get-Item` and `Get-ChildItem` use file-size metadata rather than reading
+virtual file contents when the host provides it.
 PowerShell `Move-Item` and `Rename-Item` can move unreadable files when directory
 permissions allow.
 Direct `Move-Item` operations report file-valued destination parents and

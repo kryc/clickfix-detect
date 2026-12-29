@@ -188,7 +188,7 @@ impl PowerShellEmulator {
                     self.temporary_file_counter
                 );
                 host.write_file(&path, b"", false, Engine::PowerShell, depth)?;
-                Some(Self::file_item(&path, &[], false))
+                Some(Self::file_item(&path, 0, false))
             }
             "invoke-item" | "ii" => {
                 let path = self.provider_argument(
@@ -446,11 +446,19 @@ impl PowerShellEmulator {
         match target.provider {
             Provider::FileSystem => {
                 let normalized = normalize_windows_path(&target.path);
-                if self.directories.contains_key(&normalized) {
-                    Some(Self::file_item(&target.path, &[], true))
+                if !host.can_search_path(&target.path) {
+                    None
+                } else if self.directories.contains_key(&normalized)
+                    || host.directory_exists(&target.path)
+                {
+                    Some(Self::file_item(&target.path, 0, true))
                 } else {
-                    host.read_file(&target.path, Engine::PowerShell, depth)
-                        .map(|bytes| Self::file_item(&target.path, &bytes, false))
+                    host.virtual_file_size(&target.path)
+                        .or_else(|| {
+                            host.read_file(&target.path, Engine::PowerShell, depth)
+                                .map(|bytes| bytes.len())
+                        })
+                        .map(|size| Self::file_item(&target.path, size, false))
                 }
             }
             Provider::Environment => host.environment(&target.path).map(|value| {
@@ -849,13 +857,13 @@ impl PowerShellEmulator {
             .take(limit)
             .map(|(path, directory)| {
                 if directory {
-                    Self::file_item(&path, &[], true)
+                    Self::file_item(&path, 0, true)
                 } else {
-                    host.read_file(&path, Engine::PowerShell, depth)
-                        .map_or_else(
-                            || Self::file_item(&path, &[], false),
-                            |bytes| Self::file_item(&path, &bytes, false),
-                        )
+                    let size = host.virtual_file_size(&path).unwrap_or_else(|| {
+                        host.read_file(&path, Engine::PowerShell, depth)
+                            .map_or(0, |bytes| bytes.len())
+                    });
+                    Self::file_item(&path, size, false)
                 }
             })
             .collect()
@@ -902,7 +910,7 @@ impl PowerShellEmulator {
             let normalized = normalize_windows_path(&target.path);
             host.create_directory(&target.path, Engine::PowerShell, depth)?;
             self.directories.insert(normalized, target.path.clone());
-            return Ok(Some(Self::file_item(&target.path, &[], true)));
+            return Ok(Some(Self::file_item(&target.path, 0, true)));
         }
         if target.provider == Provider::Registry || item_type == "registrykey" {
             host.write_registry(&target.path, "", Engine::PowerShell, depth);
@@ -977,7 +985,7 @@ impl PowerShellEmulator {
         )
     }
 
-    fn file_item(path: &str, bytes: &[u8], directory: bool) -> Value {
+    fn file_item(path: &str, size: usize, directory: bool) -> Value {
         let normalized = normalize_windows_path(path);
         let name = normalized
             .trim_end_matches('\\')
@@ -1003,7 +1011,7 @@ impl PowerShellEmulator {
                 ("Extension".into(), Value::String(extension)),
                 (
                     "Length".into(),
-                    Value::Number(i64::try_from(bytes.len()).unwrap_or(i64::MAX)),
+                    Value::Number(i64::try_from(size).unwrap_or(i64::MAX)),
                 ),
                 ("DirectoryName".into(), Value::String(directory_name)),
                 ("PSIsContainer".into(), Value::Bool(directory)),

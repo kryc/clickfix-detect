@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Use metadata instead of content reads for PowerShell filesystem listings.
 - Avoid reading virtual file contents during cmd directory listings when possible.
 - Include changed baseline-directory timestamps in Runbox snapshots.
 - Track directory access times during Bash glob expansion.
