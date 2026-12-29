@@ -159,6 +159,7 @@ impl PowerShellEmulator {
             Ok(Some(bytes)) => return Ok(Some(bytes)),
             Ok(None) => "path not found",
             Err(HostError::AccessDenied) => "access denied",
+            Err(HostError::NotDirectory) => "path component is not a directory",
             Err(error) => return Err(error.into()),
         };
         self.file_operation_error(

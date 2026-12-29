@@ -261,7 +261,6 @@ fn models_environment_variable_alias_and_function_providers() {
                 if values.iter().any(|value| property(value, "Name") == &Value::String(expected.into()))
         ));
     }
-
     assert!(matches!(
         run(&mut emulator, &mut host, "Remove-Item Env:DEMO"),
         Some(Value::Bool(true))
@@ -459,6 +458,45 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
         host.virtual_file(empty_path),
         Some(b"\xef\xbb\xbfX".as_slice())
     );
+}
+
+#[test]
+fn content_reads_report_file_valued_parent_components() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\file", b"unchanged").unwrap();
+    for command in [
+        r#"Get-Content "c:\file\child""#,
+        r#"Import-Csv "c:\file\child""#,
+        r#"Format-Hex -Path "c:\file\child""#,
+        r#"Select-String -Path "c:\file\child" -Pattern "x""#,
+    ] {
+        let mut emulator = PowerShellEmulator::new();
+        let output = emulator
+            .emulate(&format!("{command}; Write-Output after"), &mut host, 0)
+            .unwrap_or_else(|error| panic!("{command}: {error}"));
+        assert_eq!(output.stdout, ["after"], "{command}");
+        assert!(
+            emulator.drain_stderr()[0].contains("not a directory"),
+            "{command}"
+        );
+    }
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator
+        .emulate(
+            r#"try { Get-Content "c:\file\child" -ErrorAction Stop } catch { Write-Output caught }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+    emulator
+        .emulate(
+            r#"Get-Content "c:\file\child" -ErrorAction SilentlyContinue"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(emulator.drain_stderr().is_empty());
 }
 
 #[test]
