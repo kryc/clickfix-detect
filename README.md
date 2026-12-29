@@ -74,6 +74,8 @@ including calls that receive input from earlier stages or follow simple commands
 Supported pipelines can also resume after a preceding literal batch call and
 respect conditional chain operators, including calls after a skipped pipeline.
 Supported pipelines can contain multiple literal batch calls.
+Single-command grouped batch calls before supported pipelines also resume
+without growing the native call stack.
 Cmd `exit` and `exit /b` preserve the current status when no code is supplied.
 Cooperative Bash `wait -n` selects the first completed unwaited child when
 completion order is available.

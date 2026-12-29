@@ -672,6 +672,41 @@ fn expanded_call_fallback_does_not_repeat_expansion() {
 }
 
 #[test]
+fn grouped_calls_before_pipelines_preserve_results_and_short_circuits() {
+    for (command, expected) in [
+        (
+            "(call :body) & echo input | findstr nope || echo recovered & echo end",
+            vec!["body", "recovered", "end"],
+        ),
+        (
+            "((call :body)) && echo input | echo final && echo end",
+            vec!["body", "final", "end"],
+        ),
+    ] {
+        for trace_limit in [0, 1000] {
+            let script = format!("{command}\ngoto :eof\n:body\necho body\nexit /b\n");
+            let fallback = script.replace(":body)", ":body%UNSET%)");
+            let mut fast_host = VirtualHost::new(AnalysisLimits {
+                max_trace_events: trace_limit,
+                ..AnalysisLimits::default()
+            });
+            let mut fallback_host = VirtualHost::new(AnalysisLimits {
+                max_trace_events: trace_limit,
+                ..AnalysisLimits::default()
+            });
+            let fast = CmdEmulator::new()
+                .emulate_batch(&script, &mut fast_host, 0)
+                .unwrap();
+            let slow = CmdEmulator::new()
+                .emulate_batch(&fallback, &mut fallback_host, 0)
+                .unwrap();
+            assert_eq!(fast, slow, "{command}");
+            assert_eq!(fast.stdout, expected, "{command}");
+        }
+    }
+}
+
+#[test]
 fn skipped_call_pipelines_preserve_status_and_later_calls() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -815,7 +850,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..9 {
+    for mode in 0..11 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             let call = match mode {
@@ -830,7 +865,9 @@ fn check_deep_piped_calls() {
                     index + 1
                 ),
                 7 => format!("call :noop | call :level{}", index + 1),
-                _ => format!("call :level{} | call :noop", index + 1),
+                8 => format!("call :level{} | call :noop", index + 1),
+                9 => format!("(call :level{}) & echo piped | echo final", index + 1),
+                _ => format!("((call :level{})) & echo piped | echo final", index + 1),
             };
             script.push_str(&format!(":level{index}\n{call} & echo returned\nexit /b\n"));
         }
@@ -852,6 +889,11 @@ fn check_deep_piped_calls() {
                 assert_eq!(result.stdout, ["before", "piped", "returned"]);
             }
             8 => assert_eq!(result.stdout, ["returned"]),
+            9 | 10 => {
+                assert_eq!(result.stdout.len(), 801);
+                assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
+                assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
+            }
             _ => assert_eq!(result.stdout, ["piped", "returned"]),
         }
     }

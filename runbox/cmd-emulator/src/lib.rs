@@ -466,7 +466,7 @@ impl CmdEmulator {
         document: &ParsedDocument,
         program: &Program,
         depth: usize,
-        result: &CommandOutput,
+        result: &mut CommandOutput,
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
@@ -483,20 +483,34 @@ impl CmdEmulator {
         let Some(candidate) = batch_call_candidate(document, &parts[0].command) else {
             return Ok(BatchCallStart::NotHandled);
         };
-        if !candidate.groups.is_empty()
-            || render_core(document, candidate.call).contains(['%', '!'])
+        if render_core(document, candidate.call).contains(['%', '!'])
             || !self.batch_call_has_label(document, candidate.call)
+            || candidate.prelude.is_some()
+            || candidate.postlude.is_some()
         {
             return Ok(BatchCallStart::NotHandled);
         }
-        let call = ParsedDocument::parse(&render_core(document, candidate.call));
-        let started = self.start_plain_batch_call(
-            &call,
-            depth,
-            (result.stdout.len(), result.stderr.len()),
-            pending,
-            host,
-        )?;
+        let started = if candidate.groups.is_empty() {
+            let call = ParsedDocument::parse(&render_core(document, candidate.call));
+            self.start_plain_batch_call(
+                &call,
+                depth,
+                (result.stdout.len(), result.stderr.len()),
+                pending,
+                host,
+            )?
+        } else {
+            self.start_chained_batch_call(
+                document,
+                &Program {
+                    parts: parts[..1].to_vec(),
+                },
+                depth,
+                result,
+                pending,
+                host,
+            )?
+        };
         if matches!(started, BatchCallStart::Started) {
             pending
                 .last_mut()
