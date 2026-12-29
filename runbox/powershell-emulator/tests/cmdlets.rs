@@ -29,6 +29,64 @@ fn pipeline_collection_cmdlets_transform_objects() {
 }
 
 #[test]
+fn file_pipeline_cmdlets_report_unreadable_and_missing_input() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = r"c:\users\analysis\private.csv";
+    host.add_virtual_file(path, b"name\nvalue\n").unwrap();
+    host.set_virtual_file_mode(path, 0).unwrap();
+    for (command, name) in [
+        (
+            r#"Import-Csv -Path "c:\users\analysis\private.csv""#,
+            "Import-Csv",
+        ),
+        (
+            r#"Format-Hex -Path "c:\users\analysis\private.csv""#,
+            "Format-Hex",
+        ),
+        (
+            r#"Select-String -Path "c:\users\analysis\private.csv" -Pattern "value""#,
+            "Select-String",
+        ),
+    ] {
+        emulator.emulate(command, &mut host, 0).unwrap();
+        let errors = emulator.drain_stderr();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains(name));
+        assert!(errors[0].contains("access denied"));
+    }
+    emulator
+        .emulate(
+            r#"Import-Csv -Path "c:\users\analysis\missing.csv""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(emulator.drain_stderr()[0].contains("not found"));
+    let result = emulator
+        .emulate(
+            r#"try { Select-String -Path "c:\users\analysis\private.csv" -Pattern value -ErrorAction Stop } catch { Write-Output "caught" }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+
+    host.set_virtual_file_mode(path, 0o400).unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r#"Select-String -Path "c:\users\analysis\private.csv" -Pattern value"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(matches!(
+        result.last_value,
+        Some(powershell_emulator::Value::Array(values)) if values.len() == 1
+    ));
+}
+
+#[test]
 fn where_object_matches_properties_with_case_and_regex_options() {
     let (stdout, _) = emulate(
         r#"

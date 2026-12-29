@@ -258,8 +258,8 @@ impl PowerShellEmulator {
                 let path = named_or_positional(arguments, &["-path", "-literalpath"], 0)
                     .unwrap_or_default();
                 let path = self.eval_expression(parser, path, host, depth)?.as_string();
-                let input = host
-                    .read_file(&path, Engine::PowerShell, depth)
+                let input = self
+                    .read_content_file("Import-Csv", &path, arguments, host, depth)?
                     .map_or_else(String::new, |bytes| {
                         String::from_utf8_lossy(&bytes).into_owned()
                     });
@@ -300,7 +300,7 @@ impl PowerShellEmulator {
                     named_or_positional(arguments, &["-path", "-literalpath"], usize::MAX)
                 {
                     let path = self.eval_expression(parser, path, host, depth)?.as_string();
-                    host.read_file(&path, Engine::PowerShell, depth)
+                    self.read_content_file("Format-Hex", &path, arguments, host, depth)?
                         .unwrap_or_default()
                 } else if arguments.is_empty() {
                     self.variables
@@ -364,8 +364,8 @@ impl PowerShellEmulator {
     ) -> Result<Vec<(String, usize, String)>, PowerShellError> {
         if let Some(path) = named_or_positional(arguments, &["-path", "-literalpath"], usize::MAX) {
             let path = self.eval_expression(parser, path, host, depth)?.as_string();
-            let text = host
-                .read_file(&path, Engine::PowerShell, depth)
+            let text = self
+                .read_content_file("Select-String", &path, arguments, host, depth)?
                 .map_or_else(String::new, |bytes| {
                     String::from_utf8_lossy(&bytes).into_owned()
                 });

@@ -74,28 +74,8 @@ impl PowerShellEmulator {
                 let path = self.eval_content_path(parser, path_expression, host, depth)?;
                 let target = self.resolve_provider_path(&path);
                 let explicit_encoding = named_or_positional(arguments, &["-encoding"], usize::MAX);
-                let bytes = match host.try_read_file(&target.path, Engine::PowerShell, depth) {
-                    Ok(Some(bytes)) => Some(bytes),
-                    Ok(None) => {
-                        self.content_read_error(
-                            format!("Get-Content: path not found: {}", target.path),
-                            arguments,
-                            host,
-                            depth,
-                        )?;
-                        None
-                    }
-                    Err(HostError::AccessDenied) => {
-                        self.content_read_error(
-                            format!("Get-Content: access denied: {}", target.path),
-                            arguments,
-                            host,
-                            depth,
-                        )?;
-                        None
-                    }
-                    Err(error) => return Err(error.into()),
-                };
+                let bytes =
+                    self.read_content_file("Get-Content", &target.path, arguments, host, depth)?;
                 let value = bytes.map_or(Value::Null, |bytes| {
                     let encoding = explicit_encoding
                         .map(|value| parse_encoding(Some(value), TextEncoding::Utf8));
@@ -165,6 +145,29 @@ impl PowerShellEmulator {
         } else {
             Ok(path.into())
         }
+    }
+
+    pub(crate) fn read_content_file(
+        &mut self,
+        command: &str,
+        path: &str,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<Vec<u8>>, PowerShellError> {
+        let reason = match host.try_read_file(path, Engine::PowerShell, depth) {
+            Ok(Some(bytes)) => return Ok(Some(bytes)),
+            Ok(None) => "path not found",
+            Err(HostError::AccessDenied) => "access denied",
+            Err(error) => return Err(error.into()),
+        };
+        self.content_read_error(
+            format!("{command}: {reason}: {path}"),
+            arguments,
+            host,
+            depth,
+        )?;
+        Ok(None)
     }
 
     fn content_read_error(

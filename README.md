@@ -32,8 +32,9 @@ PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.
 PowerShell append operations use file-size metadata when read access is denied,
 avoiding a byte-order mark in the middle of a write-only file.
-`Get-Content` distinguishes missing files from access denial and supports
-`-ErrorAction` for those failures.
+`Get-Content`, `Import-Csv`, `Format-Hex`, and file-based `Select-String`
+distinguish missing files from access denial and support `-ErrorAction` for
+those failures.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the
