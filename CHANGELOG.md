@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Honor PowerShell stream seek origins and reject invalid positions.
 - Honor the current PowerShell stream position when writing bytes.
 - Separate PowerShell .NET stream dispatch into a dedicated module.
 - Apply PowerShell file-stream length changes to the underlying virtual file.

@@ -93,6 +93,48 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
 }
 
 #[test]
+fn memory_stream_seek_honors_origin_and_rejects_negative_positions() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3, 4))
+            $position = $stream.Seek(-1, 2)
+            Write-Output $position
+            $stream.WriteByte(9)
+            $position = $stream.Seek(-2, 1)
+            Write-Output $position
+            $stream.WriteByte(8)
+            [Convert]::ToBase64String($stream.ToArray())
+            try { $stream.Seek(-10, 0); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            Write-Output $stream.Position
+            $position = $stream.Seek(0, 'End')
+            Write-Output $position
+            try { $stream.Seek(0, 3); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid origin' }
+            Write-Output $stream.Position
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "3",
+            "2",
+            "AQIICQ==",
+            "invalid",
+            "3",
+            "4",
+            "invalid origin",
+            "4"
+        ]
+    );
+}
+
+#[test]
 fn memory_stream_writes_at_the_current_position() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

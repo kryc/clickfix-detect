@@ -63,6 +63,35 @@ fn stream_write_bytes(method: &str, args: &[Value]) -> Vec<u8> {
         .to_vec()
 }
 
+fn stream_seek_position(
+    values: &BTreeMap<String, Value>,
+    args: &[Value],
+) -> Result<i64, PowerShellError> {
+    let offset = args.first().and_then(Value::as_i64).unwrap_or_default();
+    let origin = args.get(1).map_or(Some(0), |value| {
+        value
+            .as_i64()
+            .or_else(|| match value.as_string().to_ascii_lowercase().as_str() {
+                "begin" => Some(0),
+                "current" => Some(1),
+                "end" => Some(2),
+                _ => None,
+            })
+    });
+    let base = match origin {
+        Some(0) => 0,
+        Some(1) => values
+            .get("Position")
+            .and_then(Value::as_i64)
+            .unwrap_or_default(),
+        Some(2) => i64::try_from(stream_data(values).len()).unwrap_or(i64::MAX),
+        _ => return Err(PowerShellError::Evaluation("invalid seek origin".into())),
+    };
+    base.checked_add(offset)
+        .filter(|position| *position >= 0)
+        .ok_or_else(|| PowerShellError::Evaluation("invalid stream position".into()))
+}
+
 impl PowerShellEmulator {
     pub(super) fn eval_instance_stream_call(
         &mut self,
@@ -130,12 +159,12 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
-                let position = args.first().and_then(Value::as_i64).unwrap_or_default();
+                let position = stream_seek_position(values, args)?;
                 self.update_dotnet_properties(
                     receiver_expression,
-                    [("Position".into(), Value::Number(position.max(0)))],
+                    [("Position".into(), Value::Number(position))],
                 );
-                Value::Number(position.max(0))
+                Value::Number(position)
             }
             (Value::Map(values), "setlength")
                 if map_type(values).is_some_and(|value| {
