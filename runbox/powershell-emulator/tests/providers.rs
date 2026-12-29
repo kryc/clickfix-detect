@@ -423,6 +423,45 @@ fn filters_and_recursively_manages_virtual_directories() {
 }
 
 #[test]
+fn append_to_write_only_files_does_not_insert_a_bom() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = r"c:\users\analysis\write-only.txt";
+    host.add_virtual_file(path, b"existing").unwrap();
+    host.set_virtual_file_mode(path, 0o200).unwrap();
+
+    run(
+        &mut emulator,
+        &mut host,
+        r#"Add-Content "c:\users\analysis\write-only.txt" "X" -Encoding UTF8 -NoNewline"#,
+    );
+    assert_eq!(host.virtual_file(path), Some(b"existingX".as_slice()));
+
+    run(
+        &mut emulator,
+        &mut host,
+        r#"Write-Output "Y" >> "c:\users\analysis\write-only.txt""#,
+    );
+    assert_eq!(
+        host.virtual_file(path),
+        Some(b"existingXY\0\r\0\n\0".as_slice())
+    );
+
+    let empty_path = r"c:\users\analysis\empty.txt";
+    host.add_virtual_file(empty_path, b"").unwrap();
+    host.set_virtual_file_mode(empty_path, 0o200).unwrap();
+    run(
+        &mut emulator,
+        &mut host,
+        r#"Add-Content "c:\users\analysis\empty.txt" "X" -Encoding UTF8 -NoNewline"#,
+    );
+    assert_eq!(
+        host.virtual_file(empty_path),
+        Some(b"\xef\xbb\xbfX".as_slice())
+    );
+}
+
+#[test]
 fn models_content_tail_delimiters_encodings_and_newlines() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

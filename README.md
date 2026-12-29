@@ -30,6 +30,8 @@ unexpected trailing expression tokens as syntax errors.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.
+PowerShell append operations use file-size metadata when read access is denied,
+avoiding a byte-order mark in the middle of a write-only file.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the

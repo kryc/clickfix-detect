@@ -5,6 +5,7 @@ use crate::transforms::{
     encode_utf16_be, encode_utf16_le, encode_utf32_be, encode_utf32_le,
 };
 use crate::{Engine, Host, PowerShellEmulator, PowerShellError, Value};
+use emulator_core::HostError;
 
 pub(crate) enum ContentDispatch {
     NotHandled,
@@ -59,8 +60,7 @@ impl PowerShellEmulator {
                     },
                 );
                 let include_preamble = if append {
-                    host.read_file(&target.path, Engine::PowerShell, depth)
-                        .is_none_or(|bytes| bytes.is_empty())
+                    append_needs_preamble(host, &target.path, depth)?
                 } else {
                     true
                 };
@@ -123,8 +123,7 @@ impl PowerShellEmulator {
             content_records(&Value::Array(values.to_vec()), false)
         };
         let include_preamble = if append {
-            host.read_file(&target.path, Engine::PowerShell, depth)
-                .is_none_or(|bytes| bytes.is_empty())
+            append_needs_preamble(host, &target.path, depth)?
         } else {
             true
         };
@@ -146,6 +145,16 @@ impl PowerShellEmulator {
         } else {
             Ok(path.into())
         }
+    }
+}
+
+fn append_needs_preamble(host: &mut dyn Host, path: &str, depth: usize) -> Result<bool, HostError> {
+    match host.try_read_file(path, Engine::PowerShell, depth) {
+        Ok(Some(bytes)) => Ok(bytes.is_empty()),
+        Ok(None) | Err(HostError::AccessDenied) => {
+            Ok(host.virtual_file_size(path).is_none_or(|size| size == 0))
+        }
+        Err(error) => Err(error),
     }
 }
 
