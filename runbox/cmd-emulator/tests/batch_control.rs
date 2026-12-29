@@ -279,6 +279,61 @@ fn nested_grouped_batch_call_preserves_output_and_trace() {
 }
 
 #[test]
+fn grouped_batch_call_traces_the_prelude_and_subroutine_together() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "(echo before & call :first) & echo after\ngoto :eof\n:first\necho body\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["before", "body", "after"]);
+    let events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (1, "before".into()),
+            (1, "body".into()),
+            (1, "body".into()),
+            (0, "before".into()),
+            (0, "body".into()),
+            (0, "after".into()),
+        ]
+    );
+}
+
+#[test]
+fn grouped_batch_call_prelude_preserves_failure_and_return() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :first & echo after\ngoto :eof\n:first\n(echo before & exit /b 3 & call :missing) & echo unreachable\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["before", "after"]);
+    assert!(result.stderr.is_empty());
+
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "(echo before & call :missing) || echo failed\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["before", "failed"]);
+    assert_eq!(result.stderr.len(), 1);
+}
+
+#[test]
 fn nested_grouped_calls_preserve_failure_and_exit_flow() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -632,7 +687,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_chained_calls() {
-    for mode in 0..10 {
+    for mode in 0..11 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             match mode {
@@ -672,6 +727,10 @@ fn check_deep_chained_calls() {
                     ":level{index}\n((call :level{})) & echo returned\nexit /b\n",
                     index + 1
                 )),
+                10 => script.push_str(&format!(
+                    ":level{index}\n(echo before & call :level{}) & echo returned\nexit /b\n",
+                    index + 1
+                )),
                 _ => script.push_str(&format!(
                     ":level{index}\ncall :level{} & echo returned\nexit /b\n",
                     index + 1
@@ -692,11 +751,11 @@ fn check_deep_chained_calls() {
             .unwrap();
         assert_eq!(
             result.stdout.len(),
-            if matches!(mode, 3 | 4) { 801 } else { 401 }
+            if matches!(mode, 3 | 4 | 10) { 801 } else { 401 }
         );
         assert_eq!(
             result.stdout.first().map(String::as_str),
-            Some(if matches!(mode, 3 | 4) {
+            Some(if matches!(mode, 3 | 4 | 10) {
                 "before"
             } else {
                 "inner"

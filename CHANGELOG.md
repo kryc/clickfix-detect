@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Resume cmd batch calls after simple grouped preludes without growing the native stack.
 - Support output redirection for cooperative Bash `wait`.
 - Select completed Bash `wait -n` children by termination order.
 - Reject file-valued parent components in virtual attribute setters.
