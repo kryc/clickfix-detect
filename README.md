@@ -206,6 +206,7 @@ Shortening a PowerShell stream moves a past-end position to the new end.
 Invalid PowerShell stream lengths fail without changing virtual-file content.
 PowerShell `BinaryReader.ReadBytes` advances its modeled stream cursor; the
 reader's stream object does not yet share identity with the original variable.
+Invalid read counts fail without advancing the modeled cursor.
 PowerShell gzip and zlib decompression also respects the artifact-byte limit,
 including automatic decoding and modeled compression streams.
 Signature verification is isolated from script decoding and block parsing in

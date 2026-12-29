@@ -176,7 +176,7 @@ impl PowerShellEmulator {
                     .first()
                     .and_then(Value::as_i64)
                     .and_then(|value| usize::try_from(value).ok())
-                    .unwrap_or(usize::MAX);
+                    .ok_or_else(|| PowerShellError::Evaluation("invalid read count".into()))?;
                 self.binary_reader_read(receiver_expression, values, count)
             }
             (Value::Map(values), "seek")

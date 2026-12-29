@@ -117,6 +117,28 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
 }
 
 #[test]
+fn binary_reader_rejects_negative_counts_without_advancing() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3))
+            $reader = [IO.BinaryReader]::new($stream)
+            try { $reader.ReadBytes(-1); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            try { $reader.ReadBytes('bad'); Write-Output 'unexpected' }
+            catch { Write-Output 'invalid' }
+            [Convert]::ToBase64String($reader.ReadBytes(0))
+            [Convert]::ToBase64String($reader.ReadBytes(1))
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["invalid", "invalid", "", "AQ=="]);
+}
+
+#[test]
 fn binary_reader_reads_sequential_bytes_from_stream_position() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()
