@@ -149,10 +149,10 @@ impl PowerShellEmulator {
                         Ok(files) => {
                             for (entry, bytes) in files {
                                 host.write_file(
-                                    &format!(
-                                        "{}\\{}",
-                                        destination.trim_end_matches(['\\', '/']),
-                                        entry
+                                    &crate::archives::archive_output_path(
+                                        &destination,
+                                        &entry,
+                                        host.platform(),
                                     ),
                                     &bytes,
                                     false,

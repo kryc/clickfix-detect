@@ -3,7 +3,7 @@ mod filesystem;
 mod streams;
 mod text;
 
-use crate::archives::extract_zip;
+use crate::archives::{archive_output_path, extract_zip};
 use crate::transforms::{
     aes_cbc_decrypt, aes_cbc_encrypt, decode_ascii, decode_base64_standard, decode_base64_url_safe,
     decode_utf16_be, decode_utf16_le, decode_utf32_be, decode_utf32_le, decode_utf8,
@@ -214,11 +214,7 @@ impl PowerShellEmulator {
                     }
                 };
                 for (entry, bytes) in files {
-                    let path = format!(
-                        "{}\\{}",
-                        destination.trim_end_matches(['\\', '/']),
-                        entry.trim_start_matches(['\\', '/'])
-                    );
+                    let path = archive_output_path(&destination, &entry, host.platform());
                     host.write_file(&path, &bytes, false, Engine::PowerShell, depth)?;
                 }
                 Value::Null

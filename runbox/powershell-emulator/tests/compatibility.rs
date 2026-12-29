@@ -394,6 +394,32 @@ fn memory_stream_setlength_allows_boundary_growth_and_large_shrinks() {
 }
 
 #[test]
+fn zip_expansion_preserves_posix_paths() {
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    archive
+        .start_file(r"nested/file\name.txt", zip::write::FileOptions::default())
+        .unwrap();
+    archive.write_all(b"archive data").unwrap();
+    let bytes = archive.finish().unwrap().into_inner();
+    for script in [
+        "Expand-Archive -Path '/tmp/archive.zip' -DestinationPath '/tmp/out'",
+        "[IO.Compression.ZipFile]::ExtractToDirectory('/tmp/archive.zip', '/tmp/out')",
+        "$shell = New-Object -ComObject Shell.Application; $dir = $shell.Namespace('/tmp/out'); $dir.CopyHere('/tmp/archive.zip')",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/archive.zip", &bytes).unwrap();
+        PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            host.virtual_file(r"/tmp/out/nested/file\name.txt"),
+            Some(b"archive data".as_slice()),
+            "{script}"
+        );
+    }
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_count_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::FileOptions::default();

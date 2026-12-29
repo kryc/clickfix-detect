@@ -3,7 +3,7 @@ mod output;
 mod paths;
 mod pipeline;
 
-use crate::archives::{create_zip, extract_zip};
+use crate::archives::{archive_output_path, create_zip, extract_zip};
 use crate::parser::ParsedSource;
 use crate::syntax::{find_switch, named_or_positional};
 use crate::transforms::{hex_encode, md5_hash, sha1_hash, sha256_hash};
@@ -202,11 +202,7 @@ impl PowerShellEmulator {
                 };
                 let mut paths = Vec::new();
                 for (entry, bytes) in files {
-                    let path = format!(
-                        "{}\\{}",
-                        destination.trim_end_matches(['\\', '/']),
-                        entry.trim_start_matches(['\\', '/'])
-                    );
+                    let path = archive_output_path(&destination, &entry, host.platform());
                     host.write_file(&path, &bytes, false, Engine::PowerShell, depth)?;
                     paths.push(Value::String(path));
                 }

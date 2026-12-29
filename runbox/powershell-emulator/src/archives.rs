@@ -1,4 +1,4 @@
-use emulator_core::{Engine, Host};
+use emulator_core::{Engine, Host, HostPlatform};
 use std::io::{Cursor, Read, Write};
 use thiserror::Error;
 use zip::write::FileOptions;
@@ -24,6 +24,7 @@ pub(crate) fn extract_zip(
         bytes,
         host.limits().max_total_virtual_file_bytes,
         host.limits().max_virtual_files,
+        host.platform(),
     );
     if matches!(result, Err(ArchiveError::Limit | ArchiveError::Allocation)) {
         host.record_resource_limit(Engine::PowerShell, depth, "expanded archive limit reached");
@@ -35,6 +36,7 @@ fn extract_zip_with_limit(
     bytes: &[u8],
     limit: usize,
     file_limit: usize,
+    platform: HostPlatform,
 ) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut files = Vec::new();
@@ -67,9 +69,35 @@ fn extract_zip_with_limit(
             total += count;
         }
         files.try_reserve(1).map_err(|_| ArchiveError::Allocation)?;
-        files.push((path.to_string_lossy().replace('/', "\\"), contents));
+        let name = path.to_string_lossy();
+        let name = if platform == HostPlatform::Windows {
+            name.replace('/', "\\")
+        } else {
+            name.into_owned()
+        };
+        files.push((name, contents));
     }
     Ok(files)
+}
+
+pub(crate) fn archive_output_path(
+    destination: &str,
+    entry: &str,
+    platform: HostPlatform,
+) -> String {
+    if platform == HostPlatform::Windows {
+        format!(
+            "{}\\{}",
+            destination.trim_end_matches(['\\', '/']),
+            entry.trim_start_matches(['\\', '/'])
+        )
+    } else {
+        format!(
+            "{}/{}",
+            destination.trim_end_matches('/'),
+            entry.trim_start_matches('/')
+        )
+    }
 }
 
 pub(crate) fn create_zip(name: &str, bytes: &[u8]) -> Result<Vec<u8>, ArchiveError> {
@@ -90,15 +118,15 @@ mod tests {
     #[test]
     fn zip_round_trip_is_deterministic() {
         let archive = create_zip("safe.txt", b"safe").unwrap();
-        let files = extract_zip_with_limit(&archive, 4, 1).unwrap();
+        let files = extract_zip_with_limit(&archive, 4, 1, HostPlatform::Windows).unwrap();
 
         assert_eq!(files, vec![("safe.txt".into(), b"safe".to_vec())]);
         assert!(matches!(
-            extract_zip_with_limit(&archive, 3, 1),
+            extract_zip_with_limit(&archive, 3, 1, HostPlatform::Windows),
             Err(ArchiveError::Limit)
         ));
         assert!(matches!(
-            extract_zip_with_limit(&archive, 4, 0),
+            extract_zip_with_limit(&archive, 4, 0, HostPlatform::Windows),
             Err(ArchiveError::Limit)
         ));
     }
