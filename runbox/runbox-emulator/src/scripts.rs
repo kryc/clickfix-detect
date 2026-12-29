@@ -40,7 +40,12 @@ impl Runbox {
         }
         self.host
             .consume_step(Engine::Mshta, depth, "emulating mshta")?;
-        let target = arguments.join(" ");
+        let (target, _target_reservation) = self.stage_process_command(
+            arguments.iter().map(String::as_str),
+            Engine::Mshta,
+            depth,
+            "MSHTA target memory limit reached",
+        )?;
         self.host.emit(
             TraceEvent::new(
                 depth,
@@ -72,35 +77,7 @@ impl Runbox {
         if target.to_ascii_lowercase().starts_with("http://")
             || target.to_ascii_lowercase().starts_with("https://")
         {
-            let url = trim_url_punctuation(target.trim_matches('"'));
-            if let Some(response) = self.host.network_request(NetworkIntent {
-                method: "GET".into(),
-                url,
-                origin: "mshta remote document".into(),
-                depth,
-            }) {
-                self.add_network_artifact(
-                    ArtifactKind::Script,
-                    "remote.hta",
-                    "application/hta",
-                    &response.body,
-                    depth,
-                )?;
-                return self.emulate_windows_script(
-                    &String::from_utf8_lossy(&response.body),
-                    ScriptLanguage::JScript,
-                    ScriptHost::Mshta,
-                    &[],
-                    depth + 1,
-                );
-            }
-            self.emit_utility_result(
-                &[],
-                &["MSHTA: network response unavailable".into()],
-                1,
-                depth,
-            );
-            return Ok(());
+            return self.emulate_remote_mshta(&target, depth);
         }
 
         let path = &self.resolve_launch_path(current_directory, &target);
@@ -132,6 +109,38 @@ impl Runbox {
                 &format!("HTA target is absent from the virtual filesystem: {path}"),
             );
         }
+        Ok(())
+    }
+
+    fn emulate_remote_mshta(&mut self, target: &str, depth: usize) -> Result<(), RunboxError> {
+        let url = trim_url_punctuation(target.trim_matches('"'));
+        if let Some(response) = self.host.network_request(NetworkIntent {
+            method: "GET".into(),
+            url,
+            origin: "mshta remote document".into(),
+            depth,
+        }) {
+            self.add_network_artifact(
+                ArtifactKind::Script,
+                "remote.hta",
+                "application/hta",
+                &response.body,
+                depth,
+            )?;
+            return self.emulate_windows_script(
+                &String::from_utf8_lossy(&response.body),
+                ScriptLanguage::JScript,
+                ScriptHost::Mshta,
+                &[],
+                depth + 1,
+            );
+        }
+        self.emit_utility_result(
+            &[],
+            &["MSHTA: network response unavailable".into()],
+            1,
+            depth,
+        );
         Ok(())
     }
 

@@ -2683,7 +2683,13 @@ fn windows_script_host_file_memory_errors_propagate() {
     ] {
         for scheduled in [false, true] {
             let mut runbox = Runbox::new(AnalysisLimits {
-                max_accounted_memory_bytes: Some(3),
+                max_accounted_memory_bytes: Some(
+                    3 + if program == "mshta.exe" {
+                        path.len()
+                    } else {
+                        0
+                    },
+                ),
                 ..AnalysisLimits::default()
             });
             runbox
@@ -2733,7 +2739,14 @@ fn windows_script_host_text_shares_child_memory_budget() {
             for enough in [false, true] {
                 let mut runbox = Runbox::new(AnalysisLimits {
                     max_accounted_memory_bytes: Some(
-                        script.len() + "echo ok".len() - usize::from(!enough),
+                        script.len()
+                            + "echo ok".len()
+                            + if program == "mshta.exe" {
+                                path.len()
+                            } else {
+                                0
+                            }
+                            - usize::from(!enough),
                     ),
                     ..AnalysisLimits::default()
                 });
@@ -2844,6 +2857,51 @@ fn associated_vbscript_text_shares_child_memory_budget() {
             program: r"C:\test.vbs".into(),
             args: Vec::new(),
             command_line: "associated VBScript memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .map(|slice| slice.unwrap().result.unwrap())
+                .map_err(|error| {
+                    matches!(
+                        error,
+                        RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                    )
+                })
+        } else {
+            runbox
+                .process_request(intent)
+                .map(|result| result.unwrap())
+                .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+        };
+        if enough {
+            assert_eq!(result.unwrap().exit_code, 0);
+        } else {
+            assert!(matches!(result, Err(true)));
+        }
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
+fn mshta_inline_text_shares_child_memory_budget() {
+    let target =
+        r#"javascript:new ActiveXObject("WScript.Shell").Run("cmd.exe /c echo ok", 0, true)"#;
+    for (scheduled, enough) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(target.len() + "echo ok".len() - usize::from(!enough)),
+            ..AnalysisLimits::default()
+        });
+        let intent = ProcessIntent {
+            program: "mshta.exe".into(),
+            args: vec![target.into()],
+            command_line: "mshta inline memory test".into(),
             origin: "test".into(),
             depth: 0,
             stdin: Vec::new(),
