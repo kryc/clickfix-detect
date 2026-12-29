@@ -1,7 +1,9 @@
 use std::io::{Cursor, Read};
 
 use emulator_core::memory::{MemoryBudget, MemoryReservation};
-use emulator_core::{ArtifactKind, CausalEntity, CausalRelation, Engine, Host, ProcessIntent};
+use emulator_core::{
+    ArtifactKind, CausalEntity, CausalRelation, Engine, Host, HostPlatform, ProcessIntent,
+};
 use zip::ZipArchive;
 
 use crate::command_line::resolve_process_path;
@@ -95,10 +97,19 @@ impl Runbox {
             self.emit_utility_result(&[], &["tar: archive not specified".into()], 2, intent.depth);
             return Ok(());
         };
-        let archive = resolve_process_path(&intent.current_directory, &archive);
+        let archive =
+            resolve_archive_path(self.host.platform(), &intent.current_directory, &archive);
         if operation.contains('x') {
-            let destination = switch_value(&intent.args, "-c")
-                .unwrap_or_else(|| intent.current_directory.clone());
+            let destination = switch_value(&intent.args, "-c").map_or_else(
+                || intent.current_directory.clone(),
+                |path| {
+                    if self.host.platform() == HostPlatform::Windows {
+                        path
+                    } else {
+                        resolve_archive_path(self.host.platform(), &intent.current_directory, &path)
+                    }
+                },
+            );
             return self.extract_archive(&archive, &destination, intent.depth);
         }
         if operation.contains('c') {
@@ -169,16 +180,20 @@ impl Runbox {
             return Ok(());
         }
         for (name, bytes) in entries {
-            let Some(name) = safe_archive_path(&name) else {
+            let Some(name) = safe_archive_path(&name, self.host.platform()) else {
                 self.host
                     .warning(format!("ignored unsafe archive entry {name}"));
                 continue;
             };
-            let path = format!(
-                "{}\\{}",
-                destination.trim_end_matches(['\\', '/']),
-                name.replace('/', "\\")
-            );
+            let path = if self.host.platform() == HostPlatform::Windows {
+                format!(
+                    "{}\\{}",
+                    destination.trim_end_matches(['\\', '/']),
+                    name.replace('/', "\\")
+                )
+            } else {
+                format!("{}/{}", destination.trim_end_matches('/'), name)
+            };
             self.host.write_file_from(
                 &path,
                 &bytes,
@@ -198,11 +213,16 @@ impl Runbox {
     fn create_tar(&mut self, inputs: &[String], current_directory: &str, depth: usize) -> Vec<u8> {
         let mut archive = Vec::new();
         for input in inputs {
-            let path = resolve_process_path(current_directory, input);
+            let path = resolve_archive_path(self.host.platform(), current_directory, input);
             let Some(bytes) = self.host.read_file(&path, Engine::Runbox, depth) else {
                 continue;
             };
-            let name = path.rsplit('\\').next().unwrap_or("file.bin");
+            let separator = if self.host.platform() == HostPlatform::Windows {
+                '\\'
+            } else {
+                '/'
+            };
+            let name = path.rsplit(separator).next().unwrap_or("file.bin");
             append_tar_entry(&mut archive, name, &bytes);
         }
         archive.resize(archive.len() + 1_024, 0);
@@ -389,13 +409,28 @@ fn append_tar_entry(archive: &mut Vec<u8>, name: &str, bytes: &[u8]) {
     archive.resize(archive.len().div_ceil(512) * 512, 0);
 }
 
-fn safe_archive_path(path: &str) -> Option<String> {
-    let normalized = path.replace('\\', "/");
-    (!normalized.starts_with('/')
-        && !normalized.contains("../")
-        && !normalized.contains(":/")
-        && normalized != "..")
-        .then_some(normalized)
+fn resolve_archive_path(platform: HostPlatform, current_directory: &str, path: &str) -> String {
+    if platform == HostPlatform::Windows {
+        resolve_process_path(current_directory, path)
+    } else if path.starts_with('/') || current_directory.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{}/{}", current_directory.trim_end_matches('/'), path)
+    }
+}
+
+fn safe_archive_path(path: &str, platform: HostPlatform) -> Option<String> {
+    if platform == HostPlatform::Windows {
+        let normalized = path.replace('\\', "/");
+        (!normalized.starts_with('/')
+            && !normalized.contains("../")
+            && !normalized.contains(":/")
+            && normalized != "..")
+            .then_some(normalized)
+    } else {
+        (!path.starts_with('/') && !path.split('/').any(|component| component == ".."))
+            .then(|| path.to_owned())
+    }
 }
 
 fn nul_string(bytes: &[u8]) -> String {

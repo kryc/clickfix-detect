@@ -1269,6 +1269,82 @@ fn extrac32_extracts_modeled_cabinets() {
 }
 
 #[test]
+fn posix_zip_extraction_preserves_backslashes_and_rejects_parent_entries() {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("one\\part.txt", b"safe".as_slice()),
+        ("../escape.txt", b"unsafe".as_slice()),
+    ] {
+        writer
+            .start_file(name, zip::write::FileOptions::default())
+            .unwrap();
+        writer.write_all(data).unwrap();
+    }
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input.zip", &writer.finish().unwrap().into_inner())
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "tar".into(),
+            args: ["-xf", "input.zip", "-C", "out"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            command_line: "tar".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/out/one\\part.txt"),
+        Some(&b"safe"[..])
+    );
+    assert!(runbox.host().virtual_file("/tmp/escape.txt").is_none());
+}
+
+#[test]
+fn posix_tar_round_trip_preserves_working_directory_and_backslashes() {
+    for mut profile in [RunboxProfile::linux(), RunboxProfile::macos()] {
+        profile.limits.max_trace_events = 0;
+        let mut runbox = Runbox::from_profile(profile);
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/space dir/one\\part.txt", b"payload")
+            .unwrap();
+        for args in [
+            vec!["-cf", "test.tar", "space dir/one\\part.txt"],
+            vec!["-xf", "test.tar", "-C", "out"],
+        ] {
+            let result = runbox
+                .process_request(ProcessIntent {
+                    program: "tar".into(),
+                    args: args.into_iter().map(str::to_owned).collect(),
+                    command_line: "tar".into(),
+                    origin: "test".into(),
+                    depth: 1,
+                    stdin: Vec::new(),
+                    current_directory: "/tmp".into(),
+                    causes: Vec::new(),
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.exit_code, 0);
+        }
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/out/one\\part.txt"),
+            Some(&b"payload"[..])
+        );
+    }
+}
+
+#[test]
 fn tar_create_and_extract_round_trip_virtual_files() {
     let mut runbox = Runbox::default();
     runbox
