@@ -1068,7 +1068,21 @@ impl PowerShellEmulator {
                     destination.path
                 };
             if move_item {
-                finish_move(host, &source.path, &destination_path, depth)?;
+                match finish_move(host, &source.path, &destination_path, depth) {
+                    Ok(()) => {}
+                    Err(PowerShellError::Host(HostError::NotDirectory)) => {
+                        self.file_operation_error(
+                            format!(
+                                "Move-Item: path component is not a directory: {destination_path}"
+                            ),
+                            arguments,
+                            host,
+                            depth,
+                        )?;
+                        return Ok(Some(Value::Null));
+                    }
+                    Err(error) => return Err(error),
+                }
             } else {
                 if !self.write_copy_file(
                     &destination_path,

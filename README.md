@@ -41,6 +41,8 @@ PowerShell `Test-Path` checks file and directory metadata without requiring
 file-read permission, while respecting parent-directory search permissions.
 PowerShell `Move-Item` and `Rename-Item` can move unreadable files when directory
 permissions allow.
+Direct `Move-Item` operations report file-valued destination parents and
+respect `-ErrorAction`.
 PowerShell `Copy-Item` reports unreadable sources and unwritable destinations,
 including during recursive copies, and respects `-ErrorAction`. It also reports
 file-valued parent components in direct source and destination paths.

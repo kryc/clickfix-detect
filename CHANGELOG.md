@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report PowerShell move destinations with file-valued parents as command errors.
 - Report PowerShell copy paths with file-valued parents as command errors.
 - Report PowerShell content reads through file-valued parents as command errors.
 - Reject virtual filesystem traversal through file-valued parent components.
