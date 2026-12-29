@@ -70,7 +70,6 @@ impl Runtime {
     }
 
     pub(crate) fn resolve_access_path(&self, path: &str) -> String {
-        let path = path.trim();
         let path = if path == "~" {
             "/Users/analysis".into()
         } else if let Some(rest) = path.strip_prefix("~/") {

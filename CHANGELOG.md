@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve spaces, quotes and backslashes in POSIX virtual paths.
 - Treat empty Bash `touch` targets as missing paths.
 - Support UTC numeric timestamps for Bash `touch -t`.
 - Resume conditional cmd batch calls in supported groups without growing the native stack.

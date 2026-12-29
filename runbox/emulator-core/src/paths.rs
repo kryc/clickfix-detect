@@ -10,7 +10,6 @@ pub fn normalize_path_for(platform: HostPlatform, path: &str) -> String {
 
 #[must_use]
 pub fn normalize_posix_path(path: &str) -> String {
-    let path = path.trim().trim_matches('"').replace('\\', "/");
     let absolute = path.starts_with('/');
     let mut parts = Vec::new();
     for part in path.split('/') {

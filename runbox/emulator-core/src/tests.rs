@@ -475,6 +475,20 @@ fn posix_normalization_preserves_unresolved_parents() {
 }
 
 #[test]
+fn posix_paths_preserve_spaces_quotes_and_backslashes() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/file", b"parent").unwrap();
+        for path in ["/tmp/ name ", "/tmp/\"name\"", "/tmp/file\\child"] {
+            host.add_virtual_file(path, b"data").unwrap();
+            assert_eq!(host.virtual_file(path), Some(&b"data"[..]), "{path}");
+        }
+        assert_eq!(host.virtual_file("/tmp/name"), None);
+        assert_eq!(host.virtual_file("/tmp/file/child"), None);
+    }
+}
+
+#[test]
 fn posix_relative_paths_round_trip_through_create_list_and_remove() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

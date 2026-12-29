@@ -979,10 +979,15 @@ impl VirtualHost {
     }
 
     fn parent_is_file(&self, path: &str) -> bool {
-        let spelling = path.trim().trim_matches('"');
+        let windows = self.platform == HostPlatform::Windows;
+        let spelling = if windows {
+            path.trim().trim_matches('"')
+        } else {
+            path
+        };
         spelling
             .char_indices()
-            .filter(|(index, ch)| *index > 0 && matches!(ch, '/' | '\\'))
+            .filter(|(index, ch)| *index > 0 && (*ch == '/' || (windows && *ch == '\\')))
             .any(|(index, _)| {
                 self.files
                     .contains_key(&self.normalize_path(&spelling[..index]))
@@ -996,9 +1001,8 @@ impl VirtualHost {
         if self.platform == HostPlatform::Windows {
             return false;
         }
-        let spelling = path.trim().trim_matches('"');
-        if spelling.split(['/', '\\']).any(|part| part == "..") {
-            let spelling = spelling.replace('\\', "/");
+        let spelling = path;
+        if spelling.split('/').any(|part| part == "..") {
             let mut current = if spelling.starts_with('/') { "/" } else { "." }.to_owned();
             for part in spelling.split('/').filter(|part| !part.is_empty()) {
                 if self
