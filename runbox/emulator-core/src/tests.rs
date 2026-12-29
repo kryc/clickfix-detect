@@ -1845,6 +1845,36 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn virtual_inspection_staging_respects_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    let mut binary = minimal_elf64();
+    binary.resize(1024, b'x');
+    host.add_virtual_file(r"C:\target.bin", &binary).unwrap();
+    host.add_virtual_file(r"C:\target.ps1", &vec![b'x'; 1024])
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    assert!(host
+        .inspect_virtual_binary(r"C:\target.bin", Engine::Runbox, 0)
+        .is_none());
+    assert!(host
+        .inspect_virtual_script_signature(r"C:\target.ps1", Engine::Runbox, 0)
+        .is_none());
+    assert_eq!(host.snapshot().limits_reached, limits_before + 2);
+    drop(held);
+    assert!(host
+        .inspect_virtual_binary(r"C:\target.bin", Engine::Runbox, 0)
+        .is_some());
+    assert!(host
+        .inspect_virtual_script_signature(r"C:\target.ps1", Engine::Runbox, 0)
+        .is_some());
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn executable_registration_inspection_respects_memory_budget() {
     let data = minimal_elf64();
     let mut host = VirtualHost::new(AnalysisLimits {

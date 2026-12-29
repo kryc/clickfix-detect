@@ -1,13 +1,34 @@
 use crate::{
-    inspect_script_signature, sha256_hex, BinaryIndicatorKind, BinaryInspectionRecord,
-    BinaryInspectionSource, Engine, EventKind, Host, InspectionStatus, Observable, ObservableKind,
-    RetentionLimit, ScriptSignatureInspection, ScriptSignatureLimits, ScriptSignatureRecord,
-    ScriptSignatureSource, TraceEvent, VirtualHost,
+    content, inspect_script_signature, memory, sha256_hex, virtual_host, BinaryIndicatorKind,
+    BinaryInspectionRecord, BinaryInspectionSource, Engine, EventKind, Host, InspectionStatus,
+    Observable, ObservableKind, RetentionLimit, ScriptSignatureInspection, ScriptSignatureLimits,
+    ScriptSignatureRecord, ScriptSignatureSource, TraceEvent, VirtualHost,
 };
 use binary_inspector::{inspect as inspect_binary, probe_format, BinaryInspectionLimits};
 use script_signature_inspector::extension_supported as script_extension_supported;
 
 impl VirtualHost {
+    fn inspection_file_staging(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Option<(Vec<u8>, memory::MemoryReservation)> {
+        let file = self.files.get(path)?;
+        match virtual_host::read_file_staging(file, &self.memory_budget) {
+            Ok(staging) => Some(staging),
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(
+                    engine,
+                    depth,
+                    "file inspection exceeds accounted memory limit",
+                );
+                None
+            }
+            Err(error) => panic!("virtual file decompression failed: {error}"),
+        }
+    }
+
     pub fn inspect_binary_bytes(
         &mut self,
         name: &str,
@@ -111,6 +132,8 @@ impl VirtualHost {
         Some(sha256)
     }
 
+    /// Returns `None` and records a limit if staging exceeds the memory budget.
+    ///
     /// # Panics
     ///
     /// Panics if the file cannot be decompressed or allocated.
@@ -123,10 +146,7 @@ impl VirtualHost {
         let normalized = self.normalize_path(path);
         let file = self.files.get(&normalized)?;
         probe_format(&file.prefix)?;
-        let bytes = file
-            .content
-            .read()
-            .expect("virtual file decompression failed");
+        let (bytes, _reservation) = self.inspection_file_staging(&normalized, engine, depth)?;
         let sha256 = self.inspect_binary_bytes(&normalized, &bytes, engine, depth)?;
         if let Some(file) = self.files.get_mut(&normalized) {
             file.binary_inspection_sha256 = Some(sha256.clone());
@@ -209,6 +229,8 @@ impl VirtualHost {
         Some(sha256)
     }
 
+    /// Returns `None` and records a limit if staging exceeds the memory budget.
+    ///
     /// # Panics
     ///
     /// Panics if the file cannot be decompressed or allocated.
@@ -219,12 +241,11 @@ impl VirtualHost {
         depth: usize,
     ) -> Option<String> {
         let normalized = self.normalize_path(path);
-        let bytes = self
-            .files
-            .get(&normalized)?
-            .content
-            .read()
-            .expect("virtual file decompression failed");
+        let extension = normalized.rsplit_once('.')?.1;
+        if !script_extension_supported(extension) {
+            return None;
+        }
+        let (bytes, _reservation) = self.inspection_file_staging(&normalized, engine, depth)?;
         let sha256 = self.inspect_script_signature_bytes(&normalized, &bytes, engine, depth)?;
         if let Some(file) = self.files.get_mut(&normalized) {
             file.script_signature_sha256 = Some(sha256.clone());
