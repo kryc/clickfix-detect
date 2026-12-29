@@ -397,9 +397,14 @@ fn dir(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize) ->
                     if !wildcard_match(name.rsplit('\\').next().unwrap_or(&name), &pattern) {
                         return None;
                     }
-                    let length = host
-                        .read_file(&file, Engine::Cmd, depth)
-                        .map_or(0, |bytes| bytes.len());
+                    let length = if bare {
+                        0
+                    } else {
+                        host.virtual_file_size(&file).unwrap_or_else(|| {
+                            host.read_file(&file, Engine::Cmd, depth)
+                                .map_or(0, |bytes| bytes.len())
+                        })
+                    };
                     Some(DirEntry {
                         name,
                         path: normalized,

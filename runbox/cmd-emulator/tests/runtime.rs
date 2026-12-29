@@ -262,6 +262,30 @@ fn batch_goto_uses_preparsed_labels() {
 }
 
 #[test]
+fn directory_listing_uses_metadata_without_reading_file_contents() {
+    let mut host = host();
+    let path = r"C:\Temp\listed.txt";
+    host.add_virtual_file(path, b"seven!!").unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_file_timestamps(path, original).unwrap();
+    for command in [r"dir /b C:\Temp", r"dir C:\Temp"] {
+        let output = CmdEmulator::new().emulate(command, &mut host, 0).unwrap();
+        assert!(output.stdout.iter().any(|line| line.contains("listed.txt")));
+        if !command.contains("/b") {
+            assert!(output
+                .stdout
+                .iter()
+                .any(|line| line.contains('7') && line.contains("listed.txt")));
+        }
+        assert_eq!(host.virtual_file_timestamps(path), Some(original));
+    }
+}
+
+#[test]
 fn dir_lists_virtual_files_and_directories() {
     let mut host = host();
     let mut emulator = CmdEmulator::new();
