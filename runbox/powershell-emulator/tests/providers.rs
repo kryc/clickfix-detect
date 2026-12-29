@@ -1096,6 +1096,40 @@ fn dotnet_path_combine_and_filename_use_host_platform() {
 }
 
 #[test]
+fn dotnet_temp_path_uses_virtual_platform_environment() {
+    for (mut host, expected) in [
+        (VirtualHost::linux(AnalysisLimits::default()), "/tmp/"),
+        (
+            VirtualHost::macos(AnalysisLimits::default()),
+            "/private/tmp/",
+        ),
+        (
+            VirtualHost::new(AnalysisLimits::default()),
+            r"C:\Users\analysis\AppData\Local\Temp\",
+        ),
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate("[IO.Path]::GetTempPath()", &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, [expected]);
+    }
+
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.set_environment_variable("TMPDIR", "/custom/tmp");
+    let result = PowerShellEmulator::new()
+        .emulate("[IO.Path]::GetTempPath()", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["/custom/tmp/"]);
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_environment_variable("TMP", r"D:\scratch\");
+    let result = PowerShellEmulator::new()
+        .emulate("[IO.Path]::GetTempPath()", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, [r"D:\scratch\"]);
+}
+
+#[test]
 fn dotnet_getfiles_lists_only_direct_files_in_the_requested_directory() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

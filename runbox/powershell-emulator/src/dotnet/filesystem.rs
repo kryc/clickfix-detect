@@ -10,9 +10,7 @@ impl PowerShellEmulator {
     ) -> Result<Option<Value>, PowerShellError> {
         let value = match (type_name, method) {
             ("io.path", "combine") => Value::String(combine_paths(args, host.platform())),
-            ("io.path", "gettemppath") => {
-                Value::String(r"C:\Users\analysis\AppData\Local\Temp\".into())
-            }
+            ("io.path", "gettemppath") => Value::String(temporary_path(host)),
             ("io.path", "getrandomfilename") => Value::String(host.host_random_u64()?.map_or_else(
                 || "cf_5f3759df.tmp".into(),
                 |random| format!("cf_{random:016x}.tmp"),
@@ -75,6 +73,30 @@ impl PowerShellEmulator {
         };
         Ok(Some(value))
     }
+}
+
+fn temporary_path(host: &dyn Host) -> String {
+    let windows = host.platform() == emulator_core::HostPlatform::Windows;
+    let names: &[&str] = if windows {
+        &["TMP", "TEMP", "USERPROFILE", "SystemRoot"]
+    } else {
+        &["TMPDIR"]
+    };
+    let mut path = names
+        .iter()
+        .filter_map(|name| host.environment(name))
+        .find(|value| !value.is_empty())
+        .unwrap_or(if windows { r"C:\Windows" } else { "/tmp" })
+        .to_owned();
+    let has_separator = if windows {
+        path.ends_with(['/', '\\'])
+    } else {
+        path.ends_with('/')
+    };
+    if !has_separator {
+        path.push(if windows { '\\' } else { '/' });
+    }
+    path
 }
 
 fn combine_paths(args: &[Value], platform: emulator_core::HostPlatform) -> String {
