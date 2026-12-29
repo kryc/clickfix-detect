@@ -77,6 +77,12 @@ enum BatchCallStart {
     Completed(CommandOutput),
 }
 
+enum SecondBatchExpansion {
+    NotHandled,
+    Ready(Option<ParsedDocument>),
+    Completed(CommandOutput),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OutputSink {
     Stdout,
@@ -396,28 +402,38 @@ impl CmdEmulator {
         let raw = render_core(document, command);
         let expanded = self.expand(&raw, host)?;
         let expanded_document = (raw != expanded).then(|| ParsedDocument::parse(&expanded));
-        let target = expanded_document.as_ref().unwrap_or(document);
-        let candidate = match target.program().parts.as_slice() {
-            [part] if part.command.group.is_none() && part.command.redirections.is_empty() => {
-                Some(&part.command)
+        let mut target = expanded_document.as_ref().unwrap_or(document);
+        let mut second_document = None;
+        let mut trace_layers = usize::from(raw != expanded) + 1;
+        if raw != expanded && expanded.contains(['%', '!']) {
+            match self.prepare_second_batch_expansion(target, host, depth)? {
+                SecondBatchExpansion::NotHandled => {
+                    return self
+                        .execute_expanded_ast_command(
+                            document, command, &raw, &expanded, host, depth,
+                        )
+                        .map(BatchCallStart::Completed);
+                }
+                SecondBatchExpansion::Completed(output) => {
+                    return Ok(BatchCallStart::Completed(output));
+                }
+                SecondBatchExpansion::Ready(parsed) => {
+                    trace_layers += usize::from(parsed.is_some());
+                    second_document = parsed;
+                }
             }
-            _ => None,
-        };
-        let candidate_parts = candidate.and_then(|candidate| match &candidate.kind {
-            CommandKind::Simple { command, arguments }
-                if unquote_and_unescape(target.text(*command)).eq_ignore_ascii_case("call") =>
-            {
-                Some(arguments)
-            }
-            _ => None,
-        });
-        if expanded.contains(['%', '!']) || candidate_parts.is_none() {
+        }
+        if let Some(second) = &second_document {
+            target = second;
+        }
+        let candidate = plain_batch_call(target);
+        if (raw == expanded && expanded.contains(['%', '!'])) || candidate.is_none() {
             return self
                 .execute_expanded_ast_command(document, command, &raw, &expanded, host, depth)
                 .map(BatchCallStart::Completed);
         }
-        let rest = candidate_parts
-            .expect("candidate arguments exist")
+        let (candidate, arguments) = candidate.expect("candidate exists");
+        let rest = arguments
             .iter()
             .map(|argument| target.text(*argument))
             .collect::<Vec<_>>()
@@ -439,7 +455,6 @@ impl CmdEmulator {
         let label = &words[0];
         let call_depth = batch.call_depth() + 1;
         let call_step_depth = batch.depth.saturating_add(call_depth);
-        let trace_layers = usize::from(raw != expanded) + 1;
         host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
         host.emit(
             TraceEvent::new(
@@ -448,10 +463,7 @@ impl CmdEmulator {
                 EventKind::Command,
                 "emulated cmd command",
             )
-            .with_data(
-                "command",
-                render_core(target, candidate.expect("candidate exists")),
-            ),
+            .with_data("command", render_core(target, candidate)),
         );
         host.consume_step(Engine::Cmd, call_step_depth, "calling batch subroutine")?;
         self.batch
@@ -466,6 +478,55 @@ impl CmdEmulator {
             trace_layers,
         });
         Ok(BatchCallStart::Started)
+    }
+
+    fn prepare_second_batch_expansion(
+        &mut self,
+        target: &ParsedDocument,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<SecondBatchExpansion, CmdError> {
+        let [part] = target.program().parts.as_slice() else {
+            return Ok(SecondBatchExpansion::NotHandled);
+        };
+        if part.command.group.is_some() || !part.command.redirections.is_empty() {
+            return Ok(SecondBatchExpansion::NotHandled);
+        }
+        let raw = render_core(target, &part.command);
+        let expanded = self.expand(&raw, host)?;
+        let parsed = (expanded != raw).then(|| ParsedDocument::parse(&expanded));
+        let final_target = parsed.as_ref().unwrap_or(target);
+        let valid_label = match final_target.program().parts.as_slice() {
+            [part] if part.command.group.is_none() && part.command.redirections.is_empty() => {
+                if let CommandKind::Simple { command, arguments } = &part.command.kind {
+                    let label = arguments
+                        .first()
+                        .and_then(|argument| final_target.text(*argument).strip_prefix(':'));
+                    unquote_and_unescape(final_target.text(*command)).eq_ignore_ascii_case("call")
+                        && label.is_some_and(|label| {
+                            label.chars().all(|ch| {
+                                ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
+                            }) && self
+                                .batch
+                                .as_ref()
+                                .expect("batch context exists")
+                                .labels
+                                .contains_key(&label.to_ascii_lowercase())
+                        })
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if valid_label && (expanded == raw || !expanded.contains(['%', '!'])) {
+            return Ok(SecondBatchExpansion::Ready(parsed));
+        }
+        let output =
+            self.execute_expanded_ast_command(target, &part.command, &raw, &expanded, host, depth)?;
+        host.check_analysis_limit()?;
+        Self::emit_command_output(&output, host, depth);
+        Ok(SecondBatchExpansion::Completed(output))
     }
 
     fn finish_plain_batch_calls(
@@ -686,6 +747,11 @@ impl CmdEmulator {
         };
         host.check_analysis_limit()?;
         self.apply_ast_redirections(&mut output, document, &command.redirections, host, depth)?;
+        Self::emit_command_output(&output, host, depth);
+        Ok(output)
+    }
+
+    fn emit_command_output(output: &CommandOutput, host: &mut dyn Host, depth: usize) {
         for line in &output.stdout {
             host.emit(
                 TraceEvent::new(depth, Engine::Cmd, EventKind::Output, line.clone())
@@ -700,7 +766,6 @@ impl CmdEmulator {
                     .with_data("exit_code", output.code.to_string()),
             );
         }
-        Ok(output)
     }
 
     fn execute_ast_if(
@@ -958,6 +1023,23 @@ fn route_output(
             let entry = files.entry(path).or_insert_with(|| (append, Vec::new()));
             entry.1.extend(lines);
         }
+    }
+}
+
+fn plain_batch_call(document: &ParsedDocument) -> Option<(&Command, &[tokenizer::Span])> {
+    let [part] = document.program().parts.as_slice() else {
+        return None;
+    };
+    if part.command.group.is_some() || !part.command.redirections.is_empty() {
+        return None;
+    }
+    match &part.command.kind {
+        CommandKind::Simple { command, arguments }
+            if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call") =>
+        {
+            Some((&part.command, arguments))
+        }
+        _ => None,
     }
 }
 

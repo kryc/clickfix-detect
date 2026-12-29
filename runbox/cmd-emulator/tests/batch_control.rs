@@ -156,6 +156,35 @@ fn expanded_batch_calls_preserve_output_trace() {
 }
 
 #[test]
+fn double_expanded_batch_calls_preserve_output_trace() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "set NAME=first\ncall :%%NAME%%\ngoto :eof\n:first\necho output\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["output"]);
+    let output_events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        output_events,
+        [
+            (1, "output".into()),
+            (0, "output".into()),
+            (0, "output".into()),
+            (0, "output".into()),
+        ]
+    );
+}
+
+#[test]
 fn expanded_call_fallback_does_not_repeat_expansion() {
     let mut first_host = host();
     let expected = CmdEmulator::new()
@@ -174,6 +203,24 @@ fn expanded_call_fallback_does_not_repeat_expansion() {
         .emulate_batch("call %PAYLOAD%", &mut host, 0)
         .unwrap();
     assert_eq!(result.stdout, ["first", "second"]);
+
+    let mut expected_host = self::host();
+    let expected = CmdEmulator::new()
+        .emulate_batch("echo %RANDOM%\necho %RANDOM%", &mut expected_host, 0)
+        .unwrap()
+        .stdout;
+    let mut actual_host = self::host();
+    let actual = CmdEmulator::new()
+        .emulate_batch("call echo %%RANDOM%%\necho %RANDOM%", &mut actual_host, 0)
+        .unwrap()
+        .stdout;
+    assert_eq!(actual, expected);
+
+    let result = CmdEmulator::new()
+        .emulate_batch("call :%%MISSING%%", &mut actual_host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(!result.stderr.is_empty());
 }
 
 #[test]
@@ -218,6 +265,24 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
                     .emulate_batch(&script, &mut host, 0)
                     .unwrap();
                 assert_eq!(result.stdout, ["argument"]);
+
+                let mut script = String::from("call :level0\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\nset NEXT=level{}\ncall :%%NEXT%%\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho double-expanded\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout, ["double-expanded"]);
             })
             .unwrap()
             .join()

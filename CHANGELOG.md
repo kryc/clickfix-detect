@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Use iterative continuations for supported double-expanded batch label calls.
 - Avoid decompressing nonbinary virtual files during executable dispatch.
 - Respect directory read permission during Bash glob expansion.
 - Check parent traversal permissions in POSIX file utilities.
