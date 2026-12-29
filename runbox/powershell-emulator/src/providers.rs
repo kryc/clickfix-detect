@@ -1194,7 +1194,20 @@ impl PowerShellEmulator {
         for directory in &directories {
             let suffix = directory.strip_prefix(&source_root).unwrap_or_default();
             let target = format!("{destination_root}{suffix}");
-            host.create_directory(&target, Engine::PowerShell, depth)?;
+            match host.create_directory(&target, Engine::PowerShell, depth) {
+                Ok(()) => {}
+                Err(HostError::NotDirectory) => {
+                    let command = if move_item { "Move-Item" } else { "Copy-Item" };
+                    self.file_operation_error(
+                        format!("{command}: path component is not a directory: {target}"),
+                        arguments,
+                        host,
+                        depth,
+                    )?;
+                    return Ok(Some(Value::Null));
+                }
+                Err(error) => return Err(error.into()),
+            }
             if let Some(attributes) = host.directory_attributes(directory) {
                 host.set_directory_attributes(&target, attributes, Engine::PowerShell, depth)?;
             }

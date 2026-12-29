@@ -461,6 +461,32 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn recursive_copy_and_move_report_file_valued_destination_parent() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\file", b"parent").unwrap();
+    host.add_virtual_file(r"c:\tree\child", b"source").unwrap();
+    for command in ["Copy-Item", "Move-Item"] {
+        let mut emulator = PowerShellEmulator::new();
+        let script = format!(r#"{command} "c:\tree" "c:\file\dest" -Recurse; Write-Output after"#);
+        let result = emulator
+            .emulate(&script, &mut host, 0)
+            .unwrap_or_else(|error| panic!("{command}: {error}"));
+        assert_eq!(result.stdout, ["after"], "{command}");
+        assert!(
+            emulator.drain_stderr()[0].contains("not a directory"),
+            "{command}"
+        );
+        let script = format!(
+            r#"try {{ {command} "c:\tree" "c:\file\dest" -Recurse -ErrorAction Stop }} catch {{ Write-Output caught }}"#
+        );
+        let result = emulator.emulate(&script, &mut host, 0).unwrap();
+        assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+        assert_eq!(host.virtual_file(r"c:\tree\child"), Some(&b"source"[..]));
+        assert_eq!(host.virtual_file(r"c:\file"), Some(&b"parent"[..]));
+    }
+}
+
+#[test]
 fn content_writes_report_file_valued_parent_components() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"c:\file", b"parent").unwrap();

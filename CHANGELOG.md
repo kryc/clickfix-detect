@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report invalid recursive PowerShell copy and move destination parents.
 - Report PowerShell content writes through file-valued parents as command errors.
 - Report PowerShell move destinations with file-valued parents as command errors.
 - Report PowerShell copy paths with file-valued parents as command errors.

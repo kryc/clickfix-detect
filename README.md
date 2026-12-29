@@ -48,6 +48,8 @@ respect `-ErrorAction`.
 PowerShell `Copy-Item` reports unreadable sources and unwritable destinations,
 including during recursive copies, and respects `-ErrorAction`. It also reports
 file-valued parent components in direct source and destination paths.
+Recursive `Copy-Item` and `Move-Item` also report file-valued destination
+parents before moving or copying directory contents.
 Missing `Copy-Item` and `Move-Item` sources also report an error.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
