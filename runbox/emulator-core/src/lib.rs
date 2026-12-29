@@ -581,6 +581,8 @@ pub enum HostError {
     RandomUnavailable,
     #[error("evidence budget exhausted")]
     EvidenceLimit,
+    #[error("accounted memory limit reached")]
+    MemoryLimit,
     #[error(transparent)]
     ContentStorage(#[from] content::ContentStoreError),
 }
@@ -1709,6 +1711,14 @@ impl VirtualHost {
             }
             self.volume_after_write(old_len, new_len, engine, depth)?;
         }
+        let Ok(_reservation) = self.memory_budget.reserve(new_len) else {
+            self.record_limit(
+                engine,
+                depth,
+                "positioned write exceeds accounted memory limit",
+            );
+            return Err(HostError::MemoryLimit);
+        };
         let mut current = if let Some(path) = &path {
             self.files
                 .get(path)

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for positioned virtual-file write staging against the shared memory budget.
 - Resume cmd batch calls with grouped echo preludes before pipelines without growing the native stack.
 - Resume grouped cmd batch calls before pipelines without growing the native stack.
 - Respect explicit Boolean values for PowerShell `Write-Host -NoNewline`.

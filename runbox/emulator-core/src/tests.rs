@@ -1742,6 +1742,49 @@ fn failed_positioned_writes_do_not_modify_live_files_or_advance_handles() {
 }
 
 #[test]
+fn positioned_write_staging_respects_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.seek_virtual_file_write_handle(writer, 4));
+    let limits_before = host.snapshot().limits_reached;
+    let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.write_virtual_file_handle(writer, b"x"),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abc".as_slice()));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+    drop(reservation);
+    assert!(host.write_virtual_file_handle(writer, b"x").unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abc\0x".as_slice()));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+    assert!(host.seek_virtual_file_write_handle(writer, 0));
+    let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.write_virtual_file_handle(writer, b"Q"),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host.unlinked_file_writes().is_empty());
+    drop(reservation);
+    assert!(host.write_virtual_file_handle(writer, b"Q").unwrap());
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"Qbc\0x".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn write_handle_to_displaced_file_does_not_change_replacement() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\a", b"source").unwrap();
