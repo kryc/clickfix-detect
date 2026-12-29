@@ -2878,6 +2878,50 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
 }
 
 #[test]
+fn moving_file_updates_both_parent_directory_modification_times() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/from").unwrap();
+    host.add_virtual_directory("/tmp/to").unwrap();
+    host.add_virtual_file("/tmp/from/file", b"data").unwrap();
+    let original = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    for path in ["/tmp/from", "/tmp/to"] {
+        host.set_virtual_directory_timestamps(path, original)
+            .unwrap();
+    }
+    assert!(host
+        .move_file("/tmp/from/file", "/tmp/from/file", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/from"),
+        Some(original)
+    );
+    assert!(host
+        .move_file("/tmp/from/file", "/tmp/to/file", Engine::Runbox, 0)
+        .unwrap());
+    let updated = VirtualTimestamps {
+        modified_millis: host.virtual_time().unix_millis,
+        ..original
+    };
+    for path in ["/tmp/from", "/tmp/to"] {
+        assert_eq!(host.virtual_directory_timestamps(path), Some(updated));
+    }
+
+    host.add_virtual_file("/tmp/from/file", b"data").unwrap();
+    for path in ["/tmp/from", "/tmp/to"] {
+        host.set_virtual_directory_timestamps(path, original)
+            .unwrap();
+    }
+    assert!(host.finish_file_move("/tmp/to/file", "/tmp/from/file", Engine::Runbox, 0));
+    for path in ["/tmp/from", "/tmp/to"] {
+        assert_eq!(host.virtual_directory_timestamps(path), Some(updated));
+    }
+}
+
+#[test]
 fn removing_file_updates_parent_directory_modification_time() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/clock-dir").unwrap();

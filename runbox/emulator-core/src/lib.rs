@@ -4522,6 +4522,8 @@ impl Host for VirtualHost {
                 .rsplit_once('.')
                 .is_some_and(|(_, extension)| script_extension_supported(extension));
         self.files.insert(destination_key.clone(), file);
+        self.mark_parent_directory_modified(&source_key);
+        self.mark_parent_directory_modified(&destination_key);
         self.retained_file_count = count;
         self.retained_file_bytes = total_bytes;
         self.volume_used_bytes -= target_len;
@@ -4653,6 +4655,8 @@ impl Host for VirtualHost {
             if prune_removed {
                 self.live_chunks.prune();
             }
+            self.mark_parent_directory_modified(&source);
+            self.mark_parent_directory_modified(&destination);
             self.emit(
                 TraceEvent::new(
                     depth,
