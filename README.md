@@ -35,6 +35,8 @@ avoiding a byte-order mark in the middle of a write-only file.
 `Get-Content`, `Import-Csv`, `Format-Hex`, and file-based `Select-String`
 distinguish missing files from access denial and support `-ErrorAction` for
 those failures.
+PowerShell `Test-Path` checks file and directory metadata without requiring
+file-read permission, while respecting parent-directory search permissions.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the

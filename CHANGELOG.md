@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Check PowerShell `Test-Path` with metadata rather than file-read permission.
 - Generate cmd `FOR /L` values on demand and stop at integer overflow.
 - Continue batch chains after skipped or unsuccessful calls without native recursion.
 - Resume successive batch label calls without native recursion.

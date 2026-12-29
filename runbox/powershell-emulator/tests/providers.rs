@@ -508,6 +508,46 @@ fn get_content_reports_denied_and_missing_files() {
 }
 
 #[test]
+fn test_path_uses_metadata_without_reading_file_contents() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = r"c:\users\analysis\private.txt";
+    host.add_virtual_file(path, b"private").unwrap();
+    host.set_virtual_file_mode(path, 0).unwrap();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r#"Test-Path "c:\users\analysis\private.txt""#
+        ),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(
+        run(&mut emulator, &mut host, r#"Test-Path "c:\users\analysis""#),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r#"Test-Path "c:\users\analysis\missing.txt""#
+        ),
+        Some(Value::Bool(false))
+    );
+    host.add_virtual_file("/private/hidden.txt", b"hidden")
+        .unwrap();
+    host.set_virtual_directory_mode("/private", 0o600).unwrap();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r#"Test-Path "/private/hidden.txt""#
+        ),
+        Some(Value::Bool(false))
+    );
+}
+
+#[test]
 fn models_content_tail_delimiters_encodings_and_newlines() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

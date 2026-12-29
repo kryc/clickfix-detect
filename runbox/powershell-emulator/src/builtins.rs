@@ -288,7 +288,10 @@ impl PowerShellEmulator {
                     .unwrap_or_default();
                 let path = self.eval_expression(parser, path, host, depth)?.as_string();
                 Some(Value::Bool(
-                    host.read_file(&path, Engine::PowerShell, depth).is_some(),
+                    host.can_search_path(&path)
+                        && (host.virtual_file_size(&path).is_some()
+                            || host.directory_exists(&path)
+                            || host.read_file(&path, Engine::PowerShell, depth).is_some()),
                 ))
             }
             "copy-item" | "copy" | "cp" | "move-item" | "move" | "mv" => {
