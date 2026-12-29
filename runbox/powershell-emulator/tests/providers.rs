@@ -487,7 +487,6 @@ fn get_content_reports_denied_and_missing_files() {
         )
         .unwrap();
     assert!(emulator.drain_stderr()[0].contains("not found"));
-
     emulator
         .emulate(
             r#"Get-Content "c:\users\analysis\private.txt" -ErrorAction SilentlyContinue"#,
@@ -612,6 +611,33 @@ fn copy_item_reports_unreadable_source_and_honors_error_action() {
     let result = emulator
         .emulate(
             r#"try { Copy-Item "c:\users\analysis\private.txt" "c:\users\analysis\copy.txt" -ErrorAction Stop } catch { Write-Output "caught" }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
+fn copy_item_reports_missing_source_and_honors_error_action() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = emulator
+        .emulate(
+            r#"Copy-Item "c:\missing.txt" "c:\copy.txt"; Write-Output "after""#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert!(emulator.drain_stderr()[0].contains("not found"));
+    emulator
+        .emulate(r#"Move-Item "c:\missing.txt" "c:\copy.txt""#, &mut host, 0)
+        .unwrap();
+    assert!(emulator.drain_stderr()[0].contains("not found"));
+    let result = emulator
+        .emulate(
+            r#"try { Copy-Item "c:\missing.txt" "c:\copy.txt" -ErrorAction Stop } catch { Write-Output "caught" }"#,
             &mut host,
             0,
         )

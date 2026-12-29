@@ -1094,6 +1094,13 @@ impl PowerShellEmulator {
             || host.directory_exists(&source_root)
             || !all_files.is_empty();
         if !is_directory {
+            let command = if move_item { "Move-Item" } else { "Copy-Item" };
+            self.file_operation_error(
+                format!("{command}: path not found: {}", source.path),
+                arguments,
+                host,
+                depth,
+            )?;
             return Ok(Some(Value::Null));
         }
         if !recurse {

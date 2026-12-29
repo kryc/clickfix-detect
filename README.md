@@ -41,6 +41,7 @@ PowerShell `Move-Item` and `Rename-Item` can move unreadable files when director
 permissions allow.
 PowerShell `Copy-Item` reports unreadable sources and unwritable destinations,
 including during recursive copies, and respects `-ErrorAction`.
+Missing `Copy-Item` and `Move-Item` sources also report an error.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the
