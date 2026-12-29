@@ -42,6 +42,57 @@ fn powershell_decompression_respects_artifact_byte_limit() {
 }
 
 #[test]
+fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\file", b"ABCD").unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\Temp\file",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\file')
+            try { $stream.SetLength(2); Write-Output 'unexpected' }
+            catch { Write-Output 'denied' }
+            [Convert]::ToBase64String($stream.Data)
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["denied", "QUJDRA=="]);
+    assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"ABCD"[..]));
+    host.set_virtual_file_attributes(
+        r"C:\Temp\file",
+        emulator_core::VirtualFileAttributes::default(),
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\Temp\file'); $stream.SetLength(2); [Convert]::ToBase64String($stream.Data)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["QUI="]);
+    assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"AB"[..]));
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\Temp\file'); $stream.SetLength(4); [Convert]::ToBase64String($stream.Data)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["QUIAAA=="]);
+    assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"AB\0\0"[..]));
+}
+
+#[test]
 fn failed_file_stream_write_leaves_stream_and_file_unchanged() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\readonly", b"AB").unwrap();

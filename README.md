@@ -197,6 +197,7 @@ virtual-file byte limit and rejects an over-limit archive without partial writes
 PowerShell stream writes and length increases beyond the artifact-byte limit
 fail without changing content; shrinking existing streams remains supported.
 Failed virtual-file writes also leave the associated PowerShell stream unchanged.
+PowerShell file-stream length changes update the underlying virtual file.
 PowerShell gzip and zlib decompression also respects the artifact-byte limit,
 including automatic decoding and modeled compression streams.
 Signature verification is isolated from script decoding and block parsing in
