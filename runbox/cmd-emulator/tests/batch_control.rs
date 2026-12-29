@@ -672,6 +672,64 @@ fn expanded_call_fallback_does_not_repeat_expansion() {
 }
 
 #[test]
+fn skipped_call_pipelines_preserve_status_and_later_calls() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "missing-tool && call :noop | echo wrong && call :noop | echo wrong || call :yes | echo piped & echo end\ngoto :eof\n:noop\necho wrong\nexit /b\n:yes\nset MARK=yes\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["piped", "end"]);
+    assert_eq!(host.environment("MARK"), Some("yes"));
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
+fn many_skipped_call_pipelines_use_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_SKIPPED_CALL_PIPELINES";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("missing-tool");
+                for _ in 0..400 {
+                    script.push_str(" && call :noop | echo wrong");
+                }
+                script.push_str(" || echo recovered\ngoto :eof\n:noop\necho wrong\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout, ["recovered"]);
+                assert_eq!(result.exit_code, 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "many_skipped_call_pipelines_use_bounded_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn deeply_nested_plain_calls_use_bounded_native_stack() {
     const CHILD: &str = "RUNBOX_TEST_DEEP_PLAIN_CALLS";
     if std::env::var_os(CHILD).is_some() {

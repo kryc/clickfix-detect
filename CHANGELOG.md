@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Process skipped conditional cmd call pipelines without growing the native stack.
 - Check PowerShell recursive removal paths before deleting descendants.
 - Check PowerShell recursive transfer destinations before normalizing parent components.
 - Check POSIX traversal permissions before resolving PowerShell parent path components.

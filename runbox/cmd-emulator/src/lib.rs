@@ -522,108 +522,136 @@ impl CmdEmulator {
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
-        let parts = &program.parts;
-        let Some((pipeline_start, call_index, end)) = self.find_pipeline_call(document, program)
-        else {
-            return Ok(BatchCallStart::NotHandled);
-        };
-        let command = &parts[call_index].command;
-        let mut prefix =
-            self.execute_program_parts(document, &parts[..pipeline_start], host, depth)?;
-        if prefix.exited || self.has_batch_action() {
-            return Ok(BatchCallStart::Completed(prefix));
-        }
-        if !Self::chain_operator_runs(parts[pipeline_start].operator, prefix.code) {
-            Self::append_command_output(result, prefix);
-            let remaining = Program {
-                parts: parts[end..].to_vec(),
-            };
-            let started = self
-                .start_continuable_batch_call(document, &remaining, depth, result, pending, host)?;
-            return if matches!(started, BatchCallStart::NotHandled) {
-                self.execute_program(document, &remaining, host, depth)
-                    .map(BatchCallStart::Completed)
-            } else {
-                Ok(started)
-            };
-        }
-        let mut prelude = if call_index == pipeline_start {
-            CommandOutput::default()
-        } else {
-            self.execute_program_parts(document, &parts[pipeline_start..call_index], host, depth)?
-        };
-        if prelude.exited || self.has_batch_action() {
-            Self::append_command_output(&mut prefix, prelude);
-            return Ok(BatchCallStart::Completed(prefix));
-        }
-        let previous_pipe = (call_index > pipeline_start)
-            .then(|| self.pipe_input.replace(std::mem::take(&mut prelude.stdout)));
-        let call = ParsedDocument::parse(&render_core(document, command));
-        let started = self.start_plain_batch_call(
-            &call,
-            depth,
-            (
-                result.stdout.len() + prefix.stdout.len(),
-                result.stderr.len() + prefix.stderr.len() + prelude.stderr.len(),
-            ),
-            pending,
-            host,
-        );
-        if !matches!(started, Ok(BatchCallStart::Started)) {
-            if let Some(previous) = previous_pipe {
-                self.pipe_input = previous;
-            }
-            return started.map(|start| match start {
-                BatchCallStart::Completed(mut output) => {
-                    prelude.stderr.append(&mut output.stderr);
-                    output.stderr = prelude.stderr;
-                    Self::append_command_output(&mut prefix, output);
-                    BatchCallStart::Completed(prefix)
+        let mut parts = program.parts.as_slice();
+        loop {
+            let Some((pipeline_start, call_index, end)) = self.find_pipeline_call(document, parts)
+            else {
+                if parts.len() == program.parts.len() {
+                    return Ok(BatchCallStart::NotHandled);
                 }
-                other => other,
-            });
-        }
-        result.stdout.extend(prefix.stdout);
-        result.stderr.extend(prefix.stderr);
-        result.stderr.extend(prelude.stderr);
-        if let Ok(BatchCallStart::Started) = started {
-            let pending = pending.last_mut().expect("pending call exists");
-            if call_index + 1 < end {
-                pending.continuations.push_back(BatchResume::Pipe(
-                    BatchContinuation {
-                        document: document.clone(),
-                        program: Program {
-                            parts: parts[call_index + 1..end].to_vec(),
-                        },
-                        depth,
-                    },
-                    result.stdout.len(),
-                ));
+                return self
+                    .finish_skipped_pipelines(document, parts, depth, result, pending, host);
+            };
+            let command = &parts[call_index].command;
+            let mut prefix =
+                self.execute_program_parts(document, &parts[..pipeline_start], host, depth)?;
+            if prefix.exited || self.has_batch_action() {
+                return Ok(BatchCallStart::Completed(prefix));
             }
-            if let Some(previous) = previous_pipe {
+            if !Self::chain_operator_runs(parts[pipeline_start].operator, prefix.code) {
+                Self::append_command_output(result, prefix);
+                parts = &parts[end..];
+                continue;
+            }
+            let mut prelude = if call_index == pipeline_start {
+                CommandOutput::default()
+            } else {
+                self.execute_program_parts(
+                    document,
+                    &parts[pipeline_start..call_index],
+                    host,
+                    depth,
+                )?
+            };
+            if prelude.exited || self.has_batch_action() {
+                Self::append_command_output(&mut prefix, prelude);
+                return Ok(BatchCallStart::Completed(prefix));
+            }
+            let previous_pipe = (call_index > pipeline_start)
+                .then(|| self.pipe_input.replace(std::mem::take(&mut prelude.stdout)));
+            let call = ParsedDocument::parse(&render_core(document, command));
+            let started = self.start_plain_batch_call(
+                &call,
+                depth,
+                (
+                    result.stdout.len() + prefix.stdout.len(),
+                    result.stderr.len() + prefix.stderr.len() + prelude.stderr.len(),
+                ),
+                pending,
+                host,
+            );
+            if !matches!(started, Ok(BatchCallStart::Started)) {
+                if let Some(previous) = previous_pipe {
+                    self.pipe_input = previous;
+                }
+                return started.map(|start| match start {
+                    BatchCallStart::Completed(mut output) => {
+                        prelude.stderr.append(&mut output.stderr);
+                        output.stderr = prelude.stderr;
+                        Self::append_command_output(&mut prefix, output);
+                        BatchCallStart::Completed(prefix)
+                    }
+                    other => other,
+                });
+            }
+            result.stdout.extend(prefix.stdout);
+            result.stderr.extend(prefix.stderr);
+            result.stderr.extend(prelude.stderr);
+            if let Ok(BatchCallStart::Started) = started {
+                let pending = pending.last_mut().expect("pending call exists");
+                if call_index + 1 < end {
+                    pending.continuations.push_back(BatchResume::Pipe(
+                        BatchContinuation {
+                            document: document.clone(),
+                            program: Program {
+                                parts: parts[call_index + 1..end].to_vec(),
+                            },
+                            depth,
+                        },
+                        result.stdout.len(),
+                    ));
+                }
+                if let Some(previous) = previous_pipe {
+                    pending
+                        .continuations
+                        .push_back(BatchResume::RestorePipe(previous));
+                }
                 pending
                     .continuations
-                    .push_back(BatchResume::RestorePipe(previous));
+                    .push_back(BatchResume::Program(BatchContinuation {
+                        document: document.clone(),
+                        program: Program {
+                            parts: parts[end..].to_vec(),
+                        },
+                        depth,
+                    }));
             }
-            pending
-                .continuations
-                .push_back(BatchResume::Program(BatchContinuation {
-                    document: document.clone(),
-                    program: Program {
-                        parts: parts[end..].to_vec(),
-                    },
-                    depth,
-                }));
+            return Ok(BatchCallStart::Started);
         }
-        Ok(BatchCallStart::Started)
+    }
+
+    fn finish_skipped_pipelines(
+        &mut self,
+        document: &ParsedDocument,
+        parts: &[ast::ChainPart],
+        depth: usize,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        let remaining = Program {
+            parts: parts.to_vec(),
+        };
+        let prefix =
+            self.start_call_before_pipeline(document, &remaining, depth, result, pending, host)?;
+        if !matches!(prefix, BatchCallStart::NotHandled) {
+            return Ok(prefix);
+        }
+        let chained =
+            self.start_chained_batch_call(document, &remaining, depth, result, pending, host)?;
+        if matches!(chained, BatchCallStart::NotHandled) {
+            self.execute_program(document, &remaining, host, depth)
+                .map(BatchCallStart::Completed)
+        } else {
+            Ok(chained)
+        }
     }
 
     fn find_pipeline_call(
         &self,
         document: &ParsedDocument,
-        program: &Program,
+        parts: &[ast::ChainPart],
     ) -> Option<(usize, usize, usize)> {
-        let parts = &program.parts;
         let start = parts
             .windows(2)
             .position(|window| window[1].operator == ChainOperator::Pipe)?;

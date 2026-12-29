@@ -149,6 +149,7 @@ label calls after skipped or unsuccessful calls. A single unexpanded label call
 in a group can also use a continuation. More complex groups, pipelines, and
 other repeated-expansion forms still use recursive execution. Batch `FOR /L`
 generates values as needed and stops at integer overflow.
+Skipped conditional call pipelines are processed without growing the native stack.
 Parenthesized pipelines return their captured output without leaking
 intermediate pipeline output.
 Cmd `FOR` loop body redirections are evaluated on each iteration.
