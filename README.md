@@ -188,6 +188,8 @@ PowerShell output-command dispatch lives in
 `runbox/powershell-emulator/src/builtins/output.rs`.
 PowerShell .NET text and encoding dispatch lives in
 `runbox/powershell-emulator/src/dotnet/text.rs`.
+PowerShell .NET filesystem dispatch lives in
+`runbox/powershell-emulator/src/dotnet/filesystem.rs`.
 Signature verification is isolated from script decoding and block parsing in
 `runbox/script-signature-inspector/src/verification.rs`.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every

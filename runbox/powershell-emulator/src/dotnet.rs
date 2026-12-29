@@ -1,3 +1,4 @@
+mod filesystem;
 mod text;
 
 use crate::archives::extract_zip;
@@ -176,77 +177,12 @@ impl PowerShellEmulator {
         if let Some(value) = Self::eval_static_text_call(&type_name, &method, args, host, depth)? {
             return Ok(DotNetDispatch::Handled(value));
         }
+        if let Some(value) =
+            Self::eval_static_filesystem_call(&type_name, &method, args, host, depth)?
+        {
+            return Ok(DotNetDispatch::Handled(value));
+        }
         let value = match (type_name.as_str(), method.as_str()) {
-            ("io.path", "combine") => Value::String(
-                args.iter()
-                    .map(Value::as_string)
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\\"),
-            ),
-            ("io.path", "gettemppath") => {
-                Value::String(r"C:\Users\analysis\AppData\Local\Temp\".into())
-            }
-            ("io.path", "getrandomfilename") => Value::String(host.host_random_u64()?.map_or_else(
-                || "cf_5f3759df.tmp".into(),
-                |random| format!("cf_{random:016x}.tmp"),
-            )),
-            ("io.path", "getfilename") => Value::String(
-                args.first()
-                    .map_or_else(String::new, Value::as_string)
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or_default()
-                    .into(),
-            ),
-            ("io.file", "exists") => {
-                let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(host.read_file(&path, Engine::PowerShell, depth).is_some())
-            }
-            ("io.file", "appendalltext") => {
-                let path = args.first().map_or_else(String::new, Value::as_string);
-                let bytes = args.get(1).map_or_else(Vec::new, Value::as_bytes);
-                host.write_file(&path, &bytes, true, Engine::PowerShell, depth)?;
-                Value::Null
-            }
-            ("io.file", "copy" | "move") => {
-                let source = args.first().map_or_else(String::new, Value::as_string);
-                let destination = args.get(1).map_or_else(String::new, Value::as_string);
-                if method == "move" {
-                    if host.read_file(&source, Engine::PowerShell, depth).is_some()
-                        && !host.move_file(&source, &destination, Engine::PowerShell, depth)?
-                    {
-                        return Err(PowerShellError::Evaluation(
-                            "virtual file move failed".into(),
-                        ));
-                    }
-                } else if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
-                    host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
-                }
-                Value::Null
-            }
-            ("io.file", "delete") => {
-                let path = args.first().map_or_else(String::new, Value::as_string);
-                let removed = host.delete_file(&path, Engine::PowerShell, depth);
-                host.check_analysis_limit()?;
-                Value::Bool(removed)
-            }
-            ("io.directory", "exists") => {
-                let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(!host.list_files(&path, Engine::PowerShell, depth).is_empty())
-            }
-            ("io.directory", "getfiles") => {
-                let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Array(
-                    host.list_files(&path, Engine::PowerShell, depth)
-                        .into_iter()
-                        .map(Value::String)
-                        .collect(),
-                )
-            }
-            ("io.directory", "createdirectory") => {
-                Value::String(args.first().map_or_else(String::new, Value::as_string))
-            }
             ("io.compression.zipfile", "extracttodirectory") => {
                 let archive = args.first().map_or_else(String::new, Value::as_string);
                 let destination = args.get(1).map_or_else(String::new, Value::as_string);
