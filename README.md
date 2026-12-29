@@ -201,6 +201,7 @@ Shared trace and observable models are in `runbox/emulator-core/src/events.rs`.
 Bash file utility implementations are grouped in
 `runbox/bash-emulator/src/builtins/files.rs`.
 Bash text utility implementations are in `runbox/bash-emulator/src/builtins/text.rs`.
+Cmd batch continuations are in `runbox/cmd-emulator/src/continuations.rs`.
 The `VirtualHost` host-trait implementation lives in
 `runbox/emulator-core/src/virtual_host.rs`.
 Virtual-file and directory metadata operations are in
