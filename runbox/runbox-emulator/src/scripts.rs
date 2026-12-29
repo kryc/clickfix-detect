@@ -295,6 +295,9 @@ impl Runbox {
         &mut self,
         intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         let (arguments, depth) = (&intent.args, intent.depth);
         let path = &self.resolve_launch_path(&intent.current_directory, &intent.program);
         self.host.consume_step(
@@ -303,11 +306,6 @@ impl Runbox {
             "resolving shell association",
         )?;
         let extension = extension(path);
-        if matches!(extension.as_str(), "cmd" | "bat") {
-            if let Some(frame) = self.process_frames.last_mut() {
-                frame.stdin_consumed = Some(0);
-            }
-        }
         let bytes = match self
             .host
             .try_read_file(path, Engine::ShellAssociation, depth)
