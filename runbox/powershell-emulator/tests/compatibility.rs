@@ -11,6 +11,52 @@ fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
 }
 
 #[test]
+fn memory_stream_rejects_oversized_setlength_without_truncating_the_request() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2))
+            try { $stream.SetLength(6); Write-Output 'unexpected' }
+            catch { Write-Output 'limited' }
+            [Convert]::ToBase64String($stream.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["limited", "AQI="]);
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
+fn memory_stream_setlength_allows_boundary_growth_and_large_shrinks() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $small = [IO.MemoryStream]::new([byte[]](1, 2))
+            $small.SetLength(4)
+            [Convert]::ToBase64String($small.ToArray())
+            $large = [IO.MemoryStream]::new([byte[]](1, 2, 3, 4, 5, 6))
+            $large.SetLength(5)
+            [Convert]::ToBase64String($large.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["AQIAAA==", "AQIDBAU="]);
+    assert_eq!(host.snapshot().limits_reached, 0);
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_byte_budget_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options =

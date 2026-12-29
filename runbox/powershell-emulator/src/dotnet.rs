@@ -497,9 +497,28 @@ impl PowerShellEmulator {
                     .first()
                     .and_then(Value::as_i64)
                     .and_then(|value| usize::try_from(value.max(0)).ok())
-                    .unwrap_or_default()
-                    .min(host.limits().max_artifact_bytes);
+                    .unwrap_or_default();
                 let mut data = stream_data(values);
+                if length > data.len() && length > host.limits().max_artifact_bytes {
+                    host.record_resource_limit(
+                        Engine::PowerShell,
+                        depth,
+                        "stream length limit reached",
+                    );
+                    return Err(PowerShellError::Evaluation(
+                        "stream length limit reached".into(),
+                    ));
+                }
+                if data.try_reserve(length.saturating_sub(data.len())).is_err() {
+                    host.record_resource_limit(
+                        Engine::PowerShell,
+                        depth,
+                        "stream allocation failed",
+                    );
+                    return Err(PowerShellError::Evaluation(
+                        "stream allocation failed".into(),
+                    ));
+                }
                 data.resize(length, 0);
                 self.update_dotnet_properties(
                     receiver_expression,
