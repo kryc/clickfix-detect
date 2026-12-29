@@ -651,6 +651,7 @@ pub struct VirtualHost {
     network_activity: Vec<NetworkActivity>,
     process_intents: VecDeque<(ProcessId, ProcessIntent)>,
     processes: Vec<ProcessRecord>,
+    process_completion_order: BTreeMap<ProcessId, usize>,
     active_processes: Vec<ProcessId>,
     warnings: Vec<String>,
     steps_used: usize,
@@ -874,6 +875,7 @@ impl VirtualHost {
             network_activity: Vec::new(),
             process_intents: VecDeque::new(),
             processes: Vec::new(),
+            process_completion_order: BTreeMap::new(),
             active_processes: Vec::new(),
             warnings: Vec::new(),
             steps_used: 0,
@@ -4011,6 +4013,10 @@ impl Host for VirtualHost {
     fn process_state(&self, id: ProcessId) -> Option<ProcessState> {
         let index = usize::try_from(id.0.checked_sub(1)?).ok()?;
         self.processes.get(index).map(|record| record.state.clone())
+    }
+
+    fn process_completion_order(&self, id: ProcessId) -> Option<usize> {
+        self.process_completion_order.get(&id).copied()
     }
 
     fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str) {

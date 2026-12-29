@@ -684,11 +684,27 @@ impl BashExecution {
         for target in targets {
             match target {
                 WaitTarget::Process(id) => match host.process_state(ProcessId(*id)) {
-                    Some(ProcessState::Exited(code)) if result.is_none() => {
-                        result = Some((*id, code));
+                    Some(ProcessState::Exited(code)) => {
+                        let order = host
+                            .process_completion_order(ProcessId(*id))
+                            .unwrap_or(usize::MAX);
+                        if result
+                            .as_ref()
+                            .is_none_or(|(_, _, previous)| order < *previous)
+                        {
+                            result = Some((*id, code, order));
+                        }
                     }
-                    Some(ProcessState::Interrupted) if result.is_none() => {
-                        result = Some((*id, 1));
+                    Some(ProcessState::Interrupted) => {
+                        let order = host
+                            .process_completion_order(ProcessId(*id))
+                            .unwrap_or(usize::MAX);
+                        if result
+                            .as_ref()
+                            .is_none_or(|(_, _, previous)| order < *previous)
+                        {
+                            result = Some((*id, 1, order));
+                        }
                     }
                     Some(
                         ProcessState::Queued | ProcessState::Running | ProcessState::Suspended,
@@ -700,7 +716,7 @@ impl BashExecution {
                 WaitTarget::Invalid(_, message) => messages.push(message.clone()),
             }
         }
-        if let Some((id, code)) = result {
+        if let Some((id, code, _)) = result {
             Some((code, messages, Some(id)))
         } else if pending_child {
             None

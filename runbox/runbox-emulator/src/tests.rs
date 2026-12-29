@@ -4843,6 +4843,24 @@ fn cooperative_bash_wait_reports_unsupported_options_without_spawning() {
 }
 
 #[test]
+fn cooperative_bash_wait_next_prefers_first_completed_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "true && true && true && true && true && true && true && true & slow=$!; false & fast=$!; true; true; true; true; true; true; true; true; true; true; true; true; wait -n \"$slow\" \"$fast\"; echo \"$?\"; wait -n \"$slow\" \"$fast\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"1\n0\n");
+}
+
+#[test]
 fn cooperative_bash_wait_next_returns_one_unwaited_child() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

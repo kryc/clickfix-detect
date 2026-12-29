@@ -589,6 +589,11 @@ pub trait Host {
         None
     }
 
+    /// Return the session-local termination order of a completed process.
+    fn process_completion_order(&self, _id: ProcessId) -> Option<usize> {
+        None
+    }
+
     fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str);
     fn warning(&mut self, warning: String);
 }

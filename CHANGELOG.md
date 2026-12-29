@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Select completed Bash `wait -n` children by termination order.
 - Reject file-valued parent components in virtual attribute setters.
 - Report invalid parent components in Bash and external POSIX `chmod`.
 - Report invalid parent components in virtual mode setters.

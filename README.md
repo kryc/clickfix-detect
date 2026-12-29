@@ -67,6 +67,8 @@ Process registration and lifecycle methods remain on `VirtualHost`.
 PowerShell conversion builtins retain their existing behavior.
 Nested single-command cmd groups containing batch calls resume without growing
 the native call stack.
+Cooperative Bash `wait -n` selects the first completed unwaited child when
+completion order is available.
 Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.

@@ -181,6 +181,8 @@ impl VirtualHost {
         self.active_processes.pop();
         if let Some(record) = self.process_record_mut(id) {
             record.state = exit_code.map_or(ProcessState::Interrupted, ProcessState::Exited);
+            self.process_completion_order
+                .insert(id, self.process_completion_order.len());
             return true;
         }
         false

@@ -495,6 +495,10 @@ impl Host for Runbox {
         self.host.process_state(id)
     }
 
+    fn process_completion_order(&self, id: emulator_core::ProcessId) -> Option<usize> {
+        self.host.process_completion_order(id)
+    }
+
     fn process_request(
         &mut self,
         intent: ProcessIntent,
