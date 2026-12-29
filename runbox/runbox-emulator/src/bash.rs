@@ -132,14 +132,7 @@ impl Runbox {
         }
 
         if !intent.stdin.is_empty() {
-            return Ok(Some(BashLaunch {
-                script: String::from_utf8_lossy(&intent.stdin).into_owned(),
-                name: shell.into(),
-                arguments: Vec::new(),
-                stdin: Vec::new(),
-                stdin_consumed: Some(intent.stdin.len()),
-                stdin_reservation: None,
-            }));
+            return self.bash_launch_from_stdin(shell, intent).map(Some);
         }
 
         self.host.unsupported(
@@ -148,6 +141,54 @@ impl Runbox {
             "interactive shell launch was not emulated",
         );
         Ok(None)
+    }
+
+    fn bash_launch_from_stdin(
+        &mut self,
+        shell: &str,
+        intent: &ProcessIntent,
+    ) -> Result<BashLaunch, RunboxError> {
+        let message = "Bash stdin script memory limit reached";
+        let length = intent.stdin.utf8_chunks().try_fold(0usize, |total, chunk| {
+            total
+                .checked_add(chunk.valid().len())?
+                .checked_add(if chunk.invalid().is_empty() { 0 } else { 3 })
+        });
+        let Some(length) = length else {
+            self.host
+                .record_resource_limit(Engine::Bash, intent.depth, message);
+            return Err(HostError::MemoryLimit.into());
+        };
+        let reservation = self
+            .host
+            .memory_budget()
+            .map(|budget| budget.reserve(length))
+            .transpose();
+        let Ok(reservation) = reservation else {
+            self.host
+                .record_resource_limit(Engine::Bash, intent.depth, message);
+            return Err(HostError::MemoryLimit.into());
+        };
+        let mut script = String::new();
+        if script.try_reserve_exact(length).is_err() {
+            self.host
+                .record_resource_limit(Engine::Bash, intent.depth, message);
+            return Err(HostError::MemoryLimit.into());
+        }
+        for chunk in intent.stdin.utf8_chunks() {
+            script.push_str(chunk.valid());
+            if !chunk.invalid().is_empty() {
+                script.push('\u{fffd}');
+            }
+        }
+        Ok(BashLaunch {
+            script,
+            name: shell.into(),
+            arguments: Vec::new(),
+            stdin: Vec::new(),
+            stdin_consumed: Some(intent.stdin.len()),
+            stdin_reservation: reservation,
+        })
     }
 
     fn bash_launch_with_stdin(

@@ -3286,6 +3286,87 @@ fn bash_input_staging_respects_memory_budget() {
 }
 
 #[test]
+fn bash_script_from_stdin_respects_memory_budget() {
+    let input = b"echo first; echo second\n";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(input.len() - 1),
+            ..AnalysisLimits::default()
+        });
+        let mut intent = scheduled_bash("");
+        intent.args.clear();
+        intent.stdin = input.to_vec();
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(input.len()),
+        ..AnalysisLimits::default()
+    });
+    let mut intent = scheduled_bash("");
+    intent.args.clear();
+    intent.stdin = input.to_vec();
+    runbox.process_intent(intent).unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), input.len());
+    let second = runbox.run_next_process_slice().unwrap().unwrap();
+    let result = second.result.unwrap();
+    assert_eq!(result.stdout, b"first\nsecond\n");
+    assert_eq!(result.stdin_consumed, Some(input.len()));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    let mut intent = scheduled_bash("");
+    intent.args.clear();
+    intent.stdin = b"#\xff\n".to_vec();
+    assert!(matches!(
+        runbox.process_request(intent),
+        Err(emulator_core::HostError::MemoryLimit)
+    ));
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    let mut intent = scheduled_bash("");
+    intent.args.clear();
+    intent.stdin = b"#\xff\n".to_vec();
+    let result = runbox.process_request(intent).unwrap().unwrap();
+    assert_eq!(result.stdin_consumed, Some(3));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(input.len()),
+        ..AnalysisLimits::default()
+    });
+    let mut intent = scheduled_bash("");
+    intent.args.clear();
+    intent.stdin = input.to_vec();
+    runbox.process_intent(intent).unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), input.len());
+    assert!(runbox.interrupt_suspended_process(first.id).unwrap());
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn bash_read_preserves_carriage_returns_through_runbox() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

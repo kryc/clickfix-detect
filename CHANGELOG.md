@@ -40,6 +40,7 @@ move the relevant entries into a dated section.
 - Account for inherited and piped cmd child input staging in the soft memory budget.
 - Account for associated batch-script input staging in the soft memory budget.
 - Account for inherited Bash input across cooperative scheduler slices.
+- Account for Bash script text decoded from stdin during process execution.
 - Preserve carriage returns and non-IFS whitespace in Bash `read` input.
 - Honor `IFS` and preserve the final field remainder in Bash `read`.
 - Store unsplit Bash `read` input in `REPLY` when no names are supplied.

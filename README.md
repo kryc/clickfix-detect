@@ -339,7 +339,8 @@ PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
 Runbox also accounts cmd console, associated batch and native child input staging.
 Inherited Bash input staged for a cooperative process remains accounted while
-that process is suspended.
+the process is suspended. Bash scripts decoded from stdin are also accounted,
+including replacement characters for invalid UTF-8.
 With default field splitting, Bash `read` preserves carriage returns and
 non-ASCII whitespace in input values.
 Bash `read` uses the configured `IFS` and preserves the final variable's remainder.
