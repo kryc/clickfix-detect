@@ -84,11 +84,20 @@ impl PowerShellEmulator {
             {
                 let mut data = stream_data(values);
                 let bytes = stream_write_bytes(method, args);
-                let length = data.len().checked_add(bytes.len()).ok_or_else(|| {
+                let position = values
+                    .get("Position")
+                    .and_then(Value::as_i64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or_default();
+                let end = position.checked_add(bytes.len()).ok_or_else(|| {
                     stream_limit_error(host, depth, "stream length limit reached")
                 })?;
-                reserve_stream_length(&mut data, length, host, depth)?;
-                data.extend(bytes);
+                if !bytes.is_empty() {
+                    let length = data.len().max(end);
+                    reserve_stream_length(&mut data, length, host, depth)?;
+                    data.resize(length, 0);
+                    data[position..end].copy_from_slice(&bytes);
+                }
                 persist_file_stream(values, &data, host, depth)?;
                 self.update_dotnet_properties(
                     receiver_expression,
@@ -96,7 +105,7 @@ impl PowerShellEmulator {
                         ("Data".into(), Value::Bytes(data.clone())),
                         (
                             "Position".into(),
-                            Value::Number(i64::try_from(data.len()).unwrap_or(i64::MAX)),
+                            Value::Number(i64::try_from(end).unwrap_or(i64::MAX)),
                         ),
                     ],
                 );

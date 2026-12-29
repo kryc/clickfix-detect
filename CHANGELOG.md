@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Honor the current PowerShell stream position when writing bytes.
 - Separate PowerShell .NET stream dispatch into a dedicated module.
 - Apply PowerShell file-stream length changes to the underlying virtual file.
 - Preserve PowerShell file-stream state when the virtual-file write fails.

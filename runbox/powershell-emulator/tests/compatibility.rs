@@ -93,6 +93,28 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
 }
 
 #[test]
+fn memory_stream_writes_at_the_current_position() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3))
+            $stream.WriteByte(9)
+            [Convert]::ToBase64String($stream.ToArray())
+            Write-Output $stream.Position
+            $position = $stream.Seek(5, 0)
+            $stream.WriteByte(8)
+            [Convert]::ToBase64String($stream.ToArray())
+            Write-Output $stream.Position
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["CQID", "1", "CQIDAAAI", "6"]);
+}
+
+#[test]
 fn failed_file_stream_write_leaves_stream_and_file_unchanged() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\readonly", b"AB").unwrap();
@@ -108,6 +130,7 @@ fn failed_file_stream_write_leaves_stream_and_file_unchanged() {
         .emulate(
             r"
             $stream = [IO.FileStream]::new('C:\Temp\readonly')
+            $position = $stream.Seek(2, 0)
             try { $stream.WriteByte(67); Write-Output 'unexpected' }
             catch { Write-Output 'denied' }
             [Convert]::ToBase64String($stream.Data)
@@ -125,7 +148,7 @@ fn failed_file_stream_write_leaves_stream_and_file_unchanged() {
     .unwrap();
     let result = PowerShellEmulator::new()
         .emulate(
-            r"$stream = [IO.FileStream]::new('C:\Temp\readonly'); $stream.WriteByte(67); [Convert]::ToBase64String($stream.Data)",
+            r"$stream = [IO.FileStream]::new('C:\Temp\readonly'); $position = $stream.Seek(2, 0); $stream.WriteByte(67); [Convert]::ToBase64String($stream.Data)",
             &mut host,
             0,
         )
@@ -144,14 +167,17 @@ fn memory_stream_rejects_oversized_writes_without_changing_content() {
         .emulate(
             r"
             $stream = [IO.MemoryStream]::new([byte[]](1, 2))
+            $position = $stream.Seek(2, 0)
             try { $stream.Write([byte[]](3, 4, 5), 0, 3); Write-Output 'unexpected' }
             catch { Write-Output 'limited' }
             [Convert]::ToBase64String($stream.ToArray())
+            Write-Output $stream.Position
             $stream.Write([byte[]](3, 4), 0, 2)
             [Convert]::ToBase64String($stream.ToArray())
             try { $stream.WriteByte(5); Write-Output 'unexpected' }
             catch { Write-Output 'limited' }
             [Convert]::ToBase64String($stream.ToArray())
+            Write-Output $stream.Position
             ",
             &mut host,
             0,
@@ -159,7 +185,7 @@ fn memory_stream_rejects_oversized_writes_without_changing_content() {
         .unwrap();
     assert_eq!(
         result.stdout,
-        ["limited", "AQI=", "AQIDBA==", "limited", "AQIDBA=="]
+        ["limited", "AQI=", "2", "AQIDBA==", "limited", "AQIDBA==", "4"]
     );
     assert_eq!(host.snapshot().limits_reached, 2);
 }
