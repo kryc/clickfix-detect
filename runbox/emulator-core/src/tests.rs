@@ -2876,3 +2876,41 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
         Err(HostError::AccessDenied)
     ));
 }
+
+#[test]
+fn directory_timestamps_are_recorded_and_reset_after_recreation() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/clock-dir").unwrap();
+    let now = host.virtual_time().unix_millis;
+    let custom = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    assert!(host
+        .set_virtual_directory_timestamps("/tmp/clock-dir", custom)
+        .unwrap());
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(custom)
+    );
+    assert_eq!(
+        host.snapshot()
+            .virtual_directories
+            .iter()
+            .find(|directory| directory.path == "/tmp/clock-dir")
+            .unwrap()
+            .timestamps,
+        custom
+    );
+    assert!(host.delete_directory("/tmp/clock-dir", false, Engine::Runbox, 0));
+    host.add_virtual_directory("/tmp/clock-dir").unwrap();
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/clock-dir"),
+        Some(VirtualTimestamps {
+            created_millis: now,
+            modified_millis: now,
+            accessed_millis: now,
+        })
+    );
+}

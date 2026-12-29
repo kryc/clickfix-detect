@@ -5852,3 +5852,24 @@ fn host_file_timestamps_are_forwarded_through_runbox() {
         .unwrap());
     assert_eq!(runbox.file_timestamps("/tmp/clock"), Some(timestamps));
 }
+
+#[test]
+fn host_directory_timestamps_are_forwarded_through_runbox() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_directory("/tmp/clock-dir")
+        .unwrap();
+    let timestamps = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    assert!(runbox
+        .set_directory_timestamps("/tmp/clock-dir", timestamps, Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        runbox.directory_timestamps("/tmp/clock-dir"),
+        Some(timestamps)
+    );
+}

@@ -319,6 +319,21 @@ impl Host for Runbox {
         self.host.directory_exists(path)
     }
 
+    fn directory_timestamps(&self, path: &str) -> Option<emulator_core::VirtualTimestamps> {
+        self.host.directory_timestamps(path)
+    }
+
+    fn set_directory_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: emulator_core::VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host
+            .set_directory_timestamps(path, timestamps, engine, depth)
+    }
+
     fn can_search_path(&self, path: &str) -> bool {
         self.host.can_search_path(path)
     }

@@ -231,6 +231,8 @@ Runbox records file creation, modification, and access times in milliseconds,
 using the configured virtual clock. They follow file identity across moves and
 are retained in Runbox file snapshots and deleted/displaced metadata. ClickFix's
 existing report format does not yet include these timestamps.
+Runbox also stores directory timestamps and initializes them on creation;
+directory reads and entry changes do not yet update them automatically.
 PowerShell recursive directory copies and moves retain directory attributes and
 empty directories; PowerShell file copies retain file attributes. Directory
 traversal is bounded by the loop-iteration limit and stops before copying if

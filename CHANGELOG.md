@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Store configurable virtual directory timestamps in Runbox.
 - Update virtual access and modification times with Bash `touch`.
 - Track virtual file creation, modification, and access timestamps in Runbox.
 - Support cooperative Bash `wait -p` result variables.

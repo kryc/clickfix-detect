@@ -169,6 +169,8 @@ const fn default_file_mode() -> u16 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VirtualDirectorySnapshot {
     pub path: String,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
 }
 
 /// Logical capacity of the host's single virtual volume.
@@ -581,6 +583,7 @@ struct VirtualDirectory {
     display_path: String,
     attributes: VirtualDirectoryAttributes,
     posix_mode: u16,
+    timestamps: VirtualTimestamps,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -897,6 +900,7 @@ impl VirtualHost {
                         display_path: display_path_for(platform, path),
                         attributes: VirtualDirectoryAttributes::default(),
                         posix_mode: 0o755,
+                        timestamps: VirtualTimestamps::at(baseline_time),
                     },
                 )
             })
@@ -2522,6 +2526,59 @@ impl VirtualHost {
             .map(|directory| directory.posix_mode)
     }
 
+    /// Returns timestamps for a virtual directory.
+    #[must_use]
+    pub fn virtual_directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.timestamps)
+    }
+
+    /// Sets directory timestamps, returning false if the directory is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error.
+    pub fn set_virtual_directory_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_directory_timestamps_from(path, timestamps, Engine::Runbox, 0)
+    }
+
+    fn set_virtual_directory_timestamps_from(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if self.parent_search_denied(path) {
+            return Err(HostError::AccessDenied);
+        }
+        let normalized = self.normalize_path(path);
+        let Some(directory) = self.directories.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        if directory.timestamps == timestamps {
+            return Ok(true);
+        }
+        directory.timestamps = timestamps;
+        directory.baseline = false;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual directory timestamps",
+            )
+            .with_data("path", normalized),
+        );
+        Ok(true)
+    }
+
     /// Sets directory mode metadata.
     ///
     /// # Errors
@@ -3137,7 +3194,10 @@ impl VirtualHost {
             .directories
             .iter()
             .filter(|(_, directory)| !directory.baseline)
-            .map(|(path, _)| VirtualDirectorySnapshot { path: path.clone() })
+            .map(|(path, directory)| VirtualDirectorySnapshot {
+                path: path.clone(),
+                timestamps: directory.timestamps,
+            })
             .collect();
 
         HostSnapshot {
@@ -3264,6 +3324,7 @@ impl VirtualHost {
 
     fn remember_parent_directory(&mut self, current: &mut String) {
         let key = self.normalize_path(current);
+        let now = self.virtual_time().unix_millis;
         let directory = self
             .directories
             .entry(key)
@@ -3272,6 +3333,7 @@ impl VirtualHost {
                 display_path: current.clone(),
                 attributes: VirtualDirectoryAttributes::default(),
                 posix_mode: 0o755,
+                timestamps: VirtualTimestamps::at(now),
             });
         current.clone_from(&directory.display_path);
     }
@@ -4625,6 +4687,7 @@ impl Host for VirtualHost {
         let display = display_path_for(self.platform, path);
         self.ensure_parent_directories(&display);
         let display = self.display_path(&display);
+        let now = self.virtual_time().unix_millis;
         self.directories
             .entry(normalized.clone())
             .or_insert(VirtualDirectory {
@@ -4632,6 +4695,7 @@ impl Host for VirtualHost {
                 display_path: display,
                 attributes: VirtualDirectoryAttributes::default(),
                 posix_mode: 0o755,
+                timestamps: VirtualTimestamps::at(now),
             });
         self.emit(
             TraceEvent::new(
@@ -4648,6 +4712,20 @@ impl Host for VirtualHost {
 
     fn directory_exists(&self, path: &str) -> bool {
         self.directories.contains_key(&self.normalize_path(path))
+    }
+
+    fn directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        self.virtual_directory_timestamps(path)
+    }
+
+    fn set_directory_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_directory_timestamps_from(path, timestamps, engine, depth)
     }
 
     fn can_search_path(&self, path: &str) -> bool {

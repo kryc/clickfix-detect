@@ -141,8 +141,10 @@ mod tests {
 
         let directory = emulator_core::VirtualDirectorySnapshot {
             path: "/tmp".into(),
+            timestamps: emulator_core::VirtualTimestamps::default(),
         };
-        let before = serde_json::to_value(&directory).unwrap();
+        let mut before = serde_json::to_value(&directory).unwrap();
+        before.as_object_mut().unwrap().remove("timestamps");
         assert_eq!(
             serde_json::to_value(ReportVirtualDirectory::from(directory)).unwrap(),
             before

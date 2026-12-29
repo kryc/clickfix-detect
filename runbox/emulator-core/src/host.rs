@@ -395,6 +395,26 @@ pub trait Host {
     ) -> Result<(), HostError>;
     fn directory_exists(&self, path: &str) -> bool;
 
+    /// Returns timestamps for a virtual directory, when supported.
+    fn directory_timestamps(&self, _path: &str) -> Option<VirtualTimestamps> {
+        None
+    }
+
+    /// Sets timestamps on a virtual directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error.
+    fn set_directory_timestamps(
+        &mut self,
+        _path: &str,
+        _timestamps: VirtualTimestamps,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
     /// Return whether the path's parent directories are searchable.
     fn can_search_path(&self, _path: &str) -> bool {
         true
