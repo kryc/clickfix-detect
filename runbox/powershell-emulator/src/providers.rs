@@ -271,7 +271,19 @@ impl PowerShellEmulator {
                         .to_ascii_lowercase()
                 };
                 let value = self.provider_value_argument(parser, arguments, 1, host, depth)?;
-                self.new_provider_item(&path, &item_type, value, host, depth)?
+                match self.new_provider_item(&path, &item_type, value, host, depth) {
+                    Ok(value) => value,
+                    Err(PowerShellError::Host(HostError::NotDirectory)) => {
+                        self.file_operation_error(
+                            format!("New-Item: path component is not a directory: {path}"),
+                            arguments,
+                            host,
+                            depth,
+                        )?;
+                        Some(Value::Null)
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             "unblock-file" => {
                 let path = self.provider_argument(

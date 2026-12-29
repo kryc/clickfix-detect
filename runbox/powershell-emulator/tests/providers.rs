@@ -461,17 +461,46 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn new_item_reports_invalid_path_without_aborting() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\file", b"parent").unwrap();
+    for command in [
+        r#"New-Item -ItemType Directory -Path "c:\file\child""#,
+        r#"New-Item -ItemType File -Path "c:\file\child""#,
+    ] {
+        let result = emulator
+            .emulate(&format!("{command}; Write-Output after"), &mut host, 0)
+            .unwrap_or_else(|error| panic!("{command}: {error}"));
+        assert_eq!(result.stdout.last().map(String::as_str), Some("after"));
+        assert!(
+            emulator.drain_stderr()[0].contains("not a directory"),
+            "{command}"
+        );
+        let result = emulator
+            .emulate(
+                &format!("try {{ {command} -ErrorAction Stop }} catch {{ Write-Output caught }}"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+    }
+}
+
+#[test]
 fn failed_new_directory_does_not_create_provider_state() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"c:\file", b"parent").unwrap();
-    assert!(emulator
+    emulator
         .emulate(
             r#"New-Item -ItemType Directory -Path "c:\file\child""#,
             &mut host,
             0,
         )
-        .is_err());
+        .unwrap();
+    assert!(emulator.drain_stderr()[0].contains("not a directory"));
     assert_eq!(
         run(&mut emulator, &mut host, r#"Test-Path "c:\file\child""#),
         Some(Value::Bool(false))

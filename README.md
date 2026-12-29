@@ -51,6 +51,7 @@ file-valued parent components in direct source and destination paths.
 Recursive `Copy-Item` and `Move-Item` also report file-valued destination
 parents before moving or copying directory contents.
 Failed `New-Item` directory creation does not leave a phantom provider entry.
+`New-Item` reports file-valued parent components and respects `-ErrorAction`.
 Missing `Copy-Item` and `Move-Item` sources also report an error.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
