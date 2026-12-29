@@ -2663,6 +2663,141 @@ fn windows_script_hosts_report_unread_stdin() {
 }
 
 #[test]
+fn cmd_inherits_stdin_for_external_children() {
+    struct ReadOne;
+    impl crate::CommandHandler for ReadOne {
+        fn execute(
+            &self,
+            intent: &ProcessIntent,
+            host: &mut dyn Host,
+        ) -> Result<ProcessResult, emulator_core::HostError> {
+            host.write_file("/seen", &intent.stdin, true, Engine::Runbox, intent.depth)?;
+            host.write_file("/seen", b"|", true, Engine::Runbox, intent.depth)?;
+            Ok(ProcessResult {
+                stdin_consumed: Some(intent.stdin.len().min(1)),
+                ..ProcessResult::default()
+            })
+        }
+    }
+
+    for (script, expected_seen, expected_consumed) in [
+        ("readone & readone", b"a\xffz|\xffz|".as_slice(), 2),
+        (
+            "echo piped | readone & readone",
+            b"piped\r\n|a\xffz|".as_slice(),
+            1,
+        ),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox.register_command("readone", ReadOne);
+            let intent = ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), script.into()],
+                command_line: "cmd stdin test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"a\xffz".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdin_consumed, Some(expected_consumed), "{script}");
+            assert_eq!(runbox.host().virtual_file("/seen"), Some(expected_seen));
+        }
+    }
+
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\script.bat", b"findstr needle")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: r"C:\Temp\script.bat".into(),
+            args: Vec::new(),
+            command_line: "script.bat".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"needle\n".to_vec(),
+            current_directory: r"C:\Temp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"needle\n");
+    assert_eq!(result.stdin_consumed, Some(7));
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.register_command("readone", ReadOne);
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "cmd.exe /c readone; cat".into()],
+            command_line: "bash cmd-stdin test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"abc".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"bc");
+    assert_eq!(
+        runbox.host().virtual_file("/seen"),
+        Some(b"abc|".as_slice())
+    );
+}
+
+#[test]
+fn cmd_reports_unknown_external_stdin_consumption() {
+    struct Unknown;
+    impl crate::CommandHandler for Unknown {
+        fn execute(
+            &self,
+            _intent: &ProcessIntent,
+            _host: &mut dyn Host,
+        ) -> Result<ProcessResult, emulator_core::HostError> {
+            Ok(ProcessResult::default())
+        }
+    }
+
+    for (script, stdin, expected) in [
+        ("unknown", b"abc".as_slice(), None),
+        ("unknown", b"".as_slice(), Some(0)),
+        ("echo hi | unknown", b"abc".as_slice(), Some(0)),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox.register_command("unknown", Unknown);
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), script.into()],
+                command_line: script.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: stdin.to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdin_consumed, expected, "{script}");
+    }
+}
+
+#[test]
 fn powershell_child_exit_status_is_preserved_without_tracing() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,

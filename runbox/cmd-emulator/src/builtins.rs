@@ -843,13 +843,24 @@ fn nested_cmd(
 }
 
 fn external(
-    emulator: &CmdEmulator,
+    emulator: &mut CmdEmulator,
     command: &str,
     rest: &str,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, CmdError> {
     let args = split_words(rest);
+    let inherited = emulator.pipe_input.is_none();
+    let stdin = emulator.pipe_input.as_ref().map_or_else(
+        || emulator.stdin[emulator.stdin_position..].to_vec(),
+        |lines| {
+            if lines.is_empty() {
+                Vec::new()
+            } else {
+                format!("{}\r\n", lines.join("\r\n")).into_bytes()
+            }
+        },
+    );
     let result = host.process_request(ProcessIntent {
         program: command.into(),
         args: args.clone(),
@@ -859,16 +870,23 @@ fn external(
             emulator.runtime.current_directory
         ),
         depth,
-        stdin: emulator.pipe_input.as_ref().map_or_else(Vec::new, |lines| {
-            if lines.is_empty() {
-                Vec::new()
-            } else {
-                format!("{}\r\n", lines.join("\r\n")).into_bytes()
-            }
-        }),
+        stdin,
         current_directory: emulator.runtime.current_directory.clone(),
         causes: Vec::new(),
     })?;
+    if inherited {
+        if let Some(result) = &result {
+            let remaining = emulator.stdin.len() - emulator.stdin_position;
+            match result.stdin_consumed {
+                Some(consumed) => emulator.stdin_position += consumed.min(remaining),
+                None if remaining > 0 => {
+                    emulator.stdin_position = emulator.stdin.len();
+                    emulator.stdin_consumption_unknown = true;
+                }
+                None => {}
+            }
+        }
+    }
     Ok(result.map_or_else(
         || CommandOutput {
             stderr: vec![format!(

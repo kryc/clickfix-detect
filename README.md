@@ -315,8 +315,10 @@ virtual directory; standalone embedders can set it with their
 `set_current_directory` methods.
 PowerShell propagates its current location through command, process, and
 modeled COM launch paths.
-PowerShell and cmd child launches currently leave inherited stdin unread and
-report zero bytes consumed; their emulators do not yet model inherited stdin.
+PowerShell child launches currently leave inherited stdin unread; the emulator
+does not yet model PowerShell stdin. Cmd and batch scripts pass inherited stdin
+to external children and track reported consumption, but cmd's internal pipe
+model remains line-oriented and input redirection is not yet supported.
 Failed associated-script launches and modeled Windows Script associations also
 leave inherited stdin unread, as do modeled WScript, CScript and MSHTA launches;
 those models do not yet support inherited stdin.

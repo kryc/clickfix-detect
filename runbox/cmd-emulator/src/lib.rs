@@ -53,6 +53,9 @@ pub struct CmdEmulator {
     batch: Option<BatchContext>,
     loop_variables: BTreeMap<char, String>,
     pipe_input: Option<Vec<String>>,
+    stdin: Vec<u8>,
+    stdin_position: usize,
+    stdin_consumption_unknown: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -148,6 +151,19 @@ impl CmdEmulator {
 
     pub fn set_delayed_expansion(&mut self, enabled: bool) {
         self.runtime.delayed_expansion = enabled;
+    }
+
+    /// Sets inherited stdin for external commands and resets its cursor.
+    pub fn set_stdin(&mut self, stdin: Vec<u8>) {
+        self.stdin = stdin;
+        self.stdin_position = 0;
+        self.stdin_consumption_unknown = false;
+    }
+
+    /// Returns inherited bytes consumed, or `None` if a child did not report it.
+    #[must_use]
+    pub fn stdin_consumed(&self) -> Option<usize> {
+        (!self.stdin_consumption_unknown).then_some(self.stdin_position)
     }
 
     #[must_use]

@@ -350,11 +350,15 @@ impl Runbox {
             )
         } else if matches!(extension.as_str(), "cmd" | "bat") {
             let mut emulator = CmdEmulator::new();
+            emulator.set_stdin(intent.stdin.clone());
             if !intent.current_directory.is_empty() {
                 emulator.set_current_directory(&intent.current_directory);
             }
             let result =
                 emulator.emulate_batch_with_args(&content, path, arguments, self, depth + 1)?;
+            if let Some(frame) = self.process_frames.last_mut() {
+                frame.stdin_consumed = emulator.stdin_consumed();
+            }
             self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
             Ok(())
         } else if extension == "js" {
