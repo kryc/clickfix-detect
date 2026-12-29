@@ -82,6 +82,7 @@ impl Runbox {
             return Err(RunboxError::SchedulerState);
         }
         let finished = self.host.finish_process(id, None);
+        process.execution.cancel(&mut self.host);
         self.host.end_execution();
         if !finished {
             return Err(RunboxError::SchedulerState);

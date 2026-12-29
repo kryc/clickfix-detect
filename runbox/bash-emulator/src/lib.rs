@@ -89,6 +89,7 @@ pub struct BashExecution {
     background: Vec<BashBackground>,
     waiting: Option<WaitRequest>,
     wait_variable: Option<String>,
+    wait_redirections: Option<OutputRedirections>,
 }
 
 #[derive(Debug)]
@@ -97,6 +98,7 @@ enum WaitRequest {
     Processes(Vec<WaitTarget>),
     Next(Vec<WaitTarget>),
     Invalid(i32, String),
+    Immediate(CommandOutput),
 }
 
 #[derive(Debug)]
@@ -134,13 +136,14 @@ pub(crate) struct CommandOutput {
     pub causes: Vec<CausalEntity>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum RedirectDestination {
     Stdout,
     Stderr,
     File(usize),
 }
 
+#[derive(Debug)]
 struct RedirectFile {
     path: String,
     lease: Option<VirtualWriteLease>,
@@ -148,6 +151,7 @@ struct RedirectFile {
     active: bool,
 }
 
+#[derive(Debug)]
 struct OutputRedirections {
     destinations: [RedirectDestination; 2],
     files: Vec<RedirectFile>,
@@ -279,10 +283,13 @@ impl BashExecution {
         }
         if self.waiting.is_some() {
             if let Err(error) = host.check_analysis_limit() {
+                if let Some(redirections) = self.wait_redirections.take() {
+                    redirections.close(host);
+                }
                 self.failed = true;
                 return Err(error.into());
             }
-            if !self.poll_wait(host) {
+            if !self.poll_wait_checked(host)? {
                 return Ok(None);
             }
             if self.next_item < self.document.program().items.len() {
@@ -331,7 +338,9 @@ impl BashExecution {
                     self.failed = true;
                     return Err(error);
                 }
-                if !self.poll_wait(host) || self.next_item < self.document.program().items.len() {
+                if !self.poll_wait_checked(host)?
+                    || self.next_item < self.document.program().items.len()
+                {
                     return Ok(None);
                 }
                 break;
@@ -402,9 +411,6 @@ impl BashExecution {
         let Command::Simple(command) = &pipeline.commands[0] else {
             return None;
         };
-        if !command.redirections.is_empty() {
-            return None;
-        }
         let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
             return None;
         };
@@ -425,6 +431,18 @@ impl BashExecution {
                 host,
                 self.depth,
             )?);
+        }
+        match self.emulator.prepare_redirections(
+            &self.document,
+            &command.redirections,
+            host,
+            self.depth,
+        )? {
+            Ok((_, redirections)) => self.wait_redirections = Some(redirections),
+            Err(output) => {
+                self.waiting = Some(WaitRequest::Immediate(output));
+                return Ok(());
+            }
         }
         host.emit(
             TraceEvent::new(
@@ -574,20 +592,16 @@ impl BashExecution {
         Ok(options)
     }
 
-    fn poll_wait(&mut self, host: &mut dyn Host) -> bool {
+    fn poll_wait(&mut self, host: &mut dyn Host) -> Result<bool, BashError> {
         let Some(waiting) = &self.waiting else {
-            return true;
-        };
-        let pending = |id| {
-            matches!(
-                host.process_state(ProcessId(id)),
-                Some(ProcessState::Queued | ProcessState::Running | ProcessState::Suspended)
-            )
+            return Ok(true);
         };
         let mut completed = Vec::new();
         let mut selected = None;
         let (code, messages) = match waiting {
-            WaitRequest::All(ids) if ids.iter().any(|id| pending(*id)) => return false,
+            WaitRequest::All(ids) if ids.iter().any(|id| Self::process_is_pending(host, *id)) => {
+                return Ok(false);
+            }
             WaitRequest::All(ids)
                 if ids.iter().any(|id| {
                     matches!(
@@ -605,9 +619,9 @@ impl BashExecution {
             WaitRequest::Processes(targets) => {
                 if targets
                     .iter()
-                    .any(|target| matches!(target, WaitTarget::Process(id) if pending(*id)))
+                    .any(|target| matches!(target, WaitTarget::Process(id) if Self::process_is_pending(host, *id)))
                 {
-                    return false;
+                    return Ok(false);
                 }
                 let mut code = 0;
                 let mut messages = Vec::new();
@@ -644,7 +658,7 @@ impl BashExecution {
             }
             WaitRequest::Next(targets) => {
                 let Some((code, messages, id)) = Self::poll_wait_next(targets, host) else {
-                    return false;
+                    return Ok(false);
                 };
                 if let Some(id) = id {
                     completed.push(id);
@@ -653,6 +667,7 @@ impl BashExecution {
                 (code, messages)
             }
             WaitRequest::Invalid(code, message) => (*code, vec![message.clone()]),
+            WaitRequest::Immediate(output) => (output.code, output.stderr.clone()),
         };
         self.emulator
             .runtime
@@ -662,16 +677,44 @@ impl BashExecution {
             self.emulator
                 .assign_variable(&name, &id.to_string(), host, self.depth);
         }
-        if !messages.is_empty() {
-            self.aggregate.append_stderr(&mut CommandOutput {
+        let output = if let WaitRequest::Immediate(output) = waiting {
+            output.clone()
+        } else {
+            CommandOutput {
                 stderr: messages,
+                code,
                 ..CommandOutput::default()
-            });
-        }
+            }
+        };
+        self.finish_wait_output(output, host)?;
         self.waiting = None;
         self.aggregate.code = code;
         self.emulator.runtime.last_status = code;
-        true
+        Ok(true)
+    }
+
+    fn poll_wait_checked(&mut self, host: &mut dyn Host) -> Result<bool, BashError> {
+        self.poll_wait(host).inspect_err(|_| self.failed = true)
+    }
+
+    fn process_is_pending(host: &dyn Host, id: u64) -> bool {
+        matches!(
+            host.process_state(ProcessId(id)),
+            Some(ProcessState::Queued | ProcessState::Running | ProcessState::Suspended)
+        )
+    }
+
+    fn finish_wait_output(
+        &mut self,
+        mut output: CommandOutput,
+        host: &mut dyn Host,
+    ) -> Result<(), BashError> {
+        if let Some(redirections) = self.wait_redirections.take() {
+            BashEmulator::apply_output_redirections(redirections, &mut output, host, self.depth)?;
+        }
+        self.aggregate.append_stdout(&mut output);
+        self.aggregate.append_stderr(&mut output);
+        Ok(())
     }
 
     fn poll_wait_next(
@@ -742,6 +785,13 @@ impl BashExecution {
         items[end].background.then_some(end)
     }
 
+    /// Abandon execution and close any redirections held across a suspension.
+    pub fn cancel(mut self, host: &mut dyn Host) {
+        if let Some(redirections) = self.wait_redirections.take() {
+            redirections.close(host);
+        }
+    }
+
     fn spawn_background(&mut self, mut items: Vec<ListItem>) {
         let span = items
             .first()
@@ -776,6 +826,7 @@ impl BashExecution {
                 background: Vec::new(),
                 waiting: None,
                 wait_variable: None,
+                wait_redirections: None,
             },
         });
     }
@@ -873,6 +924,7 @@ impl BashEmulator {
             background: Vec::new(),
             waiting: None,
             wait_variable: None,
+            wait_redirections: None,
         })
     }
 

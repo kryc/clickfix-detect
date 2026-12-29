@@ -4843,6 +4843,104 @@ fn cooperative_bash_wait_reports_unsupported_options_without_spawning() {
 }
 
 #[test]
+fn cooperative_bash_wait_handles_redirection_failures_and_stream_merges() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_directory("/tmp/locked")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/locked", 0o500)
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "true & wait -n > /tmp/locked/output; echo \"$?\"; wait -n 999 2>&1; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.starts_with("1\n"), "{stdout}");
+    assert!(stdout.contains("not a child"), "{stdout}");
+    assert!(stdout.ends_with("127\n"), "{stdout}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Permission denied"));
+    assert!(runbox.host().virtual_file("/tmp/locked/output").is_none());
+}
+
+#[test]
+fn cooperative_bash_wait_applies_output_redirections() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "false && echo skipped & wait -n > /tmp/wait-output; echo \"$?\"; wait -n 999 2> /tmp/wait-error; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"1\n127\n");
+    assert!(result.stderr.is_empty());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/wait-output"),
+        Some(&b""[..])
+    );
+    let error = String::from_utf8_lossy(runbox.host().virtual_file("/tmp/wait-error").unwrap());
+    assert!(error.contains("not a child"), "{error}");
+}
+
+#[test]
+fn cooperative_bash_wait_releases_redirection_on_interrupt() {
+    use emulator_core::Host;
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "true && true && true && true & wait > /tmp/wait-interrupted",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    runbox.run_next_process_slice().unwrap().unwrap();
+    let waiting = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(waiting.id, parent);
+    assert!(waiting.result.is_none());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
+    assert!(runbox.interrupt_suspended_process(parent).unwrap());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn cooperative_bash_wait_input_failure_does_not_consume_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "true && true & wait < /tmp/no-such-input; echo \"$?\"; wait \"$!\"; echo \"$?\"",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"1\n0\n");
+    assert!(!result.stderr.is_empty());
+}
+
+#[test]
 fn cooperative_bash_wait_next_prefers_first_completed_child() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
