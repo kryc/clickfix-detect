@@ -40,9 +40,9 @@ limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the
 remaining extended commands.
 Standalone batch `CALL :label` lines use iterative continuations, including
-ordinary expansion and supported double-expanded labels. Literal leading
-label calls in non-pipeline command chains also use continuations. Grouped
-calls, pipelines, and other repeated-expansion forms still use recursive execution.
+ordinary expansion and supported double-expanded labels. Leading label calls
+in non-pipeline command chains use the same continuations. Grouped calls,
+pipelines, and other repeated-expansion forms still use recursive execution.
 Parenthesized pipelines return their captured output without leaking
 intermediate pipeline output.
 Cmd `FOR` loop body redirections are evaluated on each iteration.

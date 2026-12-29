@@ -198,6 +198,47 @@ fn chained_call_fallback_preserves_missing_labels_and_expansion() {
 }
 
 #[test]
+fn expanded_chained_call_preserves_trace_and_fallback_expansion() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "set NAME=first\ncall :%NAME% & echo after\ngoto :eof\n:first\necho inner\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["inner", "after"]);
+    let output_events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        output_events,
+        [
+            (1, "inner".into()),
+            (0, "inner".into()),
+            (0, "inner".into()),
+            (0, "after".into()),
+        ]
+    );
+
+    let mut expected_host = self::host();
+    let expected = CmdEmulator::new()
+        .emulate_batch("echo %RANDOM% & echo %RANDOM%", &mut expected_host, 0)
+        .unwrap()
+        .stdout;
+    let mut actual_host = self::host();
+    let actual = CmdEmulator::new()
+        .emulate_batch("call echo %RANDOM% & echo %RANDOM%", &mut actual_host, 0)
+        .unwrap()
+        .stdout;
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn expanded_batch_calls_preserve_output_trace() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -354,25 +395,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
                     .unwrap();
                 assert_eq!(result.stdout, ["double-expanded"]);
 
-                let mut script = String::from("call :level0\ngoto :eof\n");
-                for index in 0..400 {
-                    script.push_str(&format!(
-                        ":level{index}\ncall :level{} & echo returned\nexit /b\n",
-                        index + 1
-                    ));
-                }
-                script.push_str(":level400\necho inner\nexit /b\n");
-                let mut host = VirtualHost::new(AnalysisLimits {
-                    max_depth: 500,
-                    max_trace_events: 0,
-                    ..AnalysisLimits::default()
-                });
-                let result = CmdEmulator::new()
-                    .emulate_batch(&script, &mut host, 0)
-                    .unwrap();
-                assert_eq!(result.stdout.len(), 401);
-                assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
-                assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
+                check_deep_chained_calls();
             })
             .unwrap()
             .join()
@@ -393,6 +416,40 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn check_deep_chained_calls() {
+    for mode in 0..3 {
+        let mut script = String::from("call :level0\ngoto :eof\n");
+        for index in 0..400 {
+            match mode {
+                1 => script.push_str(&format!(
+                    ":level{index}\nset TARGET=level{}\ncall :%TARGET% & echo returned\nexit /b\n",
+                    index + 1
+                )),
+                2 => script.push_str(&format!(
+                    ":level{index}\nset TARGET=level{}\ncall :%%TARGET%% & echo returned\nexit /b\n",
+                    index + 1
+                )),
+                _ => script.push_str(&format!(
+                    ":level{index}\ncall :level{} & echo returned\nexit /b\n",
+                    index + 1
+                )),
+            }
+        }
+        script.push_str(":level400\necho inner\nexit /b\n");
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_depth: 500,
+            max_trace_events: 0,
+            ..AnalysisLimits::default()
+        });
+        let result = CmdEmulator::new()
+            .emulate_batch(&script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout.len(), 401);
+        assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
+        assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
+    }
 }
 
 #[test]
