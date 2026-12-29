@@ -72,6 +72,8 @@ Recursive `Copy-Item` and `Move-Item` also report file-valued destination
 parents before moving or copying directory contents.
 Recursive copies and moves skip unreadable source directories and retain
 source trees when a subtree could not be traversed.
+Recursive copies apply preserved directory permissions after copying contents,
+so nonwritable source directory modes do not block the copy itself.
 Failed `New-Item` directory creation does not leave a phantom provider entry.
 `New-Item` reports file-valued parent components and respects `-ErrorAction`.
 Missing `Copy-Item` and `Move-Item` sources also report an error.

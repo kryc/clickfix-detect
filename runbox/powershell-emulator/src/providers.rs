@@ -1301,12 +1301,6 @@ impl PowerShellEmulator {
                 }
                 Err(error) => return Err(error.into()),
             }
-            if let Some(attributes) = host.directory_attributes(directory) {
-                host.set_directory_attributes(&target, attributes, Engine::PowerShell, depth)?;
-            }
-            if let Some(mode) = host.directory_mode(directory) {
-                host.set_directory_mode(&target, mode, Engine::PowerShell, depth)?;
-            }
             self.directories.insert(target.clone(), target);
         }
         for file in &files {
@@ -1327,6 +1321,16 @@ impl PowerShellEmulator {
                 if let Some(mode) = host.file_mode(file) {
                     host.set_file_mode(&target, mode, Engine::PowerShell, depth)?;
                 }
+            }
+        }
+        for directory in directories.iter().rev() {
+            let suffix = directory.strip_prefix(&source_root).unwrap_or_default();
+            let target = format!("{destination_root}{suffix}");
+            if let Some(attributes) = host.directory_attributes(directory) {
+                host.set_directory_attributes(&target, attributes, Engine::PowerShell, depth)?;
+            }
+            if let Some(mode) = host.directory_mode(directory) {
+                host.set_directory_mode(&target, mode, Engine::PowerShell, depth)?;
             }
         }
         if move_item && !files_incomplete {

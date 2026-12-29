@@ -461,6 +461,25 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
+fn recursive_copy_preserves_nonwritable_directory_mode_after_copying_contents() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\tree\locked\file.txt", b"data")
+        .unwrap();
+    host.set_virtual_directory_mode(r"c:\tree\locked", 0o500)
+        .unwrap();
+    emulator
+        .emulate(r#"Copy-Item "c:\tree" "c:\copy" -Recurse"#, &mut host, 0)
+        .unwrap();
+    assert!(emulator.drain_stderr().is_empty());
+    assert_eq!(
+        host.virtual_file(r"c:\copy\locked\file.txt"),
+        Some(&b"data"[..])
+    );
+    assert_eq!(host.virtual_directory_mode(r"c:\copy\locked"), Some(0o500));
+}
+
+#[test]
 fn recursive_copy_and_move_skip_unreadable_source_directories() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file(r"c:\tree\open\visible.txt", b"open")
