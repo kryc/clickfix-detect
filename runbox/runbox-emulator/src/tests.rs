@@ -5075,11 +5075,17 @@ fn batch_call_continuations_enter_pipelines() {
             "findstr needle",
             vec!["setup", "skipped"],
         ),
+        (
+            1,
+            "&& call :body | findstr needle & call :after",
+            "echo needle",
+            vec!["setup", "after"],
+        ),
     ] {
         let mut results = Vec::new();
         for setup in [":setup", ":%SETUP%"] {
             let script = format!(
-                "set SETUP=setup\ncall {setup} {chain}\ngoto :eof\n:setup\necho setup\nexit /b {setup_status}\n:body\n{body}\nexit /b\n"
+                "set SETUP=setup\ncall {setup} {chain}\ngoto :eof\n:setup\necho setup\nexit /b {setup_status}\n:body\n{body}\nexit /b\n:after\necho after\nexit /b\n"
             );
             let mut runbox = Runbox::new(AnalysisLimits::default());
             results.push(

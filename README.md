@@ -72,7 +72,7 @@ commands following the call within the group.
 Literal batch calls in supported pipelines also use bounded-stack continuations,
 including calls that receive input from earlier stages or follow simple commands.
 Supported pipelines can also resume after a preceding literal batch call and
-respect conditional chain operators.
+respect conditional chain operators, including calls after a skipped pipeline.
 Cooperative Bash `wait -n` selects the first completed unwaited child when
 completion order is available.
 Top-level cooperative `wait` supports file and stream output redirections.

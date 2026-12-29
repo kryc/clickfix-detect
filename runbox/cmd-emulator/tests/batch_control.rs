@@ -757,7 +757,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..6 {
+    for mode in 0..7 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             let call = match mode {
@@ -766,11 +766,15 @@ fn check_deep_piped_calls() {
                 2 => format!("echo before & call :level{} | echo piped", index + 1),
                 3 => format!("call :noop & call :level{} | echo piped", index + 1),
                 4 => format!("echo before && call :level{} | echo piped", index + 1),
-                _ => format!("call :noop && call :level{} | echo piped", index + 1),
+                5 => format!("call :noop && call :level{} | echo piped", index + 1),
+                _ => format!(
+                    "call :fail && call :noop | echo skipped & call :level{}",
+                    index + 1
+                ),
             };
             script.push_str(&format!(":level{index}\n{call} & echo returned\nexit /b\n"));
         }
-        script.push_str(":level400\necho inner\nexit /b\n:noop\nexit /b\n");
+        script.push_str(":level400\necho inner\nexit /b\n:noop\nexit /b\n:fail\nexit /b 1\n");
         let mut host = VirtualHost::new(AnalysisLimits {
             max_depth: 500,
             max_trace_events: 0,
@@ -780,7 +784,7 @@ fn check_deep_piped_calls() {
             .emulate_batch(&script, &mut host, 0)
             .unwrap();
         match mode {
-            1 => {
+            1 | 6 => {
                 assert_eq!(result.stdout.len(), 401);
                 assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
             }

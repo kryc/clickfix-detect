@@ -534,9 +534,18 @@ impl CmdEmulator {
             return Ok(BatchCallStart::Completed(prefix));
         }
         if !Self::chain_operator_runs(parts[pipeline_start].operator, prefix.code) {
-            let remaining = self.execute_program_parts(document, &parts[end..], host, depth)?;
-            Self::append_command_output(&mut prefix, remaining);
-            return Ok(BatchCallStart::Completed(prefix));
+            Self::append_command_output(result, prefix);
+            let remaining = Program {
+                parts: parts[end..].to_vec(),
+            };
+            let started = self
+                .start_continuable_batch_call(document, &remaining, depth, result, pending, host)?;
+            return if matches!(started, BatchCallStart::NotHandled) {
+                self.execute_program(document, &remaining, host, depth)
+                    .map(BatchCallStart::Completed)
+            } else {
+                Ok(started)
+            };
         }
         let mut prelude = if call_index == pipeline_start {
             CommandOutput::default()
