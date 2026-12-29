@@ -2878,6 +2878,50 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
 }
 
 #[test]
+fn creating_file_updates_parent_directory_modification_time() {
+    for (mut host, directory, file) in [
+        (
+            VirtualHost::linux(AnalysisLimits::default()),
+            "/tmp/clock-dir",
+            "/tmp/clock-dir/file",
+        ),
+        (
+            VirtualHost::new(AnalysisLimits::default()),
+            r"c:\clock-dir",
+            r"c:\clock-dir\file",
+        ),
+    ] {
+        host.add_virtual_directory(directory).unwrap();
+        let original = VirtualTimestamps {
+            created_millis: 10,
+            modified_millis: 20,
+            accessed_millis: 30,
+        };
+        host.set_virtual_directory_timestamps(directory, original)
+            .unwrap();
+        let now = host.virtual_time().unix_millis;
+        host.write_file(file, b"data", false, Engine::Runbox, 0)
+            .unwrap();
+        assert_eq!(
+            host.virtual_directory_timestamps(directory),
+            Some(VirtualTimestamps {
+                modified_millis: now,
+                ..original
+            })
+        );
+        host.set_virtual_directory_timestamps(directory, original)
+            .unwrap();
+        host.write_file(file, b"more", false, Engine::Runbox, 0)
+            .unwrap();
+        assert_eq!(host.virtual_directory_timestamps(directory), Some(original));
+        assert!(host
+            .write_file(directory, b"bad", false, Engine::Runbox, 0)
+            .is_err());
+        assert_eq!(host.virtual_directory_timestamps(directory), Some(original));
+    }
+}
+
+#[test]
 fn directory_timestamps_are_recorded_and_reset_after_recreation() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/clock-dir").unwrap();

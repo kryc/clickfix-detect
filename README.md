@@ -29,6 +29,8 @@ The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
 Virtual filesystem access rejects file-valued parent components, including
 components traversed before `..`; Bash reports these as ordinary path errors.
+Creating a virtual file updates its parent directory's modification time;
+rewriting an existing file does not.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.

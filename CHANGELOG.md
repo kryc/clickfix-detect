@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Update virtual parent-directory modification time when creating a file.
 - Report invalid PowerShell `New-Item` parent paths as command errors.
 - Avoid phantom PowerShell provider entries after failed directory creation.
 - Report invalid recursive PowerShell copy and move destination parents.

@@ -3358,6 +3358,25 @@ impl VirtualHost {
         current.clone_from(&directory.display_path);
     }
 
+    fn mark_parent_directory_modified(&mut self, path: &str) {
+        let separator = self.path_separator();
+        let Some((parent, _)) = path.rsplit_once(separator) else {
+            return;
+        };
+        let parent = if parent.is_empty() {
+            separator.to_string()
+        } else if self.platform == HostPlatform::Windows && parent.ends_with(':') {
+            format!("{parent}{separator}")
+        } else {
+            parent.to_owned()
+        };
+        let key = self.normalize_path(&parent);
+        let now = self.virtual_time().unix_millis;
+        if let Some(directory) = self.directories.get_mut(&key) {
+            directory.timestamps.modified_millis = now;
+        }
+    }
+
     fn ensure_parent_directories(&mut self, path: &str) {
         let separator = self.path_separator();
         let Some((parent, _)) = path.rsplit_once(separator) else {
@@ -3800,6 +3819,9 @@ impl VirtualHost {
         self.retained_file_count += usize::from(consumes_slot);
         self.retained_file_bytes = retained_without_target + new_len;
         self.volume_used_bytes = volume_used;
+        if new_id.is_some() {
+            self.mark_parent_directory_modified(&normalized);
+        }
         let binary_inspection_sha256 = inspection_bytes
             .as_deref()
             .and_then(|bytes| self.inspect_binary_bytes(&normalized, bytes, engine, depth));
