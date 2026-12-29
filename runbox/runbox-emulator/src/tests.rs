@@ -86,8 +86,9 @@ fn tar_and_cab_staging_enforces_shared_memory_budget() {
     cab.extend_from_slice(b"first");
     cab.extend_from_slice(b"aaaa");
     for (archive, first_content) in [(tar, b"aa".as_slice()), (cab, b"aaaa".as_slice())] {
+        let budget = archive.len() * 2 + 4;
         let mut runbox = Runbox::new(AnalysisLimits {
-            max_accounted_memory_bytes: Some(4),
+            max_accounted_memory_bytes: Some(budget),
             max_trace_events: 0,
             ..AnalysisLimits::default()
         });
@@ -95,12 +96,17 @@ fn tar_and_cab_staging_enforces_shared_memory_budget() {
             .host_mut()
             .add_virtual_file(r"C:\Temp\input.zip", &archive)
             .unwrap();
-        let reservation = runbox.host().memory_budget().unwrap().reserve(1).unwrap();
+        let reservation = runbox
+            .host()
+            .memory_budget()
+            .unwrap()
+            .reserve(budget - 3)
+            .unwrap();
         let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
         assert_ne!(result.exit_code, 0);
         assert!(runbox.host().snapshot().limits_reached > 0);
         assert!(runbox.host().virtual_file(r"C:\out\first").is_none());
-        assert_eq!(runbox.host().memory_budget().unwrap().used(), 1);
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), budget - 3);
         drop(reservation);
         let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
         assert_eq!(result.exit_code, 0);
@@ -133,19 +139,23 @@ fn zip_utility_staging_enforces_shared_and_file_budgets() {
         ),
         (
             AnalysisLimits {
-                max_accounted_memory_bytes: Some(4),
+                max_accounted_memory_bytes: Some(1000),
                 ..AnalysisLimits::default()
             },
-            vec![2, 2],
+            vec![500, 500],
             1,
         ),
     ] {
         limits.max_trace_events = 0;
         for scheduled in [false, true] {
             let mut runbox = Runbox::new(limits.clone());
+            let archive = make_test_zip(&sizes);
+            if held != 0 {
+                assert!(archive.len() * 2 < 1000 - held);
+            }
             runbox
                 .host_mut()
-                .add_virtual_file(r"C:\Temp\input.zip", &make_test_zip(&sizes))
+                .add_virtual_file(r"C:\Temp\input.zip", &archive)
                 .unwrap();
             let reservation = runbox
                 .host()
@@ -173,22 +183,22 @@ fn zip_utility_staging_enforces_shared_and_file_budgets() {
         }
     }
     let mut runbox = Runbox::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(4),
+        max_accounted_memory_bytes: Some(1000),
         ..AnalysisLimits::default()
     });
     runbox
         .host_mut()
-        .add_virtual_file(r"C:\Temp\input.zip", &make_test_zip(&[2, 2]))
+        .add_virtual_file(r"C:\Temp\input.zip", &make_test_zip(&[500, 500]))
         .unwrap();
     let result = runbox.process_request(zip_test_intent()).unwrap().unwrap();
     assert_eq!(result.exit_code, 0);
     assert_eq!(
         runbox.host().virtual_file(r"C:\out\entry0.txt"),
-        Some(&b"aa"[..])
+        Some(vec![b'a'; 500].as_slice())
     );
     assert_eq!(
         runbox.host().virtual_file(r"C:\out\entry1.txt"),
-        Some(&b"aa"[..])
+        Some(vec![b'a'; 500].as_slice())
     );
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 }
@@ -196,12 +206,12 @@ fn zip_utility_staging_enforces_shared_and_file_budgets() {
 #[test]
 fn powershell_zip_staging_uses_runbox_shared_memory_budget() {
     let mut runbox = Runbox::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
+        max_accounted_memory_bytes: Some(4096),
         ..AnalysisLimits::default()
     });
     runbox
         .host_mut()
-        .add_virtual_file(r"C:\Temp\file.txt", b"data")
+        .add_virtual_file(r"C:\Temp\file.txt", &vec![b'a'; 2000])
         .unwrap();
     runbox
         .emulate(RunboxInput::PowerShellScript(
@@ -209,20 +219,34 @@ fn powershell_zip_staging_uses_runbox_shared_memory_budget() {
                 .into(),
         ))
         .unwrap();
-    let reservation = runbox.host().memory_budget().unwrap().reserve(3).unwrap();
+    assert!(
+        runbox
+            .host()
+            .virtual_file(r"C:\Temp\archive.zip")
+            .unwrap()
+            .len()
+            * 2
+            < 4096 - 2100
+    );
+    let reservation = runbox
+        .host()
+        .memory_budget()
+        .unwrap()
+        .reserve(2100)
+        .unwrap();
     let extraction = r"Expand-Archive -Path 'C:\Temp\archive.zip' -DestinationPath 'C:\out'";
     runbox
         .emulate(RunboxInput::PowerShellScript(extraction.into()))
         .unwrap();
     assert!(runbox.host().virtual_file(r"C:\out\file.txt").is_none());
-    assert_eq!(runbox.host().memory_budget().unwrap().used(), 3);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 2100);
     drop(reservation);
     runbox
         .emulate(RunboxInput::PowerShellScript(extraction.into()))
         .unwrap();
     assert_eq!(
         runbox.host().virtual_file(r"C:\out\file.txt"),
-        Some(b"data".as_slice())
+        Some(vec![b'a'; 2000].as_slice())
     );
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 }

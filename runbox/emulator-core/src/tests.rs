@@ -1827,6 +1827,53 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn file_reads_account_for_buffer_and_chunk_decompression() {
+    for (size, limit) in [
+        (5, 5),
+        (1024, 2048),
+        (content::CHUNK_SIZE, 2 * content::CHUNK_SIZE),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            max_trace_events: 0,
+            ..AnalysisLimits::default()
+        });
+        let bytes = vec![b'x'; size];
+        host.add_virtual_file(r"C:\a", &bytes).unwrap();
+        let timestamps = host.virtual_file_timestamps(r"C:\a");
+        let limits_before = host.snapshot().limits_reached;
+        let held = host.memory_budget().unwrap().reserve(1).unwrap();
+        assert!(matches!(
+            host.try_read_file(r"C:\a", Engine::Runbox, 0),
+            Err(HostError::MemoryLimit)
+        ));
+        assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+        assert_eq!(host.virtual_file_timestamps(r"C:\a"), timestamps);
+        drop(held);
+        assert_eq!(
+            host.try_read_file(r"C:\a", Engine::Runbox, 0).unwrap(),
+            Some(bytes)
+        );
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\empty", b"").unwrap();
+    assert_eq!(
+        host.try_read_file(r"C:\empty", Engine::Runbox, 0).unwrap(),
+        Some(vec![])
+    );
+    assert_eq!(
+        host.try_read_file(r"C:\missing", Engine::Runbox, 0)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
 fn file_handle_read_buffers_respect_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),

@@ -518,3 +518,31 @@ fn replace_extension(path: &str, extension: &str) -> String {
         |(stem, _)| format!("{stem}.{extension}"),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tar_and_cab_staging_enforce_memory_budget() {
+        let budget = MemoryBudget::new(Some(4));
+        let held = budget.reserve(1).unwrap();
+        let mut tar = Vec::new();
+        append_tar_entry(&mut tar, "first", b"aa");
+        append_tar_entry(&mut tar, "second", b"bb");
+        assert!(extract_tar_entries(&tar, usize::MAX, usize::MAX, Some(&budget)).is_err());
+        assert_eq!(budget.used(), 1);
+        let cabinet = encode_synthetic_cab("first", b"aaaa");
+        let (name, body) = decode_synthetic_cab(&cabinet).unwrap();
+        let mut staged = ArchiveStager::new(usize::MAX, usize::MAX, Some(&budget));
+        assert!(staged.add(name, body).is_err());
+        assert_eq!(budget.used(), 1);
+        drop(held);
+        let (_, reservations) =
+            extract_tar_entries(&tar, usize::MAX, usize::MAX, Some(&budget)).unwrap();
+        assert_eq!(budget.used(), 4);
+        drop(reservations);
+        staged.add("first".into(), body).unwrap();
+        assert_eq!(budget.used(), 4);
+    }
+}

@@ -1,10 +1,10 @@
 use super::{
-    display_path_for, memory, probe_format, script_extension_supported, sha256_hex, AnalysisLimits,
-    Arc, Artifact, ArtifactKind, BTreeMap, CausalEdge, CausalEntity, CausalRelation, ClockSource,
-    DisplacedFile, Engine, EventKind, ExecutionCounter, Host, HostError, HostPlatform,
-    NetworkIntent, NetworkRequest, NetworkResponse, Observable, ObservableKind, Ordering,
-    OrphanedFile, ProcessId, ProcessIntent, ProcessState, RandomSource, ReadHandleState,
-    RetentionLimit, ScriptSignatureInspection, TraceEvent, VirtualDirectory,
+    content, display_path_for, memory, probe_format, script_extension_supported, sha256_hex,
+    AnalysisLimits, Arc, Artifact, ArtifactKind, BTreeMap, CausalEdge, CausalEntity,
+    CausalRelation, ClockSource, DisplacedFile, Engine, EventKind, ExecutionCounter, Host,
+    HostError, HostPlatform, NetworkIntent, NetworkRequest, NetworkResponse, Observable,
+    ObservableKind, Ordering, OrphanedFile, ProcessId, ProcessIntent, ProcessState, RandomSource,
+    ReadHandleState, RetentionLimit, ScriptSignatureInspection, TraceEvent, VirtualDirectory,
     VirtualDirectoryAttributes, VirtualFile, VirtualFileAttributes, VirtualHost, VirtualReadHandle,
     VirtualReadLease, VirtualTime, VirtualTimestamps, VirtualVolume, VirtualWriteHandle,
     VirtualWriteLease, WriteHandleState,
@@ -379,11 +379,25 @@ impl Host for VirtualHost {
         let denied = self.content_read_protected_path(path);
         let bytes = if denied {
             None
+        } else if let Some(file) = self.files.get(&normalized) {
+            let result = self
+                .memory_budget
+                .reserve(file.content.len())
+                .map_err(|_| content::ContentStoreError::MemoryLimit)
+                .and_then(|_reservation| {
+                    file.content
+                        .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))
+                });
+            match result {
+                Ok(bytes) => Some(bytes),
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file read exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            }
         } else {
-            self.files
-                .get(&normalized)
-                .map(|file| file.content.read())
-                .transpose()?
+            None
         };
         if bytes.is_some() {
             let now = self.virtual_time().unix_millis;
