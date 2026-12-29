@@ -2676,6 +2676,53 @@ fn powershell_encoded_command_preserves_lossy_text_decoding() {
 }
 
 #[test]
+fn windows_script_host_file_memory_errors_propagate() {
+    for (program, path) in [
+        ("wscript.exe", r"C:\test.js"),
+        ("mshta.exe", r"C:\test.hta"),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(3),
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .add_virtual_file(path, b"WScript.Echo('ok');")
+                .unwrap();
+            let intent = ProcessIntent {
+                program: program.into(),
+                args: vec![path.into()],
+                command_line: "script host memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            if scheduled {
+                runbox.process_intent(intent).unwrap();
+                assert!(
+                    matches!(
+                        runbox.run_next_process_slice(),
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                    ),
+                    "{program}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        runbox.process_request(intent),
+                        Err(emulator_core::HostError::MemoryLimit)
+                    ),
+                    "{program}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn powershell_command_and_stdin_share_memory_budget() {
     let command = "Write-Output 'ok'";
     let input = b"input";

@@ -104,7 +104,12 @@ impl Runbox {
         }
 
         let path = &self.resolve_launch_path(current_directory, &target);
-        if let Some(bytes) = self.host.read_file(path, Engine::Mshta, depth) {
+        let bytes = match self.host.try_read_file(path, Engine::Mshta, depth) {
+            Ok(bytes) => bytes,
+            Err(HostError::AccessDenied | HostError::NotDirectory) => None,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(bytes) = bytes {
             let document = String::from_utf8_lossy(&bytes);
             self.emulate_windows_script(
                 &document,
@@ -145,7 +150,12 @@ impl Runbox {
             return Ok(());
         };
         let path = &self.resolve_launch_path(&intent.current_directory, path);
-        let Some(bytes) = self.host.read_file(path, Engine::Wscript, depth) else {
+        let bytes = match self.host.try_read_file(path, Engine::Wscript, depth) {
+            Ok(bytes) => bytes,
+            Err(HostError::AccessDenied | HostError::NotDirectory) => None,
+            Err(error) => return Err(error.into()),
+        };
+        let Some(bytes) = bytes else {
             self.host.unsupported(
                 Engine::Wscript,
                 depth,

@@ -45,6 +45,7 @@ move the relevant entries into a dated section.
 - Account for virtual-file Bash script text alongside inherited stdin.
 - Account for Bash `-c` command text alongside inherited stdin.
 - Account for decoded text of associated script launches.
+- Propagate WScript and MSHTA virtual-file resource errors.
 - Account for PowerShell script text decoded from stdin during process execution.
 - Account for PowerShell `-File` script text alongside inherited stdin.
 - Account for PowerShell `-Command` text alongside inherited stdin.
