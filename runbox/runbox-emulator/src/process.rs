@@ -58,6 +58,30 @@ impl Runbox {
         Ok((script, reservation))
     }
 
+    pub(crate) fn stage_process_utf16le(
+        &mut self,
+        input: &[u8],
+        engine: Engine,
+        depth: usize,
+        message: &str,
+    ) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
+        let characters = || {
+            std::char::decode_utf16(
+                input
+                    .chunks_exact(2)
+                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
+            )
+            .map(|result| result.unwrap_or(std::char::REPLACEMENT_CHARACTER))
+        };
+        let length = characters().try_fold(0usize, |total, character| {
+            total.checked_add(character.len_utf8())
+        });
+        let (mut script, reservation) =
+            self.allocate_process_script(length, engine, depth, message)?;
+        script.extend(characters());
+        Ok((script, reservation))
+    }
+
     fn allocate_process_script(
         &mut self,
         length: Option<usize>,

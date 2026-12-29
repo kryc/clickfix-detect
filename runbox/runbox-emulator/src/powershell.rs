@@ -19,40 +19,7 @@ impl Runbox {
             &["-encodedcommand", "-enc", "-e", "/encodedcommand"],
         ) {
             if let Some(encoded) = arguments.get(index + 1) {
-                match base64::engine::general_purpose::STANDARD.decode(encoded.trim()) {
-                    Ok(bytes) => {
-                        let script = decode_powershell_encoded_command(&bytes);
-                        self.host.add_artifact(
-                            ArtifactKind::Script,
-                            "encoded-command.ps1",
-                            "text/x-powershell",
-                            script.as_bytes(),
-                            depth,
-                        );
-                        self.host.check_analysis_limit()?;
-                        self.host.emit(
-                            TraceEvent::new(
-                                depth,
-                                Engine::Runbox,
-                                EventKind::Decode,
-                                "decoded PowerShell -EncodedCommand",
-                            )
-                            .with_data("decoded_bytes", script.len().to_string()),
-                        );
-                        return self.emulate_powershell_with_stdin(
-                            &script,
-                            &intent.current_directory,
-                            &intent.stdin,
-                            depth,
-                        );
-                    }
-                    Err(error) => {
-                        let message = format!("invalid PowerShell encoded command: {error}");
-                        self.host.unsupported(Engine::Runbox, depth, &message);
-                        self.record_process_error(Engine::Runbox, depth, &message, 1);
-                        return Ok(());
-                    }
-                }
+                return self.emulate_powershell_encoded(encoded.trim(), intent);
             }
             self.record_process_error(
                 Engine::Runbox,
@@ -113,6 +80,90 @@ impl Runbox {
             )?;
         }
         Ok(())
+    }
+
+    fn emulate_powershell_encoded(
+        &mut self,
+        encoded: &str,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
+        let depth = intent.depth;
+        let message = "PowerShell encoded command memory limit reached";
+        let length = base64::decoded_len_estimate(encoded.len());
+        let reservation = self
+            .host
+            .memory_budget()
+            .map(|budget| budget.reserve(length))
+            .transpose();
+        let Ok(reservation) = reservation else {
+            self.host
+                .record_resource_limit(Engine::PowerShell, depth, message);
+            return Err(HostError::MemoryLimit.into());
+        };
+        let mut bytes = Vec::new();
+        if bytes.try_reserve_exact(length).is_err() {
+            self.host
+                .record_resource_limit(Engine::PowerShell, depth, message);
+            return Err(HostError::MemoryLimit.into());
+        }
+        bytes.resize(length, 0);
+        let length =
+            match base64::engine::general_purpose::STANDARD.decode_slice(encoded, &mut bytes) {
+                Ok(length) => length,
+                Err(error) => {
+                    let detail = match error {
+                        base64::DecodeSliceError::DecodeError(error) => error.to_string(),
+                        base64::DecodeSliceError::OutputSliceTooSmall => error.to_string(),
+                    };
+                    let message = format!("invalid PowerShell encoded command: {detail}");
+                    self.host.unsupported(Engine::Runbox, depth, &message);
+                    self.record_process_error(Engine::Runbox, depth, &message, 1);
+                    return Ok(());
+                }
+            };
+        bytes.truncate(length);
+        let (script, _script_reservation) =
+            self.decode_powershell_encoded_command(&bytes, depth)?;
+        drop(bytes);
+        drop(reservation);
+        self.host.add_artifact(
+            ArtifactKind::Script,
+            "encoded-command.ps1",
+            "text/x-powershell",
+            script.as_bytes(),
+            depth,
+        );
+        self.host.check_analysis_limit()?;
+        self.host.emit(
+            TraceEvent::new(
+                depth,
+                Engine::Runbox,
+                EventKind::Decode,
+                "decoded PowerShell -EncodedCommand",
+            )
+            .with_data("decoded_bytes", script.len().to_string()),
+        );
+        self.emulate_powershell_with_stdin(&script, &intent.current_directory, &intent.stdin, depth)
+    }
+
+    fn decode_powershell_encoded_command(
+        &mut self,
+        bytes: &[u8],
+        depth: usize,
+    ) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
+        let message = "PowerShell decoded command memory limit reached";
+        if bytes.len() >= 2 && bytes.len() % 2 == 0 {
+            let odd_zeroes = bytes
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .filter(|byte| **byte == 0)
+                .count();
+            if odd_zeroes * 4 >= bytes.len() {
+                return self.stage_process_utf16le(bytes, Engine::PowerShell, depth, message);
+            }
+        }
+        self.stage_process_script(bytes, Engine::PowerShell, depth, message)
     }
 
     fn dispatch_powershell_file(
@@ -225,26 +276,6 @@ impl Runbox {
         );
         Ok(())
     }
-}
-
-fn decode_powershell_encoded_command(bytes: &[u8]) -> String {
-    if bytes.len() >= 2 && bytes.len() % 2 == 0 {
-        let odd_zeroes = bytes
-            .iter()
-            .skip(1)
-            .step_by(2)
-            .filter(|byte| **byte == 0)
-            .count();
-        if odd_zeroes * 4 >= bytes.len() {
-            return String::from_utf16_lossy(
-                &bytes
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                    .collect::<Vec<_>>(),
-            );
-        }
-    }
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn is_powershell_flag(argument: &str) -> bool {

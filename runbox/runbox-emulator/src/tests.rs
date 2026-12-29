@@ -2595,6 +2595,87 @@ fn powershell_script_from_stdin_respects_memory_budget() {
 }
 
 #[test]
+fn powershell_encoded_command_respects_shared_memory_budget() {
+    let command = "Write-Output ok";
+    let utf16 = command
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&utf16);
+    let required = base64::decoded_len_estimate(encoded.len()) + command.len();
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(required - usize::from(!enough)),
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-EncodedCommand".into(), encoded.clone()],
+                command_line: "pwsh encoded memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"input".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if enough {
+                assert_eq!(result.unwrap().stdout, b"ok\n");
+            } else {
+                assert!(matches!(result, Err(true)));
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
+fn powershell_encoded_command_preserves_lossy_text_decoding() {
+    let mut utf16 = "Write-Output '".encode_utf16().collect::<Vec<_>>();
+    utf16.push(0xd800);
+    utf16.extend("'".encode_utf16());
+    let utf16 = utf16
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    for bytes in [utf16.as_slice(), b"Write-Output '\xff'".as_slice()] {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-EncodedCommand".into(), encoded],
+                command_line: "pwsh encoded text test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdout, "\u{fffd}\n".as_bytes());
+    }
+}
+
+#[test]
 fn powershell_command_and_stdin_share_memory_budget() {
     let command = "Write-Output 'ok'";
     let input = b"input";
