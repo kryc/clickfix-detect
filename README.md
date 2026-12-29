@@ -32,6 +32,8 @@ components traversed before `..`; Bash reports these as ordinary path errors.
 Creating a virtual file updates its parent directory's modification time;
 deleting one does too, while rewriting an existing file does not.
 Registering a new virtual executable follows the same creation rule.
+Executable registrations rejected by resource limits leave parent directories
+and their timestamps unchanged.
 Moving a virtual file updates both source and destination parent modification
 times, except for same-path moves.
 Creating virtual directories also updates their parent modification times,

@@ -4979,9 +4979,6 @@ impl Host for VirtualHost {
         if self.directories.contains_key(&normalized) {
             return Err(HostError::IsDirectory);
         }
-        let display = display_path_for(self.platform, path);
-        self.ensure_parent_directories(&display);
-        let display = self.display_path(&display);
         let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
         if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
@@ -4993,6 +4990,9 @@ impl Host for VirtualHost {
         } else {
             Some(self.allocate_file_id(engine, depth)?)
         };
+        let display = display_path_for(self.platform, path);
+        self.ensure_parent_directories(&display);
+        let display = self.display_path(&display);
         let now = self.virtual_time().unix_millis;
         let file = self.files.entry(normalized.clone()).or_insert_with(|| {
             VirtualFile::new(

@@ -2878,6 +2878,28 @@ fn setting_file_timestamps_checks_search_and_baseline_limits() {
 }
 
 #[test]
+fn rejected_executable_registration_does_not_create_parent_directories() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    let original = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/tmp", original)
+        .unwrap();
+    assert!(matches!(
+        host.register_executable("/tmp/new/path/file", Engine::Runbox, 0),
+        Err(HostError::FileLimit)
+    ));
+    assert!(!host.directory_exists("/tmp/new"));
+    assert!(!host.directory_exists("/tmp/new/path"));
+    assert_eq!(host.virtual_directory_timestamps("/tmp"), Some(original));
+}
+
+#[test]
 fn registering_new_executable_updates_parent_modification_time() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/clock-dir").unwrap();
