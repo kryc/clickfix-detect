@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Group virtual-file and directory metadata operations in a dedicated module.
 - Account for ordinary virtual-file read buffers and decompression against the shared memory budget.
 - Report PowerShell child stdin as unconsumed until stdin support is modeled.
 - Report cmd and batch child stdin as unconsumed until inherited stdin is modeled.

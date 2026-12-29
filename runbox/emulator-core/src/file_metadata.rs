@@ -1,0 +1,441 @@
+use crate::{
+    content, Engine, EventKind, Host, HostError, TraceEvent, VirtualDirectoryAttributes,
+    VirtualFileAttributes, VirtualFileId, VirtualHost, VirtualTimestamps,
+};
+
+impl VirtualHost {
+    /// Returns a host-local identity that stays stable while the file is moved.
+    #[must_use]
+    pub fn virtual_file_id(&self, path: &str) -> Option<VirtualFileId> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.id)
+    }
+
+    /// Returns metadata attributes for a live virtual file.
+    #[must_use]
+    pub fn virtual_file_attributes(&self, path: &str) -> Option<VirtualFileAttributes> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.attributes)
+    }
+
+    /// Returns the POSIX permission and special-mode bits of a live file.
+    #[must_use]
+    pub fn virtual_file_mode(&self, path: &str) -> Option<u16> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.posix_mode)
+    }
+
+    /// Returns timestamps for a live virtual file without changing its access time.
+    #[must_use]
+    pub fn virtual_file_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.timestamps)
+    }
+
+    /// Sets virtual file timestamps, returning false if the file is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error.
+    pub fn set_virtual_file_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_timestamps_from(path, timestamps, Engine::Runbox, 0)
+    }
+
+    pub(super) fn set_virtual_file_timestamps_from(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        self.check_path_search(path)?;
+        let normalized = self.normalize_path(path);
+        let Some(file) = self.files.get(&normalized) else {
+            return Ok(false);
+        };
+        if file.timestamps == timestamps {
+            return Ok(true);
+        }
+        let baseline = file.baseline;
+        if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
+        let file = self.files.get_mut(&normalized).expect("file exists");
+        file.timestamps = timestamps;
+        file.baseline = false;
+        self.retained_file_count += usize::from(baseline);
+        self.retained_file_bytes += promoted_len;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual file timestamps",
+            )
+            .with_data("path", normalized),
+        );
+        Ok(true)
+    }
+
+    /// Sets POSIX file mode metadata, updating modeled executable status.
+    ///
+    /// Returns false if the file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_file_mode(&mut self, path: &str, mode: u16) -> Result<bool, HostError> {
+        self.set_virtual_file_mode_from(path, mode, Engine::Runbox, 0)
+    }
+
+    /// Sets a file mode and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_file_mode_from(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if mode > 0o7777 {
+            return Err(HostError::InvalidFileMode);
+        }
+        self.check_path_search(path)?;
+        let normalized = self.normalize_path(path);
+        let Some(file) = self.files.get(&normalized) else {
+            return Ok(false);
+        };
+        if file.posix_mode == mode {
+            return Ok(true);
+        }
+        let becoming_executable = !file.executable && mode & 0o111 != 0;
+        if becoming_executable {
+            self.register_executable(path, engine, depth)?;
+        } else {
+            let baseline = file.baseline;
+            if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+                self.record_limit(engine, depth, "virtual file limit reached");
+                return Err(HostError::FileLimit);
+            }
+            let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
+            if let Some(file) = self.files.get_mut(&normalized) {
+                file.baseline = false;
+            }
+            self.retained_file_count += usize::from(baseline);
+            self.retained_file_bytes += promoted_len;
+        }
+        let Some(file) = self.files.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        file.posix_mode = mode;
+        file.executable = mode & 0o111 != 0;
+        self.emit(
+            TraceEvent::new(depth, engine, EventKind::FileWrite, "set virtual file mode")
+                .with_data("path", normalized)
+                .with_data("mode", format!("{mode:04o}")),
+        );
+        Ok(true)
+    }
+
+    /// Sets metadata attributes without enforcing access restrictions.
+    ///
+    /// Returns false if the file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a file-valued parent or if the baseline file
+    /// cannot be promoted.
+    pub fn set_virtual_file_attributes(
+        &mut self,
+        path: &str,
+        attributes: VirtualFileAttributes,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_attributes_from(path, attributes, Engine::Runbox, 0)
+    }
+
+    /// Sets attributes and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a file-valued parent or if the baseline file
+    /// cannot be promoted.
+    pub fn set_virtual_file_attributes_from(
+        &mut self,
+        path: &str,
+        attributes: VirtualFileAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
+        let normalized = self.normalize_path(path);
+        let Some(file) = self.files.get(&normalized) else {
+            return Ok(false);
+        };
+        if file.attributes == attributes {
+            return Ok(true);
+        }
+        let baseline = file.baseline;
+        if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
+        let Some(file) = self.files.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        file.attributes = attributes;
+        file.baseline = false;
+        self.retained_file_count += usize::from(baseline);
+        self.retained_file_bytes += promoted_len;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual file attributes",
+            )
+            .with_data("path", normalized)
+            .with_data("entry_type", "attributes")
+            .with_data("read_only", attributes.read_only.to_string())
+            .with_data("hidden", attributes.hidden.to_string())
+            .with_data("system", attributes.system.to_string())
+            .with_data("archive", attributes.archive.to_string()),
+        );
+        Ok(true)
+    }
+
+    /// Reads a bounded range of a live virtual file without caching the
+    /// complete decompressed file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn virtual_file_content_range(
+        &self,
+        path: &str,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.content.read_range(offset, length))
+            .transpose()
+    }
+
+    #[must_use]
+    pub fn virtual_file_paths(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
+    /// Returns the case-preserving path spelling of a live virtual file.
+    #[must_use]
+    pub fn virtual_file_display_path(&self, path: &str) -> Option<&str> {
+        self.files
+            .get(&self.normalize_path(path))
+            .map(|file| file.display_path.as_str())
+    }
+
+    #[must_use]
+    pub fn virtual_directory_paths(&self) -> Vec<String> {
+        self.directories.keys().cloned().collect()
+    }
+
+    /// Returns the case-preserving path spelling of a virtual directory.
+    #[must_use]
+    pub fn virtual_directory_display_path(&self, path: &str) -> Option<&str> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.display_path.as_str())
+    }
+
+    /// Returns metadata attributes for a live virtual directory.
+    #[must_use]
+    pub fn virtual_directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.attributes)
+    }
+
+    /// Returns the POSIX mode of a live directory.
+    #[must_use]
+    pub fn virtual_directory_mode(&self, path: &str) -> Option<u16> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.posix_mode)
+    }
+
+    /// Returns timestamps for a virtual directory.
+    #[must_use]
+    pub fn virtual_directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        self.directories
+            .get(&self.normalize_path(path))
+            .map(|directory| directory.timestamps)
+    }
+
+    /// Sets directory timestamps, returning false if the directory is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error.
+    pub fn set_virtual_directory_timestamps(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_directory_timestamps_from(path, timestamps, Engine::Runbox, 0)
+    }
+
+    pub(super) fn set_virtual_directory_timestamps_from(
+        &mut self,
+        path: &str,
+        timestamps: VirtualTimestamps,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        self.check_path_search(path)?;
+        let normalized = self.normalize_path(path);
+        let Some(directory) = self.directories.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        if directory.timestamps == timestamps {
+            return Ok(true);
+        }
+        directory.timestamps = timestamps;
+        directory.baseline = false;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual directory timestamps",
+            )
+            .with_data("path", normalized),
+        );
+        Ok(true)
+    }
+
+    /// Sets directory mode metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_directory_mode(&mut self, path: &str, mode: u16) -> Result<bool, HostError> {
+        self.set_virtual_directory_mode_from(path, mode, Engine::Runbox, 0)
+    }
+
+    /// Sets directory mode metadata and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access or host limit error, or [`HostError::InvalidFileMode`].
+    pub fn set_virtual_directory_mode_from(
+        &mut self,
+        path: &str,
+        mode: u16,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if mode > 0o7777 {
+            return Err(HostError::InvalidFileMode);
+        }
+        self.check_path_search(path)?;
+        let normalized = self.normalize_path(path);
+        let Some(directory) = self.directories.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        if directory.posix_mode == mode {
+            return Ok(true);
+        }
+        directory.posix_mode = mode;
+        directory.baseline = false;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual directory mode",
+            )
+            .with_data("path", normalized)
+            .with_data("entry_type", "directory_mode")
+            .with_data("mode", format!("{mode:04o}")),
+        );
+        Ok(true)
+    }
+
+    /// Sets directory attributes without enforcing access restrictions.
+    ///
+    /// Returns false if the directory does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a file-valued parent or if analysis has stopped.
+    pub fn set_virtual_directory_attributes(
+        &mut self,
+        path: &str,
+        attributes: VirtualDirectoryAttributes,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_directory_attributes_from(path, attributes, Engine::Runbox, 0)
+    }
+
+    /// Sets directory attributes and records the originating engine and depth.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a file-valued parent or if analysis has stopped.
+    pub fn set_virtual_directory_attributes_from(
+        &mut self,
+        path: &str,
+        attributes: VirtualDirectoryAttributes,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
+        let normalized = self.normalize_path(path);
+        let Some(directory) = self.directories.get_mut(&normalized) else {
+            return Ok(false);
+        };
+        if directory.attributes == attributes {
+            return Ok(true);
+        }
+        directory.attributes = attributes;
+        directory.baseline = false;
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                "set virtual directory attributes",
+            )
+            .with_data("path", normalized)
+            .with_data("entry_type", "directory_attributes")
+            .with_data("read_only", attributes.read_only.to_string())
+            .with_data("hidden", attributes.hidden.to_string())
+            .with_data("system", attributes.system.to_string())
+            .with_data("archive", attributes.archive.to_string()),
+        );
+        Ok(true)
+    }
+}
