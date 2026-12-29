@@ -270,7 +270,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns an access error when a parent directory denies removal.
+    /// Returns an access error when a parent directory denies removal, or a
+    /// resource error when a host cannot stage file evidence.
     fn try_delete_file(
         &mut self,
         path: &str,

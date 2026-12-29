@@ -1669,28 +1669,37 @@ impl VirtualHost {
         engine: Engine,
         depth: usize,
         force: bool,
-    ) -> bool {
+    ) -> Result<bool, HostError> {
         if self.parent_search_denied(path)
             || self.parent_write_denied(path)
             || (!force && self.write_protected_path(path))
         {
-            return false;
+            return Ok(false);
         }
         let normalized = self.normalize_path(path);
         if self.evidence.is_exhausted() {
             self.record_evidence_limit(depth);
-            return false;
+            return Ok(false);
         }
         let content_id = if let Some(file) = self.files.get(&normalized) {
-            let bytes = file
-                .content
-                .read()
-                .expect("virtual file decompression failed");
+            let (bytes, _reservation) =
+                match virtual_host::read_file_staging(file, &self.memory_budget) {
+                    Ok(staging) => staging,
+                    Err(content::ContentStoreError::MemoryLimit) => {
+                        self.record_limit(
+                            engine,
+                            depth,
+                            "file deletion exceeds accounted memory limit",
+                        );
+                        return Err(HostError::MemoryLimit);
+                    }
+                    Err(error) => return Err(error.into()),
+                };
             if let Ok(id) = self.evidence.retain(&bytes) {
                 Some(id)
             } else {
                 self.record_evidence_limit(depth);
-                return false;
+                return Ok(false);
             }
         } else {
             None
@@ -1752,7 +1761,7 @@ impl VirtualHost {
         if self.evidence.is_exhausted() {
             self.record_evidence_limit(depth);
         }
-        removed
+        Ok(removed)
     }
 }
 

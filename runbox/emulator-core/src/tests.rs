@@ -1845,6 +1845,70 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn delete_file_staging_respects_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.txt", b"old!!").unwrap();
+    let reader = host
+        .open_virtual_file_read(r"C:\target.txt")
+        .unwrap()
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    assert!(matches!(
+        host.try_delete_file(r"C:\target.txt", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(!host.delete_file(r"C:\target.txt", Engine::Runbox, 0));
+    assert!(!host.delete_file_force(r"C:\target.txt", Engine::Runbox, 0));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 3);
+    assert_eq!(
+        host.virtual_file(r"C:\target.txt"),
+        Some(b"old!!".as_slice())
+    );
+    assert!(host.deleted_files().is_empty());
+    drop(held);
+    assert!(host
+        .try_delete_file(r"C:\target.txt", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.deleted_file_content(1).unwrap(),
+        Some(b"old!!".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 5).unwrap(),
+        Some(b"old!!".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn delete_file_staging_accounts_for_compressed_chunks() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\target.txt", &vec![b'x'; 1024])
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.try_delete_file(r"C:\target.txt", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host.virtual_file(r"C:\target.txt").is_some());
+    assert!(host.deleted_files().is_empty());
+    drop(held);
+    assert!(host.delete_file(r"C:\target.txt", Engine::Runbox, 0));
+    assert_eq!(
+        host.deleted_file_content(1).unwrap(),
+        Some(vec![b'x'; 1024])
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn legacy_move_staging_respects_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(10),
@@ -2213,7 +2277,7 @@ fn file_handle_reads_account_for_chunk_decompression() {
         (content::CHUNK_SIZE, true),
     ] {
         let mut host = VirtualHost::new(AnalysisLimits {
-            max_accounted_memory_bytes: Some(size + 1),
+            max_accounted_memory_bytes: Some(size * 2),
             max_trace_events: 0,
             ..AnalysisLimits::default()
         });
@@ -2224,7 +2288,7 @@ fn file_handle_reads_account_for_chunk_decompression() {
             assert_eq!(host.deleted_file_content(1).unwrap().unwrap().len(), size);
         }
         let limits_before = host.snapshot().limits_reached;
-        let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+        let reservation = host.memory_budget().unwrap().reserve(size).unwrap();
         assert!(matches!(
             host.read_virtual_file_handle(reader, 1),
             Err(content::ContentStoreError::MemoryLimit)

@@ -10,7 +10,7 @@ use super::{
     VirtualWriteLease, WriteHandleState,
 };
 
-fn read_move_staging(
+pub(super) fn read_file_staging(
     file: &VirtualFile,
     budget: &memory::MemoryBudget,
 ) -> Result<(Vec<u8>, memory::MemoryReservation), content::ContentStoreError> {
@@ -31,7 +31,7 @@ impl VirtualHost {
         depth: usize,
     ) -> Option<(Vec<u8>, memory::MemoryReservation)> {
         let file = self.files.get(path).expect("destination exists");
-        match read_move_staging(file, &self.memory_budget) {
+        match read_file_staging(file, &self.memory_budget) {
             Ok(staging) => Some(staging),
             Err(content::ContentStoreError::MemoryLimit) => {
                 self.record_limit(engine, depth, "file move exceeds accounted memory limit");
@@ -472,6 +472,7 @@ impl Host for VirtualHost {
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
         self.delete_file_internal(path, engine, depth, false)
+            .unwrap_or(false)
     }
 
     fn try_delete_file(
@@ -486,11 +487,12 @@ impl Host for VirtualHost {
         {
             return Err(HostError::AccessDenied);
         }
-        Ok(self.delete_file_internal(path, engine, depth, false))
+        self.delete_file_internal(path, engine, depth, false)
     }
 
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
         self.delete_file_internal(path, engine, depth, true)
+            .unwrap_or(false)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -559,7 +561,7 @@ impl Host for VirtualHost {
         let open_target = if let Some(file) =
             target_file.filter(|file| self.open_file_counts.contains_key(&file.id))
         {
-            let (bytes, reservation) = match read_move_staging(file, &self.memory_budget) {
+            let (bytes, reservation) = match read_file_staging(file, &self.memory_budget) {
                 Ok(staging) => staging,
                 Err(content::ContentStoreError::MemoryLimit) => {
                     self.record_limit(engine, depth, "file move exceeds accounted memory limit");
