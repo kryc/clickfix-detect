@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Organize Runbox process lifecycle methods alongside process models.
 - Separate Runbox's inspection methods from the virtual host core.
 - Separate Runbox snapshot and evidence accessors from the virtual host core.
 - Separate Runbox's platform defaults from the virtual host implementation.
