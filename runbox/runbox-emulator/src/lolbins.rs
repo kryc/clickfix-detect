@@ -263,6 +263,9 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_find(&mut self, intent: &ProcessIntent, regex_mode: bool) {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         let ignore_case = intent
             .args
             .iter()
@@ -290,6 +293,9 @@ impl Runbox {
             );
             return;
         };
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(intent.stdin.len());
+        }
         let mut input = intent.stdin_lines();
         for file in values.iter().skip(1) {
             let path = resolve_process_path(&intent.current_directory, file);
@@ -337,6 +343,9 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_more(&mut self, intent: &ProcessIntent) {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(intent.stdin.len());
+        }
         let mut stdout = intent.stdin_lines();
         for argument in intent
             .args
@@ -357,6 +366,9 @@ impl Runbox {
     }
 
     pub(crate) fn emulate_sort(&mut self, intent: &ProcessIntent) {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(intent.stdin.len());
+        }
         let mut stdout = intent.stdin_lines();
         if stdout.is_empty() {
             for argument in intent

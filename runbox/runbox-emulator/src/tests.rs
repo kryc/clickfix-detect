@@ -2436,6 +2436,59 @@ fn cmd_child_reports_unconsumed_stdin() {
 }
 
 #[test]
+fn windows_text_utilities_report_stdin_consumption() {
+    for (program, args, expected) in [
+        ("find.exe", vec![], 0),
+        ("find.exe", vec!["needle"], 12),
+        ("findstr.exe", vec!["needle"], 12),
+        ("more.com", vec![], 12),
+        ("sort.exe", vec![], 12),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let intent = ProcessIntent {
+                program: program.into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: program.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"needle\nmore\n".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdin_consumed, Some(expected), "{program}: {args:?}");
+        }
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "find.exe; cat".into()],
+            command_line: "bash -c find-stdin-test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"retained\n");
+}
+
+#[test]
 fn powershell_child_exit_status_is_preserved_without_tracing() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,
