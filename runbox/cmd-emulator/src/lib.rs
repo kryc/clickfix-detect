@@ -417,83 +417,92 @@ impl CmdEmulator {
         {
             return Ok(BatchCallStart::NotHandled);
         }
-        let Some((index, call_document)) = parts.iter().enumerate().find_map(|(index, part)| {
-            if part.command.group.is_some() || !part.command.redirections.is_empty() {
-                return None;
-            }
-            let CommandKind::Simple { command, .. } = &part.command.kind else {
-                return None;
-            };
-            if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call") {
-                return None;
-            }
-            Some((
-                index,
-                ParsedDocument::parse(&render_core(document, &part.command)),
-            ))
-        }) else {
+        let is_call = |part: &ast::ChainPart| {
+            part.command.group.is_none()
+                && part.command.redirections.is_empty()
+                && matches!(
+                    &part.command.kind,
+                    CommandKind::Simple { command, .. }
+                        if unquote_and_unescape(document.text(*command))
+                            .eq_ignore_ascii_case("call")
+                )
+        };
+        if !parts.iter().any(is_call) {
             return Ok(BatchCallStart::NotHandled);
-        };
-        let mut prelude = self.execute_program(
-            document,
-            &Program {
-                parts: parts[..index].to_vec(),
-            },
-            host,
-            depth,
-        )?;
-        if prelude.exited || self.has_batch_action() {
-            return Ok(BatchCallStart::Completed(prelude));
         }
-        let continuation = BatchContinuation {
-            document: document.clone(),
-            program: Program {
-                parts: parts[index + 1..].to_vec(),
-            },
+        let mut output = CommandOutput {
+            code: self.runtime.error_level,
+            ..CommandOutput::default()
         };
-        let should_run = match parts[index].operator {
-            ChainOperator::Always | ChainOperator::Pipe => true,
-            ChainOperator::OnSuccess => prelude.code == 0,
-            ChainOperator::OnFailure => prelude.code != 0,
-        };
-        if !should_run {
-            self.resume_batch_continuation(&continuation, &mut prelude, host, depth)?;
-            return Ok(BatchCallStart::Completed(prelude));
-        }
-        let started = self.start_plain_batch_call(
-            &call_document,
-            depth,
-            (
-                result.stdout.len() + prelude.stdout.len(),
-                result.stderr.len() + prelude.stderr.len(),
-            ),
-            pending,
-            host,
-        )?;
-        match started {
-            BatchCallStart::Started => {
-                result.stdout.extend(prelude.stdout);
-                result.stderr.extend(prelude.stderr);
-                result.code = prelude.code;
-                pending
-                    .last_mut()
-                    .expect("pending call exists")
-                    .continuation = Some(continuation);
-                Ok(BatchCallStart::Started)
+        let mut offset = 0;
+        while offset < parts.len() {
+            let next_call = parts[offset..].iter().position(is_call);
+            let end = next_call.map_or(parts.len(), |index| offset + index);
+            let prelude = self.execute_program(
+                document,
+                &Program {
+                    parts: parts[offset..end].to_vec(),
+                },
+                host,
+                depth,
+            )?;
+            output.stdout.extend(prelude.stdout);
+            output.stderr.extend(prelude.stderr);
+            output.code = prelude.code;
+            output.exited = prelude.exited;
+            if output.exited || self.has_batch_action() || next_call.is_none() {
+                break;
             }
-            BatchCallStart::Completed(output) => {
-                self.runtime.error_level = output.code;
-                prelude.stdout.extend(output.stdout);
-                prelude.stderr.extend(output.stderr);
-                prelude.code = output.code;
-                prelude.exited = output.exited;
-                if !prelude.exited && !self.has_batch_action() {
-                    self.resume_batch_continuation(&continuation, &mut prelude, host, depth)?;
+            let part = &parts[end];
+            offset = end + 1;
+            let should_run = match part.operator {
+                ChainOperator::Always | ChainOperator::Pipe => true,
+                ChainOperator::OnSuccess => output.code == 0,
+                ChainOperator::OnFailure => output.code != 0,
+            };
+            if !should_run {
+                continue;
+            }
+            let call_document = ParsedDocument::parse(&render_core(document, &part.command));
+            match self.start_plain_batch_call(
+                &call_document,
+                depth,
+                (
+                    result.stdout.len() + output.stdout.len(),
+                    result.stderr.len() + output.stderr.len(),
+                ),
+                pending,
+                host,
+            )? {
+                BatchCallStart::Started => {
+                    result.stdout.extend(output.stdout);
+                    result.stderr.extend(output.stderr);
+                    result.code = output.code;
+                    pending
+                        .last_mut()
+                        .expect("pending call exists")
+                        .continuation = Some(BatchContinuation {
+                        document: document.clone(),
+                        program: Program {
+                            parts: parts[offset..].to_vec(),
+                        },
+                    });
+                    return Ok(BatchCallStart::Started);
                 }
-                Ok(BatchCallStart::Completed(prelude))
+                BatchCallStart::Completed(call_output) => {
+                    self.runtime.error_level = call_output.code;
+                    output.stdout.extend(call_output.stdout);
+                    output.stderr.extend(call_output.stderr);
+                    output.code = call_output.code;
+                    output.exited = call_output.exited;
+                    if output.exited || self.has_batch_action() {
+                        break;
+                    }
+                }
+                BatchCallStart::NotHandled => unreachable!("selected call must be handled"),
             }
-            BatchCallStart::NotHandled => unreachable!("selected call must be handled"),
         }
+        Ok(BatchCallStart::Completed(output))
     }
 
     fn start_plain_batch_call(

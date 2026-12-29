@@ -249,6 +249,22 @@ fn multiple_chained_calls_keep_output_order_and_short_circuiting() {
 }
 
 #[test]
+fn failed_and_skipped_calls_continue_with_correct_status() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :missing && call :wrong || call :ok & echo after\ncall :ok || call :wrong & call :ok\ngoto :eof\n:ok\necho body\nexit /b\n:wrong\necho wrong\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["body", "after", "body", "body"]);
+    assert_eq!(result.stderr.len(), 1);
+    assert!(result.stderr[0].contains("missing"));
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
 fn chained_prelude_can_return_before_call() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -525,7 +541,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_chained_calls() {
-    for mode in 0..6 {
+    for mode in 0..8 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             match mode {
@@ -549,6 +565,14 @@ fn check_deep_chained_calls() {
                     ":level{index}\ncall :noop & call :level{} & echo returned\nexit /b\n",
                     index + 1
                 )),
+                6 => script.push_str(&format!(
+                    ":level{index}\ncall :missing & call :level{} & echo returned\nexit /b\n",
+                    index + 1
+                )),
+                7 => script.push_str(&format!(
+                    ":level{index}\ncall :noop || call :noop & call :level{} & echo returned\nexit /b\n",
+                    index + 1
+                )),
                 _ => script.push_str(&format!(
                     ":level{index}\ncall :level{} & echo returned\nexit /b\n",
                     index + 1
@@ -556,7 +580,7 @@ fn check_deep_chained_calls() {
             }
         }
         script.push_str(":level400\necho inner\nexit /b\n");
-        if mode == 5 {
+        if matches!(mode, 5 | 7) {
             script.push_str(":noop\nexit /b\n");
         }
         let mut host = VirtualHost::new(AnalysisLimits {

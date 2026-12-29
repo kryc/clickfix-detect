@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Continue batch chains after skipped or unsuccessful calls without native recursion.
 - Resume successive batch label calls without native recursion.
 - Continue conditional batch label calls without native recursion.
 - Continue unconditional label calls later in non-pipeline command chains.
