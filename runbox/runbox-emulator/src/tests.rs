@@ -6832,6 +6832,29 @@ fn piped_batch_label_calls_preserve_streams_and_status() {
 }
 
 #[test]
+fn positional_piped_batch_calls_preserve_native_child_output() {
+    for trace_limit in [0, 1000] {
+        let script = "call :outer needle\ngoto :eof\n:outer\ncall :body %1 | findstr needle && echo matched\nexit /b\n:body\necho %1\nexit /b\n";
+        let fallback = script.replace("call :body %1 |", "call :body %1%UNSET% |");
+        let mut results = Vec::new();
+        for source in [script, fallback.as_str()] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_trace_events: trace_limit,
+                ..AnalysisLimits::default()
+            });
+            results.push(
+                cmd_emulator::CmdEmulator::new()
+                    .emulate_batch(source, &mut runbox, 0)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0].stdout, ["needle", "matched"]);
+        assert_eq!(results[0].exit_code, 0);
+    }
+}
+
+#[test]
 fn batch_label_calls_receive_pipeline_input() {
     for next in ["", " | findstr needle"] {
         let mut results = Vec::new();

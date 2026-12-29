@@ -730,6 +730,26 @@ fn skipped_call_pipelines_preserve_status_and_later_calls() {
 }
 
 #[test]
+fn expanded_pipeline_calls_match_fallback_and_preserve_arguments() {
+    for argument in ["alpha123", "dash-value"] {
+        let script = format!(
+            "call :outer {argument}\ngoto :eof\n:outer\ncall :inner %1 | echo piped & echo after-%RECEIVED%\nexit /b\n:inner\nset RECEIVED=%1\nexit /b\n"
+        );
+        let fallback = script.replace("call :inner %1 |", "call :inner %1%UNSET% |");
+        let mut actual_host = host();
+        let mut fallback_host = host();
+        let actual = CmdEmulator::new()
+            .emulate_batch(&script, &mut actual_host, 0)
+            .unwrap();
+        let expected = CmdEmulator::new()
+            .emulate_batch(&fallback, &mut fallback_host, 0)
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.stdout, ["piped", &format!("after-{argument}")]);
+    }
+}
+
+#[test]
 fn many_skipped_call_pipelines_use_bounded_native_stack() {
     const CHILD: &str = "RUNBOX_TEST_SKIPPED_CALL_PIPELINES";
     if std::env::var_os(CHILD).is_some() {
@@ -858,8 +878,12 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..12 {
-        let mut script = String::from("call :level0\ngoto :eof\n");
+    for mode in 0..13 {
+        let mut script = String::from(if mode == 12 {
+            "call :level0 argument\ngoto :eof\n"
+        } else {
+            "call :level0\ngoto :eof\n"
+        });
         for index in 0..400 {
             let call = match mode {
                 0 => format!("call :level{} | echo piped", index + 1),
@@ -876,10 +900,11 @@ fn check_deep_piped_calls() {
                 8 => format!("call :level{} | call :noop", index + 1),
                 9 => format!("(call :level{}) & echo piped | echo final", index + 1),
                 10 => format!("((call :level{})) & echo piped | echo final", index + 1),
-                _ => format!(
+                11 => format!(
                     "(echo before & call :level{} & echo inside) & echo piped | echo final",
                     index + 1
                 ),
+                _ => format!("call :level{} %1 | echo piped", index + 1),
             };
             script.push_str(&format!(":level{index}\n{call} & echo returned\nexit /b\n"));
         }

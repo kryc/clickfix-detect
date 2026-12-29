@@ -349,10 +349,15 @@ impl CmdEmulator {
         let index = start + relative;
         let command = &parts[index].command;
         let candidate = batch_call_candidate(document, command)?;
+        let expanded = render_core(document, command).contains(['%', '!']);
+        let safe_expansion = expanded
+            && start == 0
+            && relative == 0
+            && self.safe_pipeline_call_arguments(document, candidate.call);
         if !candidate.groups.is_empty()
-            || render_core(document, command).contains(['%', '!'])
+            || (expanded && !safe_expansion)
             || !self.batch_call_has_label(document, candidate.call)
-            || !self.pipeline_call_stages_supported(document, &parts[start..end])
+            || !self.pipeline_call_stages_supported(document, &parts[start..end], safe_expansion)
         {
             return None;
         }
@@ -376,8 +381,9 @@ impl CmdEmulator {
         &self,
         document: &ParsedDocument,
         parts: &[ast::ChainPart],
+        safe_first_expansion: bool,
     ) -> bool {
-        parts.iter().all(|part| {
+        parts.iter().enumerate().all(|(index, part)| {
             if part.command.group.is_some() {
                 return false;
             }
@@ -389,9 +395,39 @@ impl CmdEmulator {
             }
             batch_call_candidate(document, &part.command).is_some_and(|candidate| {
                 candidate.groups.is_empty()
-                    && !render_core(document, candidate.call).contains(['%', '!'])
+                    && (!render_core(document, candidate.call).contains(['%', '!'])
+                        || (index == 0 && safe_first_expansion))
                     && self.batch_call_has_label(document, candidate.call)
             })
+        })
+    }
+
+    fn safe_pipeline_call_arguments(&self, document: &ParsedDocument, command: &Command) -> bool {
+        let CommandKind::Simple { arguments, .. } = &command.kind else {
+            return false;
+        };
+        let Some((label, arguments)) = arguments.split_first() else {
+            return false;
+        };
+        if document.text(*label).contains(['%', '!']) {
+            return false;
+        }
+        let Some(batch) = &self.batch else {
+            return false;
+        };
+        arguments.iter().all(|argument| {
+            let argument = document.text(*argument);
+            if !argument.contains(['%', '!']) {
+                return true;
+            }
+            let Some(digit) = argument.strip_prefix('%').filter(|digit| digit.len() == 1) else {
+                return false;
+            };
+            let Some(index) = digit.chars().next().and_then(|digit| digit.to_digit(10)) else {
+                return false;
+            };
+            let value = batch.argument(index as usize);
+            !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })
     }
 
