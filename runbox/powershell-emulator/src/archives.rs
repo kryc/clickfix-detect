@@ -1,3 +1,4 @@
+use emulator_core::memory::{MemoryBudget, MemoryReservation};
 use emulator_core::{Engine, Host, HostPlatform};
 use std::io::{Cursor, Read, Write};
 use thiserror::Error;
@@ -19,12 +20,13 @@ pub(crate) fn extract_zip(
     bytes: &[u8],
     host: &mut dyn Host,
     depth: usize,
-) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+) -> Result<ExtractedArchive, ArchiveError> {
     let result = extract_zip_with_limit(
         bytes,
         host.limits().max_total_virtual_file_bytes,
         host.limits().max_virtual_files,
         host.platform(),
+        host.memory_budget(),
     );
     if matches!(result, Err(ArchiveError::Limit | ArchiveError::Allocation)) {
         host.record_resource_limit(Engine::PowerShell, depth, "expanded archive limit reached");
@@ -32,15 +34,50 @@ pub(crate) fn extract_zip(
     result
 }
 
+pub(crate) struct ExtractedArchive {
+    files: Vec<(String, Vec<u8>)>,
+    reservation: Option<MemoryReservation>,
+}
+
+pub(crate) struct ExtractedArchiveIter {
+    files: std::vec::IntoIter<(String, Vec<u8>)>,
+    _reservation: Option<MemoryReservation>,
+}
+
+impl IntoIterator for ExtractedArchive {
+    type Item = (String, Vec<u8>);
+    type IntoIter = ExtractedArchiveIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        ExtractedArchiveIter {
+            files: self.files.into_iter(),
+            _reservation: self.reservation,
+        }
+    }
+}
+
+impl Iterator for ExtractedArchiveIter {
+    type Item = (String, Vec<u8>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.files.next()
+    }
+}
+
 fn extract_zip_with_limit(
     bytes: &[u8],
     limit: usize,
     file_limit: usize,
     platform: HostPlatform,
-) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+    budget: Option<&MemoryBudget>,
+) -> Result<ExtractedArchive, ArchiveError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut files = Vec::new();
     let mut total = 0usize;
+    let mut reservation = budget
+        .map(|budget| budget.reserve(0))
+        .transpose()
+        .map_err(|_| ArchiveError::Limit)?;
     for index in 0..archive.len() {
         let mut file = archive.by_index(index)?;
         if file.is_dir() {
@@ -62,6 +99,9 @@ fn extract_zip_with_limit(
             if count > limit.saturating_sub(total) {
                 return Err(ArchiveError::Limit);
             }
+            if let Some(reservation) = &mut reservation {
+                reservation.grow(count).map_err(|_| ArchiveError::Limit)?;
+            }
             contents
                 .try_reserve(count)
                 .map_err(|_| ArchiveError::Allocation)?;
@@ -77,7 +117,7 @@ fn extract_zip_with_limit(
         };
         files.push((name, contents));
     }
-    Ok(files)
+    Ok(ExtractedArchive { files, reservation })
 }
 
 pub(crate) fn archive_output_path(
@@ -118,15 +158,18 @@ mod tests {
     #[test]
     fn zip_round_trip_is_deterministic() {
         let archive = create_zip("safe.txt", b"safe").unwrap();
-        let files = extract_zip_with_limit(&archive, 4, 1, HostPlatform::Windows).unwrap();
+        let files = extract_zip_with_limit(&archive, 4, 1, HostPlatform::Windows, None).unwrap();
 
-        assert_eq!(files, vec![("safe.txt".into(), b"safe".to_vec())]);
+        assert_eq!(
+            files.into_iter().collect::<Vec<_>>(),
+            vec![("safe.txt".into(), b"safe".to_vec())]
+        );
         assert!(matches!(
-            extract_zip_with_limit(&archive, 3, 1, HostPlatform::Windows),
+            extract_zip_with_limit(&archive, 3, 1, HostPlatform::Windows, None),
             Err(ArchiveError::Limit)
         ));
         assert!(matches!(
-            extract_zip_with_limit(&archive, 4, 0, HostPlatform::Windows),
+            extract_zip_with_limit(&archive, 4, 0, HostPlatform::Windows, None),
             Err(ArchiveError::Limit)
         ));
     }

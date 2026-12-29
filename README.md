@@ -299,6 +299,10 @@ key order.
 `limits.max_input_bytes` bounds Runbox and interpreter input in bytes, defaults
 to 1 MiB, and can be raised or lowered per instance. Oversized child input
 records a resource limit and stops analysis.
+Optional `limits.max_accounted_memory_bytes` limits explicitly reserved logical
+bytes across a Runbox host. Currently only staged PowerShell ZIP contents use
+this budget; it is not a total memory or WASM memory limit. Custom hosts must
+provide a shared `Host::memory_budget` to participate.
 `limits.max_steps` is a cumulative session budget; optional
 `limits.max_execution_steps` limits each top-level submission separately,
 including nested interpreters and child processes. It defaults to `None`, and

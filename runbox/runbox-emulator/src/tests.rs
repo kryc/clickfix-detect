@@ -12,14 +12,52 @@ use std::io::Write;
 use crate::{Runbox, RunboxError, RunboxInput, RunboxProfile};
 
 #[test]
+fn powershell_zip_staging_uses_runbox_shared_memory_budget() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(6),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\file.txt", b"data")
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Compress-Archive -Path 'C:\Temp\file.txt' -DestinationPath 'C:\Temp\archive.zip'"
+                .into(),
+        ))
+        .unwrap();
+    let reservation = runbox.host().memory_budget().unwrap().reserve(3).unwrap();
+    let extraction = r"Expand-Archive -Path 'C:\Temp\archive.zip' -DestinationPath 'C:\out'";
+    runbox
+        .emulate(RunboxInput::PowerShellScript(extraction.into()))
+        .unwrap();
+    assert!(runbox.host().virtual_file(r"C:\out\file.txt").is_none());
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 3);
+    drop(reservation);
+    runbox
+        .emulate(RunboxInput::PowerShellScript(extraction.into()))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\out\file.txt"),
+        Some(b"data".as_slice())
+    );
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn profiles_select_platform_and_deserialize_limit_overrides() {
     let profile: RunboxProfile = serde_json::from_str(
-        r#"{"platform":"linux","limits":{"max_steps":12,"max_virtual_volume_bytes":4096}}"#,
+        r#"{"platform":"linux","limits":{"max_steps":12,"max_virtual_volume_bytes":4096,"max_accounted_memory_bytes":8192}}"#,
     )
     .unwrap();
     let runbox = Runbox::from_profile(profile);
     assert_eq!(runbox.host().platform(), emulator_core::HostPlatform::Linux);
     assert_eq!(runbox.host().limits().max_steps, 12);
+    assert_eq!(
+        runbox.host().limits().max_accounted_memory_bytes,
+        Some(8192)
+    );
     assert_eq!(runbox.host().virtual_volume().capacity_bytes, 4096);
     assert_eq!(
         runbox.host().limits().max_depth,

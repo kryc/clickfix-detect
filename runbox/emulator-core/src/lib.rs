@@ -21,6 +21,7 @@ mod events;
 pub mod evidence;
 mod host;
 mod inspections;
+pub mod memory;
 mod network;
 mod paths;
 pub mod pattern;
@@ -623,6 +624,7 @@ pub struct VirtualHost {
     clock_source: ClockSource,
     random_source: RandomSource,
     limits: AnalysisLimits,
+    memory_budget: memory::MemoryBudget,
     trace: Vec<TraceEvent>,
     event_log: event_log::EventLog,
     observables: Vec<Observable>,
@@ -838,6 +840,7 @@ impl VirtualHost {
             limits.max_total_evidence_bytes,
             content::ContentStoreConfig::default(),
         );
+        let memory_budget = memory::MemoryBudget::new(limits.max_accounted_memory_bytes);
         Self {
             platform,
             clock_source: ClockSource::Deterministic,
@@ -848,6 +851,7 @@ impl VirtualHost {
                 limits.max_event_subscriber_queue,
             ),
             limits,
+            memory_budget,
             trace: Vec::new(),
             observables: Vec::new(),
             artifacts: Vec::new(),
@@ -2729,6 +2733,10 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn memory_budget(&self) -> Option<&memory::MemoryBudget> {
+        Some(&self.memory_budget)
+    }
+
     fn platform(&self) -> HostPlatform {
         self.platform
     }

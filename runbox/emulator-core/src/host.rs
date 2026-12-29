@@ -9,6 +9,11 @@ use super::{
 pub trait Host {
     fn limits(&self) -> &AnalysisLimits;
 
+    /// Shared budget for explicitly accounted allocations, when supported.
+    fn memory_budget(&self) -> Option<&crate::memory::MemoryBudget> {
+        None
+    }
+
     /// Platform whose virtual filesystem semantics this host models.
     fn platform(&self) -> HostPlatform {
         HostPlatform::Windows

@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use emulator_core::{AnalysisLimits, EventKind, NetworkResponse, VirtualHost};
+use emulator_core::{AnalysisLimits, EventKind, Host, NetworkResponse, VirtualHost};
 use powershell_emulator::PowerShellEmulator;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
@@ -391,6 +391,39 @@ fn memory_stream_setlength_allows_boundary_growth_and_large_shrinks() {
         .unwrap();
     assert_eq!(result.stdout, ["AQIAAA==", "AQIDBAU="]);
     assert_eq!(host.snapshot().limits_reached, 0);
+}
+
+#[test]
+fn zip_staging_shares_accounted_memory_and_releases_it_on_failure() {
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    archive
+        .start_file("file.txt", zip::write::FileOptions::default())
+        .unwrap();
+    archive.write_all(b"data").unwrap();
+    let bytes = archive.finish().unwrap().into_inner();
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(6),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\archive.zip", &bytes)
+        .unwrap();
+    let reservation = host.memory_budget().unwrap().reserve(3).unwrap();
+    let script = r"Expand-Archive -Path 'C:\Temp\archive.zip' -DestinationPath 'C:\out'";
+    PowerShellEmulator::new()
+        .emulate(script, &mut host, 0)
+        .unwrap();
+    assert!(host.virtual_file(r"C:\out\file.txt").is_none());
+    assert_eq!(host.memory_budget().unwrap().used(), 3);
+    assert!(host.snapshot().limits_reached > 0);
+    drop(reservation);
+    PowerShellEmulator::new()
+        .emulate(script, &mut host, 0)
+        .unwrap();
+    assert_eq!(
+        host.virtual_file(r"C:\out\file.txt"),
+        Some(b"data".as_slice())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
 }
 
 #[test]

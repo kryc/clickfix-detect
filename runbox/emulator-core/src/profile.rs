@@ -16,6 +16,9 @@ pub struct AnalysisLimits {
     pub max_artifacts: usize,
     pub max_total_artifact_bytes: usize,
     pub max_total_evidence_bytes: usize,
+    /// Limit bytes explicitly accounted by cooperating Runbox components.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_accounted_memory_bytes: Option<usize>,
     pub max_virtual_files: usize,
     pub max_open_virtual_files: usize,
     pub max_total_virtual_file_bytes: usize,
@@ -48,6 +51,7 @@ impl Default for AnalysisLimits {
             max_artifacts: 256,
             max_total_artifact_bytes: 16 * 1024 * 1024,
             max_total_evidence_bytes: 16 * 1024 * 1024,
+            max_accounted_memory_bytes: None,
             max_virtual_files: 1_024,
             max_open_virtual_files: 1_024,
             max_total_virtual_file_bytes: 16 * 1024 * 1024,

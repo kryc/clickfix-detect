@@ -35,6 +35,10 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn memory_budget(&self) -> Option<&emulator_core::memory::MemoryBudget> {
+        self.host.memory_budget()
+    }
+
     fn platform(&self) -> HostPlatform {
         self.host.platform()
     }
