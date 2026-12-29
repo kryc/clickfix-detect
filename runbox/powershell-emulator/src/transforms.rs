@@ -279,9 +279,14 @@ pub(crate) fn gzip_compress(input: &[u8]) -> io::Result<Vec<u8>> {
 
 fn read_decompressed(
     reader: impl Read,
+    input_len: usize,
     limit: usize,
     budget: Option<&MemoryBudget>,
 ) -> Result<Vec<u8>, DecompressionError> {
+    let _input_reservation = budget
+        .map(|budget| budget.reserve(input_len))
+        .transpose()
+        .map_err(|_| DecompressionError::Limit)?;
     read_bounded(reader, limit, budget).map_err(|error| match error {
         BoundedReadError::Io(error) => DecompressionError::Io(error),
         BoundedReadError::Limit => DecompressionError::Limit,
@@ -294,7 +299,7 @@ pub(crate) fn gzip_decompress(
     limit: usize,
     budget: Option<&MemoryBudget>,
 ) -> Result<Vec<u8>, DecompressionError> {
-    read_decompressed(GzDecoder::new(input), limit, budget)
+    read_decompressed(GzDecoder::new(input), input.len(), limit, budget)
 }
 
 pub(crate) fn zlib_compress(input: &[u8]) -> io::Result<Vec<u8>> {
@@ -308,7 +313,7 @@ pub(crate) fn zlib_decompress(
     limit: usize,
     budget: Option<&MemoryBudget>,
 ) -> Result<Vec<u8>, DecompressionError> {
-    read_decompressed(ZlibDecoder::new(input), limit, budget)
+    read_decompressed(ZlibDecoder::new(input), input.len(), limit, budget)
 }
 
 pub(crate) fn reverse_string(input: &str) -> String {
@@ -565,11 +570,39 @@ mod tests {
     }
 
     #[test]
+    fn decompression_input_and_output_share_memory_budget() {
+        let input = vec![b'a'; 9_000];
+        for (compressed, gzip) in [
+            (gzip_compress(&input).unwrap(), true),
+            (zlib_compress(&input).unwrap(), false),
+        ] {
+            let decompress = |budget: &MemoryBudget| {
+                if gzip {
+                    gzip_decompress(&compressed, input.len(), Some(budget))
+                } else {
+                    zlib_decompress(&compressed, input.len(), Some(budget))
+                }
+            };
+            let total = compressed.len() + input.len();
+            let budget = MemoryBudget::new(Some(total - 1));
+            assert!(matches!(
+                decompress(&budget),
+                Err(DecompressionError::Limit)
+            ));
+            assert_eq!(budget.used(), 0);
+
+            let budget = MemoryBudget::new(Some(total));
+            assert_eq!(decompress(&budget).unwrap(), input);
+            assert_eq!(budget.used(), 0);
+        }
+    }
+
+    #[test]
     fn decompression_reservations_release_at_exact_limit_and_on_error() {
         let input = vec![b'a'; 9_000];
         let gzip = gzip_compress(&input).unwrap();
         let zlib = zlib_compress(&input).unwrap();
-        let budget = MemoryBudget::new(Some(input.len() + 1));
+        let budget = MemoryBudget::new(Some(input.len() + gzip.len().max(zlib.len()) + 1));
         let held = budget.reserve(1).unwrap();
         assert_eq!(
             gzip_decompress(&gzip, input.len(), Some(&budget)).unwrap(),
@@ -582,10 +615,12 @@ mod tests {
         );
         assert_eq!(budget.used(), 1);
         let extra = budget.reserve(1).unwrap();
-        assert!(matches!(
-            gzip_decompress(&gzip, input.len(), Some(&budget)),
-            Err(DecompressionError::Limit)
-        ));
+        let limited = if gzip.len() >= zlib.len() {
+            gzip_decompress(&gzip, input.len(), Some(&budget))
+        } else {
+            zlib_decompress(&zlib, input.len(), Some(&budget))
+        };
+        assert!(matches!(limited, Err(DecompressionError::Limit)));
         assert_eq!(budget.used(), 2);
         drop(extra);
         drop(held);

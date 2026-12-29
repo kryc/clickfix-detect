@@ -233,6 +233,39 @@ fn powershell_decompression_uses_shared_memory_budget() {
 }
 
 #[test]
+fn powershell_decompression_accounts_for_live_compressed_input() {
+    let data = vec![b'a'; 128];
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(&data).unwrap();
+    let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    zlib.write_all(&data).unwrap();
+    for (bytes, type_name) in [
+        (gzip.finish().unwrap(), "GzipStream"),
+        (zlib.finish().unwrap(), "ZlibStream"),
+    ] {
+        let payload = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        for operation in [
+            format!("$data = [Convert]::FromBase64String('{payload}'); $result = [IO.Compression.{type_name}]::Decompress($data)"),
+            format!("$data = [Convert]::FromBase64String('{payload}'); $result = New-Object -TypeName IO.Compression.{type_name} -ArgumentList $data"),
+            format!("$result = '{payload}'"),
+        ] {
+            for (limit, expected) in [(bytes.len() + data.len() - 1, "limited"), (bytes.len() + data.len(), "ok")] {
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_accounted_memory_bytes: Some(limit),
+                    ..AnalysisLimits::default()
+                });
+                let script = format!("try {{ {operation}; Write-Output 'ok' }} catch {{ Write-Output 'limited' }}");
+                let result = PowerShellEmulator::new()
+                    .emulate(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout, [expected], "{type_name}: {operation}");
+                assert_eq!(host.memory_budget().unwrap().used(), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn powershell_decompression_respects_artifact_byte_limit() {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&[b'a'; 6_000]).unwrap();

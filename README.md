@@ -406,8 +406,8 @@ comparison and inspection, displaced- and deleted-file staging, virtual-file
 inspection, read buffers and decompressed chunks use this budget, including
 unlinked files and live-file range reads. Fallible recursive deletion reports a
 memory limit when staging a child fails; earlier deletions remain in evidence.
-Bash gzip accounts for compressed input alongside decompressed output during
-expansion.
+Bash gzip and PowerShell gzip/zlib account for compressed input alongside
+decompressed output during expansion.
 Host-trait handle reads report a host memory-limit error. The read-only range
 accessor returns a memory-limit error without recording an event. With a
 configured memory limit, unlinked-file handle reads and positioned writes bypass
