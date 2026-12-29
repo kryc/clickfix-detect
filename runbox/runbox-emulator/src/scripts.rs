@@ -360,7 +360,7 @@ impl Runbox {
         };
         let (content, _reservation) = if matches!(
             extension.as_str(),
-            "ps1" | "sh" | "command" | "cmd" | "bat" | "js"
+            "ps1" | "sh" | "command" | "cmd" | "bat" | "js" | "vbs"
         ) {
             let (script, reservation) = self.stage_process_script(
                 &bytes,

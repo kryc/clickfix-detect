@@ -46,6 +46,7 @@ move the relevant entries into a dated section.
 - Account for Bash `-c` command text alongside inherited stdin.
 - Account for decoded text of associated script launches.
 - Account for decoded text of associated JScript launches.
+- Account for decoded text of associated VBScript launches.
 - Propagate WScript and MSHTA virtual-file resource errors.
 - Account for decoded WScript and MSHTA virtual-file text.
 - Account for PowerShell script text decoded from stdin during process execution.
