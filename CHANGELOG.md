@@ -37,6 +37,7 @@ move the relevant entries into a dated section.
 - Continue positional batch calls after literal `echo` command prefixes.
 - Continue safely expanded batch labels in pipelines without growing the native stack.
 - Account for cmd console input staging in the soft memory budget.
+- Account for cmd command text alongside inherited stdin.
 - Account for inherited and piped cmd child input staging in the soft memory budget.
 - Account for associated batch-script input staging in the soft memory budget.
 - Account for inherited Bash input across cooperative scheduler slices.

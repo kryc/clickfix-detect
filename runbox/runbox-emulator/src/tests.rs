@@ -3363,15 +3363,65 @@ fn powershell_console_input_staging_respects_memory_budget() {
 }
 
 #[test]
+fn cmd_command_and_stdin_share_memory_budget() {
+    let command = "echo test";
+    let input = b"input";
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(
+                    command.len() + input.len() - usize::from(!enough),
+                ),
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), "echo".into(), "test".into()],
+                command_line: "cmd command memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: input.to_vec(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if enough {
+                assert_eq!(result.unwrap().stdout, b"test\n");
+            } else {
+                assert!(matches!(result, Err(true)));
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn cmd_console_input_staging_respects_memory_budget() {
+    let command = "echo test";
     for scheduled in [false, true] {
         let mut runbox = Runbox::new(AnalysisLimits {
-            max_accounted_memory_bytes: Some(5),
+            max_accounted_memory_bytes: Some(command.len() + 5),
             ..AnalysisLimits::default()
         });
         let intent = ProcessIntent {
             program: "cmd.exe".into(),
-            args: vec!["/c".into(), "echo test".into()],
+            args: vec!["/c".into(), command.into()],
             command_line: "cmd console input memory test".into(),
             origin: "test".into(),
             depth: 0,
@@ -3393,13 +3443,13 @@ fn cmd_console_input_staging_respects_memory_budget() {
         }
     }
     let mut runbox = Runbox::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
+        max_accounted_memory_bytes: Some(command.len() + 6),
         ..AnalysisLimits::default()
     });
     let result = runbox
         .process_request(ProcessIntent {
             program: "cmd.exe".into(),
-            args: vec!["/c".into(), "echo test".into()],
+            args: vec!["/c".into(), command.into()],
             command_line: "cmd console input boundary test".into(),
             origin: "test".into(),
             depth: 0,
@@ -3415,14 +3465,15 @@ fn cmd_console_input_staging_respects_memory_budget() {
 
 #[test]
 fn cmd_child_input_staging_shares_parent_memory_budget() {
+    let command = "findstr abc";
     for scheduled in [false, true] {
         let mut runbox = Runbox::new(AnalysisLimits {
-            max_accounted_memory_bytes: Some(6),
+            max_accounted_memory_bytes: Some(command.len() + 11),
             ..AnalysisLimits::default()
         });
         let intent = ProcessIntent {
             program: "cmd.exe".into(),
-            args: vec!["/c".into(), "findstr abc".into()],
+            args: vec!["/c".into(), command.into()],
             command_line: "cmd child input memory test".into(),
             origin: "test".into(),
             depth: 0,

@@ -18,7 +18,12 @@ impl Runbox {
                 argument.eq_ignore_ascii_case("/c") || argument.eq_ignore_ascii_case("/k")
             })
             .map_or(0, |index| index + 1);
-        let command = arguments[command_start..].join(" ");
+        let (command, _command_reservation) = self.stage_process_command(
+            arguments[command_start..].iter().map(String::as_str),
+            Engine::Cmd,
+            depth,
+            "cmd command memory limit reached",
+        )?;
         if command.trim().is_empty() {
             self.host
                 .unsupported(Engine::Cmd, depth, "cmd.exe command was empty");
