@@ -74,6 +74,7 @@ impl Runbox {
                     script.clone(),
                     shell.into(),
                     arguments[index + 2..].to_vec(),
+                    None,
                 )
                 .map(Some);
         }
@@ -112,7 +113,13 @@ impl Runbox {
                 }
                 Err(error) => return Err(error.into()),
             };
-            let script = String::from_utf8_lossy(&bytes);
+            let (script, script_reservation) = self.stage_process_script(
+                &bytes,
+                Engine::Bash,
+                depth,
+                "Bash script memory limit reached",
+            )?;
+            drop(bytes);
             self.host.add_artifact(
                 ArtifactKind::Script,
                 "shell-script.sh",
@@ -124,9 +131,10 @@ impl Runbox {
             return self
                 .bash_launch_with_stdin(
                     intent,
-                    script.into_owned(),
+                    script,
                     path.clone(),
                     arguments[index + 1..].to_vec(),
+                    script_reservation,
                 )
                 .map(Some);
         }
@@ -170,12 +178,14 @@ impl Runbox {
         script: String,
         name: String,
         arguments: Vec<String>,
+        script_reservation: Option<emulator_core::memory::MemoryReservation>,
     ) -> Result<BashLaunch, RunboxError> {
-        let (stdin, stdin_reservation) = self.stage_process_stdin(
+        let (stdin, stdin_reservation) = self.stage_process_stdin_with_reservation(
             &intent.stdin,
             Engine::Bash,
             intent.depth,
             "Bash stdin memory limit reached",
+            script_reservation,
         )?;
         Ok(BashLaunch {
             script,

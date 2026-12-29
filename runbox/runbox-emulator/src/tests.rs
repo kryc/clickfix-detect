@@ -3440,6 +3440,60 @@ fn bash_script_from_stdin_respects_memory_budget() {
 }
 
 #[test]
+fn bash_script_file_and_stdin_share_memory_budget() {
+    let script = b"echo first; echo second\n";
+    let input = b"input";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(script.len() + input.len() - 1),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/test.sh", script)
+            .unwrap();
+        let mut intent = scheduled_bash("");
+        intent.args = vec!["/test.sh".into()];
+        intent.stdin = input.to_vec();
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(script.len() + input.len()),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/test.sh", script)
+        .unwrap();
+    let mut intent = scheduled_bash("");
+    intent.args = vec!["/test.sh".into()];
+    intent.stdin = input.to_vec();
+    runbox.process_intent(intent).unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        script.len() + input.len()
+    );
+    let second = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(second.result.unwrap().stdout, b"first\nsecond\n");
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn bash_read_preserves_carriage_returns_through_runbox() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

@@ -55,11 +55,25 @@ impl Runbox {
         depth: usize,
         message: &str,
     ) -> Result<(Vec<u8>, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
-        let reservation = self
-            .host
-            .memory_budget()
-            .map(|budget| budget.reserve(stdin.len()))
-            .transpose();
+        self.stage_process_stdin_with_reservation(stdin, engine, depth, message, None)
+    }
+
+    pub(crate) fn stage_process_stdin_with_reservation(
+        &mut self,
+        stdin: &[u8],
+        engine: Engine,
+        depth: usize,
+        message: &str,
+        reservation: Option<emulator_core::memory::MemoryReservation>,
+    ) -> Result<(Vec<u8>, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
+        let reservation = if let Some(mut reservation) = reservation {
+            reservation.grow(stdin.len()).map(|()| Some(reservation))
+        } else {
+            self.host
+                .memory_budget()
+                .map(|budget| budget.reserve(stdin.len()))
+                .transpose()
+        };
         let Ok(reservation) = reservation else {
             self.host.record_resource_limit(engine, depth, message);
             return Err(HostError::MemoryLimit.into());
