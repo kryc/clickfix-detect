@@ -1008,6 +1008,10 @@ pub(super) fn chmod(
     }
     let mut errors = Vec::new();
     for path in &arguments[1..] {
+        if path.is_empty() {
+            errors.push("chmod: '': No such file or directory".into());
+            continue;
+        }
         let path = emulator.runtime.resolve_access_path(path);
         let update =
             match emulator_core::permissions::apply_to_path(host, &path, mode, Engine::Bash, depth)

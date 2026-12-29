@@ -487,6 +487,22 @@ fn directory_commands_reject_empty_operands() {
 }
 
 #[test]
+fn chmod_empty_operand_does_not_change_working_directory() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/work").unwrap();
+    host.add_virtual_file("/tmp/target", b"data").unwrap();
+    let original = host.virtual_directory_mode("/tmp/work");
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/tmp/work");
+    let result = emulator
+        .emulate("chmod 000 '' /tmp/target", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(host.virtual_directory_mode("/tmp/work"), original);
+    assert_eq!(host.virtual_file_mode("/tmp/target"), Some(0));
+}
+
+#[test]
 fn bash_paths_preserve_spaces_in_quoted_file_operands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"parent").unwrap();

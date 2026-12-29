@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject empty Bash `chmod` operands without changing the current directory.
 - Reject empty Bash `mkdir` and `rmdir` operands.
 - Parse Bash `rm` flags separately from filenames.
 - Prevent empty Bash `rm` operands from removing the current directory.

@@ -80,6 +80,7 @@ Bash `ls` rejects an explicitly empty operand instead of listing the current dir
 Bash `rm` never interprets an empty operand as the current directory.
 Bash `rm` recognizes force and recursive flags only in the option portion.
 Bash `mkdir` and `rmdir` reject empty directory operands.
+Bash `chmod` rejects empty operands without changing the current directory.
 Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
