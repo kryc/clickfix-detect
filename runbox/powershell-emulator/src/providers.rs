@@ -1032,7 +1032,7 @@ impl PowerShellEmulator {
                 Ok(bytes) => bytes,
                 Err(HostError::AccessDenied) => {
                     let command = if move_item { "Move-Item" } else { "Copy-Item" };
-                    self.content_read_error(
+                    self.file_operation_error(
                         format!("{command}: access denied: {}", source.path),
                         arguments,
                         host,
@@ -1057,13 +1057,15 @@ impl PowerShellEmulator {
             if move_item {
                 finish_move(host, &source.path, &destination_path, depth)?;
             } else {
-                host.write_file(
+                if !self.write_copy_file(
                     &destination_path,
                     bytes.as_deref().expect("copy source was read"),
-                    false,
-                    Engine::PowerShell,
+                    arguments,
+                    host,
                     depth,
-                )?;
+                )? {
+                    return Ok(Some(Value::Null));
+                }
                 if let Some(attributes) = host.file_attributes(&source.path) {
                     host.set_file_attributes(
                         &destination_path,
@@ -1176,7 +1178,9 @@ impl PowerShellEmulator {
             } else if let Some(bytes) =
                 self.read_content_file("Copy-Item", file, arguments, host, depth)?
             {
-                host.write_file(&target, &bytes, false, Engine::PowerShell, depth)?;
+                if !self.write_copy_file(&target, &bytes, arguments, host, depth)? {
+                    continue;
+                }
                 if let Some(attributes) = host.file_attributes(file) {
                     host.set_file_attributes(&target, attributes, Engine::PowerShell, depth)?;
                 }
@@ -1195,6 +1199,29 @@ impl PowerShellEmulator {
             }
         }
         Ok(Some(Value::String(destination_root)))
+    }
+
+    fn write_copy_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<bool, PowerShellError> {
+        match host.write_file(path, bytes, false, Engine::PowerShell, depth) {
+            Ok(()) => Ok(true),
+            Err(HostError::AccessDenied) => {
+                self.file_operation_error(
+                    format!("Copy-Item: access denied: {path}"),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn filesystem_directory_exists(&self, path: &str, host: &mut dyn Host, depth: usize) -> bool {

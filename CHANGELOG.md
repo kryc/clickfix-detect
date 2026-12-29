@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report PowerShell `Copy-Item` destination access failures without aborting by default.
 - Report unreadable PowerShell `Copy-Item` sources and honor `-ErrorAction`.
 - Rename unreadable virtual files with PowerShell `Rename-Item`.
 - Move unreadable virtual files with PowerShell `Move-Item`.

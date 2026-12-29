@@ -161,7 +161,7 @@ impl PowerShellEmulator {
             Err(HostError::AccessDenied) => "access denied",
             Err(error) => return Err(error.into()),
         };
-        self.content_read_error(
+        self.file_operation_error(
             format!("{command}: {reason}: {path}"),
             arguments,
             host,
@@ -170,7 +170,7 @@ impl PowerShellEmulator {
         Ok(None)
     }
 
-    pub(crate) fn content_read_error(
+    pub(crate) fn file_operation_error(
         &mut self,
         message: String,
         arguments: &[String],
