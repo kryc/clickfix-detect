@@ -30,6 +30,8 @@ unexpected trailing expression tokens as syntax errors.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.
+`Get-Random -Count` is bounded by the configured iteration limit and records
+limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the
 remaining extended commands.
 Standalone batch `CALL :label` lines use iterative continuations, including

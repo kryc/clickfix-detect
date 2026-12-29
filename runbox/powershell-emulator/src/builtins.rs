@@ -144,8 +144,26 @@ impl PowerShellEmulator {
                 let minimum = numeric_argument(arguments, &["-minimum"]).unwrap_or_default();
                 let maximum = numeric_argument(arguments, &["-maximum"]).unwrap_or(2_147_483_647);
                 let count = numeric_argument(arguments, &["-count"]).unwrap_or(1);
+                let accepted = count.min(host.limits().max_loop_iterations);
+                if accepted < count {
+                    host.record_resource_limit(
+                        Engine::PowerShell,
+                        depth,
+                        "Get-Random count exceeds the iteration limit",
+                    );
+                }
                 let mut values = Vec::new();
-                for _ in 0..count {
+                if values.try_reserve_exact(accepted).is_err() {
+                    host.record_resource_limit(
+                        Engine::PowerShell,
+                        depth,
+                        "Get-Random could not allocate its result",
+                    );
+                    return Err(PowerShellError::Evaluation(
+                        "Get-Random could not allocate its result".into(),
+                    ));
+                }
+                for _ in 0..accepted {
                     let (random, from_host) = self.next_random(host)?;
                     let width = maximum.saturating_sub(minimum).max(1);
                     let offset = if from_host {

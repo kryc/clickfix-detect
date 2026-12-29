@@ -513,6 +513,63 @@ fn caps_adversarial_ranges_and_repetition() {
 }
 
 #[test]
+fn get_random_count_respects_iteration_limit_even_without_trace() {
+    let mut at_limit = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: 3,
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = PowerShellEmulator::new()
+        .emulate("Get-Random -Count 3", &mut at_limit, 0)
+        .unwrap();
+    assert!(matches!(
+        result.last_value,
+        Some(powershell_emulator::Value::Array(values)) if values.len() == 3
+    ));
+    let trace_limits = at_limit.snapshot().limits_reached;
+
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: 3,
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = emulator
+        .emulate("Get-Random -Count 4", &mut host, 0)
+        .unwrap();
+    assert!(matches!(
+        result.last_value,
+        Some(powershell_emulator::Value::Array(values)) if values.len() == 3
+    ));
+    assert_eq!(host.snapshot().limits_reached, trace_limits + 1);
+
+    let mut zero_limit = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = PowerShellEmulator::new()
+        .emulate("Get-Random -Count 4", &mut zero_limit, 0)
+        .unwrap();
+    assert!(matches!(
+        result.last_value,
+        Some(powershell_emulator::Value::Array(values)) if values.is_empty()
+    ));
+    assert_eq!(zero_limit.snapshot().limits_reached, 1);
+
+    let mut allocation_host = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: usize::MAX,
+        ..AnalysisLimits::default()
+    });
+    let result = PowerShellEmulator::new().emulate(
+        &format!("Get-Random -Count {}", usize::MAX),
+        &mut allocation_host,
+        0,
+    );
+    assert!(result.is_err());
+    assert_eq!(allocation_host.snapshot().limits_reached, 1);
+}
+
+#[test]
 fn compares_values_with_type_literals() {
     let (stdout, _) = emulate(
         r"
