@@ -128,12 +128,19 @@ impl Runbox {
         let path = &self.resolve_launch_path(&intent.current_directory, path);
         match self.host.try_read_file(path, Engine::Runbox, depth) {
             Ok(Some(bytes)) => {
+                let (script, _reservation) = self.stage_process_script(
+                    &bytes,
+                    Engine::PowerShell,
+                    depth,
+                    "PowerShell script memory limit reached",
+                )?;
+                drop(bytes);
                 return self.emulate_powershell_with_stdin(
-                    &String::from_utf8_lossy(&bytes),
+                    &script,
                     &intent.current_directory,
                     &intent.stdin,
                     depth,
-                )
+                );
             }
             Err(HostError::AccessDenied | HostError::NotDirectory) => {
                 self.record_process_error(
