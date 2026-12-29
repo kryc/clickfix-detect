@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate PowerShell .NET text and encoding dispatch into focused handlers.
 - Process skipped conditional cmd call pipelines without growing the native stack.
 - Check PowerShell recursive removal paths before deleting descendants.
 - Check PowerShell recursive transfer destinations before normalizing parent components.

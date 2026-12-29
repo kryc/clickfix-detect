@@ -186,6 +186,8 @@ Bash file utility implementations are grouped in
 Bash text utility implementations are in `runbox/bash-emulator/src/builtins/text.rs`.
 PowerShell output-command dispatch lives in
 `runbox/powershell-emulator/src/builtins/output.rs`.
+PowerShell .NET text and encoding dispatch lives in
+`runbox/powershell-emulator/src/dotnet/text.rs`.
 Signature verification is isolated from script decoding and block parsing in
 `runbox/script-signature-inspector/src/verification.rs`.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every
