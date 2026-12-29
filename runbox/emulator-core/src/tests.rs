@@ -351,6 +351,24 @@ fn binary_inspection_tracks_prefix_across_file_mutations() {
 }
 
 #[test]
+fn move_to_script_extension_inspects_complete_content() {
+    let bytes = include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source.tmp", bytes).unwrap();
+    assert!(host.snapshot().script_signatures.is_empty());
+    assert!(host
+        .move_file("/tmp/source.tmp", "/tmp/script.ps1", Engine::Runbox, 0)
+        .unwrap());
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.script_signatures.len(), 1);
+    assert_eq!(host.virtual_file("/tmp/script.ps1"), Some(bytes.as_slice()));
+    assert!(snapshot.virtual_files.iter().any(|file| {
+        file.path == "/tmp/script.ps1"
+            && file.script_signature_sha256.as_deref() == Some(sha256_hex(bytes).as_str())
+    }));
+}
+
+#[test]
 fn script_signature_inspection_uses_original_bytes_and_caches_by_hash() {
     let bytes = include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");
     let limits = AnalysisLimits {

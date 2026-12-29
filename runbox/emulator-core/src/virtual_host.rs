@@ -478,14 +478,14 @@ impl Host for VirtualHost {
         if self.move_permission_denied(source, destination) {
             return Err(HostError::AccessDenied);
         }
-        let Some(bytes) = self
-            .files
-            .get(&source_key)
-            .map(|file| file.content.read())
-            .transpose()?
-        else {
+        let Some(source_file) = self.files.get(&source_key) else {
             return Ok(false);
         };
+        let source_len = source_file.content.len();
+        let needs_inspection = probe_format(&source_file.prefix).is_some()
+            || destination_key
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| script_extension_supported(extension));
         if self.directories.contains_key(&destination_key) {
             return Err(HostError::IsDirectory);
         }
@@ -496,7 +496,6 @@ impl Host for VirtualHost {
             return Err(HostError::AccessDenied);
         }
 
-        let source_file = &self.files[&source_key];
         let target_file = self.files.get(&destination_key);
         let target_len = target_file.map_or(0, |file| file.content.len());
         let open_target = target_file
@@ -517,14 +516,14 @@ impl Host for VirtualHost {
             return Err(HostError::FileLimit);
         }
         let retained_without_files = self.retained_file_bytes
-            - if source_file.baseline { 0 } else { bytes.len() }
+            - if source_file.baseline { 0 } else { source_len }
             - target_file
                 .filter(|file| !file.baseline)
                 .map_or(0, |file| file.content.len());
         let Some(total_bytes) = retained_without_files
-            .checked_add(bytes.len())
+            .checked_add(source_len)
             .filter(|total| {
-                bytes.len() <= self.limits.max_artifact_bytes
+                source_len <= self.limits.max_artifact_bytes
                     && *total <= self.limits.max_total_virtual_file_bytes
             })
         else {
@@ -535,6 +534,9 @@ impl Host for VirtualHost {
             );
             return Err(HostError::DiskFull);
         };
+        let bytes = needs_inspection
+            .then(|| source_file.content.read())
+            .transpose()?;
         let orphan_target = if let Some((id, bytes)) = open_target {
             let content_id = self
                 .evidence
@@ -599,10 +601,6 @@ impl Host for VirtualHost {
         let final_sha256 = file.sha256();
         self.file_paths_by_id
             .insert(file.id, destination_key.clone());
-        let needs_inspection = probe_format(&file.prefix).is_some()
-            || destination_key
-                .rsplit_once('.')
-                .is_some_and(|(_, extension)| script_extension_supported(extension));
         self.files.insert(destination_key.clone(), file);
         self.mark_parent_directory_modified(&source_key);
         self.mark_parent_directory_modified(&destination_key);
@@ -612,12 +610,12 @@ impl Host for VirtualHost {
         if prune_overwritten {
             self.live_chunks.prune();
         }
-        let binary_inspection_sha256 = needs_inspection
-            .then(|| self.inspect_binary_bytes(&destination_key, &bytes, engine, depth))
-            .flatten();
-        let script_signature_sha256 = needs_inspection
-            .then(|| self.inspect_script_signature_bytes(&destination_key, &bytes, engine, depth))
-            .flatten();
+        let binary_inspection_sha256 = bytes
+            .as_deref()
+            .and_then(|bytes| self.inspect_binary_bytes(&destination_key, bytes, engine, depth));
+        let script_signature_sha256 = bytes.as_deref().and_then(|bytes| {
+            self.inspect_script_signature_bytes(&destination_key, bytes, engine, depth)
+        });
         if let Some(file) = self.files.get_mut(&destination_key) {
             file.binary_inspection_sha256 =
                 binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
@@ -638,7 +636,7 @@ impl Host for VirtualHost {
                 format!("wrote virtual file {destination_key}"),
             )
             .with_data("path", &destination_key)
-            .with_data("bytes", bytes.len().to_string())
+            .with_data("bytes", source_len.to_string())
             .with_data("append", "false")
             .with_data("sha256", final_sha256),
         );

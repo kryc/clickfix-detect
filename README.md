@@ -216,6 +216,8 @@ The `VirtualHost` host-trait implementation lives in
 `runbox/emulator-core/src/virtual_host.rs`.
 Virtual-file and directory metadata operations are in
 `runbox/emulator-core/src/file_metadata.rs`.
+Virtual-file moves avoid decompressing source contents unless the destination
+requires inspection; displaced open files still retain their contents.
 PowerShell output-command dispatch lives in
 `runbox/powershell-emulator/src/builtins/output.rs`.
 PowerShell path-command dispatch lives in

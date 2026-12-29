@@ -1107,6 +1107,9 @@ impl VirtualHost {
     }
 
     fn files_have_equal_content(&self, source: &str, destination: &str) -> bool {
+        if source == destination {
+            return self.files.contains_key(source);
+        }
         self.files
             .get(source)
             .zip(self.files.get(destination))
