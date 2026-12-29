@@ -263,6 +263,42 @@ fn unreadable_files_still_have_metadata_but_cannot_be_read() {
 }
 
 #[test]
+fn glob_expansion_updates_readable_directory_access_time() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/glob/file.txt", b"data")
+        .unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/tmp/glob", original)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("echo /tmp/glob/*.txt", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["/tmp/glob/file.txt"]);
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/glob"),
+        Some(emulator_core::VirtualTimestamps {
+            accessed_millis: emulator_core::Host::virtual_time(&host).unix_millis,
+            ..original
+        })
+    );
+    host.set_virtual_directory_timestamps("/tmp/glob", original)
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/glob", 0o100).unwrap();
+    let result = BashEmulator::new()
+        .emulate("echo /tmp/glob/*.txt", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["/tmp/glob/*.txt"]);
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/glob"),
+        Some(original)
+    );
+}
+
+#[test]
 fn directory_listing_updates_access_time_only_when_readable() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/clock-dir").unwrap();

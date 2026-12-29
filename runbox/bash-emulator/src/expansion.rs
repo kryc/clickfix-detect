@@ -535,7 +535,7 @@ impl BashEmulator {
         if !host.can_search_path(&parent) {
             return Ok(vec![pattern.into()]);
         }
-        match host.check_directory_access(&parent, true, false) {
+        match host.access_directory_for_read(&parent, false) {
             Ok(_) => {}
             Err(HostError::AccessDenied) => return Ok(vec![pattern.into()]),
             Err(error) => return Err(error.into()),

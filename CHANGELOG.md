@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Track directory access times during Bash glob expansion.
 - Track directory access times for modeled external POSIX `ls` and `find`.
 - Track successful Bash directory listing access times.
 - Enforce parent-directory permissions during executable registration.
