@@ -528,28 +528,20 @@ impl CmdEmulator {
             return Ok(BatchCallStart::NotHandled);
         };
         let command = &parts[call_index].command;
-        let mut prefix = self.execute_program(
-            document,
-            &Program {
-                parts: parts[..pipeline_start].to_vec(),
-            },
-            host,
-            depth,
-        )?;
+        let mut prefix =
+            self.execute_program_parts(document, &parts[..pipeline_start], host, depth)?;
         if prefix.exited || self.has_batch_action() {
+            return Ok(BatchCallStart::Completed(prefix));
+        }
+        if !Self::chain_operator_runs(parts[pipeline_start].operator, prefix.code) {
+            let remaining = self.execute_program_parts(document, &parts[end..], host, depth)?;
+            Self::append_command_output(&mut prefix, remaining);
             return Ok(BatchCallStart::Completed(prefix));
         }
         let mut prelude = if call_index == pipeline_start {
             CommandOutput::default()
         } else {
-            self.execute_program(
-                document,
-                &Program {
-                    parts: parts[pipeline_start..call_index].to_vec(),
-                },
-                host,
-                depth,
-            )?
+            self.execute_program_parts(document, &parts[pipeline_start..call_index], host, depth)?
         };
         if prelude.exited || self.has_batch_action() {
             Self::append_command_output(&mut prefix, prelude);
@@ -626,9 +618,7 @@ impl CmdEmulator {
         let start = parts
             .windows(2)
             .position(|window| window[1].operator == ChainOperator::Pipe)?;
-        if parts[start].operator != ChainOperator::Always
-            || !Self::pipeline_stages_supported(document, &parts[..start], usize::MAX)
-        {
+        if !Self::pipeline_stages_supported(document, &parts[..start], usize::MAX) {
             return None;
         }
         let end = parts[start + 1..]
@@ -662,6 +652,23 @@ impl CmdEmulator {
                     && matches!(&part.command.kind, CommandKind::Simple { command, .. }
                         if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call")))
         })
+    }
+
+    fn execute_program_parts(
+        &mut self,
+        document: &ParsedDocument,
+        parts: &[ast::ChainPart],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<CommandOutput, CmdError> {
+        self.execute_program(
+            document,
+            &Program {
+                parts: parts.to_vec(),
+            },
+            host,
+            depth,
+        )
     }
 
     fn start_chained_batch_call(

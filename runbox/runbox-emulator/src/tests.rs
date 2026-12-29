@@ -5059,9 +5059,21 @@ fn batch_call_continuations_enter_pipelines() {
         ),
         (
             1,
-            "&& call :body | findstr needle",
+            "&& call :body | findstr needle & echo skipped",
             "echo needle",
-            vec!["setup"],
+            vec!["setup", "skipped"],
+        ),
+        (
+            1,
+            "|| call :body | findstr needle && echo matched",
+            "echo needle",
+            vec!["setup", "needle", "matched"],
+        ),
+        (
+            0,
+            "|| echo needle | call :body & echo skipped",
+            "findstr needle",
+            vec!["setup", "skipped"],
         ),
     ] {
         let mut results = Vec::new();
