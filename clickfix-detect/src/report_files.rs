@@ -126,6 +126,8 @@ mod tests {
             size: 5,
             sha256: "hash".into(),
             timestamps: emulator_core::VirtualTimestamps::default(),
+            attributes: emulator_core::VirtualFileAttributes::default(),
+            posix_mode: Some(0o644),
             text: Some("hello".into()),
             truncated: false,
             executable: true,
@@ -134,6 +136,15 @@ mod tests {
         };
         let mut before = serde_json::to_value(&file).unwrap();
         before.as_object_mut().unwrap().remove("timestamps");
+        before.as_object_mut().unwrap().remove("attributes");
+        before.as_object_mut().unwrap().remove("posix_mode");
+        let legacy_file: emulator_core::VirtualFileSnapshot =
+            serde_json::from_value(before.clone()).unwrap();
+        assert_eq!(
+            legacy_file.attributes,
+            emulator_core::VirtualFileAttributes::default()
+        );
+        assert_eq!(legacy_file.posix_mode, None);
         assert_eq!(
             serde_json::to_value(ReportVirtualFile::from(file)).unwrap(),
             before
@@ -142,9 +153,20 @@ mod tests {
         let directory = emulator_core::VirtualDirectorySnapshot {
             path: "/tmp".into(),
             timestamps: emulator_core::VirtualTimestamps::default(),
+            attributes: emulator_core::VirtualDirectoryAttributes::default(),
+            posix_mode: Some(0o755),
         };
         let mut before = serde_json::to_value(&directory).unwrap();
         before.as_object_mut().unwrap().remove("timestamps");
+        before.as_object_mut().unwrap().remove("attributes");
+        before.as_object_mut().unwrap().remove("posix_mode");
+        let legacy_directory: emulator_core::VirtualDirectorySnapshot =
+            serde_json::from_value(before.clone()).unwrap();
+        assert_eq!(
+            legacy_directory.attributes,
+            emulator_core::VirtualDirectoryAttributes::default()
+        );
+        assert_eq!(legacy_directory.posix_mode, None);
         assert_eq!(
             serde_json::to_value(ReportVirtualDirectory::from(directory)).unwrap(),
             before

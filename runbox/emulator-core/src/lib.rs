@@ -88,6 +88,10 @@ pub struct VirtualFileSnapshot {
     pub sha256: String,
     #[serde(default)]
     pub timestamps: VirtualTimestamps,
+    #[serde(default)]
+    pub attributes: VirtualFileAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub truncated: bool,
@@ -178,6 +182,10 @@ pub struct VirtualDirectorySnapshot {
     pub path: String,
     #[serde(default)]
     pub timestamps: VirtualTimestamps,
+    #[serde(default)]
+    pub attributes: VirtualDirectoryAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
 }
 
 /// Logical capacity of the host's single virtual volume.

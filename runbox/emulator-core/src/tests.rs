@@ -3378,3 +3378,35 @@ fn file_components_cannot_be_traversed_as_directories() {
     }
     assert!(!windows.directory_exists(r"C:\test-file"));
 }
+#[test]
+fn snapshots_preserve_file_and_directory_modes_and_attributes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let attributes = VirtualFileAttributes {
+        read_only: true,
+        hidden: true,
+        ..VirtualFileAttributes::default()
+    };
+    host.set_virtual_file_mode("/tmp/file", 0o640).unwrap();
+    host.set_virtual_directory_mode("/tmp/dir", 0o750).unwrap();
+    host.set_virtual_file_attributes("/tmp/file", attributes)
+        .unwrap();
+    host.set_virtual_directory_attributes("/tmp/dir", attributes)
+        .unwrap();
+    let snapshot = host.snapshot();
+    let file = snapshot
+        .virtual_files
+        .iter()
+        .find(|file| file.path == "/tmp/file")
+        .unwrap();
+    let directory = snapshot
+        .virtual_directories
+        .iter()
+        .find(|directory| directory.path == "/tmp/dir")
+        .unwrap();
+    assert_eq!(file.attributes, attributes);
+    assert_eq!(file.posix_mode, Some(0o640));
+    assert_eq!(directory.attributes, attributes);
+    assert_eq!(directory.posix_mode, Some(0o750));
+}

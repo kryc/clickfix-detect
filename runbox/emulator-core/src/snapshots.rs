@@ -217,6 +217,8 @@ impl VirtualHost {
                 size: file.content.len(),
                 sha256: file.sha256(),
                 timestamps: file.timestamps,
+                attributes: file.attributes,
+                posix_mode: Some(file.posix_mode),
                 text: String::from_utf8(
                     file.content
                         .read()
@@ -236,6 +238,8 @@ impl VirtualHost {
             .map(|(path, directory)| VirtualDirectorySnapshot {
                 path: path.clone(),
                 timestamps: directory.timestamps,
+                attributes: directory.attributes,
+                posix_mode: Some(directory.posix_mode),
             })
             .collect();
 
