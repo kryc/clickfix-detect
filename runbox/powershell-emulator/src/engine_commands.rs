@@ -217,7 +217,7 @@ impl PowerShellEmulator {
                     values.push(self.variables.get("input").cloned().unwrap_or(Value::Null));
                 }
                 for value in &values {
-                    self.stdout.push(value.as_string());
+                    self.push_stdout(value.as_string(), true);
                 }
                 host.emit(
                     TraceEvent::new(
@@ -241,15 +241,18 @@ impl PowerShellEmulator {
                 Ok(Some(output_value(&values).unwrap_or(Value::Null)))
             }
             "write-host" => {
+                let no_newline_index = find_switch(arguments, "-nonewline");
                 let output = arguments
                     .iter()
-                    .map(|argument| {
+                    .enumerate()
+                    .filter(|(index, _)| Some(*index) != no_newline_index)
+                    .map(|(_, argument)| {
                         self.eval_command_argument(parser, argument, host, depth)
                             .map(|value| value.as_string())
                     })
                     .collect::<Result<Vec<_>, _>>()?
                     .join(" ");
-                self.stdout.push(output.clone());
+                self.push_stdout(output.clone(), no_newline_index.is_none());
                 host.emit(
                     TraceEvent::new(
                         depth,

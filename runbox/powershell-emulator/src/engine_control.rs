@@ -19,19 +19,19 @@ fn value_from_outputs(mut output: Vec<Value>) -> Value {
     }
 }
 
-fn append_stdout(stdout: &mut Vec<String>, value: Value) {
-    match value {
-        Value::Null => {}
-        Value::Array(values) | Value::TypedArray { values, .. } => {
-            for value in values {
-                append_stdout(stdout, value);
-            }
-        }
-        value => stdout.push(value.as_string()),
-    }
-}
-
 impl PowerShellEmulator {
+    fn append_stdout(&mut self, value: Value) {
+        match value {
+            Value::Null => {}
+            Value::Array(values) | Value::TypedArray { values, .. } => {
+                for value in values {
+                    self.append_stdout(value);
+                }
+            }
+            value => self.push_stdout(value.as_string(), true),
+        }
+    }
+
     pub(crate) fn execute_source(
         &mut self,
         script: &str,
@@ -70,7 +70,7 @@ impl PowerShellEmulator {
                     if self.output_capture_depth == 0
                         && !self.statement_writes_stdout(parser, statement_text)
                     {
-                        append_stdout(&mut self.stdout, value);
+                        self.append_stdout(value);
                     }
                 }
             }

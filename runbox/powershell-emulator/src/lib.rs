@@ -72,6 +72,12 @@ pub struct PowerShellResult {
     pub exit_code: i32,
 }
 
+#[derive(Debug, Clone)]
+struct StdoutEntry {
+    text: String,
+    newline: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PowerShellParseSummary {
     pub bytes: usize,
@@ -103,7 +109,7 @@ pub struct PowerShellEmulator {
     location_stack: Vec<String>,
     temporary_file_counter: usize,
     web_sessions: HashMap<String, BTreeMap<String, Value>>,
-    stdout: Vec<String>,
+    stdout: Vec<StdoutEntry>,
     error_output: Vec<String>,
     emitted_values: Vec<Value>,
     output_capture_depth: usize,
@@ -225,6 +231,26 @@ impl PowerShellEmulator {
 
     pub fn drain_stdout(&mut self) -> Vec<String> {
         std::mem::take(&mut self.stdout)
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect()
+    }
+
+    /// Return the modeled stdout bytes without draining the output items.
+    #[must_use]
+    pub fn stdout_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for entry in &self.stdout {
+            bytes.extend_from_slice(entry.text.as_bytes());
+            if entry.newline {
+                bytes.push(b'\n');
+            }
+        }
+        bytes
+    }
+
+    fn push_stdout(&mut self, text: String, newline: bool) {
+        self.stdout.push(StdoutEntry { text, newline });
     }
 
     #[must_use]
@@ -295,7 +321,7 @@ impl PowerShellEmulator {
             _ => 0,
         };
         Ok(PowerShellResult {
-            stdout: self.stdout.clone(),
+            stdout: self.stdout.iter().map(|entry| entry.text.clone()).collect(),
             last_value,
             exit_code,
         })
@@ -660,6 +686,29 @@ mod tests {
         let intents = host.take_process_intents();
         assert_eq!(intents.len(), 1);
         assert_eq!(intents[0].args, ["/c echo %PATH% & literal"]);
+    }
+
+    #[test]
+    fn stdout_bytes_preserve_host_newlines_and_drain_with_output_items() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let mut emulator = PowerShellEmulator::new();
+
+        let result = emulator
+            .emulate(
+                "Write-Host -NoNewline 'café'; Write-Host '!'; Write-Output 'done'",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout, ["café", "!", "done"]);
+        assert_eq!(emulator.stdout_bytes(), "café!\ndone\n".as_bytes());
+        assert_eq!(emulator.drain_stdout(), ["café", "!", "done"]);
+        assert!(emulator.stdout_bytes().is_empty());
+
+        emulator
+            .emulate("Write-Host -NoNewline 'next'", &mut host, 0)
+            .unwrap();
+        assert_eq!(emulator.stdout_bytes(), b"next");
     }
 
     #[test]

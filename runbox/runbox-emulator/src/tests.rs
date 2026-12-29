@@ -1927,6 +1927,47 @@ fn powershell_launch_errors_fail_without_depending_on_trace() {
 }
 
 #[test]
+fn powershell_child_stdout_preserves_no_newline() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    for (script, expected) in [
+        ("Write-Host -NoNewline 'a'", b"a".as_slice()),
+        (
+            "Write-Host 'a' -NoNewline; Write-Host 'b'; Write-Output 'c'",
+            b"ab\nc\n".as_slice(),
+        ),
+        ("Write-Output 'a'; Write-Host 'b'", b"a\nb\n".as_slice()),
+    ] {
+        for scheduled in [false, true] {
+            let intent = ProcessIntent {
+                program: "powershell".into(),
+                args: vec!["-Command".into(), script.into()],
+                command_line: "powershell".into(),
+                origin: "test".into(),
+                depth: 1,
+                stdin: Vec::new(),
+                current_directory: r"C:\Temp".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected, "{script}, scheduled {scheduled}");
+        }
+    }
+}
+
+#[test]
 fn powershell_child_exit_status_is_preserved_without_tracing() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,

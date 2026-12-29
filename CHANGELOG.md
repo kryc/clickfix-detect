@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve PowerShell `Write-Host -NoNewline` in child stdout bytes.
 - Keep PowerShell `exit` values out of the success output stream.
 - Preserve PowerShell `exit` values in child process results.
 - Report PowerShell child launch errors through stderr and nonzero exit status.

@@ -248,6 +248,9 @@ PowerShell launch errors likewise return diagnostics and nonzero status,
 including missing or unreadable files and invalid or missing command arguments.
 PowerShell `exit` values propagate to Runbox child process results.
 Exit values are not written to the PowerShell success stream.
+PowerShell `Write-Host -NoNewline` preserves the missing newline in child
+stdout; `PowerShellEmulator::stdout_bytes` exposes the modeled bytes while
+`drain_stdout` retains its output-item interface.
 On POSIX platforms, explicit process paths also require searchable parent
 directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield
@@ -286,8 +289,9 @@ Bash `uniq` reports a denied output file as a command failure.
 `ProcessResult::stdout` and `stderr` are byte streams, with lossy
 `stdout_lines()` and `stderr_lines()` helpers for text consumers.
 `BashResult` exposes `stdout_bytes` and `stderr_bytes` when available.
-Text-oriented process models reconstruct their output bytes from lines;
-Bash and POSIX Base64 preserve exact modeled binary output.
+Many text-oriented process models reconstruct their output bytes from lines;
+Bash and POSIX Base64 preserve exact modeled binary output. PowerShell's
+modeled text output uses UTF-8 and LF for output items with a newline.
 The Bash and POSIX Base64 models produce no output for empty input. Within
 Bash, stderr redirections retain binary bytes and final-newline fidelity.
 Output descriptor duplication follows redirection order; the model does not

@@ -334,11 +334,11 @@ impl PowerShellEmulator {
                 Some(Value::Null)
             }
             "hostname" => {
-                self.stdout.push("ANALYSIS-HOST".into());
+                self.push_stdout("ANALYSIS-HOST".into(), true);
                 Some(Value::String("ANALYSIS-HOST".into()))
             }
             "whoami" => {
-                self.stdout.push(r"analysis\user".into());
+                self.push_stdout(r"analysis\user".into(), true);
                 Some(Value::String(r"analysis\user".into()))
             }
             "invoke-cimmethod" | "invoke-wmimethod" => {
