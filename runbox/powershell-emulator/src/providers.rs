@@ -1040,6 +1040,19 @@ impl PowerShellEmulator {
                     )?;
                     return Ok(Some(Value::Null));
                 }
+                Err(HostError::NotDirectory) => {
+                    let command = if move_item { "Move-Item" } else { "Copy-Item" };
+                    self.file_operation_error(
+                        format!(
+                            "{command}: path component is not a directory: {}",
+                            source.path
+                        ),
+                        arguments,
+                        host,
+                        depth,
+                    )?;
+                    return Ok(Some(Value::Null));
+                }
                 Err(error) => return Err(error.into()),
             }
         };
@@ -1221,6 +1234,15 @@ impl PowerShellEmulator {
             Err(HostError::AccessDenied) => {
                 self.file_operation_error(
                     format!("Copy-Item: access denied: {path}"),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                Ok(false)
+            }
+            Err(HostError::NotDirectory) => {
+                self.file_operation_error(
+                    format!("Copy-Item: path component is not a directory: {path}"),
                     arguments,
                     host,
                     depth,
