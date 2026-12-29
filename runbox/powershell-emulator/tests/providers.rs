@@ -1058,6 +1058,50 @@ fn move_item_does_not_require_file_read_permission() {
 }
 
 #[test]
+fn dotnet_getfiles_lists_only_direct_files_in_the_requested_directory() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"/tmp/base/one\name", b"one")
+        .unwrap();
+    host.add_virtual_file("/tmp/base/sub/nested", b"nested")
+        .unwrap();
+    host.add_virtual_file("/tmp/base-sibling/other", b"other")
+        .unwrap();
+    host.add_virtual_file("/tmp/locked/file", b"private")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0).unwrap();
+    let result = emulator
+        .emulate(
+            r"
+            [IO.Directory]::GetFiles('/tmp/base')
+            try { [IO.Directory]::GetFiles('/tmp/missing') }
+            catch { Write-Output 'missing' }
+            try { [IO.Directory]::GetFiles('/tmp/locked') }
+            catch { Write-Output 'denied' }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, [r"/tmp/base/one\name", "missing", "denied"]);
+}
+
+#[test]
+fn dotnet_getfiles_preserves_windows_directory_boundaries() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\base\one", b"one").unwrap();
+    host.add_virtual_file(r"C:\Temp\base\sub\nested", b"nested")
+        .unwrap();
+    host.add_virtual_file(r"C:\Temp\base-sibling\other", b"other")
+        .unwrap();
+    let result = emulator
+        .emulate(r"[IO.Directory]::GetFiles('C:\Temp\base')", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, [r"c:\temp\base\one"]);
+}
+
+#[test]
 fn dotnet_create_directory_creates_virtual_directory_and_reports_errors() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

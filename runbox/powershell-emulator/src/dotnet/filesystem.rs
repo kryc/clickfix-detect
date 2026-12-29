@@ -69,9 +69,26 @@ impl PowerShellEmulator {
             }
             ("io.directory", "getfiles") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
+                if !host.access_directory_for_read(&path, true)? {
+                    return Err(PowerShellError::Evaluation("directory not found".into()));
+                }
+                let platform = host.platform();
+                let separator = if platform == emulator_core::HostPlatform::Windows {
+                    '\\'
+                } else {
+                    '/'
+                };
+                let mut prefix = emulator_core::normalize_path_for(platform, &path);
+                if !prefix.ends_with(separator) {
+                    prefix.push(separator);
+                }
                 Value::Array(
                     host.list_files(&path, Engine::PowerShell, depth)
                         .into_iter()
+                        .filter(|file| {
+                            file.strip_prefix(&prefix)
+                                .is_some_and(|name| !name.is_empty() && !name.contains(separator))
+                        })
                         .map(Value::String)
                         .collect(),
                 )

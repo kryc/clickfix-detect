@@ -108,6 +108,8 @@ PowerShell renames preserve POSIX parent paths and literal backslashes in names.
 PowerShell path joining and splitting use the virtual host's separators.
 PowerShell `.NET Directory.Exists` checks virtual directory metadata, including empty directories.
 PowerShell `.NET Directory.CreateDirectory` creates virtual directories and reports errors.
+PowerShell `.NET Directory.GetFiles` lists direct virtual files and checks directory access;
+search-pattern and recursive overloads are not yet modeled.
 PowerShell ZIP extraction preserves POSIX directory and filename separators.
 PowerShell ZIP creation also preserves literal backslashes in POSIX filenames.
 Path normalization helpers remain available from the `emulator-core` crate root.
