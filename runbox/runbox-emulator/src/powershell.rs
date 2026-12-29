@@ -10,6 +10,9 @@ impl Runbox {
         &mut self,
         intent: &ProcessIntent,
     ) -> Result<(), RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         let (arguments, depth) = (&intent.args, intent.depth);
         if let Some(index) = find_argument(
             arguments,
@@ -135,6 +138,9 @@ impl Runbox {
         current_directory: &str,
         depth: usize,
     ) -> Result<(), RunboxError> {
+        if let Some(frame) = self.process_frames.last_mut() {
+            frame.stdin_consumed = Some(0);
+        }
         let mut emulator = PowerShellEmulator::new();
         if !current_directory.is_empty() {
             emulator.set_current_directory(current_directory);

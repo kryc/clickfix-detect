@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report PowerShell child stdin as unconsumed until stdin support is modeled.
 - Account for source chunk decompression during positioned virtual-file writes.
 - Account for unlinked-file chunk decompression during virtual-file handle reads.
 - Account for live-file chunk decompression during virtual-file handle reads.

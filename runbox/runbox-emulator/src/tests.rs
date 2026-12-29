@@ -2262,6 +2262,81 @@ fn powershell_child_stdout_preserves_no_newline() {
 }
 
 #[test]
+fn powershell_child_reports_unconsumed_stdin() {
+    for (args, expected_code) in [
+        (vec!["-Command", "Write-Output ok"], 0),
+        (vec!["-File", "/tmp/missing.ps1"], 1),
+        (vec!["-EncodedCommand", "invalid!"], 1),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_trace_events: 0,
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: "pwsh stdin-test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"first\nsecond\n".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, expected_code, "{args:?}, {scheduled}");
+            assert_eq!(result.stdin_consumed, Some(0), "{args:?}, {scheduled}");
+        }
+    }
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\script.ps1", b"Write-Output ok")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: r"C:\Temp\script.ps1".into(),
+            args: Vec::new(),
+            command_line: r"C:\Temp\script.ps1".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained".to_vec(),
+            current_directory: r"C:\Temp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"ok\n");
+    assert_eq!(result.stdin_consumed, Some(0));
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "pwsh -Command 'Write-Output ok'; cat".into()],
+            command_line: "bash -c powershell-stdin-test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"retained\n".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"ok\nretained\n");
+}
+
+#[test]
 fn powershell_child_exit_status_is_preserved_without_tracing() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,
