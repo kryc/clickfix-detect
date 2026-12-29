@@ -10,6 +10,38 @@ use super::{
     VirtualWriteLease, WriteHandleState,
 };
 
+fn read_move_staging(
+    file: &VirtualFile,
+    budget: &memory::MemoryBudget,
+) -> Result<(Vec<u8>, memory::MemoryReservation), content::ContentStoreError> {
+    let reservation = budget
+        .reserve(file.content.len())
+        .map_err(|_| content::ContentStoreError::MemoryLimit)?;
+    let bytes = file
+        .content
+        .read_range_with_budget(0, usize::MAX, Some(budget))?;
+    Ok((bytes, reservation))
+}
+
+impl VirtualHost {
+    fn legacy_move_staging(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Option<(Vec<u8>, memory::MemoryReservation)> {
+        let file = self.files.get(path).expect("destination exists");
+        match read_move_staging(file, &self.memory_budget) {
+            Ok(staging) => Some(staging),
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                None
+            }
+            Err(error) => panic!("virtual file decompression failed: {error}"),
+        }
+    }
+}
+
 impl Host for VirtualHost {
     fn memory_budget(&self) -> Option<&memory::MemoryBudget> {
         Some(&self.memory_budget)
@@ -527,26 +559,14 @@ impl Host for VirtualHost {
         let open_target = if let Some(file) =
             target_file.filter(|file| self.open_file_counts.contains_key(&file.id))
         {
-            let Ok(reservation) = self.memory_budget.reserve(target_len) else {
-                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
-                return Err(HostError::MemoryLimit);
+            let (bytes, reservation) = match read_move_staging(file, &self.memory_budget) {
+                Ok(staging) => staging,
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
             };
-            let bytes =
-                match file
-                    .content
-                    .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))
-                {
-                    Ok(bytes) => bytes,
-                    Err(content::ContentStoreError::MemoryLimit) => {
-                        self.record_limit(
-                            engine,
-                            depth,
-                            "file move exceeds accounted memory limit",
-                        );
-                        return Err(HostError::MemoryLimit);
-                    }
-                    Err(error) => return Err(error.into()),
-                };
             Some((file.id, bytes, reservation))
         } else {
             None
@@ -709,7 +729,14 @@ impl Host for VirtualHost {
         let destination_display = self.display_path(destination);
         let source = self.normalize_path(source);
         let destination = self.normalize_path(destination);
-        let same_bytes = self.files_have_equal_content(&source, &destination);
+        let same_bytes = match self.files_have_equal_content(&source, &destination) {
+            Ok(same_bytes) => same_bytes,
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return false;
+            }
+            Err(error) => panic!("virtual file decompression failed: {error}"),
+        };
         if !same_bytes || (source != destination && self.write_protected_path(&destination)) {
             return false;
         }
@@ -727,10 +754,10 @@ impl Host for VirtualHost {
                 &destination,
                 destination_file,
             );
-            let bytes = destination_file
-                .content
-                .read()
-                .expect("virtual file decompression failed");
+            let Some((bytes, _reservation)) = self.legacy_move_staging(&destination, engine, depth)
+            else {
+                return false;
+            };
             let Ok(content_id) = self.evidence.retain(&bytes) else {
                 self.record_evidence_limit(depth);
                 return false;

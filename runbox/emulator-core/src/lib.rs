@@ -1106,23 +1106,38 @@ impl VirtualHost {
             })
     }
 
-    fn files_have_equal_content(&self, source: &str, destination: &str) -> bool {
+    fn files_have_equal_content(
+        &self,
+        source: &str,
+        destination: &str,
+    ) -> Result<bool, content::ContentStoreError> {
         if source == destination {
-            return self.files.contains_key(source);
+            return Ok(self.files.contains_key(source));
         }
-        self.files
-            .get(source)
-            .zip(self.files.get(destination))
-            .is_some_and(|(source, destination)| {
-                source
-                    .content
-                    .read()
-                    .expect("virtual file decompression failed")
-                    == destination
-                        .content
-                        .read()
-                        .expect("virtual file decompression failed")
-            })
+        let Some((source, destination)) = self.files.get(source).zip(self.files.get(destination))
+        else {
+            return Ok(false);
+        };
+        if source.content.len() != destination.content.len() {
+            return Ok(false);
+        }
+        let _source_reservation = self
+            .memory_budget
+            .reserve(source.content.len())
+            .map_err(|_| content::ContentStoreError::MemoryLimit)?;
+        let _destination_reservation = self
+            .memory_budget
+            .reserve(destination.content.len())
+            .map_err(|_| content::ContentStoreError::MemoryLimit)?;
+        let source =
+            source
+                .content
+                .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))?;
+        let destination =
+            destination
+                .content
+                .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))?;
+        Ok(source == destination)
     }
 
     fn content_write_protected_path(&self, path: &str) -> bool {

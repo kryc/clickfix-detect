@@ -1845,6 +1845,60 @@ fn positioned_writes_account_for_source_chunk_decompression() {
 }
 
 #[test]
+fn legacy_move_staging_respects_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(10),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source.txt", b"equal").unwrap();
+    host.add_virtual_file(r"C:\target.txt", b"equal").unwrap();
+    let reader = host
+        .open_virtual_file_read(r"C:\target.txt")
+        .unwrap()
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    let limits_before = host.snapshot().limits_reached;
+    assert!(!host.finish_file_move(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0));
+    assert_eq!(host.snapshot().limits_reached, limits_before + 1);
+    assert_eq!(
+        host.virtual_file(r"C:\source.txt"),
+        Some(b"equal".as_slice())
+    );
+    assert_eq!(
+        host.virtual_file(r"C:\target.txt"),
+        Some(b"equal".as_slice())
+    );
+    assert!(host.displaced_files().is_empty());
+    drop(held);
+    assert!(host.finish_file_move(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0));
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 5).unwrap(),
+        Some(b"equal".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn legacy_move_comparison_accounts_for_compressed_chunks() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3072),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source.txt", &vec![b'x'; 1024])
+        .unwrap();
+    host.add_virtual_file(r"C:\target.txt", &vec![b'x'; 1024])
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(!host.finish_file_move(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0));
+    assert!(host.virtual_file(r"C:\source.txt").is_some());
+    assert!(host.virtual_file(r"C:\target.txt").is_some());
+    assert!(host.displaced_files().is_empty());
+    drop(held);
+    assert!(host.finish_file_move(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn move_displaced_file_staging_respects_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),
