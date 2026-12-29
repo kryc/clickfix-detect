@@ -15,7 +15,7 @@ use emulator_core::{Engine, EventKind, Host, HostError, TraceEvent};
 use parser::ParsedDocument;
 use runtime::Runtime;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use syntax::{unquote_and_unescape, ChainOperator, Stream};
 use thiserror::Error;
 
@@ -66,23 +66,28 @@ pub(crate) struct CommandOutput {
 struct PendingBatchCall {
     call_depth: usize,
     execution_depth: usize,
-    continuation_depth: usize,
-    group_traces: Vec<(usize, usize, usize)>,
     stdout_start: usize,
     stderr_start: usize,
     trace_layers: usize,
-    continuation: Option<BatchContinuation>,
+    continuations: VecDeque<BatchResume>,
 }
 
 struct BatchContinuation {
     document: ParsedDocument,
     program: Program,
+    depth: usize,
+}
+
+enum BatchResume {
+    Program(BatchContinuation),
+    GroupTraces(Vec<(usize, usize, usize)>),
 }
 
 struct BatchCallCandidate<'a> {
     call: &'a Command,
     groups: Vec<&'a Command>,
     prelude: Option<Program>,
+    postlude: Option<Program>,
 }
 
 struct GroupTrace {
@@ -449,6 +454,9 @@ impl CmdEmulator {
         }
         let is_call =
             |part: &ast::ChainPart| batch_call_candidate(document, &part.command).is_some();
+        if self.has_unresolved_grouped_call(document, parts) {
+            return Ok(BatchCallStart::NotHandled);
+        }
         if !parts.iter().any(is_call) {
             return Ok(BatchCallStart::NotHandled);
         }
@@ -477,12 +485,7 @@ impl CmdEmulator {
             }
             let part = &parts[end];
             offset = end + 1;
-            let should_run = match part.operator {
-                ChainOperator::Always | ChainOperator::Pipe => true,
-                ChainOperator::OnSuccess => output.code == 0,
-                ChainOperator::OnFailure => output.code != 0,
-            };
-            if !should_run {
+            if !Self::chain_operator_runs(part.operator, output.code) {
                 continue;
             }
             let candidate =
@@ -514,14 +517,14 @@ impl CmdEmulator {
                     result.stderr.extend(output.stderr);
                     result.code = output.code;
                     let pending = pending.last_mut().expect("pending call exists");
-                    pending.continuation_depth = depth;
-                    pending.group_traces = group_traces;
-                    pending.continuation = Some(BatchContinuation {
-                        document: document.clone(),
-                        program: Program {
-                            parts: parts[offset..].to_vec(),
-                        },
-                    });
+                    Self::set_batch_continuations(
+                        pending,
+                        candidate.postlude,
+                        &group,
+                        group_traces,
+                        document,
+                        &parts[offset..],
+                    );
                     return Ok(BatchCallStart::Started);
                 }
                 BatchCallStart::Completed(call_output) => {
@@ -539,6 +542,71 @@ impl CmdEmulator {
             }
         }
         Ok(BatchCallStart::Completed(output))
+    }
+
+    fn chain_operator_runs(operator: ChainOperator, code: i32) -> bool {
+        match operator {
+            ChainOperator::Always | ChainOperator::Pipe => true,
+            ChainOperator::OnSuccess => code == 0,
+            ChainOperator::OnFailure => code != 0,
+        }
+    }
+
+    fn has_unresolved_grouped_call(
+        &self,
+        document: &ParsedDocument,
+        parts: &[ast::ChainPart],
+    ) -> bool {
+        parts.iter().any(|part| {
+            batch_call_candidate(document, &part.command).is_some_and(|candidate| {
+                candidate.postlude.is_some() && !self.batch_call_has_label(document, candidate.call)
+            })
+        })
+    }
+
+    fn set_batch_continuations(
+        pending: &mut PendingBatchCall,
+        postlude: Option<Program>,
+        group: &GroupTrace,
+        group_traces: Vec<(usize, usize, usize)>,
+        document: &ParsedDocument,
+        remaining: &[ast::ChainPart],
+    ) {
+        if let Some(program) = postlude {
+            pending
+                .continuations
+                .push_back(BatchResume::Program(BatchContinuation {
+                    document: document.clone(),
+                    program,
+                    depth: group.depth.saturating_add(group.count),
+                }));
+        }
+        pending
+            .continuations
+            .push_back(BatchResume::GroupTraces(group_traces));
+        pending
+            .continuations
+            .push_back(BatchResume::Program(BatchContinuation {
+                document: document.clone(),
+                program: Program {
+                    parts: remaining.to_vec(),
+                },
+                depth: group.depth,
+            }));
+    }
+
+    fn batch_call_has_label(&self, document: &ParsedDocument, command: &Command) -> bool {
+        let CommandKind::Simple { arguments, .. } = &command.kind else {
+            return false;
+        };
+        arguments
+            .first()
+            .and_then(|argument| document.text(*argument).strip_prefix(':'))
+            .is_some_and(|label| {
+                self.batch
+                    .as_ref()
+                    .is_some_and(|batch| batch.labels.contains_key(&label.to_ascii_lowercase()))
+            })
     }
 
     fn prepare_grouped_batch_call(
@@ -687,12 +755,10 @@ impl CmdEmulator {
         pending.push(PendingBatchCall {
             call_depth,
             execution_depth: depth,
-            continuation_depth: depth,
-            group_traces: Vec::new(),
             stdout_start: output_start.0,
             stderr_start: output_start.1,
             trace_layers,
-            continuation: None,
+            continuations: VecDeque::new(),
         });
         Ok(BatchCallStart::Started)
     }
@@ -762,67 +828,96 @@ impl CmdEmulator {
                         .call_depth()
         }) {
             let call = pending.pop().expect("pending call exists");
-            for (trace_depth, stdout_start, stderr_start) in
+            Self::emit_batch_traces(
                 std::iter::repeat((call.execution_depth, call.stdout_start, call.stderr_start))
-                    .take(call.trace_layers)
-                    .chain(call.group_traces)
-            {
-                host.check_analysis_limit()?;
-                for (stream, lines) in [
-                    ("stdout", &result.stdout[stdout_start..]),
-                    ("stderr", &result.stderr[stderr_start..]),
-                ] {
-                    for line in lines {
-                        host.emit(
-                            TraceEvent::new(
-                                trace_depth,
-                                Engine::Cmd,
-                                EventKind::Output,
-                                line.clone(),
-                            )
-                            .with_data("stream", stream)
-                            .with_data("exit_code", result.code.to_string()),
-                        );
-                    }
-                }
-            }
-            if let Some(continuation) = call.continuation.filter(|_| !result.exited) {
-                let resumed = self.start_chained_batch_call(
-                    &continuation.document,
-                    &continuation.program,
-                    call.continuation_depth,
-                    result,
-                    pending,
-                    host,
-                )?;
-                match resumed {
-                    BatchCallStart::Started => continue,
-                    BatchCallStart::Completed(output) => {
-                        self.runtime.error_level = output.code;
-                        result.stdout.extend(output.stdout);
-                        result.stderr.extend(output.stderr);
-                        result.code = output.code;
-                        result.exited = output.exited;
-                    }
-                    BatchCallStart::NotHandled => {
-                        self.resume_batch_continuation(
-                            &continuation,
-                            result,
-                            host,
-                            call.continuation_depth,
-                        )?;
-                    }
-                }
-                let action = self
-                    .batch
-                    .as_mut()
-                    .expect("batch context exists")
-                    .action
-                    .take();
-                self.apply_batch_action(action, result);
+                    .take(call.trace_layers),
+                result,
+                host,
+            )?;
+            if self.resume_batch_continuations(call.continuations, pending, result, host)? {
+                continue;
             }
         }
         Ok(())
+    }
+
+    fn emit_batch_traces(
+        traces: impl IntoIterator<Item = (usize, usize, usize)>,
+        result: &CommandOutput,
+        host: &mut dyn Host,
+    ) -> Result<(), CmdError> {
+        for (depth, stdout_start, stderr_start) in traces {
+            host.check_analysis_limit()?;
+            for (stream, lines) in [
+                ("stdout", &result.stdout[stdout_start..]),
+                ("stderr", &result.stderr[stderr_start..]),
+            ] {
+                for line in lines {
+                    host.emit(
+                        TraceEvent::new(depth, Engine::Cmd, EventKind::Output, line.clone())
+                            .with_data("stream", stream)
+                            .with_data("exit_code", result.code.to_string()),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resume_batch_continuations(
+        &mut self,
+        mut continuations: VecDeque<BatchResume>,
+        pending: &mut Vec<PendingBatchCall>,
+        result: &mut CommandOutput,
+        host: &mut dyn Host,
+    ) -> Result<bool, CmdError> {
+        let mut resumed = false;
+        while let Some(frame) = continuations.pop_front() {
+            match frame {
+                BatchResume::GroupTraces(traces) => Self::emit_batch_traces(traces, result, host)?,
+                BatchResume::Program(_) if result.exited || self.has_batch_action() => {}
+                BatchResume::Program(continuation) => {
+                    resumed = true;
+                    match self.start_chained_batch_call(
+                        &continuation.document,
+                        &continuation.program,
+                        continuation.depth,
+                        result,
+                        pending,
+                        host,
+                    )? {
+                        BatchCallStart::Started => {
+                            pending
+                                .last_mut()
+                                .expect("pending call exists")
+                                .continuations
+                                .append(&mut continuations);
+                            return Ok(true);
+                        }
+                        BatchCallStart::Completed(output) => {
+                            self.runtime.error_level = output.code;
+                            result.stdout.extend(output.stdout);
+                            result.stderr.extend(output.stderr);
+                            result.code = output.code;
+                            result.exited = output.exited;
+                        }
+                        BatchCallStart::NotHandled => {
+                            self.resume_batch_continuation(&continuation, result, host)?;
+                        }
+                    }
+                }
+            }
+        }
+        if resumed {
+            let action = self
+                .batch
+                .as_mut()
+                .expect("batch context exists")
+                .action
+                .take();
+            self.apply_batch_action(action, result);
+        }
+        Ok(false)
     }
 
     fn resume_batch_continuation(
@@ -830,10 +925,13 @@ impl CmdEmulator {
         continuation: &BatchContinuation,
         result: &mut CommandOutput,
         host: &mut dyn Host,
-        depth: usize,
     ) -> Result<(), CmdError> {
-        let output =
-            self.execute_program(&continuation.document, &continuation.program, host, depth)?;
+        let output = self.execute_program(
+            &continuation.document,
+            &continuation.program,
+            host,
+            continuation.depth,
+        )?;
         result.stdout.extend(output.stdout);
         result.stderr.extend(output.stderr);
         result.code = output.code;
@@ -1328,6 +1426,7 @@ fn batch_call_candidate<'a>(
     let mut groups = Vec::new();
     let mut candidate = command;
     let mut prelude = None;
+    let mut postlude = None;
     loop {
         if !candidate.redirections.is_empty() {
             return None;
@@ -1338,13 +1437,26 @@ fn batch_call_candidate<'a>(
         if render_core(document, candidate).contains(['%', '!']) {
             return None;
         }
-        let (part, prefix) = group.parts.split_last()?;
+        let index = if group.parts.len() == 1 {
+            0
+        } else {
+            group.parts.iter().position(|part| {
+                matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                    if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call"))
+                    && part.command.group.is_none()
+            })?
+        };
+        let part = &group.parts[index];
+        let prefix = &group.parts[..index];
+        let suffix = &group.parts[index + 1..];
         if part.operator != ChainOperator::Always {
             return None;
         }
-        if !prefix.is_empty() {
+        if !prefix.is_empty() || !suffix.is_empty() {
             if prelude.is_some()
+                || postlude.is_some()
                 || part.command.group.is_some()
+                || suffix.iter().any(|part| part.operator == ChainOperator::Pipe)
                 || prefix.iter().any(|part| {
                     part.operator == ChainOperator::Pipe
                         || !matches!(&part.command.kind, CommandKind::Simple { command, .. }
@@ -1354,9 +1466,16 @@ fn batch_call_candidate<'a>(
             {
                 return None;
             }
-            prelude = Some(Program {
-                parts: prefix.to_vec(),
-            });
+            if !prefix.is_empty() {
+                prelude = Some(Program {
+                    parts: prefix.to_vec(),
+                });
+            }
+            if !suffix.is_empty() {
+                postlude = Some(Program {
+                    parts: suffix.to_vec(),
+                });
+            }
         }
         groups.push(candidate);
         candidate = &part.command;
@@ -1369,6 +1488,7 @@ fn batch_call_candidate<'a>(
                 call: candidate,
                 groups,
                 prelude,
+                postlude,
             })
         }
         _ => None,

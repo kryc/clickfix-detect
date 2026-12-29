@@ -67,7 +67,8 @@ Process registration and lifecycle methods remain on `VirtualHost`.
 PowerShell conversion builtins retain their existing behavior.
 Nested single-command cmd groups containing batch calls resume without growing
 the native call stack. Groups with simple command preludes followed by an
-unconditional batch call also use bounded-stack continuations.
+unconditional batch call also use bounded-stack continuations, including
+commands following the call within the group.
 Cooperative Bash `wait -n` selects the first completed unwaited child when
 completion order is available.
 Top-level cooperative `wait` supports file and stream output redirections.

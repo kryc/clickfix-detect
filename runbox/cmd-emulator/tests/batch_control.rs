@@ -310,6 +310,61 @@ fn grouped_batch_call_traces_the_prelude_and_subroutine_together() {
 }
 
 #[test]
+fn grouped_batch_call_resumes_inner_chain_before_group_trace() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "(echo before & call :first & echo inner) & echo after\ngoto :eof\n:first\necho body\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["before", "body", "inner", "after"]);
+    let events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (1, "before".into()),
+            (1, "body".into()),
+            (1, "body".into()),
+            (1, "inner".into()),
+            (0, "before".into()),
+            (0, "body".into()),
+            (0, "inner".into()),
+            (0, "after".into()),
+        ]
+    );
+}
+
+#[test]
+fn grouped_batch_continuations_preserve_short_circuit_and_returns() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "(call :fail || echo recovered & call :second & echo inner) & echo after\ngoto :eof\n:fail\nexit /b 3\n:second\necho second\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["recovered", "second", "inner", "after"]);
+
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :outer & echo after\ngoto :eof\n:outer\n(call :nested & exit /b 7 & echo unreachable) & echo unreachable\n:nested\necho body\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["body", "after"]);
+}
+
+#[test]
 fn grouped_batch_call_prelude_preserves_failure_and_return() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -687,7 +742,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_chained_calls() {
-    for mode in 0..11 {
+    for mode in 0..12 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             match mode {
@@ -731,6 +786,10 @@ fn check_deep_chained_calls() {
                     ":level{index}\n(echo before & call :level{}) & echo returned\nexit /b\n",
                     index + 1
                 )),
+                11 => script.push_str(&format!(
+                    ":level{index}\n(echo before & call :level{} & echo inside) & echo returned\nexit /b\n",
+                    index + 1
+                )),
                 _ => script.push_str(&format!(
                     ":level{index}\ncall :level{} & echo returned\nexit /b\n",
                     index + 1
@@ -751,11 +810,17 @@ fn check_deep_chained_calls() {
             .unwrap();
         assert_eq!(
             result.stdout.len(),
-            if matches!(mode, 3 | 4 | 10) { 801 } else { 401 }
+            if mode == 11 {
+                1201
+            } else if matches!(mode, 3 | 4 | 10) {
+                801
+            } else {
+                401
+            }
         );
         assert_eq!(
             result.stdout.first().map(String::as_str),
-            Some(if matches!(mode, 3 | 4 | 10) {
+            Some(if matches!(mode, 3 | 4 | 10 | 11) {
                 "before"
             } else {
                 "inner"
