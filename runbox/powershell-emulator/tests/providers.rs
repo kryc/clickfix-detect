@@ -491,53 +491,85 @@ fn append_to_write_only_files_does_not_insert_a_bom() {
 }
 
 #[test]
-fn recursive_copy_preserves_nonwritable_directory_mode_after_copying_contents() {
+fn powershell_posix_recursive_copy_preserves_paths_and_boundaries() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
-    host.add_virtual_file(r"c:\tree\locked\file.txt", b"data")
+    host.add_virtual_file(r"/tmp/tree/Sub/Mixed Case\name", b"data")
         .unwrap();
-    host.set_virtual_directory_mode(r"c:\tree\locked", 0o500)
+    host.add_virtual_file("/tmp/tree-other/unrelated", b"other")
         .unwrap();
+    host.add_virtual_directory("/tmp/destination").unwrap();
     emulator
-        .emulate(r#"Copy-Item "c:\tree" "c:\copy" -Recurse"#, &mut host, 0)
+        .emulate(
+            "Copy-Item '/tmp/tree' '/tmp/destination' -Recurse",
+            &mut host,
+            0,
+        )
         .unwrap();
     assert!(emulator.drain_stderr().is_empty());
     assert_eq!(
-        host.virtual_file(r"c:\copy\locked\file.txt"),
+        host.virtual_file(r"/tmp/destination/tree/Sub/Mixed Case\name"),
         Some(&b"data"[..])
     );
-    assert_eq!(host.virtual_directory_mode(r"c:\copy\locked"), Some(0o500));
+    assert!(host
+        .virtual_file("/tmp/destination/tree-other/unrelated")
+        .is_none());
+}
+
+#[test]
+fn recursive_copy_preserves_nonwritable_directory_mode_after_copying_contents() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/locked/file.txt", b"data")
+        .unwrap();
+    assert!(host
+        .set_virtual_directory_mode("/tmp/tree/locked", 0o500)
+        .unwrap());
+    emulator
+        .emulate(
+            r#"Copy-Item "/tmp/tree" "/tmp/copy" -Recurse"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(emulator.drain_stderr().is_empty());
+    assert_eq!(
+        host.virtual_file("/tmp/copy/locked/file.txt"),
+        Some(&b"data"[..])
+    );
+    assert_eq!(host.virtual_directory_mode("/tmp/copy/locked"), Some(0o500));
 }
 
 #[test]
 fn recursive_copy_and_move_skip_unreadable_source_directories() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
-    host.add_virtual_file(r"c:\tree\open\visible.txt", b"open")
+    host.add_virtual_file("/tmp/tree/open/visible.txt", b"open")
         .unwrap();
-    host.add_virtual_file(r"c:\tree\locked\secret.txt", b"secret")
+    host.add_virtual_file("/tmp/tree/locked/secret.txt", b"secret")
         .unwrap();
-    host.set_virtual_directory_mode(r"c:\tree\locked", 0o100)
-        .unwrap();
-    for (command, destination) in [("Copy-Item", r"c:\copy"), ("Move-Item", r"c:\move")] {
+    assert!(host
+        .set_virtual_directory_mode("/tmp/tree/locked", 0o100)
+        .unwrap());
+    for (command, destination) in [("Copy-Item", "/tmp/copy"), ("Move-Item", "/tmp/move")] {
         let mut emulator = PowerShellEmulator::new();
         let stopping = format!(
-            r#"try {{ {command} "c:\tree" "{destination}" -Recurse -ErrorAction Stop }} catch {{ Write-Output caught }}"#
+            r#"try {{ {command} "/tmp/tree" "{destination}" -Recurse -ErrorAction Stop }} catch {{ Write-Output caught }}"#
         );
         let result = emulator.emulate(&stopping, &mut host, 0).unwrap();
         assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
         emulator.drain_stdout();
-        let script = format!(r#"{command} "c:\tree" "{destination}" -Recurse"#);
+        let script = format!(r#"{command} "/tmp/tree" "{destination}" -Recurse"#);
         emulator.emulate(&script, &mut host, 0).unwrap();
         assert!(emulator.drain_stderr()[0].contains("access denied"));
         assert_eq!(
-            host.virtual_file(&format!(r"{destination}\open\visible.txt")),
+            host.virtual_file(&format!("{destination}/open/visible.txt")),
             Some(&b"open"[..])
         );
         assert!(host
-            .virtual_file(&format!(r"{destination}\locked\secret.txt"))
+            .virtual_file(&format!("{destination}/locked/secret.txt"))
             .is_none());
         assert_eq!(
-            host.virtual_file(r"c:\tree\locked\secret.txt"),
+            host.virtual_file("/tmp/tree/locked/secret.txt"),
             Some(&b"secret"[..])
         );
     }

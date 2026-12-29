@@ -36,10 +36,6 @@ fn finish_move(
     }
 }
 
-fn has_blocked_ancestor(path: &str, blocked: &BTreeSet<String>) -> bool {
-    has_blocked_ancestor_with_separator(path, blocked, '\\')
-}
-
 fn has_blocked_ancestor_with_separator(
     path: &str,
     blocked: &BTreeSet<String>,
@@ -1152,6 +1148,9 @@ impl PowerShellEmulator {
             );
             return Ok(Some(Value::Null));
         }
+        let posix =
+            host.platform() != emulator_core::HostPlatform::Windows && source.path.starts_with('/');
+        let separator = if posix { '/' } else { '\\' };
         let move_source = move_item
             && host.can_search_path(&source.path)
             && host.virtual_file_size(&source.path).is_some();
@@ -1190,9 +1189,9 @@ impl PowerShellEmulator {
             let destination_path =
                 if self.filesystem_directory_exists(&destination.path, host, depth) {
                     format!(
-                        "{}\\{}",
-                        destination.path.trim_end_matches('\\'),
-                        filesystem_leaf(&source.path)
+                        "{}{separator}{}",
+                        destination.path.trim_end_matches(separator),
+                        filesystem_leaf(&source.path, posix)
                     )
                 } else {
                     destination.path
@@ -1238,14 +1237,12 @@ impl PowerShellEmulator {
             return Ok(Some(Value::String(destination_path)));
         }
 
-        let source_root = normalize_windows_path(&source.path)
-            .trim_end_matches('\\')
-            .to_owned();
-        let source_prefix = format!("{source_root}\\");
+        let source_root = filesystem_directory_root(&source.path, posix);
+        let source_prefix = format!("{}{separator}", source_root.trim_end_matches(separator));
         let all_files = host
             .list_files(&source_root, Engine::PowerShell, depth)
             .into_iter()
-            .filter(|path| normalize_windows_path(path).starts_with(&source_prefix))
+            .filter(|path| normalize_filesystem_path(path, posix).starts_with(&source_prefix))
             .collect::<Vec<_>>();
         let is_directory = self.directories.contains_key(&source_root)
             || host.directory_exists(&source_root)
@@ -1271,14 +1268,14 @@ impl PowerShellEmulator {
 
         let destination_root = if self.filesystem_directory_exists(&destination.path, host, depth) {
             format!(
-                "{}\\{}",
-                destination.path.trim_end_matches('\\'),
-                filesystem_leaf(&source_root)
+                "{}{separator}{}",
+                destination.path.trim_end_matches(separator),
+                filesystem_leaf(&source_root, posix)
             )
         } else {
-            normalize_windows_path(&destination.path)
+            normalize_filesystem_path(&destination.path, posix)
         };
-        let normalized_destination = normalize_windows_path(&destination_root);
+        let normalized_destination = normalize_filesystem_path(&destination_root, posix);
         if move_item
             && (normalized_destination == source_root
                 || normalized_destination.starts_with(&source_prefix))
@@ -1307,10 +1304,10 @@ impl PowerShellEmulator {
             host.list_directories(&source_root, Engine::PowerShell, depth)
                 .into_iter()
                 .filter(|directory| {
-                    let normalized = normalize_windows_path(directory);
+                    let normalized = normalize_filesystem_path(directory, posix);
                     normalized == source_root || normalized.starts_with(&source_prefix)
                 })
-                .map(|directory| normalize_windows_path(&directory)),
+                .map(|directory| normalize_filesystem_path(&directory, posix)),
         );
         directories.insert(source_root.clone());
         if directories.len() > host.limits().max_loop_iterations {
@@ -1325,7 +1322,7 @@ impl PowerShellEmulator {
         let mut blocked = BTreeSet::new();
         let mut accessible = BTreeSet::new();
         for directory in directories {
-            if has_blocked_ancestor(&directory, &blocked) {
+            if has_blocked_ancestor_with_separator(&directory, &blocked, separator) {
                 continue;
             }
             match host.access_directory_for_read(&directory, true) {
@@ -1346,9 +1343,15 @@ impl PowerShellEmulator {
             }
         }
         let directories = accessible;
-        files.retain(|file| !has_blocked_ancestor(&normalize_windows_path(file), &blocked));
+        files.retain(|file| {
+            !has_blocked_ancestor_with_separator(
+                &normalize_filesystem_path(file, posix),
+                &blocked,
+                separator,
+            )
+        });
         for directory in &directories {
-            let suffix = directory.strip_prefix(&source_root).unwrap_or_default();
+            let suffix = filesystem_relative_suffix(directory, &source_root);
             let target = format!("{destination_root}{suffix}");
             match host.create_directory(&target, Engine::PowerShell, depth) {
                 Ok(()) => {}
@@ -1367,8 +1370,8 @@ impl PowerShellEmulator {
             self.directories.insert(target.clone(), target);
         }
         for file in &files {
-            let normalized = normalize_windows_path(file);
-            let suffix = normalized.strip_prefix(&source_root).unwrap_or_default();
+            let normalized = normalize_filesystem_path(file, posix);
+            let suffix = filesystem_relative_suffix(&normalized, &source_root);
             let target = format!("{destination_root}{suffix}");
             if move_item {
                 finish_move(host, file, &target, depth)?;
@@ -1387,7 +1390,7 @@ impl PowerShellEmulator {
             }
         }
         for directory in directories.iter().rev() {
-            let suffix = directory.strip_prefix(&source_root).unwrap_or_default();
+            let suffix = filesystem_relative_suffix(directory, &source_root);
             let target = format!("{destination_root}{suffix}");
             if let Some(attributes) = host.directory_attributes(directory) {
                 host.set_directory_attributes(&target, attributes, Engine::PowerShell, depth)?;
@@ -1441,19 +1444,20 @@ impl PowerShellEmulator {
     }
 
     fn filesystem_directory_exists(&self, path: &str, host: &mut dyn Host, depth: usize) -> bool {
-        let normalized = normalize_windows_path(path)
-            .trim_end_matches('\\')
-            .to_owned();
+        let posix =
+            host.platform() != emulator_core::HostPlatform::Windows && path.starts_with('/');
+        let separator = if posix { '/' } else { '\\' };
+        let normalized = filesystem_directory_root(path, posix);
         if self.directories.contains_key(&normalized) {
             return true;
         }
         if host.directory_exists(&normalized) {
             return true;
         }
-        let prefix = format!("{normalized}\\");
+        let prefix = format!("{}{separator}", normalized.trim_end_matches(separator));
         host.list_files(&normalized, Engine::PowerShell, depth)
             .iter()
-            .any(|file| normalize_windows_path(file).starts_with(&prefix))
+            .any(|file| normalize_filesystem_path(file, posix).starts_with(&prefix))
     }
 }
 
@@ -1724,9 +1728,36 @@ fn add_filesystem_ancestors(
     }
 }
 
-fn filesystem_leaf(path: &str) -> &str {
-    path.trim_end_matches(['\\', '/'])
-        .rsplit(['\\', '/'])
+fn normalize_filesystem_path(path: &str, posix: bool) -> String {
+    if posix {
+        emulator_core::normalize_posix_path(path)
+    } else {
+        normalize_windows_path(path)
+    }
+}
+
+fn filesystem_directory_root(path: &str, posix: bool) -> String {
+    let normalized = normalize_filesystem_path(path, posix);
+    if posix && normalized == "/" {
+        normalized
+    } else {
+        let separator = if posix { '/' } else { '\\' };
+        normalized.trim_end_matches(separator).to_owned()
+    }
+}
+
+fn filesystem_relative_suffix<'a>(path: &'a str, root: &str) -> &'a str {
+    if root == "/" {
+        path
+    } else {
+        path.strip_prefix(root).unwrap_or_default()
+    }
+}
+
+fn filesystem_leaf(path: &str, posix: bool) -> &str {
+    let separator = if posix { '/' } else { '\\' };
+    path.trim_end_matches(separator)
+        .rsplit(separator)
         .next()
         .unwrap_or(path)
 }
