@@ -88,6 +88,7 @@ On the built-in virtual host, opening that input does not emit a file-read event
 Cooperative wait handling is organized in the Bash emulator's
 `execution_wait` module.
 Bash stream and file redirection handling is organized in its `redirections` module.
+Bash simple-command execution is organized in its `simple` module.
 Bash `touch -t` accepts POSIX numeric timestamps in UTC.
 Bash `touch` treats an empty target as a missing path, not the current directory.
 Linux and macOS virtual paths preserve spaces, quotes and literal backslashes.
