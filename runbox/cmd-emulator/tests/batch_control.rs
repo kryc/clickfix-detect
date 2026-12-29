@@ -365,6 +365,20 @@ fn grouped_batch_continuations_preserve_short_circuit_and_returns() {
 }
 
 #[test]
+fn conditional_grouped_calls_preserve_skipped_and_taken_paths() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "(type missing.txt && call :target || echo skipped) & echo after\n(type missing.txt || call :target) & echo done\ngoto :eof\n:target\necho body\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["skipped", "after", "body", "done"]);
+    assert_eq!(result.stderr.len(), 2);
+}
+
+#[test]
 fn grouped_batch_call_prelude_preserves_failure_and_return() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -742,7 +756,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_chained_calls() {
-    for mode in 0..12 {
+    for mode in 0..13 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             match mode {
@@ -790,6 +804,10 @@ fn check_deep_chained_calls() {
                     ":level{index}\n(echo before & call :level{} & echo inside) & echo returned\nexit /b\n",
                     index + 1
                 )),
+                12 => script.push_str(&format!(
+                    ":level{index}\n(echo before && call :level{} & echo inside) & echo returned\nexit /b\n",
+                    index + 1
+                )),
                 _ => script.push_str(&format!(
                     ":level{index}\ncall :level{} & echo returned\nexit /b\n",
                     index + 1
@@ -810,7 +828,7 @@ fn check_deep_chained_calls() {
             .unwrap();
         assert_eq!(
             result.stdout.len(),
-            if mode == 11 {
+            if matches!(mode, 11 | 12) {
                 1201
             } else if matches!(mode, 3 | 4 | 10) {
                 801
@@ -820,7 +838,7 @@ fn check_deep_chained_calls() {
         );
         assert_eq!(
             result.stdout.first().map(String::as_str),
-            Some(if matches!(mode, 3 | 4 | 10 | 11) {
+            Some(if matches!(mode, 3 | 4 | 10 | 11 | 12) {
                 "before"
             } else {
                 "inner"

@@ -85,6 +85,7 @@ enum BatchResume {
 
 struct BatchCallCandidate<'a> {
     call: &'a Command,
+    operator: ChainOperator,
     groups: Vec<&'a Command>,
     prelude: Option<Program>,
     postlude: Option<Program>,
@@ -476,10 +477,7 @@ impl CmdEmulator {
                 host,
                 depth,
             )?;
-            output.stdout.extend(prelude.stdout);
-            output.stderr.extend(prelude.stderr);
-            output.code = prelude.code;
-            output.exited = prelude.exited;
+            Self::append_command_output(&mut output, prelude);
             if output.exited || self.has_batch_action() || next_call.is_none() {
                 break;
             }
@@ -498,6 +496,13 @@ impl CmdEmulator {
             };
             if !self.prepare_grouped_batch_call(document, &candidate, &group, &mut output, host)? {
                 break;
+            }
+            if !Self::chain_operator_runs(candidate.operator, output.code) {
+                self.finish_skipped_group_call(document, &candidate, &group, &mut output, host)?;
+                if output.exited || self.has_batch_action() {
+                    break;
+                }
+                continue;
             }
             let call_document = ParsedDocument::parse(&render_core(document, candidate.call));
             match self.start_plain_batch_call(
@@ -529,10 +534,7 @@ impl CmdEmulator {
                 }
                 BatchCallStart::Completed(call_output) => {
                     self.runtime.error_level = call_output.code;
-                    output.stdout.extend(call_output.stdout);
-                    output.stderr.extend(call_output.stderr);
-                    output.code = call_output.code;
-                    output.exited = call_output.exited;
+                    Self::append_command_output(&mut output, call_output);
                     Self::emit_group_output(&output, &group, host)?;
                     if output.exited || self.has_batch_action() {
                         break;
@@ -550,6 +552,13 @@ impl CmdEmulator {
             ChainOperator::OnSuccess => code == 0,
             ChainOperator::OnFailure => code != 0,
         }
+    }
+
+    fn append_command_output(output: &mut CommandOutput, next: CommandOutput) {
+        output.stdout.extend(next.stdout);
+        output.stderr.extend(next.stderr);
+        output.code = next.code;
+        output.exited = next.exited;
     }
 
     fn has_unresolved_grouped_call(
@@ -637,6 +646,29 @@ impl CmdEmulator {
             }
         }
         Ok(true)
+    }
+
+    fn finish_skipped_group_call(
+        &mut self,
+        document: &ParsedDocument,
+        candidate: &BatchCallCandidate<'_>,
+        group: &GroupTrace,
+        output: &mut CommandOutput,
+        host: &mut dyn Host,
+    ) -> Result<(), CmdError> {
+        if let Some(postlude) = &candidate.postlude {
+            let postlude = self.execute_program(
+                document,
+                postlude,
+                host,
+                group.depth.saturating_add(group.count),
+            )?;
+            output.stdout.extend(postlude.stdout);
+            output.stderr.extend(postlude.stderr);
+            output.code = postlude.code;
+            output.exited = postlude.exited;
+        }
+        Self::emit_group_output(output, group, host)
     }
 
     fn emit_group_output(
@@ -1427,6 +1459,7 @@ fn batch_call_candidate<'a>(
     let mut candidate = command;
     let mut prelude = None;
     let mut postlude = None;
+    let mut operator = ChainOperator::Always;
     loop {
         if !candidate.redirections.is_empty() {
             return None;
@@ -1449,7 +1482,9 @@ fn batch_call_candidate<'a>(
         let part = &group.parts[index];
         let prefix = &group.parts[..index];
         let suffix = &group.parts[index + 1..];
-        if part.operator != ChainOperator::Always {
+        if part.operator == ChainOperator::Pipe
+            || (part.operator != ChainOperator::Always && prefix.is_empty())
+        {
             return None;
         }
         if !prefix.is_empty() || !suffix.is_empty() {
@@ -1457,6 +1492,12 @@ fn batch_call_candidate<'a>(
                 || postlude.is_some()
                 || part.command.group.is_some()
                 || suffix.iter().any(|part| part.operator == ChainOperator::Pipe)
+                || (part.operator != ChainOperator::Always
+                    && suffix.iter().any(|part| {
+                        part.command.group.is_some()
+                            || !matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                                if !unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call"))
+                    }))
                 || prefix.iter().any(|part| {
                     part.operator == ChainOperator::Pipe
                         || !matches!(&part.command.kind, CommandKind::Simple { command, .. }
@@ -1477,6 +1518,7 @@ fn batch_call_candidate<'a>(
                 });
             }
         }
+        operator = part.operator;
         groups.push(candidate);
         candidate = &part.command;
     }
@@ -1486,6 +1528,7 @@ fn batch_call_candidate<'a>(
         {
             Some(BatchCallCandidate {
                 call: candidate,
+                operator,
                 groups,
                 prelude,
                 postlude,
