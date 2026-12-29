@@ -217,6 +217,38 @@ fn conditional_chained_calls_follow_prior_status_without_extra_expansion() {
 }
 
 #[test]
+fn multiple_chained_calls_keep_output_order_and_short_circuiting() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :first & call :second & echo end\ncall :failed && call :wrong || call :second\ngoto :eof\n:first\necho first\nexit /b\n:second\necho second\nexit /b\n:failed\nexit /b 3\n:wrong\necho wrong\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["first", "second", "end", "second"]);
+    let output_events = host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        output_events,
+        [
+            (1, "first".into()),
+            (0, "first".into()),
+            (1, "second".into()),
+            (0, "second".into()),
+            (0, "end".into()),
+            (1, "second".into()),
+            (0, "second".into()),
+        ]
+    );
+}
+
+#[test]
 fn chained_prelude_can_return_before_call() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -493,7 +525,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_chained_calls() {
-    for mode in 0..5 {
+    for mode in 0..6 {
         let mut script = String::from("call :level0\ngoto :eof\n");
         for index in 0..400 {
             match mode {
@@ -513,6 +545,10 @@ fn check_deep_chained_calls() {
                     ":level{index}\necho before && call :level{} & echo returned\nexit /b\n",
                     index + 1
                 )),
+                5 => script.push_str(&format!(
+                    ":level{index}\ncall :noop & call :level{} & echo returned\nexit /b\n",
+                    index + 1
+                )),
                 _ => script.push_str(&format!(
                     ":level{index}\ncall :level{} & echo returned\nexit /b\n",
                     index + 1
@@ -520,6 +556,9 @@ fn check_deep_chained_calls() {
             }
         }
         script.push_str(":level400\necho inner\nexit /b\n");
+        if mode == 5 {
+            script.push_str(":noop\nexit /b\n");
+        }
         let mut host = VirtualHost::new(AnalysisLimits {
             max_depth: 500,
             max_trace_events: 0,
@@ -528,10 +567,17 @@ fn check_deep_chained_calls() {
         let result = CmdEmulator::new()
             .emulate_batch(&script, &mut host, 0)
             .unwrap();
-        assert_eq!(result.stdout.len(), if mode >= 3 { 801 } else { 401 });
+        assert_eq!(
+            result.stdout.len(),
+            if matches!(mode, 3 | 4) { 801 } else { 401 }
+        );
         assert_eq!(
             result.stdout.first().map(String::as_str),
-            Some(if mode >= 3 { "before" } else { "inner" })
+            Some(if matches!(mode, 3 | 4) {
+                "before"
+            } else {
+                "inner"
+            })
         );
         assert_eq!(
             result.stdout.iter().filter(|line| *line == "inner").count(),

@@ -354,6 +354,7 @@ impl CmdEmulator {
             }
             let chained = self.start_chained_batch_call(
                 &line,
+                line.program(),
                 execution_depth,
                 &mut result,
                 &mut pending,
@@ -402,13 +403,14 @@ impl CmdEmulator {
     fn start_chained_batch_call(
         &mut self,
         document: &ParsedDocument,
+        program: &Program,
         depth: usize,
         result: &mut CommandOutput,
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
-        let parts = &document.program().parts;
-        if parts.len() < 2
+        let parts = &program.parts;
+        if parts.is_empty()
             || parts
                 .iter()
                 .any(|part| part.operator == ChainOperator::Pipe)
@@ -683,7 +685,32 @@ impl CmdEmulator {
                 }
             }
             if let Some(continuation) = call.continuation.filter(|_| !result.exited) {
-                self.resume_batch_continuation(&continuation, result, host, call.execution_depth)?;
+                let resumed = self.start_chained_batch_call(
+                    &continuation.document,
+                    &continuation.program,
+                    call.execution_depth,
+                    result,
+                    pending,
+                    host,
+                )?;
+                match resumed {
+                    BatchCallStart::Started => continue,
+                    BatchCallStart::Completed(output) => {
+                        self.runtime.error_level = output.code;
+                        result.stdout.extend(output.stdout);
+                        result.stderr.extend(output.stderr);
+                        result.code = output.code;
+                        result.exited = output.exited;
+                    }
+                    BatchCallStart::NotHandled => {
+                        self.resume_batch_continuation(
+                            &continuation,
+                            result,
+                            host,
+                            call.execution_depth,
+                        )?;
+                    }
+                }
                 let action = self
                     .batch
                     .as_mut()
