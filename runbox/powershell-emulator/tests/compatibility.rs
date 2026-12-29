@@ -42,6 +42,36 @@ fn powershell_decompression_respects_artifact_byte_limit() {
 }
 
 #[test]
+fn memory_stream_rejects_oversized_writes_without_changing_content() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2))
+            try { $stream.Write([byte[]](3, 4, 5), 0, 3); Write-Output 'unexpected' }
+            catch { Write-Output 'limited' }
+            [Convert]::ToBase64String($stream.ToArray())
+            $stream.Write([byte[]](3, 4), 0, 2)
+            [Convert]::ToBase64String($stream.ToArray())
+            try { $stream.WriteByte(5); Write-Output 'unexpected' }
+            catch { Write-Output 'limited' }
+            [Convert]::ToBase64String($stream.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["limited", "AQI=", "AQIDBA==", "limited", "AQIDBA=="]
+    );
+    assert_eq!(host.snapshot().limits_reached, 2);
+}
+
+#[test]
 fn memory_stream_rejects_oversized_setlength_without_truncating_the_request() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_artifact_bytes: 4,

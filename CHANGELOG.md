@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject oversized PowerShell stream writes without changing their content.
 - Bound PowerShell gzip and zlib decompression by the artifact-byte limit.
 - Reject oversized PowerShell stream growth instead of silently clamping it.
 - Bound staged PowerShell ZIP expansion by the virtual-file byte limit.

@@ -446,6 +446,31 @@ impl PowerShellEmulator {
                         .unwrap_or_default()
                         .to_vec()
                 };
+                if !bytes.is_empty()
+                    && data
+                        .len()
+                        .checked_add(bytes.len())
+                        .is_none_or(|length| length > host.limits().max_artifact_bytes)
+                {
+                    host.record_resource_limit(
+                        Engine::PowerShell,
+                        depth,
+                        "stream length limit reached",
+                    );
+                    return Err(PowerShellError::Evaluation(
+                        "stream length limit reached".into(),
+                    ));
+                }
+                if data.try_reserve(bytes.len()).is_err() {
+                    host.record_resource_limit(
+                        Engine::PowerShell,
+                        depth,
+                        "stream allocation failed",
+                    );
+                    return Err(PowerShellError::Evaluation(
+                        "stream allocation failed".into(),
+                    ));
+                }
                 data.extend(bytes);
                 self.update_dotnet_properties(
                     receiver_expression,

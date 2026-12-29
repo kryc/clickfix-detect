@@ -194,8 +194,8 @@ PowerShell .NET environment dispatch lives in
 `runbox/powershell-emulator/src/dotnet/environment.rs`.
 PowerShell ZIP extraction bounds staged expanded bytes by the configured
 virtual-file byte limit and rejects an over-limit archive without partial writes.
-PowerShell stream growth beyond the artifact-byte limit fails without silently
-clamping the requested length; shrinking existing streams remains supported.
+PowerShell stream writes and length increases beyond the artifact-byte limit
+fail without changing content; shrinking existing streams remains supported.
 PowerShell gzip and zlib decompression also respects the artifact-byte limit,
 including automatic decoding and modeled compression streams.
 Signature verification is isolated from script decoding and block parsing in
