@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Organize PowerShell conversion builtins separately from general dispatch.
 - Report invalid parent components in modeled POSIX `ls` and `find`.
 - Resume nested single-command cmd groups containing batch calls iteratively.
 - Report file-valued parent components for Bash `ls` targets.
