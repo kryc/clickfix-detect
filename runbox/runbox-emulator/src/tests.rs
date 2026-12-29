@@ -2595,6 +2595,55 @@ fn powershell_script_from_stdin_respects_memory_budget() {
 }
 
 #[test]
+fn powershell_command_and_stdin_share_memory_budget() {
+    let command = "Write-Output 'ok'";
+    let input = b"input";
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(
+                    command.len() + input.len() - usize::from(!enough),
+                ),
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-Command".into(), "Write-Output".into(), "'ok'".into()],
+                command_line: "pwsh command memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: input.to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if enough {
+                assert_eq!(result.unwrap().stdout, b"ok\n");
+            } else {
+                assert!(matches!(result, Err(true)));
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn powershell_file_and_stdin_share_memory_budget() {
     let script = b"Write-Output ok\n";
     let input = b"input";
@@ -3066,17 +3115,15 @@ fn child_memory_limit_is_not_converted_to_process_failure() {
 
 #[test]
 fn powershell_pipeline_memory_limit_propagates_through_runbox() {
+    let command = "Write-Output 'abcde' | cmd.exe /c echo test";
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {
-            max_accounted_memory_bytes: Some(5),
+            max_accounted_memory_bytes: Some(command.len() + 5),
             ..AnalysisLimits::default()
         });
         let intent = ProcessIntent {
             program: "pwsh".into(),
-            args: vec![
-                "-Command".into(),
-                "Write-Output 'abcde' | cmd.exe /c echo test".into(),
-            ],
+            args: vec!["-Command".into(), command.into()],
             command_line: "powershell pipeline memory test".into(),
             origin: "test".into(),
             depth: 0,
@@ -3102,14 +3149,15 @@ fn powershell_pipeline_memory_limit_propagates_through_runbox() {
 
 #[test]
 fn powershell_inherited_stdin_memory_limit_propagates_through_runbox() {
+    let command = "cmd.exe /c echo test";
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {
-            max_accounted_memory_bytes: Some(5),
+            max_accounted_memory_bytes: Some(command.len() + 11),
             ..AnalysisLimits::default()
         });
         let intent = ProcessIntent {
             program: "pwsh".into(),
-            args: vec!["-Command".into(), "cmd.exe /c echo test".into()],
+            args: vec!["-Command".into(), command.into()],
             command_line: "powershell inherited stdin memory test".into(),
             origin: "test".into(),
             depth: 0,
@@ -3134,17 +3182,15 @@ fn powershell_inherited_stdin_memory_limit_propagates_through_runbox() {
 
 #[test]
 fn powershell_console_input_staging_respects_memory_budget() {
+    let command = "Write-Output ([Console]::ReadLine())";
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {
-            max_accounted_memory_bytes: Some(5),
+            max_accounted_memory_bytes: Some(command.len() + 5),
             ..AnalysisLimits::default()
         });
         let intent = ProcessIntent {
             program: "pwsh".into(),
-            args: vec![
-                "-Command".into(),
-                "Write-Output ([Console]::ReadLine())".into(),
-            ],
+            args: vec!["-Command".into(), command.into()],
             command_line: "powershell console input memory test".into(),
             origin: "test".into(),
             depth: 0,
@@ -3166,16 +3212,13 @@ fn powershell_console_input_staging_respects_memory_budget() {
         }
     }
     let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
+        max_accounted_memory_bytes: Some(command.len() + 6),
         ..AnalysisLimits::default()
     });
     let result = runbox
         .process_request(ProcessIntent {
             program: "pwsh".into(),
-            args: vec![
-                "-Command".into(),
-                "Write-Output ([Console]::ReadLine())".into(),
-            ],
+            args: vec!["-Command".into(), command.into()],
             command_line: "powershell console input boundary test".into(),
             origin: "test".into(),
             depth: 0,

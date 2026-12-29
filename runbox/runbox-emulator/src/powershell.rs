@@ -81,7 +81,12 @@ impl Runbox {
             if arguments[index + 1..] == ["-"] {
                 return self.emulate_powershell_stdin(intent);
             }
-            let script = arguments[index + 1..].join(" ");
+            let (script, _reservation) = self.stage_process_command(
+                &arguments[index + 1..],
+                Engine::PowerShell,
+                depth,
+                "PowerShell command memory limit reached",
+            )?;
             return self.emulate_powershell_with_stdin(
                 &script,
                 &intent.current_directory,

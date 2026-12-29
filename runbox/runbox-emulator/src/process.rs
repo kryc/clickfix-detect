@@ -21,6 +21,47 @@ impl Runbox {
                 .checked_add(chunk.valid().len())?
                 .checked_add(if chunk.invalid().is_empty() { 0 } else { 3 })
         });
+        let (mut script, reservation) =
+            self.allocate_process_script(length, engine, depth, message)?;
+        for chunk in input.utf8_chunks() {
+            script.push_str(chunk.valid());
+            if !chunk.invalid().is_empty() {
+                script.push('\u{fffd}');
+            }
+        }
+        Ok((script, reservation))
+    }
+
+    pub(crate) fn stage_process_command(
+        &mut self,
+        arguments: &[String],
+        engine: Engine,
+        depth: usize,
+        message: &str,
+    ) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
+        let length = arguments
+            .iter()
+            .try_fold(arguments.len().saturating_sub(1), |total, argument| {
+                total.checked_add(argument.len())
+            });
+        let (mut script, reservation) =
+            self.allocate_process_script(length, engine, depth, message)?;
+        for (index, argument) in arguments.iter().enumerate() {
+            if index != 0 {
+                script.push(' ');
+            }
+            script.push_str(argument);
+        }
+        Ok((script, reservation))
+    }
+
+    fn allocate_process_script(
+        &mut self,
+        length: Option<usize>,
+        engine: Engine,
+        depth: usize,
+        message: &str,
+    ) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), RunboxError> {
         let Some(length) = length else {
             self.host.record_resource_limit(engine, depth, message);
             return Err(HostError::MemoryLimit.into());
@@ -38,12 +79,6 @@ impl Runbox {
         if script.try_reserve_exact(length).is_err() {
             self.host.record_resource_limit(engine, depth, message);
             return Err(HostError::MemoryLimit.into());
-        }
-        for chunk in input.utf8_chunks() {
-            script.push_str(chunk.valid());
-            if !chunk.invalid().is_empty() {
-                script.push('\u{fffd}');
-            }
         }
         Ok((script, reservation))
     }
