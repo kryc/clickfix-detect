@@ -242,6 +242,15 @@ impl PowerShellEmulator {
             }
             "write-host" => {
                 let no_newline_index = find_switch(arguments, "-nonewline");
+                let no_newline = if let Some(index) = no_newline_index {
+                    if let Some((_, value)) = arguments[index].split_once(':') {
+                        self.eval_expression(parser, value, host, depth)?.truthy()
+                    } else {
+                        true
+                    }
+                } else {
+                    false
+                };
                 let output = arguments
                     .iter()
                     .enumerate()
@@ -252,7 +261,7 @@ impl PowerShellEmulator {
                     })
                     .collect::<Result<Vec<_>, _>>()?
                     .join(" ");
-                self.push_stdout(output.clone(), no_newline_index.is_none());
+                self.push_stdout(output.clone(), !no_newline);
                 host.emit(
                     TraceEvent::new(
                         depth,

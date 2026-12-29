@@ -2228,6 +2228,10 @@ fn powershell_child_stdout_preserves_no_newline() {
             "Write-Host 'a' -NoNewline; Write-Host 'b'; Write-Output 'c'",
             b"ab\nc\n".as_slice(),
         ),
+        (
+            "Write-Host 'a' -NoNewline:$false; Write-Host 'b' -NoNewline:$true",
+            b"a\nb".as_slice(),
+        ),
         ("Write-Output 'a'; Write-Host 'b'", b"a\nb\n".as_slice()),
     ] {
         for scheduled in [false, true] {

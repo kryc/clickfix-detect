@@ -254,7 +254,8 @@ PowerShell `exit` values propagate to Runbox child process results.
 Exit values are not written to the PowerShell success stream.
 PowerShell `Write-Host -NoNewline` preserves the missing newline in child
 stdout; `PowerShellEmulator::stdout_bytes` exposes the modeled bytes while
-`drain_stdout` retains its output-item interface.
+`drain_stdout` retains its output-item interface. Explicit Boolean switch
+values are respected.
 On POSIX platforms, explicit process paths also require searchable parent
 directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield

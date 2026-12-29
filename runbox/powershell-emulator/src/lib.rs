@@ -712,6 +712,20 @@ mod tests {
     }
 
     #[test]
+    fn write_host_respects_explicit_no_newline_switch_values() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let mut emulator = PowerShellEmulator::new();
+        emulator
+            .emulate(
+                "$flag = $false; Write-Host 'a' -NoNewline:$flag; Write-Host 'b' -NoNewline:$true",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(emulator.stdout_bytes(), b"a\nb");
+    }
+
+    #[test]
     fn removes_end_of_parameters_marker_and_preserves_dash_arguments() {
         let mut host = VirtualHost::new(AnalysisLimits::default());
         let mut emulator = PowerShellEmulator::new();
