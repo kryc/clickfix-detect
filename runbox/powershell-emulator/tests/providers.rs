@@ -7,6 +7,36 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
+fn powershell_file_content_preserves_posix_paths() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file(r"/tmp/Mixed Case\name", b"data")
+        .unwrap();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Get-Content '/tmp/Mixed Case\name'"
+        ),
+        Some(Value::Array(vec![Value::String("data".into())]))
+    );
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Test-Path '/tmp/Mixed Case\name'"
+        ),
+        Some(Value::Bool(true))
+    );
+    let mut emulator = PowerShellEmulator::new();
+    emulator.set_current_directory("/tmp");
+    assert_eq!(
+        run(&mut emulator, &mut host, r"Test-Path 'Mixed Case\name'"),
+        Some(Value::Bool(true))
+    );
+}
+
+#[test]
 fn readonly_deletion_requires_force() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\file.txt", b"data").unwrap();

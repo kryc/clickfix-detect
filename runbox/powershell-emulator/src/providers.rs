@@ -967,6 +967,27 @@ impl PowerShellEmulator {
     }
 
     pub(crate) fn resolve_provider_path(&self, input: &str) -> ProviderPath {
+        if self
+            .host_platform
+            .is_some_and(|platform| platform != emulator_core::HostPlatform::Windows)
+        {
+            if let Some(path) = parse_explicit_provider_path(input) {
+                if path.provider != Provider::FileSystem || is_absolute_windows_path(input) {
+                    return path;
+                }
+            }
+            let path = if input.is_empty() || input == "." {
+                self.current_location.clone()
+            } else if input.starts_with('/') {
+                input.to_owned()
+            } else {
+                format!("{}/{}", self.current_location.trim_end_matches('/'), input)
+            };
+            return ProviderPath {
+                provider: Provider::FileSystem,
+                path: emulator_core::normalize_posix_path(&path),
+            };
+        }
         let input = input.trim().trim_matches(['\'', '"']);
         let input = if input.is_empty() || input == "." {
             self.current_location.as_str()
@@ -1003,6 +1024,11 @@ impl PowerShellEmulator {
 
     /// Sets the virtual starting directory without changing the host environment.
     pub fn set_current_directory(&mut self, path: &str) {
+        if self.host_platform.is_none() && path.starts_with('/') {
+            self.current_location = emulator_core::normalize_posix_path(path);
+            self.sync_pwd();
+            return;
+        }
         self.set_current_location(path);
     }
 
@@ -1012,7 +1038,7 @@ impl PowerShellEmulator {
         self.sync_pwd();
     }
 
-    fn sync_pwd(&mut self) {
+    pub(crate) fn sync_pwd(&mut self) {
         self.variables
             .insert("pwd".into(), Value::String(self.current_location.clone()));
     }

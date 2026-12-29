@@ -2729,6 +2729,10 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn platform(&self) -> HostPlatform {
+        self.platform
+    }
+
     fn virtual_time(&self) -> VirtualTime {
         match self.clock_source {
             ClockSource::Deterministic => VirtualTime::deterministic(),

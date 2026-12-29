@@ -92,6 +92,8 @@ Bash `cp` and `mv` accept virtual directories as destinations for files and
 reject empty path operands.
 Runbox file and directory snapshots include modeled attributes and POSIX mode
 bits; ClickFix's existing report schema remains unchanged.
+PowerShell direct file access resolves POSIX paths against the virtual host's
+working directory without rewriting case or literal backslashes.
 Path normalization helpers remain available from the `emulator-core` crate root.
 Changed timestamps on baseline directories are included in Runbox snapshots.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.

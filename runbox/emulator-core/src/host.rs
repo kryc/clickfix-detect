@@ -1,6 +1,6 @@
 use super::{
     AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind,
-    HostError, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessId,
+    HostError, HostPlatform, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessId,
     ProcessIntent, ProcessResult, ProcessState, ScriptSignatureInspection, TraceEvent,
     VirtualDirectoryAttributes, VirtualFileAttributes, VirtualReadHandle, VirtualReadLease,
     VirtualTime, VirtualTimestamps, VirtualVolume, VirtualWriteHandle, VirtualWriteLease,
@@ -8,6 +8,11 @@ use super::{
 
 pub trait Host {
     fn limits(&self) -> &AnalysisLimits;
+
+    /// Platform whose virtual filesystem semantics this host models.
+    fn platform(&self) -> HostPlatform {
+        HostPlatform::Windows
+    }
 
     #[must_use]
     fn virtual_time(&self) -> VirtualTime {

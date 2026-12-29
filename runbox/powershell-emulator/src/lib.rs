@@ -97,6 +97,7 @@ pub struct PowerShellEmulator {
     bits_jobs: BTreeMap<String, bits::BitsJob>,
     bits_job_counter: usize,
     current_location: String,
+    host_platform: Option<emulator_core::HostPlatform>,
     location_stack: Vec<String>,
     temporary_file_counter: usize,
     web_sessions: HashMap<String, BTreeMap<String, Value>>,
@@ -252,6 +253,15 @@ impl PowerShellEmulator {
         depth: usize,
     ) -> Result<PowerShellResult, PowerShellError> {
         host.check_input_size(script.len(), Engine::PowerShell, depth)?;
+        let platform = host.platform();
+        if self.host_platform.is_none()
+            && platform != emulator_core::HostPlatform::Windows
+            && self.current_location == r"C:\Users\analysis"
+        {
+            self.current_location = host.environment("PWD").unwrap_or("/").to_owned();
+            self.sync_pwd();
+        }
+        self.host_platform = Some(platform);
         self.flow = FlowControl::None;
         self.emitted_values.clear();
         host.consume_step(Engine::PowerShell, depth, "parsing PowerShell input")?;

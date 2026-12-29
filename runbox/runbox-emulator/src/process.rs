@@ -1,8 +1,8 @@
 use emulator_core::{
     AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, Host,
-    HostError, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessIntent,
-    ProcessResult, ScriptSignatureInspection, TraceEvent, VirtualReadHandle, VirtualReadLease,
-    VirtualTime, VirtualWriteHandle, VirtualWriteLease,
+    HostError, HostPlatform, NetworkIntent, NetworkRequest, NetworkResponse, Observable,
+    ProcessIntent, ProcessResult, ScriptSignatureInspection, TraceEvent, VirtualReadHandle,
+    VirtualReadLease, VirtualTime, VirtualWriteHandle, VirtualWriteLease,
 };
 
 use crate::command_line::quote_argument;
@@ -35,6 +35,10 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn platform(&self) -> HostPlatform {
+        self.host.platform()
+    }
+
     fn virtual_time(&self) -> VirtualTime {
         self.host.virtual_time()
     }

@@ -204,6 +204,7 @@ impl PowerShellEmulator {
                 let path = named_or_positional(arguments, &["-path", "-literalpath"], 0)
                     .unwrap_or_default();
                 let path = self.eval_expression(parser, path, host, depth)?.as_string();
+                let path = self.resolve_provider_path(&path).path;
                 Some(Value::Bool(
                     host.can_search_path(&path)
                         && (host.virtual_file_size(&path).is_some()
