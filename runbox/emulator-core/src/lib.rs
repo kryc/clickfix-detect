@@ -4937,6 +4937,9 @@ impl Host for VirtualHost {
                 .retain(|candidate, _| !candidate.starts_with(&prefix));
         }
         let removed = self.directories.remove(&normalized).is_some();
+        if removed {
+            self.mark_parent_directory_modified(&normalized);
+        }
         self.emit(
             TraceEvent::new(
                 depth,

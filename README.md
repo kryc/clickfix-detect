@@ -34,7 +34,7 @@ deleting one does too, while rewriting an existing file does not.
 Moving a virtual file updates both source and destination parent modification
 times, except for same-path moves.
 Creating virtual directories also updates their parent modification times,
-including parents created implicitly.
+including parents created implicitly; removing a directory updates its parent.
 PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
 PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
 values during type checks and modeled integer operations.
