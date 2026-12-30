@@ -4,6 +4,7 @@ mod compound;
 mod execution_for;
 mod execution_group;
 mod execution_wait;
+mod execution_while;
 mod expansion;
 mod parser;
 mod redirections;
@@ -106,7 +107,13 @@ struct ActiveGroup {
     execution: Box<BashExecution>,
     negated: bool,
     subshell: bool,
-    repetition: Option<ForRepetition>,
+    repetition: Option<Repetition>,
+}
+
+#[derive(Debug)]
+enum Repetition {
+    For(ForRepetition),
+    While(WhileRepetition),
 }
 
 #[derive(Debug)]
@@ -114,6 +121,16 @@ struct ForRepetition {
     name: String,
     remaining: std::vec::IntoIter<String>,
     body: Arc<Program>,
+    iterations: usize,
+    output: CommandOutput,
+}
+
+#[derive(Debug)]
+struct WhileRepetition {
+    condition: Arc<Program>,
+    body: Arc<Program>,
+    until: bool,
+    in_condition: bool,
     iterations: usize,
     output: CommandOutput,
 }
@@ -301,9 +318,9 @@ impl BashExecution {
     /// Run at most one pipeline, returning a result when complete.
     ///
     /// With cooperative background enabled, unredirected standalone brace
-    /// groups, subshell groups, and ordinary `for` loops can yield within their
-    /// bodies. Other compound commands and individual pipeline stages still
-    /// run to completion.
+    /// groups, subshell groups, ordinary `for` loops, and `while`/`until` loops
+    /// can yield within their bodies. Other compound commands and individual
+    /// pipeline stages still run to completion.
     ///
     /// # Errors
     ///
@@ -350,21 +367,21 @@ impl BashExecution {
             }
             if let Some((group, negated, subshell)) = self.cooperative_group(item) {
                 self.start_group(group, negated, subshell, host)?;
-                if !self.step_group(host)?
-                    || (self.next_item < self.document.program().items.len()
-                        && matches!(self.emulator.runtime.flow, FlowControl::None))
-                {
+                if !self.step_started_control(host)? {
                     return Ok(None);
                 }
                 break;
             }
             if let Some((name, words, body, negated)) = self.cooperative_for(item) {
-                if self.start_for(name, &words, body, negated, host)? && !self.step_group(host)? {
+                self.start_for(name, &words, body, negated, host)?;
+                if !self.step_started_control(host)? {
                     return Ok(None);
                 }
-                if self.next_item < self.document.program().items.len()
-                    && matches!(self.emulator.runtime.flow, FlowControl::None)
-                {
+                break;
+            }
+            if let Some((condition, body, until, negated)) = self.cooperative_while(item) {
+                self.start_while(condition, body, until, negated, host)?;
+                if !self.step_started_control(host)? {
                     return Ok(None);
                 }
                 break;

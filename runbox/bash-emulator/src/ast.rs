@@ -50,8 +50,8 @@ pub(crate) enum Command {
         body: Program,
     },
     While {
-        condition: Program,
-        body: Program,
+        condition: Arc<Program>,
+        body: Arc<Program>,
         until: bool,
     },
     Function {

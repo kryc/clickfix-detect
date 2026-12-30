@@ -1,6 +1,6 @@
 use super::{
     ast::Word, ActiveGroup, BashError, BashExecution, Command, CommandOutput, Engine, FlowControl,
-    ForRepetition, Host, ListItem, Program,
+    ForRepetition, Host, ListItem, Program, Repetition,
 };
 use std::sync::Arc;
 
@@ -55,13 +55,13 @@ impl BashExecution {
             execution: Box::new(self.group_execution(emulator, body.clone())),
             negated,
             subshell: false,
-            repetition: Some(ForRepetition {
+            repetition: Some(Repetition::For(ForRepetition {
                 name,
                 remaining,
                 body,
                 iterations: 1,
                 output: CommandOutput::default(),
-            }),
+            })),
         });
         Ok(true)
     }
@@ -92,7 +92,9 @@ impl BashExecution {
         mut active: ActiveGroup,
         host: &mut dyn Host,
     ) -> Result<bool, BashError> {
-        let mut repetition = active.repetition.take().expect("for loop is active");
+        let Some(Repetition::For(mut repetition)) = active.repetition.take() else {
+            unreachable!("for loop is active");
+        };
         let mut execution = *active.execution;
         repetition.output.append_stdout(&mut execution.aggregate);
         repetition.output.append_stderr(&mut execution.aggregate);
@@ -122,7 +124,7 @@ impl BashExecution {
             repetition.iterations += 1;
             active.execution =
                 Box::new(self.group_execution(execution.emulator, repetition.body.clone()));
-            active.repetition = Some(repetition);
+            active.repetition = Some(Repetition::For(repetition));
             self.group = Some(active);
             return Ok(false);
         }

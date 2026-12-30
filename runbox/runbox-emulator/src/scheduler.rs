@@ -95,9 +95,9 @@ impl Runbox {
     /// Execute one cooperative slice of queued work.
     ///
     /// Bash submissions yield between top-level pipelines and within
-    /// unredirected standalone brace groups, subshell groups, and ordinary
-    /// `for` loops. Other compound commands, pipeline stages, and other process
-    /// models run synchronously.
+    /// unredirected standalone brace groups, subshell groups, ordinary `for`
+    /// loops, and `while`/`until` loops. Other compound commands, pipeline
+    /// stages, and other process models run synchronously.
     /// Newly queued processes alternate with suspended processes.
     ///
     /// # Errors

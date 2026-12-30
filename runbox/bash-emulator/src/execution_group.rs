@@ -1,6 +1,6 @@
 use super::{
     ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
-    FlowControl, Host, ListItem, Program,
+    FlowControl, Host, ListItem, Program, Repetition,
 };
 use std::sync::Arc;
 
@@ -21,7 +21,11 @@ impl BashExecution {
         if self.group.is_none() {
             return Ok(true);
         }
-        if !self.step_group(host)? {
+        self.step_started_control(host)
+    }
+
+    pub(super) fn step_started_control(&mut self, host: &mut dyn Host) -> Result<bool, BashError> {
+        if self.group.is_some() && !self.step_group(host)? {
             return Ok(false);
         }
         Ok(self.next_item >= self.document.program().items.len()
@@ -98,8 +102,10 @@ impl BashExecution {
             return Ok(false);
         }
         let active = self.group.take().expect("group is active");
-        if active.repetition.is_some() {
-            return self.finish_for_iteration(active, host);
+        match active.repetition {
+            Some(Repetition::For(_)) => return self.finish_for_iteration(active, host),
+            Some(Repetition::While(_)) => return self.finish_while_phase(active, host),
+            None => {}
         }
         self.finish_group(active);
         Ok(true)

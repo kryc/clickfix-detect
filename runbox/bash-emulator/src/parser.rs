@@ -462,8 +462,8 @@ impl<'a> Parser<'a> {
         let body = self.parse_program_until(&["done"]);
         self.consume_keyword("done");
         Command::While {
-            condition,
-            body,
+            condition: Arc::new(condition),
+            body: Arc::new(body),
             until,
         }
     }
