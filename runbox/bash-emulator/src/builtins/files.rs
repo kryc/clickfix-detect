@@ -1,13 +1,14 @@
 use super::{failure, line, success, virtual_file_size};
 use crate::{BashEmulator, BashError, CommandOutput};
 use base64::Engine as _;
-use emulator_core::memory::{read_bounded, BoundedReadError};
+use emulator_core::memory::{read_bounded, BoundedReadError, MemoryReservation};
 use emulator_core::{
     ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError,
     TraceEvent, VirtualTimestamps,
 };
 use flate2::read::GzDecoder;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 pub(super) fn mkdir(
     emulator: &BashEmulator,
@@ -940,14 +941,98 @@ struct LsOptions {
 enum LsEntry {
     Directory { path: String },
     File { path: String, size: usize },
+    Link { path: String },
 }
 
-pub(super) fn ls(
-    emulator: &BashEmulator,
-    arguments: &[String],
-    host: &mut dyn Host,
-    depth: usize,
-) -> Result<CommandOutput, BashError> {
+/// Bounds the link targets copied into long-format listings.
+struct LinkListing {
+    reservation: Option<MemoryReservation>,
+    output_bytes: usize,
+}
+
+impl LinkListing {
+    fn new(host: &mut dyn Host, depth: usize) -> Result<Self, BashError> {
+        let Ok(reservation) = host
+            .memory_budget()
+            .map(|budget| budget.reserve(0))
+            .transpose()
+        else {
+            return Err(Self::memory_limit(host, depth));
+        };
+        Ok(Self {
+            reservation,
+            output_bytes: 0,
+        })
+    }
+
+    fn memory_limit(host: &mut dyn Host, depth: usize) -> BashError {
+        host.record_resource_limit(Engine::Bash, depth, "ls memory limit reached");
+        HostError::MemoryLimit.into()
+    }
+
+    /// Returns `None` once the output limit is exhausted.
+    fn format(
+        &mut self,
+        name: &str,
+        path: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<String>, BashError> {
+        let target = host.symbolic_link_target(path);
+        let length = target.map_or(0, str::len);
+        let digits = length
+            .checked_ilog10()
+            .map_or(1, |digits| digits as usize + 1);
+        let Some(line_size) = "lrwxrwxrwx 1 analysis analysis "
+            .len()
+            .checked_add(digits.max(8))
+            .and_then(|size| size.checked_add(" Jan  1 00:00 ".len()))
+            .and_then(|size| size.checked_add(name.len()))
+            .and_then(|size| {
+                if target.is_some() {
+                    size.checked_add(" -> ".len())?.checked_add(length)
+                } else {
+                    Some(size)
+                }
+            })
+        else {
+            host.record_resource_limit(Engine::Bash, depth, "ls output limit reached");
+            return Ok(None);
+        };
+        let Some(total) = self
+            .output_bytes
+            .checked_add(line_size.saturating_add(1))
+            .filter(|total| *total <= host.limits().max_total_artifact_bytes)
+        else {
+            host.record_resource_limit(Engine::Bash, depth, "ls output limit reached");
+            return Ok(None);
+        };
+        if self.reservation.as_mut().is_some_and(|guard| {
+            guard
+                .grow(line_size.saturating_add(std::mem::size_of::<String>()))
+                .is_err()
+        }) {
+            return Err(Self::memory_limit(host, depth));
+        }
+        let mut line = String::new();
+        if line.try_reserve_exact(line_size).is_err() {
+            return Err(Self::memory_limit(host, depth));
+        }
+        write!(
+            line,
+            "lrwxrwxrwx 1 analysis analysis {length:>8} Jan  1 00:00 {name}"
+        )
+        .expect("writing to a string cannot fail");
+        if let Some(target) = host.symbolic_link_target(path) {
+            line.push_str(" -> ");
+            line.push_str(target);
+        }
+        self.output_bytes = total;
+        Ok(Some(line))
+    }
+}
+
+fn parse_ls_arguments(arguments: &[String]) -> Result<(LsOptions, Vec<String>), String> {
     let mut options = LsOptions::default();
     let mut targets = Vec::new();
     let mut parse_options = true;
@@ -961,7 +1046,7 @@ pub(super) fn ls(
                 "--all" => options.all = true,
                 "--almost-all" => options.almost_all = true,
                 "--format=single-column" | "--color" | "--color=auto" | "--color=never" => {}
-                _ => return Ok(failure(format!("ls: unrecognized option '{argument}'"))),
+                _ => return Err(format!("ls: unrecognized option '{argument}'")),
             }
             continue;
         }
@@ -972,7 +1057,7 @@ pub(super) fn ls(
                     'a' => options.all = true,
                     'A' => options.almost_all = true,
                     'l' => options.long = true,
-                    _ => return Ok(failure(format!("ls: invalid option -- '{option}'"))),
+                    _ => return Err(format!("ls: invalid option -- '{option}'")),
                 }
             }
             continue;
@@ -982,9 +1067,22 @@ pub(super) fn ls(
     if targets.is_empty() {
         targets.push(".".into());
     }
+    Ok((options, targets))
+}
 
+pub(super) fn ls(
+    emulator: &BashEmulator,
+    arguments: &[String],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, BashError> {
+    let (options, targets) = match parse_ls_arguments(arguments) {
+        Ok(parsed) => parsed,
+        Err(message) => return Ok(failure(message)),
+    };
     let multiple_targets = targets.len() > 1;
     let mut output = CommandOutput::default();
+    let mut links = LinkListing::new(host, depth)?;
     for (index, target) in targets.iter().enumerate() {
         if target.is_empty() {
             output
@@ -993,21 +1091,41 @@ pub(super) fn ls(
             output.code = 2;
             continue;
         }
-        let path = emulator.runtime.resolve_access_path(target);
-        if let Err(error) = host.check_path_search(&path) {
-            let message = match error {
-                HostError::NotDirectory => "Not a directory",
-                HostError::AccessDenied => "Permission denied",
-                HostError::NotFound => "No such file or directory",
-                error => return Err(error.into()),
-            };
-            output
-                .stderr
-                .push(format!("ls: cannot access '{target}': {message}"));
-            output.code = 2;
+        let access = emulator.runtime.resolve_access_path(target);
+        if let Err(error) = host.check_path_search(&access) {
+            ls_access_error(&mut output, target, error)?;
             continue;
         }
-        let path = emulator_core::normalize_posix_path(&path);
+        // A trailing slash or dot requires a directory, so links are followed.
+        let directory_suffix =
+            target.ends_with('/') || matches!(target.rsplit('/').next(), Some("." | ".."));
+        let link_operand = !directory_suffix && host.is_symbolic_link(&access);
+        if link_operand && options.long {
+            let Some(line) = links.format(target, &access, host, depth)? else {
+                return Ok(failure("ls: output exceeded analysis limits"));
+            };
+            output.stdout.push(line);
+            continue;
+        }
+        let resolved = host
+            .resolve_symbolic_links(&access)
+            .and_then(|path| host.check_path_search(&path).map(|()| path));
+        let path = match resolved {
+            Ok(path) => emulator_core::normalize_posix_path(&path),
+            Err(
+                HostError::NotFound
+                | HostError::NotDirectory
+                | HostError::AccessDenied
+                | HostError::TooManySymbolicLinks,
+            ) if link_operand => {
+                output.stdout.push(target.clone());
+                continue;
+            }
+            Err(error) => {
+                ls_access_error(&mut output, target, error)?;
+                continue;
+            }
+        };
         if host.directory_exists(&path) {
             match host.access_directory_for_read(&path, false) {
                 Ok(true) => {}
@@ -1023,12 +1141,21 @@ pub(super) fn ls(
                 }
                 output.stdout.push(format!("{target}:"));
             }
-            output
-                .stdout
-                .extend(list_directory(&path, &options, host, depth)?);
+            let Some(listing) = list_directory(&path, &options, &mut links, host, depth)? else {
+                return Ok(failure("ls: output exceeded analysis limits"));
+            };
+            output.stdout.extend(listing);
+            continue;
+        }
+        if link_operand {
+            output.stdout.push(target.clone());
             continue;
         }
         if let Some(size) = virtual_file_size(host, &path, depth)? {
+            if directory_suffix {
+                ls_access_error(&mut output, target, HostError::NotDirectory)?;
+                continue;
+            }
             output.stdout.push(format_ls_entry(
                 target,
                 &LsEntry::File { path, size },
@@ -1037,12 +1164,28 @@ pub(super) fn ls(
             ));
             continue;
         }
-        output.stderr.push(format!(
-            "ls: cannot access '{target}': No such file or directory"
-        ));
-        output.code = 2;
+        ls_access_error(&mut output, target, HostError::NotFound)?;
     }
     Ok(output)
+}
+
+fn ls_access_error(
+    output: &mut CommandOutput,
+    target: &str,
+    error: HostError,
+) -> Result<(), BashError> {
+    let message = match error {
+        HostError::NotDirectory => "Not a directory",
+        HostError::AccessDenied => "Permission denied",
+        HostError::NotFound => "No such file or directory",
+        HostError::TooManySymbolicLinks => "Too many levels of symbolic links",
+        error => return Err(error.into()),
+    };
+    output
+        .stderr
+        .push(format!("ls: cannot access '{target}': {message}"));
+    output.code = 2;
+    Ok(())
 }
 
 fn ls_directory_error(
@@ -1065,9 +1208,10 @@ fn ls_directory_error(
 fn list_directory(
     path: &str,
     options: &LsOptions,
+    links: &mut LinkListing,
     host: &mut dyn Host,
     depth: usize,
-) -> Result<Vec<String>, BashError> {
+) -> Result<Option<Vec<String>>, BashError> {
     let mut entries = BTreeMap::new();
     for directory in host.list_directories(path, Engine::Bash, depth) {
         if let Some(name) = direct_child_name(path, &directory) {
@@ -1078,6 +1222,11 @@ fn list_directory(
         if let Some(name) = direct_child_name(path, &file) {
             let size = virtual_file_size(host, &file, depth)?.unwrap_or_default();
             entries.insert(name.to_owned(), LsEntry::File { path: file, size });
+        }
+    }
+    for link in host.list_symbolic_links(path, Engine::Bash, depth) {
+        if let Some(name) = direct_child_name(path, &link) {
+            entries.insert(name.to_owned(), LsEntry::Link { path: link });
         }
     }
     let mut output = Vec::new();
@@ -1097,13 +1246,21 @@ fn list_directory(
             host,
         ));
     }
-    output.extend(
-        entries
-            .into_iter()
-            .filter(|(name, _)| options.all || options.almost_all || !name.starts_with('.'))
-            .map(|(name, entry)| format_ls_entry(&name, &entry, options.long, host)),
-    );
-    Ok(output)
+    for (name, entry) in entries {
+        if !options.all && !options.almost_all && name.starts_with('.') {
+            continue;
+        }
+        match entry {
+            LsEntry::Link { path } if options.long => {
+                let Some(line) = links.format(&name, &path, host, depth)? else {
+                    return Ok(None);
+                };
+                output.push(line);
+            }
+            entry => output.push(format_ls_entry(&name, &entry, options.long, host)),
+        }
+    }
+    Ok(Some(output))
 }
 
 fn direct_child_name<'a>(parent: &str, candidate: &'a str) -> Option<&'a str> {
@@ -1121,6 +1278,8 @@ fn format_ls_entry(name: &str, entry: &LsEntry, long: bool, host: &dyn Host) -> 
         return name.into();
     }
     match entry {
+        // Long-format links are formatted by `LinkListing`.
+        LsEntry::Link { .. } => name.into(),
         LsEntry::Directory { path } => {
             let mode = format_file_mode('d', host.directory_mode(path).unwrap_or(0o755));
             format!("{mode} 1 analysis analysis        0 Jan  1 00:00 {name}")

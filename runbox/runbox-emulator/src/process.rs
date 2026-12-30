@@ -463,6 +463,14 @@ impl Host for Runbox {
         Host::symbolic_link_target(&self.host, path)
     }
 
+    fn resolve_symbolic_links(&self, path: &str) -> Result<String, HostError> {
+        Host::resolve_symbolic_links(&self.host, path)
+    }
+
+    fn list_symbolic_links(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {
+        self.host.list_symbolic_links(prefix, engine, depth)
+    }
+
     fn finish_file_move(
         &mut self,
         source: &str,

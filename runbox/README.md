@@ -281,8 +281,9 @@ exhaustion. Hard links through intermediate symbolic links are supported, but
 hard-linking a final symbolic link is not. Bash `readlink` prints stored link
 targets, including dangling targets; canonicalization and other options are
 not modeled. Its output is bounded by the artifact limit and its staging is
-charged against the soft memory budget. Symbolic-link moves and link-aware
-listings are not yet modeled; `ln -f` is unsupported.
+charged against the soft memory budget. Bash `ls` lists dangling and live
+links, displays targets in long format and follows linked directory operands.
+Symbolic-link moves, `ls -d`/`-L`/`-F`, and `ln -f` are not yet modeled.
 Active link targets count against the soft memory budget; path strings, index
 entries and snapshot copies are not yet comprehensively accounted.
 Cmd `mklink /H` creates hard links; Windows symbolic links and junctions are not

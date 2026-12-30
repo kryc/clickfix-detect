@@ -682,6 +682,33 @@ impl Host for VirtualHost {
         VirtualHost::symbolic_link_target(self, path)
     }
 
+    fn resolve_symbolic_links(&self, path: &str) -> Result<String, HostError> {
+        self.resolve_symbolic_link_path(path, true)
+    }
+
+    fn list_symbolic_links(&mut self, prefix: &str, engine: Engine, depth: usize) -> Vec<String> {
+        let normalized = self.normalize_path(prefix);
+        let links = self
+            .symbolic_links
+            .range(normalized.clone()..)
+            .take_while(|(path, _)| path.starts_with(&normalized))
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>();
+        if !links.is_empty() {
+            self.emit(
+                TraceEvent::new(
+                    depth,
+                    engine,
+                    EventKind::FileRead,
+                    format!("listed virtual symbolic links under {normalized}"),
+                )
+                .with_data("count", links.len().to_string())
+                .with_data("entry_type", "symbolic_link"),
+            );
+        }
+        links
+    }
+
     fn move_file(
         &mut self,
         source: &str,

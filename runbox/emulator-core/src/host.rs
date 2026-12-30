@@ -444,6 +444,26 @@ pub trait Host {
         None
     }
 
+    /// Follow every symbolic link in the path, including its final entry. The
+    /// result may name a missing entry when a link dangles.
+    ///
+    /// # Errors
+    ///
+    /// Returns traversal errors such as denied search or too many links.
+    fn resolve_symbolic_links(&self, path: &str) -> Result<String, HostError> {
+        Ok(path.to_owned())
+    }
+
+    /// List symbolic-link paths beginning with `prefix` without following them.
+    fn list_symbolic_links(
+        &mut self,
+        _prefix: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Remove a source after its complete contents have been copied to a
     /// destination as part of a move. Hosts must override this to identify
     /// distinct files safely; the default refuses moves between different paths.

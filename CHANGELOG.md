@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Show virtual symbolic links and targets in Bash directory listings.
 - Account PowerShell `Chars` member-expression staging against the memory budget.
 - Avoid materializing entire PowerShell strings for UTF-16 indexing.
 - Prevent directory creation from shadowing virtual POSIX symbolic links.

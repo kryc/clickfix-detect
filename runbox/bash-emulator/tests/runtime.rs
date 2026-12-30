@@ -3561,6 +3561,144 @@ fn ln_symbolic_links_can_dangle_until_target_is_created() {
     assert_eq!(result.stdout, ["created"]);
 }
 
+fn run_ls(host: &mut VirtualHost, script: &str) -> bash_emulator::BashResult {
+    BashEmulator::new().emulate(script, host, 0).unwrap()
+}
+
+fn linked_listing_host() -> VirtualHost {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real/sub").unwrap();
+    host.add_virtual_file("/tmp/real/file", b"data").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/dirlink")
+        .unwrap();
+    host.create_symbolic_link("../absent", "/tmp/real/dangling")
+        .unwrap();
+    host.create_symbolic_link("loop", "/tmp/loop").unwrap();
+    host
+}
+
+#[test]
+fn ls_lists_live_and_dangling_links() {
+    let mut host = linked_listing_host();
+    let result = run_ls(&mut host, "ls /tmp/real");
+    assert_eq!(result.stdout, ["dangling", "file", "sub"]);
+
+    let result = run_ls(&mut host, "ls /tmp/real/dangling /tmp/loop");
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(result.stdout, ["/tmp/real/dangling", "/tmp/loop"]);
+
+    let result = run_ls(&mut host, "ls -l /tmp/real");
+    assert_eq!(
+        result.stdout[0],
+        "lrwxrwxrwx 1 analysis analysis        9 Jan  1 00:00 dangling -> ../absent"
+    );
+    assert!(result.stdout[1].ends_with(" file"));
+}
+
+#[test]
+fn ls_follows_directory_links_except_as_long_format_operands() {
+    let mut host = linked_listing_host();
+    for script in [
+        "ls /tmp/dirlink",
+        "ls /tmp/dirlink/",
+        "ls /tmp/dirlink/sub/..",
+        "cd /tmp; ls dirlink",
+    ] {
+        let result = run_ls(&mut host, script);
+        assert_eq!(result.stdout, ["dangling", "file", "sub"], "{script}");
+    }
+
+    let result = run_ls(&mut host, "ls -l /tmp/dirlink");
+    assert_eq!(
+        result.stdout,
+        ["lrwxrwxrwx 1 analysis analysis        9 Jan  1 00:00 /tmp/dirlink -> /tmp/real"]
+    );
+    let result = run_ls(&mut host, "ls -l /tmp/dirlink/ /tmp/dirlink/file");
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert!(result.stdout.iter().any(|line| line.ends_with(" file")));
+    assert!(result
+        .stdout
+        .last()
+        .unwrap()
+        .ends_with("4 Jan  1 00:00 /tmp/dirlink/file"));
+    assert!(!host.directory_exists("/tmp/real/dirlink"));
+    assert_eq!(host.symbolic_link_target("/tmp/dirlink"), Some("/tmp/real"));
+}
+
+#[test]
+fn ls_reports_unfollowable_link_operands() {
+    let mut host = linked_listing_host();
+    for (operand, message) in [
+        ("/tmp/loop/", "Too many levels of symbolic links"),
+        ("/tmp/real/dangling/", "No such file or directory"),
+        ("/tmp/dirlink/file/", "Not a directory"),
+    ] {
+        let result = run_ls(&mut host, &format!("ls {operand}"));
+        assert_eq!(result.exit_code, 2, "{operand}: {:?}", result.stdout);
+        assert_eq!(
+            result.stderr,
+            [format!("ls: cannot access '{operand}': {message}")]
+        );
+    }
+}
+
+#[test]
+fn ls_through_links_keeps_search_and_read_permissions() {
+    for (directory, mode) in [("/tmp/real", 0o300), ("/tmp/private", 0o600)] {
+        let mut host = linked_listing_host();
+        host.add_virtual_directory("/tmp/private").unwrap();
+        host.create_symbolic_link("/tmp/real", "/tmp/private/link")
+            .unwrap();
+        host.set_virtual_directory_mode(directory, mode).unwrap();
+        let result = run_ls(&mut host, "ls /tmp/private/link/");
+        assert_eq!(result.exit_code, 2, "{directory}");
+        assert!(result.stdout.is_empty(), "{directory}");
+        assert!(result.stderr[0].ends_with("Permission denied"));
+    }
+}
+
+#[test]
+fn ls_shows_a_link_without_reading_an_inaccessible_target() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/private").unwrap();
+    host.create_symbolic_link("/tmp/private/missing", "/tmp/link")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o600)
+        .unwrap();
+    let result = run_ls(&mut host, "ls /tmp/link");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, ["/tmp/link"]);
+}
+
+#[test]
+fn ls_long_link_output_counts_the_complete_line_against_its_limit() {
+    let expected = "lrwxrwxrwx 1 analysis analysis        7 Jan  1 00:00 /tmp/link -> missing";
+    for (limit, succeeds) in [(expected.len(), false), (expected.len() + 1, true)] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_total_artifact_bytes: limit,
+            ..AnalysisLimits::default()
+        });
+        host.create_symbolic_link("missing", "/tmp/link").unwrap();
+        let result = run_ls(&mut host, "ls -l /tmp/link");
+        assert_eq!(result.exit_code == 0, succeeds, "limit: {limit}");
+        if succeeds {
+            assert_eq!(result.stdout, [expected]);
+        }
+    }
+}
+
+#[test]
+fn ls_bounds_long_format_link_target_output() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_artifact_bytes: 8,
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    let result = run_ls(&mut host, "ls -l /tmp/link /tmp/link");
+    assert_ne!(result.exit_code, 0);
+    assert!(result.stdout.is_empty());
+}
+
 #[test]
 fn readlink_prints_the_stored_target_without_following_it() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
