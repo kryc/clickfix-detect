@@ -36,6 +36,9 @@ impl Runbox {
                     .with_data("arguments", intent.args.join(" ")),
                 );
                 if program == "xattr" {
+                    if let Some(frame) = self.process_frames.last_mut() {
+                        frame.stdin_consumed = Some(0);
+                    }
                     self.unsupported_executable(
                         intent.depth,
                         "xattr: extended attributes are not modeled",

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve inherited standard input when unsupported macOS xattr fails.
 - Report macOS xattr as unsupported rather than falsely reporting success.
 - Prevent PowerShell unary negation overflow and promote signed minimum values.
 - Preserve precision and overflow promotion for exact PowerShell integer division.

@@ -91,7 +91,8 @@ the mask in process handoffs and applies it to virtual content and directory
 creation. Bash supports numeric and symbolic `umask` changes, including `-S`
 and reusable `-p` output.
 macOS `xattr` reports an unsupported operation and fails until extended
-attributes are modeled; it does not pretend to modify virtual files.
+attributes are modeled; it does not consume standard input or pretend to
+modify virtual files.
 On Linux, `chmod` preserves directory setuid/setgid bits unless the mode
 explicitly specifies them, and evaluates conditional execute against the mode
 at each action. macOS uses the original mode for conditional execute.

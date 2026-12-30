@@ -19,7 +19,7 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
             command_line: "xattr -w user.example value /tmp/file".into(),
             origin: "test".into(),
             depth: 0,
-            stdin: Vec::new(),
+            stdin: b"unread".to_vec(),
             current_directory: "/".into(),
             causes: Vec::new(),
         };
@@ -35,6 +35,7 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
             runbox.process_request(intent).unwrap().unwrap()
         };
         assert_ne!(result.exit_code, 0);
+        assert_eq!(result.stdin_consumed, Some(0));
         assert!(result
             .stderr_lines()
             .iter()
