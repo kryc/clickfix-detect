@@ -306,14 +306,13 @@ links, displays targets in long format and follows linked directory operands.
 Symbolic links can be moved without following their targets, including over
 regular files or other symbolic links. Displaced contents and link targets are
 retained as evidence; an exhausted evidence budget stops the move before
-replacement. Moving a regular file over a symbolic link remains unsupported.
-Moving regular files counts each live symbolic link only once toward the entry limit.
+replacement. Regular-file moves can also replace a symbolic link, without
+following it. Moving regular files counts each live symbolic link only once
+toward the entry limit.
 Bash `ls -d` and
 `--directory` list directory operands without reading their contents;
 `ls -F`/`--classify` marks directories, executable files, and symbolic links;
 `ls -L` and `ln -f` are not yet modeled.
-Bash `mv` reports unsupported regular-file moves over link destinations as failures
-rather than interrupting the shell.
 Active link targets, path bytes and an estimated fixed-size index entry count
 against the soft memory budget. Index allocation overhead and snapshot copies
 are not yet comprehensively accounted.

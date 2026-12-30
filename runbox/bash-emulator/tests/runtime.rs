@@ -3872,7 +3872,7 @@ fn rmdir_reports_regular_files_as_not_directories() {
 }
 
 #[test]
-fn mv_unsupported_link_replacement_does_not_stop_the_shell() {
+fn mv_file_replaces_symbolic_link_and_retains_target_evidence() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"data").unwrap();
     host.create_symbolic_link("missing", "/tmp/link").unwrap();
@@ -3881,9 +3881,13 @@ fn mv_unsupported_link_replacement_does_not_stop_the_shell() {
         .emulate("mv /tmp/file /tmp/link; echo continued", &mut host, 0)
         .unwrap();
     assert_eq!(result.stdout, ["continued"]);
-    assert_eq!(result.stderr.len(), 1);
-    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("missing"));
-    assert_eq!(host.virtual_file("/tmp/file"), Some(b"data".as_slice()));
+    assert!(result.stderr.is_empty());
+    assert_eq!(host.symbolic_link_target("/tmp/link"), None);
+    assert_eq!(host.virtual_file("/tmp/link"), Some(b"data".as_slice()));
+    assert_eq!(
+        host.displaced_symbolic_link_content(1).unwrap(),
+        Some(b"missing".to_vec())
+    );
 }
 
 #[test]

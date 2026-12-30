@@ -51,9 +51,24 @@ fn partial_report_preserves_the_link_that_exhausted_evidence() {
 
 #[test]
 fn report_preserves_displaced_symbolic_link_targets_on_success_and_interruption() {
-    let script =
-        "ln -s old /tmp/destination; ln -s new /tmp/source; mv /tmp/source /tmp/destination";
-    for exhausted in [false, true] {
+    for (script, exhausted) in [
+        (
+            "ln -s old /tmp/destination; ln -s new /tmp/source; mv /tmp/source /tmp/destination",
+            false,
+        ),
+        (
+            "ln -s old /tmp/destination; ln -s new /tmp/source; mv /tmp/source /tmp/destination",
+            true,
+        ),
+        (
+            "ln -s old /tmp/destination; printf new > /tmp/source; mv /tmp/source /tmp/destination",
+            false,
+        ),
+        (
+            "ln -s old /tmp/destination; printf new > /tmp/source; mv /tmp/source /tmp/destination",
+            true,
+        ),
+    ] {
         let detector = Detector::new(AnalysisLimits {
             max_total_evidence_bytes: if exhausted { 3 } else { 4 },
             ..AnalysisLimits::default()

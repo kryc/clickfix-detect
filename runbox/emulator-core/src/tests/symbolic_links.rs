@@ -326,16 +326,10 @@ fn recursive_directory_removal_unlinks_nested_symbolic_links_and_releases_quota(
 }
 
 #[test]
-fn moves_refuse_symbolic_link_entries_without_replacing_or_orphaning_them() {
+fn hard_links_cannot_replace_symbolic_link_entries() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/source", b"data").unwrap();
     host.create_symbolic_link("/missing", "/tmp/link").unwrap();
-    assert!(matches!(
-        host.move_file("/tmp/source", "/tmp/link", Engine::Runbox, 0),
-        Err(HostError::AlreadyExists)
-    ));
-    assert_eq!(host.virtual_file("/tmp/source"), Some(b"data".as_slice()));
-    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/missing"));
     assert!(matches!(
         host.create_hard_link("/tmp/source", "/tmp/link"),
         Err(HostError::AlreadyExists)
@@ -510,6 +504,128 @@ fn regular_file_move_does_not_double_count_existing_symbolic_links() {
     assert_eq!(host.retained_file_count, 1);
     host.add_virtual_file("/tmp/second", b"two").unwrap();
     assert_eq!(host.retained_virtual_entry_count(), 3);
+}
+
+#[test]
+fn move_regular_file_over_symbolic_link_retains_link_evidence() {
+    for hard_linked in [false, true] {
+        for exhausted in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_total_evidence_bytes: if exhausted { 3 } else { 4 },
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file("/tmp/source", b"new").unwrap();
+            if hard_linked {
+                host.create_hard_link("/tmp/source", "/tmp/alias").unwrap();
+            }
+            host.create_symbolic_link("old", "/tmp/destination")
+                .unwrap();
+            let source_id = host.virtual_file_id("/tmp/source");
+            let volume = host.virtual_volume().used_bytes;
+            let result = host.move_file("/tmp/source", "/tmp/destination", Engine::Runbox, 0);
+            if exhausted {
+                assert!(matches!(result, Err(HostError::EvidenceLimit)));
+                assert_eq!(host.virtual_file_id("/tmp/source"), source_id);
+                assert_eq!(host.symbolic_link_target("/tmp/destination"), Some("old"));
+                assert_eq!(host.virtual_volume().used_bytes, volume);
+            } else {
+                assert!(result.unwrap());
+                assert!(host.symbolic_link_target("/tmp/destination").is_none());
+                assert_eq!(host.virtual_file_id("/tmp/destination"), source_id);
+                assert_eq!(
+                    host.virtual_file("/tmp/destination"),
+                    Some(b"new".as_slice())
+                );
+                assert_eq!(host.virtual_volume().used_bytes, volume - 3);
+                assert_eq!(host.virtual_file_id("/tmp/source"), None);
+            }
+            if hard_linked {
+                assert_eq!(host.virtual_file_id("/tmp/alias"), source_id);
+            }
+            assert_eq!(
+                host.displaced_symbolic_link_content(1).unwrap(),
+                Some(b"old".to_vec())
+            );
+            assert_eq!(
+                host.displaced_symbolic_links()[0].move_completed,
+                !exhausted
+            );
+        }
+    }
+}
+
+#[test]
+fn move_baseline_file_over_link_reuses_full_entry_quota() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    let original = host.virtual_file("/etc/os-release").unwrap().to_vec();
+    host.create_symbolic_link("missing", "/tmp/destination")
+        .unwrap();
+    assert!(host
+        .move_file("/etc/os-release", "/tmp/destination", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file("/tmp/destination"),
+        Some(original.as_slice())
+    );
+    assert_eq!(host.retained_file_count, 1);
+    assert_eq!(host.retained_virtual_entry_count(), 1);
+}
+
+#[test]
+fn move_file_over_link_does_not_modify_link_referent() {
+    for hard_linked in [false, true] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/source", b"new").unwrap();
+        host.add_virtual_file("/tmp/referent", b"old").unwrap();
+        if hard_linked {
+            host.create_hard_link("/tmp/source", "/tmp/alias").unwrap();
+        }
+        host.create_symbolic_link("/tmp/referent", "/tmp/link")
+            .unwrap();
+        assert!(host
+            .move_file("/tmp/source", "/tmp/link", Engine::Runbox, 0)
+            .unwrap());
+        assert_eq!(host.virtual_file("/tmp/link"), Some(b"new".as_slice()));
+        assert_eq!(host.virtual_file("/tmp/referent"), Some(b"old".as_slice()));
+        assert_eq!(
+            host.displaced_symbolic_link_content(1).unwrap(),
+            Some(b"/tmp/referent".to_vec())
+        );
+    }
+}
+
+#[test]
+fn move_file_over_link_stops_before_replacement_on_memory_exhaustion() {
+    for hard_linked in [false, true] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(100),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/source", &[b'x'; 1024]).unwrap();
+        if hard_linked {
+            host.create_hard_link("/tmp/source", "/tmp/alias").unwrap();
+        }
+        host.create_symbolic_link("old", "/tmp/destination.ps1")
+            .unwrap();
+        let before = host.memory_budget.used();
+        assert!(matches!(
+            host.move_file("/tmp/source", "/tmp/destination.ps1", Engine::Runbox, 0),
+            Err(HostError::MemoryLimit)
+        ));
+        assert_eq!(
+            host.symbolic_link_target("/tmp/destination.ps1"),
+            Some("old")
+        );
+        assert_eq!(
+            host.virtual_file("/tmp/source"),
+            Some([b'x'; 1024].as_slice())
+        );
+        assert!(host.displaced_symbolic_links().is_empty());
+        assert_eq!(host.memory_budget.used(), before);
+    }
 }
 
 #[test]

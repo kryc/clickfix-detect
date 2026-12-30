@@ -223,6 +223,7 @@ impl VirtualHost {
         let source_len = source_file.content.len();
         let source_baseline = source_file.baseline;
         let target_id = self.file_ids_by_path.get(destination).copied();
+        let destination_link_bytes = self.symbolic_links.get(destination).map(String::len);
         let destination_file = target_id.map(|id| {
             let canonical = &self.file_paths_by_id[&id];
             let file = &self.files[canonical];
@@ -247,11 +248,13 @@ impl VirtualHost {
                 destination_file
                     .as_ref()
                     .is_some_and(|(_, _, baseline, _)| destination_last && !baseline),
-            );
+            )
+            - usize::from(destination_link_bytes.is_some());
         let retained_bytes = self
             .retained_file_bytes
             .saturating_add(if source_promotion { source_len } else { 0 })
-            .saturating_sub(removed_retained_target);
+            .saturating_sub(removed_retained_target)
+            .saturating_sub(destination_link_bytes.unwrap_or_default());
         if retained_count > self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
@@ -297,6 +300,7 @@ impl VirtualHost {
         let prune_overwritten =
             destination_file.is_some_and(|(_, _, _, has_shared_chunks)| has_shared_chunks);
         self.ensure_parent_directories(destination_display)?;
+        self.retain_and_remove_move_link_destination(destination, depth)?;
         if let Some((id, target_len, target_baseline, _)) = destination_file {
             let paths = self
                 .file_links_by_id
@@ -507,14 +511,12 @@ impl VirtualHost {
         if source_key == destination_key {
             return Ok(self.finish_file_move(source, destination, engine, depth));
         }
-        if self.symbolic_links.contains_key(&destination_key) {
-            return Err(HostError::AlreadyExists);
-        }
         if self.write_protected_path(destination) {
             return Err(HostError::AccessDenied);
         }
 
         let target_file = self.file_at(&destination_key);
+        let destination_link_bytes = self.symbolic_links.get(&destination_key).map(String::len);
         if self
             .file_links_by_id
             .get(&source_file.id)
@@ -541,7 +543,8 @@ impl VirtualHost {
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
         let count = self.retained_file_count - source_count - target_count + 1;
-        if count.saturating_add(self.symbolic_links.len()) > self.limits.max_virtual_files {
+        let link_count = self.symbolic_links.len() - usize::from(destination_link_bytes.is_some());
+        if count.saturating_add(link_count) > self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
@@ -549,7 +552,8 @@ impl VirtualHost {
             - if source_file.baseline { 0 } else { source_len }
             - target_file.filter(|file| !file.baseline).map_or(0, |file| {
                 file.content.len() + file.extended_attribute_bytes()
-            });
+            })
+            - destination_link_bytes.unwrap_or_default();
         let Some(total_bytes) = retained_without_files
             .checked_add(source_len)
             .filter(|total| {
@@ -592,6 +596,7 @@ impl VirtualHost {
         let displacement = self.retain_move_destination(&destination_key, engine, depth)?;
         let display = display_path_for(self.platform, destination);
         self.ensure_parent_directories(&display)?;
+        self.retain_and_remove_move_link_destination(&destination_key, depth)?;
         let display = self.display_path(&display);
         let mut file = self.files.remove(&source_key).expect("source exists");
         let overwritten = self.files.remove(&destination_key);
