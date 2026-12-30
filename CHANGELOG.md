@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve missing, denied, and resource errors when reading PowerShell signatures.
+
 - Propagate missing and unreadable file errors from modeled .NET assembly loads.
 
 - Preserve access-denied errors from PowerShell `Get-FileHash`.

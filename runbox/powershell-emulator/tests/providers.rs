@@ -3859,6 +3859,31 @@ fn models_authenticode_unsigned_unsupported_missing_and_content_inputs() {
 }
 
 #[test]
+fn authenticode_signature_distinguishes_unreadable_files_from_missing() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = "/tmp/private.ps1";
+    host.add_virtual_file(path, b"Write-Output safe").unwrap();
+    host.set_virtual_file_mode(path, 0).unwrap();
+
+    let signature = run(
+        &mut emulator,
+        &mut host,
+        "Get-AuthenticodeSignature '/tmp/private.ps1'",
+    )
+    .unwrap();
+
+    assert_eq!(
+        property(&signature, "Status"),
+        &Value::String("UnknownError".into())
+    );
+    assert_eq!(
+        property(&signature, "StatusMessage"),
+        &Value::String("Access is denied.".into())
+    );
+}
+
+#[test]
 fn process_argument_strings_keep_empty_quoted_arguments() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

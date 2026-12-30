@@ -518,12 +518,30 @@ impl PowerShellEmulator {
                 "Authenticode signatures are only supported for virtual files.",
             )));
         }
-        let Some(bytes) = host.read_file(&target.path, Engine::PowerShell, depth) else {
-            return Ok(Some(authenticode_error(
-                &target.path,
-                "UnknownError",
-                "The virtual file does not exist.",
-            )));
+        let bytes = match host.try_read_file(&target.path, Engine::PowerShell, depth) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) | Err(HostError::NotFound) => {
+                return Ok(Some(authenticode_error(
+                    &target.path,
+                    "UnknownError",
+                    "The virtual file does not exist.",
+                )));
+            }
+            Err(HostError::AccessDenied) => {
+                return Ok(Some(authenticode_error(
+                    &target.path,
+                    "UnknownError",
+                    "Access is denied.",
+                )));
+            }
+            Err(HostError::NotDirectory) => {
+                return Ok(Some(authenticode_error(
+                    &target.path,
+                    "UnknownError",
+                    "A path component is not a directory.",
+                )));
+            }
+            Err(error) => return Err(error.into()),
         };
         if !signature_extension_supported(&target.path) {
             return Ok(Some(authenticode_error(
