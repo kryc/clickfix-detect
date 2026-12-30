@@ -3152,6 +3152,15 @@ fn string_split_respects_accounted_memory() {
 }
 
 #[test]
+fn dotnet_replace_rejects_empty_search_text() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'abc'.Replace('', 'x')", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+}
+
+#[test]
 fn string_replace_respects_accounted_memory() {
     for (expression, expected) in [
         ("'aba'.Replace('a', 'xy')", "xybxy"),

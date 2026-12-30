@@ -33,8 +33,9 @@ UTF-8 result allocations against the shared memory budget without staging a
 UTF-16 buffer. `ToCharArray` returns a typed `char[]` value and accounts its
 elements and strings, but still splits Unicode scalar values rather than
 individual UTF-16 code units.
-Growing string replacement is bounded by the artifact limit, and its complete
-result allocation is accounted against shared memory. `Split` returns a typed
+Growing string replacement is bounded by the artifact limit, its complete
+result allocation is accounted against shared memory, and empty search text
+is rejected. `Split` returns a typed
 `string[]`, accounts its result elements and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple
 character separators and a maximum substring count are supported; other

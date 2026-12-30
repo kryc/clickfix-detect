@@ -139,6 +139,11 @@ pub(crate) fn replace_string(
         None => Cow::Borrowed(""),
     };
     let from = argument(0);
+    if from.is_empty() {
+        return Err(PowerShellError::Evaluation(
+            "string replacement search text cannot be empty".into(),
+        ));
+    }
     let to = argument(1);
     let count = text.matches(from.as_ref()).count();
     let size = from
