@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Model basic Bash `ln` hard links using shared virtual-file identity.
 - Cooperatively execute supported output-redirected Bash groups with incremental file writes.
 - Bound additional Runbox hard-link paths with configurable `max_virtual_hard_links` accounting.
 - Preserve destination inspection and failure atomicity when moving hard-linked files, and promote baseline files linked into reportable snapshots under normal quotas.

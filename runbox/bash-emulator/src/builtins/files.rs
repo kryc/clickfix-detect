@@ -1133,6 +1133,91 @@ fn transfer_destination(host: &dyn Host, source: &str, target: &str) -> String {
     }
 }
 
+pub(super) fn hard_link(
+    emulator: &BashEmulator,
+    arguments: &[String],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, BashError> {
+    let mut operands = Vec::new();
+    let mut options = true;
+    for argument in arguments {
+        if options && argument == "--" {
+            options = false;
+        } else if options && argument.starts_with('-') && argument != "-" {
+            host.unsupported(Engine::Bash, depth, "ln options are not modeled");
+            return Ok(failure(format!("ln: unsupported option: {argument}")));
+        } else {
+            operands.push(argument.as_str());
+        }
+    }
+    if operands.is_empty() {
+        return Ok(failure("ln: missing file operand"));
+    }
+    let (sources, target) = if operands.len() == 1 {
+        (operands.as_slice(), ".")
+    } else {
+        let (sources, target) = operands.split_at(operands.len() - 1);
+        (sources, target[0])
+    };
+    if target.is_empty() {
+        return Ok(failure("ln: '': No such file or directory"));
+    }
+    let target_has_separator = target.ends_with('/');
+    let target = emulator.runtime.resolve_access_path(target);
+    if target_has_separator && !host.directory_exists(&target) {
+        let reason = if host.virtual_file_size(&target).is_some() {
+            "Not a directory"
+        } else {
+            "No such file or directory"
+        };
+        return Ok(failure(format!("ln: {target}/: {reason}")));
+    }
+    if sources.len() > 1 && !host.directory_exists(&target) {
+        return Ok(failure(format!("ln: {target}: Not a directory")));
+    }
+    let mut errors = Vec::new();
+    for source in sources {
+        if source.is_empty() {
+            errors.push("ln: '': No such file or directory".into());
+            continue;
+        }
+        let source_has_separator = source.ends_with('/');
+        let source = emulator.runtime.resolve_access_path(source);
+        let destination = transfer_destination(host, &source, &target);
+        if host.directory_exists(&source) {
+            errors.push(format!("ln: {source}: hard link not allowed for directory"));
+            continue;
+        }
+        if source_has_separator {
+            let reason = if host.virtual_file_size(&source).is_some() {
+                "Not a directory"
+            } else {
+                "No such file or directory"
+            };
+            errors.push(format!("ln: {source}/: {reason}"));
+            continue;
+        }
+        let reason = match host.create_hard_link(&source, &destination, Engine::Bash, depth) {
+            Ok(true) => continue,
+            Ok(false) => "No such file or directory",
+            Err(HostError::AccessDenied) => "Permission denied",
+            Err(HostError::AlreadyExists) => "File exists",
+            Err(HostError::NotDirectory) => "Not a directory",
+            Err(HostError::IsDirectory) => "Is a directory",
+            Err(error) => return Err(error.into()),
+        };
+        errors.push(format!(
+            "ln: failed to create hard link {destination} to {source}: {reason}"
+        ));
+    }
+    Ok(CommandOutput {
+        code: i32::from(!errors.is_empty()),
+        stderr: errors,
+        ..CommandOutput::default()
+    })
+}
+
 pub(super) fn chmod(
     emulator: &BashEmulator,
     arguments: &[String],

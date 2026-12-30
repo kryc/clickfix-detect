@@ -17,3 +17,4 @@ links and open-handle semantics. `AnalysisLimits::max_virtual_hard_links`
 limits additional link paths beyond each file's first path (default 4,096)
 without counting duplicate file content or volume usage; unlinking or replacing
 a link frees a slot.
+Bash `ln` can create hard links; options such as `-s` and `-f` are not modeled.

@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn bash_hard_links_share_content_through_direct_and_scheduled_dispatch() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/source", b"before")
+            .unwrap();
+        let intent =
+            scheduled_bash("ln /tmp/source /tmp/alias; printf after > /tmp/alias; cat /tmp/source");
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"after");
+        assert_eq!(
+            runbox.host().virtual_file_id("/tmp/source"),
+            runbox.host().virtual_file_id("/tmp/alias")
+        );
+    }
+}
+
+#[test]
 fn windows_script_host_file_memory_errors_propagate() {
     for (program, path) in [
         ("wscript.exe", r"C:\test.js"),

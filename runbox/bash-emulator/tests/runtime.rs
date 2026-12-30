@@ -2900,6 +2900,117 @@ fn output_process_substitution_propagates_read_limits() {
 }
 
 #[test]
+fn ln_creates_shared_hard_links_without_copying_content() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/source", b"before").unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "ln /tmp/source /tmp/alias; printf after > /tmp/alias; cat /tmp/source",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert_eq!(
+        host.virtual_file_id("/tmp/source"),
+        host.virtual_file_id("/tmp/alias")
+    );
+    assert_eq!(host.virtual_file("/tmp/source"), Some(&b"after"[..]));
+}
+
+#[test]
+fn ln_reports_errors_and_continues_multiple_sources() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    host.add_virtual_directory("/tmp/target").unwrap();
+    let result = BashEmulator::new()
+        .emulate("ln /tmp/missing /tmp/source /tmp/target", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(!result.stderr.is_empty());
+    assert_eq!(
+        host.virtual_file_id("/tmp/source"),
+        host.virtual_file_id("/tmp/target/source")
+    );
+}
+
+#[test]
+fn ln_uses_current_directory_for_a_single_source() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    host.add_virtual_directory("/tmp/target").unwrap();
+    let result = BashEmulator::new()
+        .emulate("cd /tmp/target; ln /tmp/source", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_file_id("/tmp/source"),
+        host.virtual_file_id("/tmp/target/source")
+    );
+}
+
+#[test]
+fn ln_respects_option_termination_and_does_not_fake_symlinks() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/-source", b"data").unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "cd /tmp; ln -- -source -alias; ln -s -source fake",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_file_id("/tmp/-source"),
+        host.virtual_file_id("/tmp/-alias")
+    );
+    assert!(host.virtual_file("/tmp/fake").is_none());
+    assert!(host.snapshot().unsupported_operations > 0);
+}
+
+#[test]
+fn ln_propagates_hard_link_limits() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_hard_links: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    let result = BashEmulator::new().emulate(
+        "ln /tmp/source /tmp/alias; echo continued > /tmp/continued",
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::HardLinkLimit
+        ))
+    ));
+    assert!(host.virtual_file("/tmp/alias").is_none());
+    assert!(host.virtual_file("/tmp/continued").is_none());
+}
+
+#[test]
+fn ln_does_not_ignore_trailing_directory_separators() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    let result = BashEmulator::new()
+        .emulate("ln /tmp/source /tmp/absent/", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(host.virtual_file("/tmp/absent").is_none());
+    let result = BashEmulator::new()
+        .emulate("ln /tmp/source/ /tmp/alias", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(host.virtual_file("/tmp/alias").is_none());
+}
+
+#[test]
 fn gzip_memory_exhaustion_stops_following_commands() {
     let data = vec![b'a'; 9_000];
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
