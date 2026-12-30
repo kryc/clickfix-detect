@@ -510,9 +510,9 @@ impl PowerShellEmulator {
                     host.unsupported(Engine::PowerShell, depth, "remainder by zero");
                     Value::Null
                 } else if long_result {
-                    Value::Int64(left % right)
+                    Value::Int64(left.checked_rem(right).unwrap_or(0))
                 } else {
-                    Value::Number(left % right)
+                    Value::Number(left.checked_rem(right).unwrap_or(0))
                 }
             }
             "-and" => Value::Bool(left.truthy() && right.truthy()),
@@ -706,6 +706,15 @@ impl PowerShellEmulator {
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn integer_remainder_handles_minimum_value_divided_by_negative_one() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .apply_binary(Value::Int64(i64::MIN), "%", Value::Number(-1), &mut host, 0)
+            .unwrap();
+        assert_eq!(result, Value::Int64(0));
+    }
 
     #[test]
     fn integer_subtraction_and_multiplication_preserve_precision_and_promote_overflow() {

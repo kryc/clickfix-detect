@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Prevent a PowerShell remainder overflow panic on the minimum 64-bit integer.
 - Preserve PowerShell integer precision and overflow promotion in subtraction and multiplication.
 - Match PowerShell floating-point promotion for overflowing 32-bit integer sums.
 - Prevent PowerShell 64-bit integer addition from overflowing or panicking.

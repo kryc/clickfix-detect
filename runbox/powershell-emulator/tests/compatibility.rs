@@ -108,6 +108,18 @@ fn integer_arithmetic_preserves_large_values() {
 }
 
 #[test]
+fn integer_remainder_of_minimum_int64_and_negative_one_is_zero() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate("(-9223372036854775807 - 1) % -1", &mut host, 0)
+        .unwrap();
+    assert_eq!(
+        result.last_value,
+        Some(powershell_emulator::Value::Int64(0))
+    );
+}
+
+#[test]
 fn create_new_existing_file_does_not_read_contents() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),
