@@ -2518,6 +2518,34 @@ fn touch_updates_directory_timestamps_without_creating_a_file() {
 }
 
 #[test]
+fn touch_and_chmod_follow_directory_symlinks() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.create_symbolic_link("real", "/tmp/link").unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    host.set_virtual_directory_timestamps("/tmp/real", original)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("touch /tmp/link; chmod 750 /tmp/link", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(host.virtual_directory_mode("/tmp/real"), Some(0o750));
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/real"),
+        Some(emulator_core::VirtualTimestamps {
+            created_millis: original.created_millis,
+            modified_millis: host.virtual_time().unix_millis,
+            accessed_millis: host.virtual_time().unix_millis,
+        })
+    );
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("real"));
+}
+
+#[test]
 fn path_type_collisions_report_shell_errors_without_aborting() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/directory").unwrap();

@@ -300,24 +300,27 @@ impl VirtualHost {
     /// Returns metadata attributes for a live virtual directory.
     #[must_use]
     pub fn virtual_directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
         self.directories
-            .get(&self.normalize_path(path))
+            .get(&self.normalize_path(&path))
             .map(|directory| directory.attributes)
     }
 
     /// Returns the POSIX mode of a live directory.
     #[must_use]
     pub fn virtual_directory_mode(&self, path: &str) -> Option<u16> {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
         self.directories
-            .get(&self.normalize_path(path))
+            .get(&self.normalize_path(&path))
             .map(|directory| directory.posix_mode)
     }
 
     /// Returns timestamps for a virtual directory.
     #[must_use]
     pub fn virtual_directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
         self.directories
-            .get(&self.normalize_path(path))
+            .get(&self.normalize_path(&path))
             .map(|directory| directory.timestamps)
     }
 
@@ -342,11 +345,16 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        self.check_path_search(path)?;
-        let normalized = self.normalize_path(path);
+        self.check_path_search(&path)?;
+        let normalized = self.normalize_path(&path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
             return Ok(false);
         };
@@ -392,11 +400,16 @@ impl VirtualHost {
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
         }
-        if !self.existing_posix_parents(path)? {
+        let path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        self.check_path_search(path)?;
-        let normalized = self.normalize_path(path);
+        self.check_path_search(&path)?;
+        let normalized = self.normalize_path(&path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
             return Ok(false);
         };
@@ -454,11 +467,16 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        self.check_path_search(path)?;
-        let normalized = self.normalize_path(path);
+        self.check_path_search(&path)?;
+        let normalized = self.normalize_path(&path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
             return Ok(false);
         };

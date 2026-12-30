@@ -1,6 +1,65 @@
 use super::*;
 
 #[test]
+fn directory_metadata_follows_final_and_parent_symbolic_links() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real/child").unwrap();
+    host.create_symbolic_link("real", "/tmp/link").unwrap();
+    host.create_symbolic_link("real/child", "/tmp/child-link")
+        .unwrap();
+    let timestamps = VirtualTimestamps {
+        created_millis: 100,
+        accessed_millis: 200,
+        modified_millis: 300,
+    };
+    let attributes = VirtualDirectoryAttributes {
+        hidden: true,
+        ..VirtualDirectoryAttributes::default()
+    };
+    assert!(host
+        .set_virtual_directory_timestamps("/tmp/child-link", timestamps)
+        .unwrap());
+    assert!(host
+        .set_virtual_directory_mode("/tmp/link/child", 0o750)
+        .unwrap());
+    assert!(host
+        .set_virtual_directory_attributes("/tmp/child-link", attributes)
+        .unwrap());
+    assert_eq!(
+        host.directory_timestamps("/tmp/child-link"),
+        Some(timestamps)
+    );
+    assert_eq!(host.directory_mode("/tmp/link/child"), Some(0o750));
+    assert_eq!(
+        host.directory_attributes("/tmp/child-link"),
+        Some(attributes)
+    );
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/real/child"),
+        Some(timestamps)
+    );
+    assert_eq!(host.virtual_directory_mode("/tmp/real/child"), Some(0o750));
+    assert_eq!(
+        host.virtual_directory_attributes("/tmp/real/child"),
+        Some(attributes)
+    );
+    assert_eq!(
+        host.directory_mode("/tmp/link/child/.."),
+        host.directory_mode("/tmp/real")
+    );
+    host.set_virtual_directory_mode("/tmp/real", 0o600).unwrap();
+    assert!(matches!(
+        host.set_virtual_directory_mode("/tmp/link/child", 0o700),
+        Err(HostError::AccessDenied)
+    ));
+    assert!(matches!(
+        host.set_virtual_directory_timestamps("/tmp/child-link", timestamps),
+        Err(HostError::AccessDenied)
+    ));
+    assert_eq!(host.virtual_directory_mode("/tmp/real/child"), Some(0o750));
+}
+
+#[test]
 fn directory_access_follows_symbolic_links_and_updates_target_time() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

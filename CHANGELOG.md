@@ -817,6 +817,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Follow symbolic links for virtual directory metadata.
 - Include symbolic links in recursive macOS `xattr` traversal.
 - Follow symbolic links for virtual directory access checks and read timestamps.
 - Follow symbolic links for virtual extended-attribute operations.

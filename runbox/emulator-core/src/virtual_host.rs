@@ -947,10 +947,11 @@ impl Host for VirtualHost {
     }
 
     fn directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
-        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        if !matches!(self.existing_posix_parents(&path), Ok(true)) {
             return None;
         }
-        self.virtual_directory_timestamps(path)
+        self.virtual_directory_timestamps(&path)
     }
 
     fn set_directory_timestamps(
@@ -1032,17 +1033,19 @@ impl Host for VirtualHost {
     }
 
     fn directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
-        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        if !matches!(self.existing_posix_parents(&path), Ok(true)) {
             return None;
         }
-        self.virtual_directory_attributes(path)
+        self.virtual_directory_attributes(&path)
     }
 
     fn directory_mode(&self, path: &str) -> Option<u16> {
-        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        if !matches!(self.existing_posix_parents(&path), Ok(true)) {
             return None;
         }
-        self.virtual_directory_mode(path)
+        self.virtual_directory_mode(&path)
     }
 
     fn set_directory_mode(
