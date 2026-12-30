@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Group Runbox named-stream integration tests in a dedicated module.
+
 - Propagate Windows Script FileExists read errors instead of reporting missing files.
 
 - Propagate Windows Script end-of-stream read errors on legacy hosts.
