@@ -1224,6 +1224,50 @@ fn powershell_memory_stream_binary_reads_share_runbox_memory_budget() {
 }
 
 #[test]
+fn powershell_chars_property_shares_runbox_memory_budget() {
+    let command = "$s = 'ab'; $s.Chars.Length";
+    let size = 2 * std::mem::size_of::<powershell_emulator::Value>() + 2;
+    for scheduled in [false, true] {
+        for (extra, succeeds) in [(size - 1, false), (size, true)] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(command.len() + extra),
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "pwsh".into(),
+                args: vec!["-Command".into(), command.into()],
+                command_line: "powershell chars memory test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let result = runbox.run_next_process_slice();
+                if succeeds {
+                    assert_eq!(result.unwrap().unwrap().result.unwrap().stdout, b"2\n");
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                    ));
+                }
+            } else {
+                let result = runbox.process_request(intent);
+                if succeeds {
+                    assert_eq!(result.unwrap().unwrap().stdout, b"2\n");
+                } else {
+                    assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+                }
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn powershell_stream_byte_property_reads_share_runbox_memory_budget() {
     let command = "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3)); $s.Data.Length";
     for scheduled in [false, true] {

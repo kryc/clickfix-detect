@@ -255,6 +255,8 @@ PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.
 String length and padding widths also count UTF-16 code units.
 String indexing selects UTF-16 units without materializing the entire string as
 an array of values.
+The `Chars` property accounts character-array staging against the soft memory
+budget, including when accessed across a collection.
 When an operation leaves an unpaired surrogate, the UTF-8 string
 representation uses U+FFFD.
 

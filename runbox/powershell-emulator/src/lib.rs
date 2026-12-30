@@ -812,6 +812,41 @@ mod tests {
     }
 
     #[test]
+    fn chars_property_respects_shared_staging_memory_budget() {
+        let size = 2 * std::mem::size_of::<Value>() + 2;
+        for (limit, succeeds) in [(size - 1, false), (size, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let values = Value::Array(vec![Value::String("a".into()), Value::String("b".into())]);
+            let result = PowerShellEmulator::read_member_accounted(values, "Chars", &mut host, 0);
+            assert_eq!(result.is_ok(), succeeds, "limit: {limit}");
+        }
+
+        let size = 4 * std::mem::size_of::<Value>() + 2;
+        for (limit, succeeds) in [(size - 1, false), (size, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = PowerShellEmulator::read_member_accounted(
+                Value::String("A🦀Z".into()),
+                "Chars",
+                &mut host,
+                0,
+            );
+            assert_eq!(result.is_ok(), succeeds, "limit: {limit}");
+            if let Ok(Value::Array(values)) = result {
+                assert!(matches!(values[1], Value::Char(0xd83e)));
+                assert!(matches!(values[2], Value::Char(0xdd80)));
+            } else {
+                assert!(!succeeds);
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "manual indexing benchmark"]
     fn benchmark_large_string_scalar_index() {
         use std::{hint::black_box, time::Instant};
