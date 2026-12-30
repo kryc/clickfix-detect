@@ -14,6 +14,7 @@ use crate::transforms::{
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{
     ArtifactKind, Engine, Host, HostError, NetworkIntent, NetworkRequest, NetworkResponse,
+    VirtualWriteLease,
 };
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -68,6 +69,44 @@ pub(crate) fn webclient_upload(
     })
 }
 
+fn file_stream_value(
+    path: String,
+    data: Vec<u8>,
+    position: usize,
+    lease: Option<VirtualWriteLease>,
+    append: bool,
+    content_unavailable: bool,
+) -> Value {
+    let stream = object(
+        "FileStream",
+        [
+            ("Path".into(), Value::String(path)),
+            (
+                "Data".into(),
+                if content_unavailable {
+                    Value::Null
+                } else {
+                    Value::Bytes(data)
+                },
+            ),
+            (
+                "Position".into(),
+                Value::Number(i64::try_from(position).unwrap_or(i64::MAX)),
+            ),
+        ],
+    )
+    .into_shared_stream();
+    if let Value::Stream(shared) = &stream {
+        if let Some(lease) = lease {
+            shared.set_file_lease(lease);
+        }
+        if append {
+            shared.set_append_start(position);
+        }
+    }
+    stream
+}
+
 pub(crate) fn construct_file_stream(
     args: &[Value],
     host: &mut dyn Host,
@@ -83,9 +122,11 @@ pub(crate) fn construct_file_stream(
     let open = matches!(mode.as_deref(), Some("open" | "3"));
     let open_or_create = matches!(mode.as_deref(), Some("openorcreate" | "4"));
     let truncate = matches!(mode.as_deref(), Some("truncate" | "5"));
-    let explicit = create_new || create || open || open_or_create || truncate;
-    let may_create = create_new || create || open_or_create;
+    let append = matches!(mode.as_deref(), Some("append" | "6"));
+    let explicit = create_new || create || open || open_or_create || truncate || append;
+    let may_create = create_new || create || open_or_create || append;
     let must_truncate = create || truncate;
+    let mut content_unavailable = false;
     let existing = if create {
         None
     } else {
@@ -99,6 +140,10 @@ pub(crate) fn construct_file_stream(
                 return Err(PowerShellError::Evaluation("file stream not found".into()));
             }
             Ok(data) => data,
+            Err(HostError::AccessDenied) if append && host.virtual_file_size(&path).is_some() => {
+                content_unavailable = true;
+                Some(Vec::new())
+            }
             Err(
                 error
                 @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
@@ -115,13 +160,23 @@ pub(crate) fn construct_file_stream(
     } else {
         existing.unwrap_or_default()
     };
-    let lease = match host.lease_virtual_file_read_write(
-        &path,
-        must_truncate,
-        may_create,
-        Engine::PowerShell,
-        depth,
-    ) {
+    let initial_position = if append {
+        host.virtual_file_size(&path).unwrap_or(data.len())
+    } else {
+        0
+    };
+    let open = if append {
+        host.lease_virtual_file_write(&path, false, false, true, Engine::PowerShell, depth)
+    } else {
+        host.lease_virtual_file_read_write(
+            &path,
+            must_truncate,
+            may_create,
+            Engine::PowerShell,
+            depth,
+        )
+    };
+    let lease = match open {
         Ok(lease) => lease,
         Err(
             error @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
@@ -134,19 +189,14 @@ pub(crate) fn construct_file_stream(
     if lease.is_none() && (must_truncate || (may_create && missing)) {
         host.write_file(&path, &[], false, Engine::PowerShell, depth)?;
     }
-    let stream = object(
-        "FileStream",
-        [
-            ("Path".into(), Value::String(path)),
-            ("Data".into(), Value::Bytes(data)),
-            ("Position".into(), Value::Number(0)),
-        ],
-    )
-    .into_shared_stream();
-    if let (Value::Stream(shared), Some(lease)) = (&stream, lease) {
-        shared.set_file_lease(lease);
-    }
-    Ok(stream)
+    Ok(file_stream_value(
+        path,
+        data,
+        initial_position,
+        lease,
+        append,
+        content_unavailable,
+    ))
 }
 
 fn construct_object(

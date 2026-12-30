@@ -78,9 +78,12 @@ for BinaryReader and `ReadByte` reads, writes and resizing, including after move
 or deletion. Static and `New-Object` FileStream constructors share this behavior.
 MemoryStream also supports `ReadByte`, returning -1 at end of stream.
 The static and `New-Object` FileStream constructors model `CreateNew`, `Create`,
-`Open`, `OpenOrCreate` and `Truncate` file modes.
+`Open`, `OpenOrCreate`, `Truncate` and `Append` file modes. Append streams are
+write-only and cannot seek or truncate before their original end.
 Hosts without handle support and inaccessible or missing files retain path-based fallback.
-The modeled `Data` property is a snapshot refreshed on writes and resizing.
+The modeled `Data` property is a snapshot. Readable handle-backed streams
+refresh it on writes and resizing; append streams update the cached snapshot
+without rereading the file, and write-only files expose no content snapshot.
 Nested single-command cmd groups containing batch calls resume without growing
 the native call stack. Groups with simple command preludes followed by a
 batch call also use bounded-stack continuations, including conditional calls and

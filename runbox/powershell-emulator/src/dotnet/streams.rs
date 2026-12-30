@@ -65,6 +65,13 @@ fn stream_write_bytes(method: &str, args: &[Value]) -> Result<Vec<u8>, PowerShel
     Ok(bytes[offset..offset + count].to_vec())
 }
 
+fn stream_read_count(args: &[Value]) -> Result<usize, PowerShellError> {
+    args.first()
+        .and_then(Value::as_i64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| PowerShellError::Evaluation("invalid read count".into()))
+}
+
 fn read_handle_data(
     host: &mut dyn Host,
     lease: &VirtualWriteLease,
@@ -79,19 +86,35 @@ fn read_handle_data(
         .ok_or_else(invalid)
 }
 
+fn stage_stream_data(
+    values: &BTreeMap<String, Value>,
+    lease: Option<&VirtualWriteLease>,
+    append: bool,
+    host: &mut dyn Host,
+) -> Result<Option<Vec<u8>>, PowerShellError> {
+    if append && matches!(values.get("Data"), Some(Value::Null)) {
+        return Ok(None);
+    }
+    if append {
+        return Ok(Some(stream_data(values)));
+    }
+    match lease {
+        Some(lease) => read_handle_data(host, lease).map(Some),
+        None => Ok(Some(stream_data(values))),
+    }
+}
+
 fn write_stream_data(
     values: &BTreeMap<String, Value>,
     method: &str,
     args: &[Value],
     lease: Option<&VirtualWriteLease>,
+    append: bool,
     host: &mut dyn Host,
     depth: usize,
-) -> Result<(Vec<u8>, i64), PowerShellError> {
+) -> Result<(Value, i64), PowerShellError> {
     let bytes = stream_write_bytes(method, args)?;
-    let mut data = match lease {
-        Some(lease) => read_handle_data(host, lease)?,
-        None => stream_data(values),
-    };
+    let mut data = stage_stream_data(values, lease, append, host)?;
     let position = values
         .get("Position")
         .and_then(Value::as_i64)
@@ -100,9 +123,9 @@ fn write_stream_data(
     let end = position
         .checked_add(bytes.len())
         .ok_or_else(|| stream_limit_error(host, depth, "stream length limit reached"))?;
-    if !bytes.is_empty() {
+    if let Some(data) = data.as_mut().filter(|_| !bytes.is_empty()) {
         let length = data.len().max(end);
-        reserve_stream_length(&mut data, length, host, depth)?;
+        reserve_stream_length(data, length, host, depth)?;
         data.resize(length, 0);
         data[position..end].copy_from_slice(&bytes);
     }
@@ -116,29 +139,35 @@ fn write_stream_data(
             ));
         }
     } else {
-        persist_file_stream(values, &data, host, depth)?;
+        let data = data.as_deref().ok_or_else(|| {
+            PowerShellError::Evaluation("file stream contents unavailable".into())
+        })?;
+        persist_file_stream(values, data, host, depth)?;
     }
-    Ok((data, i64::try_from(end).unwrap_or(i64::MAX)))
+    Ok((
+        data.map_or(Value::Null, Value::Bytes),
+        i64::try_from(end).unwrap_or(i64::MAX),
+    ))
 }
 
 fn resize_stream_data(
     values: &BTreeMap<String, Value>,
     lease: Option<&VirtualWriteLease>,
+    append: bool,
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,
-) -> Result<(Vec<u8>, i64), PowerShellError> {
+) -> Result<(Value, i64), PowerShellError> {
     let length = args
         .first()
         .and_then(Value::as_i64)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or_else(|| PowerShellError::Evaluation("invalid stream length".into()))?;
-    let mut data = match lease {
-        Some(lease) => read_handle_data(host, lease)?,
-        None => stream_data(values),
-    };
-    reserve_stream_length(&mut data, length, host, depth)?;
-    data.resize(length, 0);
+    let mut data = stage_stream_data(values, lease, append, host)?;
+    if let Some(data) = &mut data {
+        reserve_stream_length(data, length, host, depth)?;
+        data.resize(length, 0);
+    }
     if let Some(lease) = lease {
         if !host.set_virtual_file_write_handle_len(
             lease.handle(),
@@ -151,14 +180,17 @@ fn resize_stream_data(
             ));
         }
     } else {
-        persist_file_stream(values, &data, host, depth)?;
+        let data = data.as_deref().ok_or_else(|| {
+            PowerShellError::Evaluation("file stream contents unavailable".into())
+        })?;
+        persist_file_stream(values, data, host, depth)?;
     }
     let position = values
         .get("Position")
         .and_then(Value::as_i64)
         .unwrap_or_default()
         .min(i64::try_from(length).unwrap_or(i64::MAX));
-    Ok((data, position))
+    Ok((data.map_or(Value::Null, Value::Bytes), position))
 }
 
 fn file_lease(value: &Value) -> Option<VirtualWriteLease> {
@@ -168,9 +200,26 @@ fn file_lease(value: &Value) -> Option<VirtualWriteLease> {
     }
 }
 
+fn is_append_stream(value: &Value) -> bool {
+    matches!(value, Value::Stream(stream) if stream.append_start().is_some())
+}
+
 fn check_stream_open(value: &Value) -> Result<(), PowerShellError> {
     if matches!(value, Value::Stream(stream) if stream.file_is_closed()) {
         return Err(PowerShellError::Evaluation("file stream is closed".into()));
+    }
+    Ok(())
+}
+
+fn check_append_position(value: &Value, position: i64) -> Result<(), PowerShellError> {
+    if let Value::Stream(stream) = value {
+        if let Some(start) = stream.append_start() {
+            if usize::try_from(position).map_or(true, |position| position < start) {
+                return Err(PowerShellError::Evaluation(
+                    "cannot seek before append origin".into(),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -187,6 +236,30 @@ fn write_target<'a>(
         }
         _ => (receiver, None),
     }
+}
+
+fn write_instance_stream<'a>(
+    receiver: &'a Value,
+    values: &'a BTreeMap<String, Value>,
+    method: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(&'a Value, Value, i64), PowerShellError> {
+    let (target, snapshot) = write_target(receiver, values);
+    let values = snapshot.as_ref().unwrap_or(values);
+    check_stream_open(target)?;
+    let lease = file_lease(target);
+    let (data, end) = write_stream_data(
+        values,
+        method,
+        args,
+        lease.as_ref(),
+        is_append_stream(target),
+        host,
+        depth,
+    )?;
+    Ok((target, data, end))
 }
 
 fn file_length(receiver: &Value, host: &dyn Host) -> Result<Option<usize>, PowerShellError> {
@@ -300,6 +373,11 @@ impl PowerShellEmulator {
             if shared.file_is_closed() {
                 return Err(PowerShellError::Evaluation("file stream is closed".into()));
             }
+            if shared.append_start().is_some() {
+                return Err(PowerShellError::Evaluation(
+                    "file stream is not readable".into(),
+                ));
+            }
             if let Some(lease) = shared.file_lease() {
                 let handle = lease.handle();
                 if !host.seek_virtual_file_write_handle(handle, position) {
@@ -378,17 +456,13 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
-                let (target, snapshot) = write_target(receiver, values);
-                let values = snapshot.as_ref().unwrap_or(values);
-                check_stream_open(target)?;
-                let lease = file_lease(target);
-                let (data, end) =
-                    write_stream_data(values, method, args, lease.as_ref(), host, depth)?;
+                let (target, data, end) =
+                    write_instance_stream(receiver, values, method, args, host, depth)?;
                 self.update_stream_properties(
                     receiver_expression,
                     target,
                     [
-                        ("Data".into(), Value::Bytes(data)),
+                        ("Data".into(), data),
                         ("Position".into(), Value::Number(end)),
                     ],
                 );
@@ -398,11 +472,7 @@ impl PowerShellEmulator {
                 if map_type(values)
                     .is_some_and(|value| value.eq_ignore_ascii_case("BinaryReader")) =>
             {
-                let count = args
-                    .first()
-                    .and_then(Value::as_i64)
-                    .and_then(|value| usize::try_from(value).ok())
-                    .ok_or_else(|| PowerShellError::Evaluation("invalid read count".into()))?;
+                let count = stream_read_count(args)?;
                 self.binary_reader_read(receiver_expression, values, count, host)?
             }
             (Value::Map(values), "seek")
@@ -415,6 +485,7 @@ impl PowerShellEmulator {
             {
                 let file_length = file_length(receiver, host)?;
                 let position = stream_seek_position(values, args, file_length)?;
+                check_append_position(receiver, position)?;
                 self.update_stream_properties(
                     receiver_expression,
                     receiver,
@@ -430,14 +501,23 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
+                if let Some(length) = args.first().and_then(Value::as_i64) {
+                    check_append_position(receiver, length)?;
+                }
                 let lease = file_lease(receiver);
-                let (data, position) =
-                    resize_stream_data(values, lease.as_ref(), args, host, depth)?;
+                let (data, position) = resize_stream_data(
+                    values,
+                    lease.as_ref(),
+                    is_append_stream(receiver),
+                    args,
+                    host,
+                    depth,
+                )?;
                 self.update_stream_properties(
                     receiver_expression,
                     receiver,
                     [
-                        ("Data".into(), Value::Bytes(data)),
+                        ("Data".into(), data),
                         ("Position".into(), Value::Number(position)),
                     ],
                 );

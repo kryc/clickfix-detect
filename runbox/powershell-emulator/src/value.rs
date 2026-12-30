@@ -8,6 +8,7 @@ struct SharedStreamState {
     properties: BTreeMap<String, Value>,
     file_lease: Option<VirtualWriteLease>,
     file_closed: bool,
+    append_start: Option<usize>,
 }
 
 /// Shared identity for an emulated stream.
@@ -23,6 +24,7 @@ impl SharedStream {
             properties,
             file_lease: None,
             file_closed: false,
+            append_start: None,
         })))
     }
 
@@ -79,6 +81,20 @@ impl SharedStream {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .file_closed
+    }
+
+    pub(crate) fn set_append_start(&self, position: usize) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .append_start = Some(position);
+    }
+
+    pub(crate) fn append_start(&self) -> Option<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .append_start
     }
 }
 

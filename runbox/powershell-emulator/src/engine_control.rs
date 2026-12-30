@@ -3,7 +3,7 @@ use super::{
     normalize_variable, parse_member_access, parse_redirections, parse_static_member_access,
     quote_argument, split_index_expression, split_powershell_words, values_equal, wildcard_match,
     ArtifactKind, Engine, EventKind, FlowControl, FunctionDefinition, Host, PowerShellEmulator,
-    PowerShellError, TraceEvent, Value,
+    PowerShellError, SharedStream, TraceEvent, Value,
 };
 use crate::ast::{
     DoStatement, ForStatement, ForeachStatement, IfBranch, IfStatement, Statement, StatementKind,
@@ -30,6 +30,24 @@ fn contains_shared_stream(value: &Value) -> bool {
         }
     }
     false
+}
+
+fn check_stream_assignment(
+    stream: &SharedStream,
+    member: &str,
+    value: &Value,
+) -> Result<(), PowerShellError> {
+    if member.eq_ignore_ascii_case("Position") {
+        if let Some(start) = stream.append_start() {
+            let position = value.as_i64().and_then(|v| usize::try_from(v).ok());
+            if position.is_none_or(|position| position < start) {
+                return Err(PowerShellError::Evaluation(
+                    "cannot seek before append origin".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl PowerShellEmulator {
@@ -411,6 +429,7 @@ impl PowerShellEmulator {
                     .entry(name)
                     .or_insert_with(|| Value::Map(std::collections::BTreeMap::default()));
                 if let Value::Stream(stream) = target {
+                    check_stream_assignment(stream, member, &value)?;
                     if !contains_shared_stream(&value) {
                         stream.update([(member.into(), value.clone())]);
                         return Ok(Some(value));

@@ -525,6 +525,7 @@ fn file_stream_modes_preserve_files_when_handle_limit_is_reached() {
     for (mode, path, before) in [
         (1, r"C:\Temp\new", None),
         (4, r"C:\Temp\new", None),
+        (6, r"C:\Temp\new", None),
         (5, r"C:\Temp\existing", Some(&b"ABC"[..])),
     ] {
         let mut host = VirtualHost::new(AnalysisLimits {
@@ -542,6 +543,92 @@ fn file_stream_modes_preserve_files_when_handle_limit_is_reached() {
         ));
         assert_eq!(host.virtual_file(path), before);
     }
+}
+
+#[test]
+fn file_stream_append_starts_at_end_and_rejects_earlier_seeks_and_reads() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\source', [IO.FileMode]::Append)
+            $stream.Position
+            $stream.WriteByte(90)
+            try { $stream.Seek(0, 0); 'unexpected' } catch { 'seek denied' }
+            try { $stream.Position = 1; 'unexpected' } catch { 'position denied' }
+            try { $stream.SetLength(1); 'unexpected' } catch { 'truncate denied' }
+            try { $stream.ReadByte(); 'unexpected' } catch { 'read denied' }
+            $reader = [IO.BinaryReader]::new($stream)
+            try { $reader.ReadBytes(1); 'unexpected' } catch { 'reader denied' }
+            $stream.Position
+            $stream.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "3",
+            "seek denied",
+            "position denied",
+            "truncate denied",
+            "read denied",
+            "reader denied",
+            "4"
+        ]
+    );
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"ABCZ"[..]));
+}
+
+#[test]
+fn file_stream_append_follows_moves_and_creates_missing_files() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\source', 6)
+            Move-Item 'C:\Temp\source' 'C:\Temp\destination'
+            $stream.WriteByte(90)
+            $stream.Close()
+            $new = [IO.FileStream]::new('C:\Temp\new', 6)
+            $new.WriteByte(65)
+            $new.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), None);
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\destination"),
+        Some(&b"ABCZ"[..])
+    );
+    assert_eq!(host.virtual_file(r"C:\Temp\new"), Some(&b"A"[..]));
+}
+
+#[test]
+fn file_stream_append_accepts_write_only_virtual_files() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"ABC").unwrap();
+    host.set_virtual_file_mode("/tmp/source", 0o200).unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('/tmp/source', [IO.FileMode]::Append)
+            $stream.Position
+            $stream.WriteByte(90)
+            $stream.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["3"]);
+    assert_eq!(host.virtual_file("/tmp/source"), Some(&b"ABCZ"[..]));
 }
 
 #[test]
