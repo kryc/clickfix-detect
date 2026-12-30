@@ -7,6 +7,142 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
+fn copy_item_preserves_file_and_directory_alternate_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\tree").unwrap();
+    host.add_virtual_file(r"C:\tree\file", b"base").unwrap();
+    host.set_alternate_stream(
+        r"C:\tree",
+        "dir",
+        b"directory",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    host.set_alternate_stream(
+        r"C:\tree\file",
+        "Zone.Identifier",
+        b"file",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Copy-Item 'C:\tree' 'C:\copy' -Recurse",
+    );
+    assert_eq!(host.virtual_file(r"C:\copy\file"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\copy", "dir").unwrap(),
+        Some(b"directory".to_vec())
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\copy\file", "zone.identifier")
+            .unwrap(),
+        Some(b"file".to_vec())
+    );
+}
+
+#[test]
+fn copy_item_replaces_destination_streams_without_changing_source() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"source").unwrap();
+    host.add_virtual_file(r"C:\dest", b"old").unwrap();
+    host.set_alternate_stream(
+        r"C:\source",
+        "new",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    host.set_alternate_stream(
+        r"C:\dest",
+        "old",
+        b"stale",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(&mut emulator, &mut host, r"Copy-Item 'C:\source' 'C:\dest'");
+    assert_eq!(
+        host.read_alternate_stream(r"C:\source", "new").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\dest", "new").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(host.read_alternate_stream(r"C:\dest", "old").unwrap(), None);
+}
+
+#[test]
+fn copy_item_stream_paths_and_hard_link_aliases_preserve_contents() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"base").unwrap();
+    host.add_virtual_file(r"C:\dest", b"other").unwrap();
+    host.set_alternate_stream(
+        r"C:\source",
+        "named",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    assert!(host.create_hard_link(r"C:\source", r"C:\alias").unwrap());
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Copy-Item 'C:\source:named' 'C:\dest:copied'",
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\dest", "copied").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\dest"), Some(&b"other"[..]));
+    run(
+        &mut emulator,
+        &mut host,
+        r"Copy-Item 'C:\source' 'C:\alias'",
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\source", "named").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\source"), Some(&b"base"[..]));
+}
+
+#[test]
+fn copy_item_reports_stream_capacity_failure_without_losing_source() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_virtual_file_bytes: 7,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source", b"x").unwrap();
+    host.set_alternate_stream(
+        r"C:\source",
+        "named",
+        b"12345",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let result =
+        PowerShellEmulator::new().emulate(r"Copy-Item 'C:\source' 'C:\dest'", &mut host, 0);
+    assert!(result.is_err());
+    assert_eq!(host.virtual_file(r"C:\source"), Some(&b"x"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\source", "named").unwrap(),
+        Some(b"12345".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\dest"), Some(&b"x"[..]));
+}
+
+#[test]
 fn get_content_reads_named_stream_not_default_file() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\file", b"default").unwrap();

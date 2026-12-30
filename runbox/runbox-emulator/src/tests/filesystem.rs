@@ -1575,6 +1575,37 @@ fn powershell_copy_and_move_preserve_empty_virtual_directories_and_attributes() 
 }
 
 #[test]
+fn powershell_copy_preserves_alternate_streams_through_dispatch() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\a", b"data")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(
+            r"C:\src\a",
+            "Zone.Identifier",
+            b"stream",
+            emulator_core::Engine::Runbox,
+            0,
+        )
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Copy-Item 'C:\src' 'C:\dest' -Recurse".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_alternate_stream(r"C:\dest\a", "zone.identifier")
+            .unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
 fn powershell_copy_preserves_virtual_file_attributes() {
     let mut runbox = Runbox::default();
     let attributes = emulator_core::VirtualFileAttributes {

@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve Windows alternate streams when copying files and directories with PowerShell Copy-Item.
+
 - Reject symbolic links targeting Windows stream paths until stream-aware link resolution is implemented.
 
 - Prevent executable registration from creating literal Windows stream-path files.

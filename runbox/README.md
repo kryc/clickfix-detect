@@ -75,7 +75,11 @@ stream for content reads, writes and clearing. Appending accounts staged stream
 buffers, but text encoding allocations are not comprehensively accounted. `Remove-Item -Stream`
 removes the named stream without removing its owner; recursive stream removal
 is not modeled. `Clear-Content -Stream` empties an existing stream without
-reading its bytes or changing its owner. Windows `Host` file reads, writes
+reading its bytes or changing its owner. `Copy-Item` copies named streams on
+Windows files and recursively copied directories, removing stale destination
+streams after copying. Copying is not atomic: a limit error may leave a
+partially copied destination, and new streams must fit before stale streams are
+removed. Windows `Host` file reads, writes
 and size lookups route named and default data-stream paths; Cmd `type` and
 output redirection use those paths. Named-stream writes require an existing
 owner. Named-stream path deletion preserves the owner and evidence; deleting
