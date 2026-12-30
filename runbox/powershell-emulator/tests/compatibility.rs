@@ -2983,6 +2983,44 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_remove_rejects_out_of_range_arguments() {
+    for expression in [
+        "'abc'.Remove(-1)",
+        "'abc'.Remove(4)",
+        "'abc'.Remove(1, -1)",
+        "'abc'.Remove(1, 3)",
+        "'abc'.Remove()",
+        "'abc'.Remove(0, 1, 2)",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        assert!(
+            matches!(
+                PowerShellEmulator::new().emulate(expression, &mut host, 0),
+                Err(PowerShellError::Evaluation(_))
+            ),
+            "{expression}"
+        );
+    }
+
+    for (expression, expected) in [
+        ("'abc'.Remove(3)", "abc"),
+        ("'abc'.Remove(3, 0)", "abc"),
+        ("'abc'.Remove($null)", ""),
+        ("'a🦀b'.Remove(1, 2)", "ab"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::String(expected.into())),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn dotnet_insert_rejects_invalid_indices_and_arguments() {
     for expression in [
         "'abc'.Insert(-1, 'x')",

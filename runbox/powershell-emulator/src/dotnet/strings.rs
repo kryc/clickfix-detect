@@ -74,15 +74,22 @@ pub(super) fn eval_instance_string_call(
             )?
         }
         "remove" => {
-            let start = args.first().and_then(Value::as_i64).unwrap_or_default();
             let length = value.encode_utf16().count();
-            let start = usize::try_from(start.max(0))
-                .unwrap_or_default()
-                .min(length);
-            let count = args.get(1).and_then(Value::as_i64).unwrap_or(i64::MAX);
-            let end = start
-                .saturating_add(usize::try_from(count.max(0)).unwrap_or(usize::MAX))
-                .min(length);
+            let invalid = || PowerShellError::Evaluation("invalid remove arguments".into());
+            if args.is_empty() || args.len() > 2 {
+                return Err(invalid());
+            }
+            let start = utf16_index(&args[0])
+                .filter(|start| *start <= length)
+                .ok_or_else(invalid)?;
+            let count = if let Some(count) = args.get(1) {
+                utf16_index(count)
+                    .filter(|count| *count <= length - start)
+                    .ok_or_else(invalid)?
+            } else {
+                length - start
+            };
+            let end = start + count;
             string_from_utf16_units(
                 value
                     .encode_utf16()
