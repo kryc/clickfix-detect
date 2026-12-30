@@ -15,6 +15,8 @@ move the relevant entries into a dated section.
 
 - Enforce the shared memory limit before materializing decoded Bash Base64 text.
 
+- Enforce the shared memory limit for Bash `cat` output buffers.
+
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
 - Group Runbox process context, stream I/O, and stdin integration tests.

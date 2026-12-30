@@ -370,9 +370,27 @@ pub(super) fn cat(
 ) -> Result<CommandOutput, BashError> {
     let mut paths = cat_operands(arguments).peekable();
     if paths.peek().is_none() {
-        let bytes = raw_input.unwrap_or_default().to_vec();
+        let mut bytes = Vec::new();
+        let mut bytes_reservation = None;
+        let mut lines_reservation = None;
+        append_cat_bytes(
+            &mut bytes,
+            raw_input.unwrap_or_default(),
+            &mut bytes_reservation,
+            host,
+            depth,
+        )?;
+        let mut stdout = Vec::new();
+        append_lossy_lines(
+            raw_input.unwrap_or_default(),
+            &mut stdout,
+            &mut lines_reservation,
+            host,
+            depth,
+            "cat output memory limit reached",
+        )?;
         return Ok(CommandOutput {
-            stdout: crate::bytes_to_lines(&bytes),
+            stdout,
             raw_stdout: Some(bytes),
             causes: input_causes.to_vec(),
             ..CommandOutput::default()
@@ -382,43 +400,45 @@ pub(super) fn cat(
     let mut output = CommandOutput::default();
     let mut raw = Vec::new();
     let mut stdin_read = false;
+    let mut raw_reservation = None;
+    let mut lines_reservation = None;
     for path in paths {
         if path == "-" {
             if !stdin_read {
                 let bytes = raw_input.unwrap_or_default();
-                output.stdout.extend(crate::bytes_to_lines(bytes));
-                raw.extend_from_slice(bytes);
+                append_lossy_lines(
+                    bytes,
+                    &mut output.stdout,
+                    &mut lines_reservation,
+                    host,
+                    depth,
+                    "cat output memory limit reached",
+                )?;
+                append_cat_bytes(&mut raw, bytes, &mut raw_reservation, host, depth)?;
                 output.causes.extend_from_slice(input_causes);
                 stdin_read = true;
             }
             continue;
         }
         let path = emulator.runtime.resolve_access_path(path);
-        let bytes = match host.try_read_file(&path, Engine::Bash, depth) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => {
-                output.stderr.push(format!("cat: {path}: No such file"));
-                output.code = 1;
-                continue;
-            }
-            Err(HostError::AccessDenied) => {
-                output
-                    .stderr
-                    .push(format!("cat: {path}: Permission denied"));
-                output.code = 1;
-                continue;
-            }
-            Err(HostError::NotDirectory) => {
-                output.stderr.push(format!("cat: {path}: Not a directory"));
-                output.code = 1;
-                continue;
-            }
-            Err(error) => return Err(error.into()),
-        };
-        output
-            .stdout
-            .extend(String::from_utf8_lossy(&bytes).lines().map(str::to_owned));
-        raw.extend_from_slice(&bytes);
+        let (bytes, _input_reservation) =
+            match read_utility_file_reserved(host, "cat", &path, "No such file", depth)? {
+                Ok(file) => file,
+                Err(mut error) => {
+                    output.stderr.append(&mut error.stderr);
+                    output.code = 1;
+                    continue;
+                }
+            };
+        append_lossy_lines(
+            &bytes,
+            &mut output.stdout,
+            &mut lines_reservation,
+            host,
+            depth,
+            "cat output memory limit reached",
+        )?;
+        append_cat_bytes(&mut raw, &bytes, &mut raw_reservation, host, depth)?;
         output
             .causes
             .push(CausalEntity::VirtualFile { path: path.clone() });
@@ -427,6 +447,43 @@ pub(super) fn cat(
     output.causes.dedup();
     output.raw_stdout = Some(raw);
     Ok(output)
+}
+
+fn append_cat_bytes(
+    output: &mut Vec<u8>,
+    bytes: &[u8],
+    reservation: &mut Option<MemoryReservation>,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), BashError> {
+    let needed = output
+        .len()
+        .checked_add(bytes.len())
+        .ok_or_else(|| bash_memory_error(host, depth, "cat output memory limit reached"))?;
+    let old_capacity = output.capacity();
+    let required_growth = needed.saturating_sub(old_capacity);
+    reserve_bash_memory(
+        reservation,
+        required_growth,
+        host,
+        depth,
+        "cat output memory limit reached",
+    )?;
+    output
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| bash_memory_error(host, depth, "cat output memory limit reached"))?;
+    let actual_growth = output.capacity().saturating_sub(old_capacity);
+    if actual_growth > required_growth {
+        reserve_bash_memory(
+            reservation,
+            actual_growth - required_growth,
+            host,
+            depth,
+            "cat output memory limit reached",
+        )?;
+    }
+    output.extend_from_slice(bytes);
+    Ok(())
 }
 
 fn read_utility_file(
@@ -486,18 +543,118 @@ fn read_utility_file_reserved(
     let Some(bytes) = fallback else {
         return Ok(Err(failure(format!("{command}: {path}: {missing}"))));
     };
+    let memory_error = format!("{command} input memory limit reached");
     let reservation = host
         .memory_budget()
         .map(|budget| budget.reserve(bytes.capacity()))
         .transpose()
         .map_err(|_| {
-            host.record_resource_limit(Engine::Bash, depth, "base64 input memory limit reached");
+            host.record_resource_limit(Engine::Bash, depth, &memory_error);
             HostError::MemoryLimit
         })?;
     Ok(Ok((bytes, reservation)))
 }
 
-fn base64_memory_error(host: &mut dyn Host, depth: usize, message: &str) -> BashError {
+fn reserve_bash_memory(
+    reservation: &mut Option<MemoryReservation>,
+    additional: usize,
+    host: &mut dyn Host,
+    depth: usize,
+    message: &str,
+) -> Result<(), BashError> {
+    if additional == 0 {
+        return Ok(());
+    }
+    if let Some(reservation) = reservation {
+        reservation
+            .grow(additional)
+            .map_err(|_| bash_memory_error(host, depth, message))?;
+    } else if let Some(budget) = host.memory_budget() {
+        *reservation = Some(
+            budget
+                .reserve(additional)
+                .map_err(|_| bash_memory_error(host, depth, message))?,
+        );
+    }
+    Ok(())
+}
+
+fn append_lossy_lines(
+    bytes: &[u8],
+    lines: &mut Vec<String>,
+    reservation: &mut Option<MemoryReservation>,
+    host: &mut dyn Host,
+    depth: usize,
+    message: &str,
+) -> Result<(), BashError> {
+    let (text, _text_reservation) = if let Ok(valid) = std::str::from_utf8(bytes) {
+        (Cow::Borrowed(valid), None)
+    } else {
+        let (text, reservation) = decode_utf8_lossy_reserved(bytes, host.memory_budget())
+            .map_err(|_| bash_memory_error(host, depth, message))?;
+        (Cow::Owned(text), reservation)
+    };
+    let (line_count, line_bytes) = text
+        .lines()
+        .try_fold((0usize, 0usize), |(count, total), line| {
+            Some((count.checked_add(1)?, total.checked_add(line.len())?))
+        })
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    let new_len = lines
+        .len()
+        .checked_add(line_count)
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    let vector_bytes = new_len
+        .checked_mul(std::mem::size_of::<String>())
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    let current_vector_bytes = lines
+        .capacity()
+        .checked_mul(std::mem::size_of::<String>())
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    let vector_growth = vector_bytes.saturating_sub(current_vector_bytes);
+    let requested = vector_growth
+        .checked_add(line_bytes)
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    reserve_bash_memory(reservation, requested, host, depth, message)?;
+
+    let old_capacity = lines.capacity();
+    lines
+        .try_reserve_exact(line_count)
+        .map_err(|_| bash_memory_error(host, depth, message))?;
+    let actual_growth = lines
+        .capacity()
+        .saturating_sub(old_capacity)
+        .saturating_mul(std::mem::size_of::<String>());
+    if actual_growth > vector_growth {
+        reserve_bash_memory(
+            reservation,
+            actual_growth - vector_growth,
+            host,
+            depth,
+            message,
+        )?;
+    }
+    for line in text.lines() {
+        let mut owned = String::new();
+        owned
+            .try_reserve_exact(line.len())
+            .map_err(|_| bash_memory_error(host, depth, message))?;
+        if owned.capacity() > line.len() {
+            reserve_bash_memory(
+                reservation,
+                owned.capacity() - line.len(),
+                host,
+                depth,
+                message,
+            )?;
+        }
+        owned.push_str(line);
+        lines.push(owned);
+    }
+    Ok(())
+}
+
+fn bash_memory_error(host: &mut dyn Host, depth: usize, message: &str) -> BashError {
     host.record_resource_limit(Engine::Bash, depth, message);
     HostError::MemoryLimit.into()
 }
@@ -511,20 +668,20 @@ fn allocate_base64_buffer(
 ) -> Result<(Vec<u8>, Option<MemoryReservation>), BashError> {
     let reserved = capacity
         .checked_add(extra)
-        .ok_or_else(|| base64_memory_error(host, depth, message))?;
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
     let mut reservation = host
         .memory_budget()
         .map(|budget| budget.reserve(reserved))
         .transpose()
-        .map_err(|_| base64_memory_error(host, depth, message))?;
+        .map_err(|_| bash_memory_error(host, depth, message))?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(capacity)
-        .map_err(|_| base64_memory_error(host, depth, message))?;
+        .map_err(|_| bash_memory_error(host, depth, message))?;
     if let Some(reservation) = &mut reservation {
         reservation
             .grow(bytes.capacity().saturating_sub(capacity))
-            .map_err(|_| base64_memory_error(host, depth, message))?;
+            .map_err(|_| bash_memory_error(host, depth, message))?;
     }
     bytes.resize(capacity, 0);
     Ok((bytes, reservation))
@@ -544,7 +701,7 @@ fn encode_base64_output(
         .checked_add(2)
         .and_then(|length| length.checked_div(3))
         .and_then(|length| length.checked_mul(4))
-        .ok_or_else(|| base64_memory_error(host, depth, "base64 output memory limit reached"))?;
+        .ok_or_else(|| bash_memory_error(host, depth, "base64 output memory limit reached"))?;
     let (mut encoded, mut reservation) = allocate_base64_buffer(
         encoded_len,
         std::mem::size_of::<String>(),
@@ -565,14 +722,14 @@ fn encode_base64_output(
     let mut stdout = Vec::new();
     stdout
         .try_reserve_exact(1)
-        .map_err(|_| base64_memory_error(host, depth, "base64 output memory limit reached"))?;
+        .map_err(|_| bash_memory_error(host, depth, "base64 output memory limit reached"))?;
     if let Some(reservation) = &mut reservation {
         let allocated = stdout
             .capacity()
             .saturating_mul(std::mem::size_of::<String>());
         reservation
             .grow(allocated.saturating_sub(std::mem::size_of::<String>()))
-            .map_err(|_| base64_memory_error(host, depth, "base64 output memory limit reached"))?;
+            .map_err(|_| bash_memory_error(host, depth, "base64 output memory limit reached"))?;
     }
     stdout.push(encoded);
     Ok(CommandOutput {
@@ -588,12 +745,6 @@ struct PreparedBase64Input<'a> {
     _filtered_reservation: Option<MemoryReservation>,
 }
 
-struct PreparedBase64Stdout {
-    lines: Vec<String>,
-    _text_reservation: Option<MemoryReservation>,
-    _lines_reservation: Option<MemoryReservation>,
-}
-
 fn prepare_base64_input<'a>(
     bytes: &'a [u8],
     host: &mut dyn Host,
@@ -604,7 +755,7 @@ fn prepare_base64_input<'a>(
         Cow::Borrowed(valid)
     } else {
         let (lossy, reservation) = decode_utf8_lossy_reserved(bytes, host.memory_budget())
-            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+            .map_err(|_| bash_memory_error(host, depth, "base64 decode memory limit reached"))?;
         lossy_reservation = reservation;
         Cow::Owned(lossy)
     };
@@ -619,20 +770,20 @@ fn prepare_base64_input<'a>(
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .try_fold(0usize, |length, ch| length.checked_add(ch.len_utf8()))
-        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+        .ok_or_else(|| bash_memory_error(host, depth, "base64 decode memory limit reached"))?;
     let mut reservation = host
         .memory_budget()
         .map(|budget| budget.reserve(length))
         .transpose()
-        .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+        .map_err(|_| bash_memory_error(host, depth, "base64 decode memory limit reached"))?;
     let mut filtered = String::new();
     filtered
         .try_reserve_exact(length)
-        .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+        .map_err(|_| bash_memory_error(host, depth, "base64 decode memory limit reached"))?;
     if let Some(reservation) = &mut reservation {
         reservation
             .grow(filtered.capacity().saturating_sub(length))
-            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+            .map_err(|_| bash_memory_error(host, depth, "base64 decode memory limit reached"))?;
     }
     for ch in lossy.chars().filter(|ch| !ch.is_whitespace()) {
         filtered.push(ch);
@@ -641,70 +792,6 @@ fn prepare_base64_input<'a>(
         text: Cow::Owned(filtered),
         _lossy_reservation: lossy_reservation,
         _filtered_reservation: reservation,
-    })
-}
-
-fn prepare_base64_stdout(
-    bytes: &[u8],
-    host: &mut dyn Host,
-    depth: usize,
-) -> Result<PreparedBase64Stdout, BashError> {
-    let mut text_reservation = None;
-    let text = if let Ok(valid) = std::str::from_utf8(bytes) {
-        Cow::Borrowed(valid)
-    } else {
-        let (text, reservation) = decode_utf8_lossy_reserved(bytes, host.memory_budget())
-            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-        text_reservation = reservation;
-        Cow::Owned(text)
-    };
-    let line_count = text.lines().count();
-    let line_bytes = text
-        .lines()
-        .try_fold(0usize, |total, line| total.checked_add(line.len()))
-        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-    let vector_bytes = line_count
-        .checked_mul(std::mem::size_of::<String>())
-        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-    let requested = vector_bytes
-        .checked_add(line_bytes)
-        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-    let mut lines_reservation = host
-        .memory_budget()
-        .map(|budget| budget.reserve(requested))
-        .transpose()
-        .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-    let mut lines = Vec::new();
-    lines
-        .try_reserve_exact(line_count)
-        .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-    if let Some(reservation) = &mut lines_reservation {
-        let allocated = lines
-            .capacity()
-            .saturating_mul(std::mem::size_of::<String>());
-        reservation
-            .grow(allocated.saturating_sub(vector_bytes))
-            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-    }
-    for line in text.lines() {
-        let mut owned = String::new();
-        owned
-            .try_reserve_exact(line.len())
-            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
-        if let Some(reservation) = &mut lines_reservation {
-            reservation
-                .grow(owned.capacity().saturating_sub(line.len()))
-                .map_err(|_| {
-                    base64_memory_error(host, depth, "base64 decode memory limit reached")
-                })?;
-        }
-        owned.push_str(line);
-        lines.push(owned);
-    }
-    Ok(PreparedBase64Stdout {
-        lines,
-        _text_reservation: text_reservation,
-        _lines_reservation: lines_reservation,
     })
 }
 
@@ -721,7 +808,7 @@ fn decode_base64_input(
         .checked_add(3)
         .and_then(|length| length.checked_div(4))
         .and_then(|groups| groups.checked_mul(3))
-        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+        .ok_or_else(|| bash_memory_error(host, depth, "base64 decode memory limit reached"))?;
     let (mut decoded, _decoded_reservation) = allocate_base64_buffer(
         capacity,
         0,
@@ -736,7 +823,16 @@ fn decode_base64_input(
         Err(error) => return Ok(failure(format!("base64: invalid input: {error}"))),
     };
     decoded.truncate(written);
-    let stdout = prepare_base64_stdout(&decoded, host, depth)?;
+    let mut stdout = Vec::new();
+    let mut stdout_reservation = None;
+    append_lossy_lines(
+        &decoded,
+        &mut stdout,
+        &mut stdout_reservation,
+        host,
+        depth,
+        "base64 decode memory limit reached",
+    )?;
     let artifact_id = host.add_artifact(
         if std::str::from_utf8(&decoded).is_ok() {
             ArtifactKind::DecodedText
@@ -767,7 +863,7 @@ fn decode_base64_input(
         .with_data("decoded_bytes", decoded.len().to_string()),
     );
     Ok(CommandOutput {
-        stdout: stdout.lines,
+        stdout,
         raw_stdout: Some(decoded),
         causes: vec![artifact],
         ..CommandOutput::default()

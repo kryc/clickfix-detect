@@ -319,7 +319,7 @@ fn bash_pipeline_buffers_respect_the_memory_budget() {
     for (script, size) in [
         ("printf hello | wc -c", 5),
         ("echo hi | wc -c", 3),
-        ("printf hello | cat | wc -c", 5),
+        ("printf hello | cat | wc -c", 39),
     ] {
         for enough in [false, true] {
             let mut host = VirtualHost::linux(AnalysisLimits {
@@ -330,7 +330,11 @@ fn bash_pipeline_buffers_respect_the_memory_budget() {
             if enough {
                 assert_eq!(
                     result.unwrap().stdout,
-                    [if size == 3 { "3" } else { "5" }],
+                    [if script.starts_with("echo ") {
+                        "3"
+                    } else {
+                        "5"
+                    }],
                     "{script}"
                 );
             } else {
@@ -3449,7 +3453,7 @@ fn output_process_substitution_consumes_virtual_output() {
 
 #[test]
 fn output_process_substitution_propagates_read_limits() {
-    for (limit, succeeds) in [(3, false), (4, true)] {
+    for (limit, succeeds) in [(3, false), (31, true)] {
         let mut host = VirtualHost::linux(AnalysisLimits {
             max_accounted_memory_bytes: Some(limit),
             ..AnalysisLimits::default()
@@ -4722,6 +4726,34 @@ fn base64_decoded_text_respects_the_shared_memory_budget() {
     ));
     assert!(host.snapshot().limits_reached > 0);
     assert_eq!(host.snapshot().artifacts.len(), 0);
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}
+
+#[test]
+fn cat_file_reads_respect_the_shared_memory_budget() {
+    let path = "/tmp/cat-input";
+    let mut probe = VirtualHost::linux(AnalysisLimits::default());
+    probe.add_virtual_file(path, b"data").unwrap();
+    let retained = probe.memory_budget().unwrap().used();
+    let (_, reservation) = probe
+        .try_read_file_reserved(path, emulator_core::Engine::Bash, 0)
+        .unwrap()
+        .unwrap();
+    let input_read = probe.memory_budget().unwrap().used() - retained;
+    drop(reservation);
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + input_read),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(path, b"data").unwrap();
+    assert!(matches!(
+        BashEmulator::new().emulate("cat /tmp/cat-input", &mut host, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
     assert_eq!(host.memory_budget().unwrap().used(), retained);
 }
 
