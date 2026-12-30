@@ -3522,7 +3522,125 @@ fn ln_uses_current_directory_for_a_single_source() {
 }
 
 #[test]
-fn ln_respects_option_termination_and_does_not_fake_symlinks() {
+fn ln_symbolic_links_follow_absolute_and_relative_targets() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/target", b"absolute\n").unwrap();
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.add_virtual_directory("/tmp/sub").unwrap();
+    host.add_virtual_file("/tmp/real/file", b"relative\n")
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "ln -s /tmp/target /tmp/absolute; ln -s ../real /tmp/sub/relative; printf 'changed\\n' > /tmp/absolute; printf 'written\\n' > /tmp/sub/relative/new; cat /tmp/target /tmp/real/new /tmp/sub/relative/file",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{}", result.stderr.join("\n"));
+    assert_eq!(result.stdout, ["changed", "written", "relative"]);
+}
+
+#[test]
+fn ln_symbolic_links_can_dangle_until_target_is_created() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate("ln -s later /tmp/dangling", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{}", result.stderr.join("\n"));
+    assert_eq!(host.symbolic_link_target("/tmp/dangling"), Some("later"));
+    assert!(host.virtual_file("/tmp/dangling").is_none());
+    let result = BashEmulator::new()
+        .emulate("cat /tmp/dangling", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    host.add_virtual_file("/tmp/later", b"created").unwrap();
+    let result = BashEmulator::new()
+        .emulate("cat /tmp/dangling", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{}", result.stderr.join("\n"));
+    assert_eq!(result.stdout, ["created"]);
+}
+
+#[test]
+fn ln_symbolic_link_cycles_fail_without_hanging() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result =
+        BashEmulator::new().emulate("ln -s b /tmp/a; ln -s a /tmp/b; cat /tmp/a", &mut host, 0);
+    assert!(matches!(
+        result,
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::TooManySymbolicLinks
+        ))
+    ));
+}
+
+#[test]
+fn rm_unlinks_a_symbolic_link_without_removing_its_target() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/target", b"preserved").unwrap();
+    let result = BashEmulator::new()
+        .emulate("ln -s /tmp/target /tmp/link; rm /tmp/link", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{}", result.stderr.join("\n"));
+    assert_eq!(host.virtual_file("/tmp/target"), Some(&b"preserved"[..]));
+    assert!(host.virtual_file("/tmp/link").is_none());
+    assert!(host.symbolic_link_target("/tmp/link").is_none());
+}
+
+#[test]
+fn rm_unlinks_a_directory_symlink_without_traversing_its_target() {
+    for remove in ["rm /tmp/link", "rm -r /tmp/link"] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_directory("/tmp/target").unwrap();
+        host.add_virtual_file("/tmp/target/keep", b"preserved")
+            .unwrap();
+        let result = BashEmulator::new()
+            .emulate(
+                &format!("ln -s /tmp/target /tmp/link; {remove}"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(
+            result.exit_code,
+            0,
+            "{}: {}",
+            remove,
+            result.stderr.join("\n")
+        );
+        assert!(!host.is_symbolic_link("/tmp/link"));
+        assert!(host.directory_exists("/tmp/target"));
+        assert_eq!(
+            host.virtual_file("/tmp/target/keep"),
+            Some(&b"preserved"[..])
+        );
+    }
+}
+
+#[test]
+fn rm_does_not_unlink_a_symlink_with_a_directory_traversal_suffix() {
+    for suffix in ["/", "/."] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/file", b"preserved").unwrap();
+        host.add_virtual_directory("/tmp/directory").unwrap();
+        let script = format!(
+            "ln -s /tmp/file /tmp/file-link; ln -s /tmp/directory /tmp/directory-link; rm /tmp/file-link{suffix}; rm -r /tmp/directory-link{suffix}"
+        );
+        let result = BashEmulator::new().emulate(&script, &mut host, 0).unwrap();
+        assert_ne!(result.exit_code, 0, "{suffix}");
+        assert!(host.is_symbolic_link("/tmp/file-link"), "{suffix}");
+        assert!(host.is_symbolic_link("/tmp/directory-link"), "{suffix}");
+        assert_eq!(
+            host.virtual_file("/tmp/file"),
+            Some(b"preserved".as_slice()),
+            "{suffix}"
+        );
+        assert!(host.directory_exists("/tmp/directory"), "{suffix}");
+    }
+}
+
+#[test]
+fn ln_respects_option_termination_and_rejects_unknown_options() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/-source", b"data").unwrap();
     let result = BashEmulator::new()
@@ -3539,6 +3657,22 @@ fn ln_respects_option_termination_and_does_not_fake_symlinks() {
     );
     assert!(host.virtual_file("/tmp/fake").is_none());
     assert!(host.snapshot().unsupported_operations > 0);
+}
+
+#[test]
+fn ln_still_parses_options_after_hard_link_operands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    let result = BashEmulator::new()
+        .emulate("ln /tmp/source -f /tmp/target", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("unsupported option: -f")));
+    assert!(host.virtual_file("/tmp/target").is_none());
+    assert_eq!(host.virtual_file("/tmp/source"), Some(b"data".as_slice()));
 }
 
 #[test]

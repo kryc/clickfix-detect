@@ -7,29 +7,33 @@ impl VirtualHost {
     /// Returns a host-local identity that stays stable while the file is moved.
     #[must_use]
     pub fn virtual_file_id(&self, path: &str) -> Option<VirtualFileId> {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
         self.file_ids_by_path
-            .get(&self.normalize_path(path))
+            .get(&self.normalize_path(&path))
             .copied()
     }
 
     /// Returns metadata attributes for a live virtual file.
     #[must_use]
     pub fn virtual_file_attributes(&self, path: &str) -> Option<VirtualFileAttributes> {
-        self.file_at(&self.normalize_path(path))
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        self.file_at(&self.normalize_path(&path))
             .map(|file| file.attributes)
     }
 
     /// Returns the POSIX permission and special-mode bits of a live file.
     #[must_use]
     pub fn virtual_file_mode(&self, path: &str) -> Option<u16> {
-        self.file_at(&self.normalize_path(path))
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        self.file_at(&self.normalize_path(&path))
             .map(|file| file.posix_mode)
     }
 
     /// Returns timestamps for a live virtual file without changing its access time.
     #[must_use]
     pub fn virtual_file_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
-        self.file_at(&self.normalize_path(path))
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        self.file_at(&self.normalize_path(&path))
             .map(|file| file.timestamps)
     }
 
@@ -54,11 +58,16 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        self.check_path_search(path)?;
-        let normalized = self.normalize_path(path);
+        self.check_path_search(&path)?;
+        let normalized = self.normalize_path(&path);
         let Some(file) = self.file_at(&normalized) else {
             return Ok(false);
         };
@@ -66,7 +75,7 @@ impl VirtualHost {
             return Ok(true);
         }
         let baseline = file.baseline;
-        if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+        if baseline && self.retained_virtual_entry_count() >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
@@ -115,11 +124,16 @@ impl VirtualHost {
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
         }
-        if !self.existing_posix_parents(path)? {
+        let path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        self.check_path_search(path)?;
-        let normalized = self.normalize_path(path);
+        self.check_path_search(&path)?;
+        let normalized = self.normalize_path(&path);
         let Some(file) = self.file_at(&normalized) else {
             return Ok(false);
         };
@@ -128,10 +142,10 @@ impl VirtualHost {
         }
         let becoming_executable = !file.executable && mode & 0o111 != 0;
         if becoming_executable {
-            self.register_executable(path, engine, depth)?;
+            self.register_executable(&path, engine, depth)?;
         } else {
             let baseline = file.baseline;
-            if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+            if baseline && self.retained_virtual_entry_count() >= self.limits.max_virtual_files {
                 self.record_limit(engine, depth, "virtual file limit reached");
                 return Err(HostError::FileLimit);
             }
@@ -185,11 +199,16 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        self.check_path_search(path)?;
-        let normalized = self.normalize_path(path);
+        self.check_path_search(&path)?;
+        let normalized = self.normalize_path(&path);
         let Some(file) = self.file_at(&normalized) else {
             return Ok(false);
         };
@@ -197,7 +216,7 @@ impl VirtualHost {
             return Ok(true);
         }
         let baseline = file.baseline;
-        if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+        if baseline && self.retained_virtual_entry_count() >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
@@ -386,6 +405,11 @@ impl VirtualHost {
         }
         directory.posix_mode = mode;
         directory.baseline = false;
+        if mode & 0o100 == 0 {
+            self.denied_search_directories.insert(normalized.clone());
+        } else {
+            self.denied_search_directories.remove(&normalized);
+        }
         self.emit(
             TraceEvent::new(
                 depth,

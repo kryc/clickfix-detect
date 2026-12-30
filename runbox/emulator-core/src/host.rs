@@ -414,6 +414,31 @@ pub trait Host {
         Ok(false)
     }
 
+    /// Create a POSIX symbolic link whose target is retained as written.
+    ///
+    /// Relative targets are resolved from the link's parent when followed.
+    /// Returns false when the host does not support symbolic links or the
+    /// destination parent is unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Returns path, access, or host resource errors.
+    fn create_symbolic_link(
+        &mut self,
+        _target: &str,
+        _link_path: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        Ok(false)
+    }
+
+    /// Returns whether the path's final directory entry is a symbolic link.
+    fn is_symbolic_link(&self, _path: &str) -> bool {
+        false
+    }
+
     /// Remove a source after its complete contents have been copied to a
     /// destination as part of a move. Hosts must override this to identify
     /// distinct files safely; the default refuses moves between different paths.

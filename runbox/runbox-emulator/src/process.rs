@@ -445,6 +445,20 @@ impl Host for Runbox {
         Host::create_hard_link(&mut self.host, source, destination, engine, depth)
     }
 
+    fn create_symbolic_link(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Host::create_symbolic_link(&mut self.host, target, link_path, engine, depth)
+    }
+
+    fn is_symbolic_link(&self, path: &str) -> bool {
+        Host::is_symbolic_link(&self.host, path)
+    }
+
     fn finish_file_move(
         &mut self,
         source: &str,

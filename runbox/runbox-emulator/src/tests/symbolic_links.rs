@@ -1,0 +1,44 @@
+use super::*;
+
+#[test]
+fn bash_symbolic_links_work_through_runbox_in_direct_and_scheduled_modes() {
+    let script = "ln -s target alias; printf 'after\\n' > alias; cat target; rm alias; cat target";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/target", b"before\n")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), script.into()],
+            command_line: format!("bash -c {script}"),
+            origin: "symbolic-link-test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+                    panic!("scheduled Bash process disappeared before completing");
+                };
+                if let Some(result) = slice.result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+
+        assert_eq!(result.exit_code, 0, "scheduled: {scheduled}");
+        assert_eq!(result.stdout, b"after\nafter\n", "scheduled: {scheduled}");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/target"),
+            Some(b"after\n".as_slice())
+        );
+        assert!(runbox.host().symbolic_link_target("/tmp/alias").is_none());
+    }
+}

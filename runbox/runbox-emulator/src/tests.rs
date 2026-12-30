@@ -3069,6 +3069,7 @@ fn powershell_child_exit_status_is_preserved_without_tracing() {
 }
 
 mod filesystem;
+mod symbolic_links;
 
 #[test]
 fn synchronous_child_propagates_host_limits() {

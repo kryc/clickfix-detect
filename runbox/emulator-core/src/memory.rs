@@ -56,16 +56,23 @@ pub fn read_bounded(
 #[error("accounted memory limit reached")]
 pub struct MemoryLimitExceeded;
 
-/// Budget for explicitly accounted bytes. Cloning creates an independent budget.
+/// Budget for explicitly accounted bytes. Cloning creates an independent budget
+/// that carries forward retained allocations but not in-flight reservations.
 #[derive(Debug)]
 pub struct MemoryBudget {
     limit: Option<usize>,
     used: Arc<AtomicUsize>,
+    retained: Arc<AtomicUsize>,
 }
 
 impl Clone for MemoryBudget {
     fn clone(&self) -> Self {
-        Self::new(self.limit)
+        let retained = self.retained.load(Ordering::Relaxed);
+        Self {
+            limit: self.limit,
+            used: Arc::new(AtomicUsize::new(retained)),
+            retained: Arc::new(AtomicUsize::new(retained)),
+        }
     }
 }
 
@@ -75,6 +82,7 @@ impl MemoryBudget {
         Self {
             limit,
             used: Arc::new(AtomicUsize::new(0)),
+            retained: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -100,6 +108,20 @@ impl MemoryBudget {
         };
         reservation.grow(bytes)?;
         Ok(reservation)
+    }
+
+    pub(crate) fn retain(&self, mut reservation: MemoryReservation) {
+        debug_assert!(Arc::ptr_eq(&self.used, &reservation.used));
+        self.retained
+            .fetch_add(reservation.bytes, Ordering::Relaxed);
+        reservation.bytes = 0;
+    }
+
+    pub(crate) fn release_retained(&self, bytes: usize) {
+        let retained = self.retained.fetch_sub(bytes, Ordering::Relaxed);
+        debug_assert!(retained >= bytes);
+        let used = self.used.fetch_sub(bytes, Ordering::Relaxed);
+        debug_assert!(used >= bytes);
     }
 }
 

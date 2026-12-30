@@ -1,7 +1,7 @@
 use crate::{
-    Artifact, ClockSource, Engine, HostPlatform, NetworkActivity, Observable, ProcessRecord,
-    RandomSource, ScriptSignatureInspection, TraceEvent, VirtualDirectorySnapshot,
-    VirtualFileSnapshot,
+    Artifact, ClockSource, DeletedSymbolicLinkSnapshot, Engine, HostPlatform, NetworkActivity,
+    Observable, ProcessRecord, RandomSource, ScriptSignatureInspection, TraceEvent,
+    VirtualDirectorySnapshot, VirtualFileSnapshot, VirtualSymbolicLinkSnapshot,
 };
 use binary_inspector::BinaryInspection;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,10 @@ pub struct HostSnapshot {
     pub virtual_files: Vec<VirtualFileSnapshot>,
     #[serde(default)]
     pub virtual_directories: Vec<VirtualDirectorySnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub virtual_symbolic_links: Vec<VirtualSymbolicLinkSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_symbolic_links: Vec<DeletedSymbolicLinkSnapshot>,
     #[serde(default)]
     pub binary_inspections: Vec<BinaryInspectionRecord>,
     #[serde(default)]

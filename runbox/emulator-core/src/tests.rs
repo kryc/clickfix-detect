@@ -5,6 +5,7 @@ mod file_handles;
 mod hard_links;
 mod memory_limits;
 mod metadata;
+mod symbolic_links;
 mod timestamps;
 
 #[test]

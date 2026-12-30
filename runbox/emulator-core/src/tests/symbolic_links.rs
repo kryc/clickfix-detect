@@ -1,0 +1,482 @@
+use super::*;
+
+#[test]
+fn symbolic_links_share_file_and_entry_quotas_and_release_them_on_unlink() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 1,
+        max_total_virtual_file_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    assert!(host.create_symbolic_link("12345", "/tmp/link").unwrap());
+    assert_eq!(host.retained_file_bytes, 5);
+    let used_with_link = host.volume_used_bytes;
+    assert!(matches!(
+        host.write_file("/tmp/file", b"", false, Engine::Runbox, 0),
+        Err(HostError::FileLimit)
+    ));
+    assert!(matches!(
+        host.create_symbolic_link("x", "/tmp/second"),
+        Err(HostError::FileLimit)
+    ));
+
+    assert!(host
+        .try_delete_file("/tmp/link", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.retained_file_bytes, 0);
+    assert_eq!(host.volume_used_bytes, used_with_link - 5);
+    host.write_file("/tmp/file", b"", false, Engine::Runbox, 0)
+        .unwrap();
+}
+
+#[test]
+fn symbolic_link_targets_obey_per_entry_and_aggregate_byte_limits() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_artifact_bytes: 4,
+        max_total_virtual_file_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.create_symbolic_link("12345", "/tmp/too-large"),
+        Err(HostError::DiskFull)
+    ));
+    assert!(host.create_symbolic_link("1234", "/tmp/one").unwrap());
+    assert!(matches!(
+        host.create_symbolic_link("ab", "/tmp/two"),
+        Err(HostError::DiskFull)
+    ));
+    assert!(host.try_delete_file("/tmp/one", Engine::Runbox, 0).unwrap());
+    assert!(host.create_symbolic_link("ab", "/tmp/two").unwrap());
+    assert_eq!(host.retained_file_bytes, 2);
+}
+
+#[test]
+fn symbolic_link_target_allocation_checks_accounted_memory_limit() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.create_symbolic_link("four", "/tmp/link"),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host.symbolic_links.is_empty());
+    assert_eq!(host.memory_budget.used(), 0);
+}
+
+#[test]
+fn symbolic_link_target_memory_is_retained_and_cloned_per_host() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(7),
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("four", "/tmp/first").unwrap();
+    assert_eq!(host.memory_budget.used(), 4);
+    assert!(matches!(
+        host.create_symbolic_link("more", "/tmp/second"),
+        Err(HostError::MemoryLimit)
+    ));
+
+    let mut cloned = host.clone();
+    assert_eq!(cloned.memory_budget.used(), 4);
+    assert!(host
+        .try_delete_file("/tmp/first", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget.used(), 0);
+    assert_eq!(cloned.memory_budget.used(), 4);
+    assert_eq!(cloned.symbolic_link_target("/tmp/first"), Some("four"));
+    assert!(cloned
+        .try_delete_file("/tmp/first", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(cloned.memory_budget.used(), 0);
+    cloned.create_symbolic_link("more", "/tmp/second").unwrap();
+    assert_eq!(cloned.memory_budget.used(), 4);
+    assert_eq!(host.memory_budget.used(), 0);
+}
+
+#[test]
+fn removed_symbolic_link_targets_are_retained_under_the_evidence_budget() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("triggering target", "/tmp/first")
+        .unwrap();
+    host.create_symbolic_link("later", "/tmp/second").unwrap();
+
+    assert!(host
+        .try_delete_file("/tmp/first", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.deleted_symbolic_links().len(), 1);
+    assert_eq!(
+        host.deleted_symbolic_link_content(1).unwrap(),
+        Some(b"triggering target".to_vec())
+    );
+    assert_eq!(
+        host.snapshot().deleted_symbolic_links[0].target,
+        "triggering target"
+    );
+    assert!(host.snapshot().trace.is_empty());
+    assert!(matches!(
+        host.check_analysis_limit(),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert!(!host
+        .try_delete_file("/tmp/second", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.symbolic_link_target("/tmp/second"), Some("later"));
+    assert!(host
+        .snapshot()
+        .warnings
+        .iter()
+        .any(|warning| warning == "evidence budget exhausted"));
+
+    let mut recursive = VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    recursive.add_virtual_directory("/tmp/tree").unwrap();
+    recursive
+        .create_symbolic_link("long target", "/tmp/tree/link")
+        .unwrap();
+    assert!(!recursive
+        .try_delete_directory("/tmp/tree", true, Engine::Runbox, 0)
+        .unwrap());
+    assert!(recursive.directory_exists("/tmp/tree"));
+    assert_eq!(
+        recursive.deleted_symbolic_link_content(1).unwrap(),
+        Some(b"long target".to_vec())
+    );
+}
+
+#[test]
+fn recursive_directory_removal_unlinks_nested_symbolic_links_and_releases_quota() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/tree/nested").unwrap();
+    let volume_before_link = host.volume_used_bytes;
+    host.create_symbolic_link("/missing", "/tmp/tree/nested/link")
+        .unwrap();
+    assert!(host
+        .try_delete_directory("/tmp/tree", true, Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.symbolic_links.is_empty());
+    assert_eq!(host.retained_file_bytes, 0);
+    assert_eq!(host.volume_used_bytes, volume_before_link);
+}
+
+#[test]
+fn moves_refuse_symbolic_link_entries_without_replacing_or_orphaning_them() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    host.create_symbolic_link("/missing", "/tmp/link").unwrap();
+    assert!(matches!(
+        host.move_file("/tmp/source", "/tmp/link", Engine::Runbox, 0),
+        Err(HostError::AlreadyExists)
+    ));
+    assert_eq!(host.virtual_file("/tmp/source"), Some(b"data".as_slice()));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/missing"));
+    assert!(matches!(
+        host.create_hard_link("/tmp/source", "/tmp/link"),
+        Err(HostError::AlreadyExists)
+    ));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/missing"));
+    assert!(!host
+        .move_file("/tmp/link", "/tmp/moved", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/missing"));
+    assert!(host.symbolic_link_target("/tmp/moved").is_none());
+}
+
+#[test]
+fn hard_links_resolve_intermediate_links_and_leave_final_source_links_unlinked() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.add_virtual_file("/tmp/real/source", b"data").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/source-parent")
+        .unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/destination-parent")
+        .unwrap();
+
+    assert!(host
+        .create_hard_link("/tmp/source-parent/source", "/tmp/destination-parent/alias")
+        .unwrap());
+    assert_eq!(
+        host.virtual_file_id("/tmp/real/alias"),
+        host.virtual_file_id("/tmp/real/source")
+    );
+    assert_eq!(
+        host.virtual_file("/tmp/destination-parent/alias"),
+        Some(b"data".as_slice())
+    );
+    assert!(!host
+        .file_ids_by_path
+        .contains_key("/tmp/destination-parent/alias"));
+
+    host.create_symbolic_link("/tmp/real/source", "/tmp/final-link")
+        .unwrap();
+    assert!(!host
+        .create_hard_link("/tmp/final-link", "/tmp/final-hard-link")
+        .unwrap());
+    assert!(host.symbolic_link_target("/tmp/final-link").is_some());
+    assert!(host.virtual_file("/tmp/final-hard-link").is_none());
+}
+
+#[test]
+fn no_follow_unlink_does_not_remove_links_with_directory_traversal_suffixes() {
+    for suffix in ["/", "/."] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/file", b"target file").unwrap();
+        host.add_virtual_directory("/tmp/directory").unwrap();
+        host.create_symbolic_link("/tmp/file", "/tmp/file-link")
+            .unwrap();
+        host.create_symbolic_link("/tmp/directory", "/tmp/directory-link")
+            .unwrap();
+
+        assert!(matches!(
+            host.try_delete_file(&format!("/tmp/file-link{suffix}"), Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.try_delete_file(&format!("/tmp/directory-link{suffix}"), Engine::Runbox, 0),
+            Err(HostError::IsDirectory)
+        ));
+        assert!(host.is_symbolic_link("/tmp/file-link"));
+        assert!(host.is_symbolic_link("/tmp/directory-link"));
+        assert!(!host.is_symbolic_link(&format!("/tmp/file-link{suffix}")));
+        assert!(!host.is_symbolic_link(&format!("/tmp/directory-link{suffix}")));
+        assert_eq!(
+            host.virtual_file("/tmp/file"),
+            Some(b"target file".as_slice())
+        );
+        assert!(host.directory_exists("/tmp/directory"));
+    }
+}
+
+#[test]
+fn symbolic_link_snapshot_retains_targets_when_trace_is_disabled() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("../missing/target", "/tmp/link")
+        .unwrap();
+    let snapshot = host.snapshot();
+    assert!(snapshot.trace.is_empty());
+    assert_eq!(
+        snapshot.virtual_symbolic_links,
+        [VirtualSymbolicLinkSnapshot {
+            path: "/tmp/link".into(),
+            target: "../missing/target".into(),
+        }]
+    );
+}
+
+#[test]
+fn traversal_before_dotdot_checks_missing_paths_after_symlink_expansion() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/missing/victim", b"unreachable")
+        .unwrap();
+    host.create_symbolic_link("../missing/dir", "/tmp/link")
+        .unwrap();
+    assert_eq!(
+        host.try_read_file("/tmp/link/../victim", Engine::Bash, 0)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn traversal_before_dotdot_checks_search_permission_after_symlink_expansion() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/private/child").unwrap();
+    host.add_virtual_file("/tmp/private/victim", b"unreachable")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private/child", 0o600)
+        .unwrap();
+    host.create_symbolic_link("private/child", "/tmp/link")
+        .unwrap();
+    assert!(matches!(
+        host.try_read_file("/tmp/link/../victim", Engine::Bash, 0),
+        Err(HostError::AccessDenied)
+    ));
+}
+
+#[test]
+fn traversal_checks_link_parent_search_permission_before_following() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/denied").unwrap();
+    host.add_virtual_file("/public/file", b"unreachable")
+        .unwrap();
+    host.create_symbolic_link("/public/file", "/tmp/denied/link")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/denied", 0o600)
+        .unwrap();
+    assert!(matches!(
+        host.try_read_file("/tmp/denied/link", Engine::Bash, 0),
+        Err(HostError::AccessDenied)
+    ));
+}
+
+#[test]
+fn traversal_before_dotdot_rejects_file_components_after_symlink_expansion() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/missing/file", b"not a directory")
+        .unwrap();
+    host.create_symbolic_link("../missing/file", "/tmp/link")
+        .unwrap();
+    assert!(matches!(
+        host.try_read_file("/tmp/link/../victim", Engine::Bash, 0),
+        Err(HostError::NotDirectory)
+    ));
+}
+
+#[test]
+fn moves_resolve_intermediate_links_without_creating_shadow_entries() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/parent")
+        .unwrap();
+    host.create_symbolic_link("/tmp/absent", "/tmp/dangling")
+        .unwrap();
+    host.write_file("/tmp/source", b"data", false, Engine::Runbox, 0)
+        .unwrap();
+
+    assert!(!host
+        .move_file("/tmp/source", "/tmp/dangling/file", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.virtual_file("/tmp/source").is_some());
+    assert!(!host.directories.contains_key("/tmp/dangling"));
+
+    assert!(host
+        .move_file("/tmp/source", "/tmp/parent/file", Engine::Runbox, 0)
+        .unwrap());
+    assert!(!host.directories.contains_key("/tmp/parent"));
+    assert_eq!(
+        host.virtual_file("/tmp/real/file"),
+        Some(b"data".as_slice())
+    );
+
+    assert!(host
+        .move_file("/tmp/parent/file", "/tmp/back", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.virtual_file("/tmp/real/file").is_none());
+    assert_eq!(host.virtual_file("/tmp/back"), Some(b"data".as_slice()));
+}
+
+#[test]
+fn deep_link_index_stays_bounded_across_create_delete_and_reuse() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(6),
+        ..AnalysisLimits::default()
+    });
+    let parent = format!("/tmp{}", "/d".repeat(64));
+    host.add_virtual_directory(&parent).unwrap();
+    let first = format!("{parent}/first");
+    let second = format!("{parent}/second");
+
+    for _ in 0..3 {
+        for path in [&first, &second] {
+            assert!(host.create_symbolic_link("abc", path).unwrap());
+        }
+        assert_eq!(host.symbolic_link_index.len(), 2);
+        assert!(matches!(
+            host.create_symbolic_link("x", &format!("{parent}/third")),
+            Err(HostError::MemoryLimit)
+        ));
+        assert_eq!(host.symbolic_link_index.len(), 2);
+
+        let cloned = host.clone();
+        for path in [&first, &second] {
+            assert!(host.try_delete_file(path, Engine::Runbox, 0).unwrap());
+        }
+        assert_eq!(host.symbolic_link_index.len(), 0);
+        assert_eq!(host.memory_budget.used(), 0);
+        assert_eq!(cloned.symbolic_link_index.len(), 2);
+        assert_eq!(cloned.symbolic_link_target(&first), Some("abc"));
+    }
+}
+
+#[test]
+fn deep_symbolic_link_index_is_stack_safe() {
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            let path = "/d".repeat(100_000);
+            let mut index = links::SymbolicLinkIndex::default();
+            index.insert(&path);
+            let cloned = index.clone();
+            index.remove(&path);
+            drop(cloned);
+
+            let mut host = VirtualHost::linux(AnalysisLimits::default());
+            host.symbolic_links.insert(path.clone(), "/target".into());
+            host.symbolic_link_index.insert(&path);
+            let cloned = host.clone();
+            assert_eq!(
+                cloned.resolve_symbolic_link_path(&path, true).unwrap(),
+                "/target"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+#[ignore = "manual resolver scaling benchmark"]
+fn symbolic_link_resolver_scaling_benchmark() {
+    use std::hint::black_box;
+    use std::time::{Duration, Instant};
+
+    const ITERATIONS: usize = 200;
+    for depth in [128, 256, 512, 1024, 2048] {
+        let link_path = format!("/{}", vec!["segment"; depth].join("/"));
+        let empty_host = VirtualHost::linux(AnalysisLimits::default());
+        let mut no_link_elapsed = Duration::ZERO;
+        for _ in 0..ITERATIONS {
+            let started = Instant::now();
+            let resolved = empty_host
+                .resolve_symbolic_link_path(black_box(&link_path), true)
+                .unwrap();
+            no_link_elapsed += started.elapsed();
+            black_box(resolved);
+        }
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        let parent_path = link_path.rsplit_once('/').unwrap().0;
+        let now = host.virtual_time().unix_millis;
+        let mut current = String::new();
+        for component in parent_path.split('/').filter(|part| !part.is_empty()) {
+            current.push('/');
+            current.push_str(component);
+            let key = host.normalize_path(&current);
+            host.directories.insert(
+                key,
+                VirtualDirectory {
+                    baseline: false,
+                    display_path: current.clone(),
+                    attributes: VirtualDirectoryAttributes::default(),
+                    extended_attributes: BTreeMap::new(),
+                    posix_mode: 0o755,
+                    timestamps: VirtualTimestamps::at(now),
+                },
+            );
+        }
+        host.symbolic_links
+            .insert(link_path.clone(), "target".into());
+        host.symbolic_link_index.insert(&link_path);
+        let mut elapsed = Duration::ZERO;
+        for _ in 0..ITERATIONS {
+            let started = Instant::now();
+            let resolved = host
+                .resolve_symbolic_link_path(black_box(&link_path), true)
+                .unwrap();
+            elapsed += started.elapsed();
+            black_box(resolved);
+        }
+        println!(
+            "components={depth} iterations={ITERATIONS} no_links_us={} with_link_us={}",
+            no_link_elapsed.as_micros(),
+            elapsed.as_micros(),
+        );
+    }
+}

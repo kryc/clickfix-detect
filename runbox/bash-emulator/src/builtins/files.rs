@@ -122,31 +122,10 @@ pub(super) fn rm(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
-    let mut recursive = false;
-    let mut force = false;
-    let mut options = true;
-    let mut paths = Vec::new();
-    for argument in arguments {
-        if options && argument == "--" {
-            options = false;
-        } else if options && argument == "--force" {
-            force = true;
-        } else if options && argument == "--recursive" {
-            recursive = true;
-        } else if options && argument.starts_with("--") {
-            return Ok(failure(format!("rm: unrecognized option '{argument}'")));
-        } else if options && argument.starts_with('-') && argument.len() > 1 {
-            for flag in argument[1..].chars() {
-                match flag {
-                    'f' => force = true,
-                    'r' | 'R' => recursive = true,
-                    _ => return Ok(failure(format!("rm: invalid option -- '{flag}'"))),
-                }
-            }
-        } else {
-            paths.push(argument);
-        }
-    }
+    let (recursive, force, paths) = match rm_options(arguments) {
+        Ok(options) => options,
+        Err(message) => return Ok(failure(message)),
+    };
     if paths.is_empty() && !force {
         return Ok(failure("rm: missing operand"));
     }
@@ -158,6 +137,8 @@ pub(super) fn rm(
             }
             continue;
         }
+        let directory_suffix = path.ends_with('/')
+            || matches!(path.rsplit('/').next().unwrap_or_default(), "." | "..");
         let path = emulator.runtime.resolve_access_path(path);
         match host.check_path_search(&path) {
             Ok(()) => {}
@@ -177,7 +158,18 @@ pub(super) fn rm(
             }
             Err(error) => return Err(error.into()),
         }
-        if host.directory_exists(&path) {
+        if directory_suffix && host.is_symbolic_link(&path) {
+            let reason = if host.directory_exists(&path) {
+                "is a directory"
+            } else if host.virtual_file_size(&path).is_some() {
+                "Not a directory"
+            } else {
+                "No such file or directory"
+            };
+            rm_error(&mut output, &path, reason);
+            continue;
+        }
+        if !host.is_symbolic_link(&path) && host.directory_exists(&path) {
             if !recursive {
                 rm_error(&mut output, &path, "is a directory");
                 continue;
@@ -222,6 +214,35 @@ pub(super) fn rm(
         }
     }
     Ok(output)
+}
+
+fn rm_options(arguments: &[String]) -> Result<(bool, bool, Vec<&String>), String> {
+    let mut recursive = false;
+    let mut force = false;
+    let mut options = true;
+    let mut paths = Vec::new();
+    for argument in arguments {
+        if options && argument == "--" {
+            options = false;
+        } else if options && argument == "--force" {
+            force = true;
+        } else if options && argument == "--recursive" {
+            recursive = true;
+        } else if options && argument.starts_with("--") {
+            return Err(format!("rm: unrecognized option '{argument}'"));
+        } else if options && argument.starts_with('-') && argument.len() > 1 {
+            for flag in argument[1..].chars() {
+                match flag {
+                    'f' => force = true,
+                    'r' | 'R' => recursive = true,
+                    _ => return Err(format!("rm: invalid option -- '{flag}'")),
+                }
+            }
+        } else {
+            paths.push(argument);
+        }
+    }
+    Ok((recursive, force, paths))
 }
 
 fn rm_error(output: &mut CommandOutput, path: &str, message: &str) {
@@ -1159,6 +1180,38 @@ fn transfer_destination(host: &dyn Host, source: &str, target: &str) -> String {
     }
 }
 
+fn create_symbolic_link(
+    source: &str,
+    target: &str,
+    host: &mut dyn Host,
+    depth: usize,
+    errors: &mut Vec<String>,
+) -> Result<(), BashError> {
+    let destination = if host.directory_exists(target) {
+        let name = source
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or_default();
+        format!("{}/{name}", target.trim_end_matches('/'))
+    } else {
+        target.to_owned()
+    };
+    let reason = match host.create_symbolic_link(source, &destination, Engine::Bash, depth) {
+        Ok(true) => return Ok(()),
+        Ok(false) | Err(HostError::NotFound) => "No such file or directory",
+        Err(HostError::AccessDenied) => "Permission denied",
+        Err(HostError::AlreadyExists) => "File exists",
+        Err(HostError::NotDirectory) => "Not a directory",
+        Err(HostError::IsDirectory) => "Is a directory",
+        Err(error) => return Err(error.into()),
+    };
+    errors.push(format!(
+        "ln: failed to create symbolic link {destination} -> {source}: {reason}"
+    ));
+    Ok(())
+}
+
 pub(super) fn hard_link(
     emulator: &BashEmulator,
     arguments: &[String],
@@ -1167,12 +1220,17 @@ pub(super) fn hard_link(
 ) -> Result<CommandOutput, BashError> {
     let mut operands = Vec::new();
     let mut options = true;
+    let mut symbolic = false;
     for argument in arguments {
         if options && argument == "--" {
             options = false;
         } else if options && argument.starts_with('-') && argument != "-" {
-            host.unsupported(Engine::Bash, depth, "ln options are not modeled");
-            return Ok(failure(format!("ln: unsupported option: {argument}")));
+            if matches!(argument.as_str(), "-s" | "--symbolic") && !symbolic {
+                symbolic = true;
+            } else {
+                host.unsupported(Engine::Bash, depth, "ln options are not modeled");
+                return Ok(failure(format!("ln: unsupported option: {argument}")));
+            }
         } else {
             operands.push(argument.as_str());
         }
@@ -1206,6 +1264,10 @@ pub(super) fn hard_link(
     for source in sources {
         if source.is_empty() {
             errors.push("ln: '': No such file or directory".into());
+            continue;
+        }
+        if symbolic {
+            create_symbolic_link(source, &target, host, depth, &mut errors)?;
             continue;
         }
         let source_has_separator = source.ends_with('/');

@@ -491,15 +491,19 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<Option<bool>, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let path = self.resolve_symbolic_link_path(path, false)?;
+        if !self.existing_posix_parents(&path)? {
             return Err(HostError::NotFound);
         }
-        self.check_path_search(path)?;
-        let normalized = self.normalize_path(path);
-        if self.is_file_path(&normalized) || self.directories.contains_key(&normalized) {
+        self.check_path_search(&path)?;
+        let normalized = self.normalize_path(&path);
+        if self.is_file_path(&normalized)
+            || self.directories.contains_key(&normalized)
+            || self.symbolic_links.contains_key(&normalized)
+        {
             return Ok(Some(false));
         }
-        self.write_file_internal(path, &[], false, engine, depth, false)?;
+        self.write_file_internal(&path, &[], false, engine, depth, false)?;
         Ok(Some(true))
     }
 
@@ -513,8 +517,24 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
-        let normalized = self.normalize_path(path);
-        let traversal = self.existing_posix_parents(path);
+        let resolved_path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => {
+                self.emit(
+                    TraceEvent::new(
+                        depth,
+                        engine,
+                        EventKind::FileRead,
+                        format!("read virtual file {}", self.normalize_path(path)),
+                    )
+                    .with_data("found", "false"),
+                );
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let normalized = self.normalize_path(&resolved_path);
+        let traversal = self.existing_posix_parents(&resolved_path);
         if !matches!(traversal, Ok(true)) {
             let mut event = TraceEvent::new(
                 depth,
@@ -531,8 +551,8 @@ impl Host for VirtualHost {
             self.emit(event);
             return traversal.map(|_| None);
         }
-        let not_directory = self.parent_is_file(path);
-        let denied = self.content_read_protected_path(path);
+        let not_directory = self.parent_is_file(&resolved_path);
+        let denied = self.content_read_protected_path(&resolved_path);
         let bytes = if denied {
             None
         } else if let Some(file) = self.file_at(&normalized) {
@@ -605,18 +625,24 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
-        if !self.existing_posix_parents(path)? {
+        self.reject_unlink_directory_syntax(path)?;
+        let path = match self.resolve_symbolic_link_path(path, false) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        if self.parent_is_file(path) {
+        if self.parent_is_file(&path) {
             return Err(HostError::NotDirectory);
         }
-        if self.parent_search_denied(path)
-            || (self.is_file_path(&self.normalize_path(path)) && self.parent_write_denied(path))
+        if self.parent_search_denied(&path)
+            || (self.is_file_path(&self.normalize_path(&path)) && self.parent_write_denied(&path))
         {
             return Err(HostError::AccessDenied);
         }
-        self.delete_file_internal(path, engine, depth, false)
+        self.delete_file_internal(&path, engine, depth, false)
     }
 
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
@@ -632,6 +658,24 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.create_hard_link_from(source, destination, engine, depth)
+    }
+
+    fn create_symbolic_link(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.create_symbolic_link_from(target, link_path, engine, depth)
+    }
+
+    fn is_symbolic_link(&self, path: &str) -> bool {
+        self.resolve_symbolic_link_path(path, false)
+            .is_ok_and(|path| {
+                self.symbolic_links
+                    .contains_key(&self.normalize_path(&path))
+            })
     }
 
     fn move_file(
@@ -659,10 +703,11 @@ impl Host for VirtualHost {
     }
 
     fn virtual_file_size(&self, path: &str) -> Option<usize> {
-        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        if !matches!(self.existing_posix_parents(&path), Ok(true)) {
             return None;
         }
-        self.file_at(&self.normalize_path(path))
+        self.file_at(&self.normalize_path(&path))
             .map(|file| file.content.len())
     }
 
@@ -775,6 +820,9 @@ impl Host for VirtualHost {
                 timestamps: VirtualTimestamps::at(now),
             });
         if is_new {
+            if mode & 0o100 == 0 {
+                self.denied_search_directories.insert(normalized.clone());
+            }
             self.mark_parent_directory_modified(&normalized);
         }
         self.emit(
@@ -791,8 +839,11 @@ impl Host for VirtualHost {
     }
 
     fn directory_exists(&self, path: &str) -> bool {
-        matches!(self.existing_posix_parents(path), Ok(true))
-            && self.directories.contains_key(&self.normalize_path(path))
+        let Ok(path) = self.resolve_symbolic_link_path(path, true) else {
+            return false;
+        };
+        matches!(self.existing_posix_parents(&path), Ok(true))
+            && self.directories.contains_key(&self.normalize_path(&path))
     }
 
     fn directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
@@ -813,15 +864,19 @@ impl Host for VirtualHost {
     }
 
     fn can_search_path(&self, path: &str) -> bool {
-        matches!(self.existing_posix_parents(path), Ok(true)) && !self.parent_search_denied(path)
+        let Ok(path) = self.resolve_symbolic_link_path(path, false) else {
+            return false;
+        };
+        matches!(self.existing_posix_parents(&path), Ok(true)) && !self.parent_search_denied(&path)
     }
 
     fn check_path_search(&self, path: &str) -> Result<(), HostError> {
-        if !self.existing_posix_parents(path)? {
+        let path = self.resolve_symbolic_link_path(path, false)?;
+        if !self.existing_posix_parents(&path)? {
             Err(HostError::NotFound)
-        } else if self.parent_is_file(path) {
+        } else if self.parent_is_file(&path) {
             Err(HostError::NotDirectory)
-        } else if self.parent_search_denied(path) {
+        } else if self.parent_search_denied(&path) {
             Err(HostError::AccessDenied)
         } else {
             Ok(())
@@ -966,6 +1021,10 @@ impl Host for VirtualHost {
             || self
                 .file_ids_by_path
                 .keys()
+                .any(|candidate| candidate.starts_with(&prefix))
+            || self
+                .symbolic_links
+                .keys()
                 .any(|candidate| candidate.starts_with(&prefix));
         if has_children && !recurse {
             return Ok(false);
@@ -986,6 +1045,18 @@ impl Host for VirtualHost {
                     return Ok(false);
                 }
             }
+            let symbolic_links = self
+                .symbolic_links
+                .keys()
+                .filter(|candidate| candidate.starts_with(&prefix))
+                .cloned()
+                .collect::<Vec<_>>();
+            for link in symbolic_links {
+                let removed = self.delete_file_internal(&link, engine, depth, false)?;
+                if self.evidence.is_exhausted() || !removed {
+                    return Ok(false);
+                }
+            }
             let removed_bytes: usize = self
                 .directories
                 .iter()
@@ -994,10 +1065,13 @@ impl Host for VirtualHost {
                 .sum();
             self.directories
                 .retain(|candidate, _| !candidate.starts_with(&prefix));
+            self.denied_search_directories
+                .retain(|candidate| !candidate.starts_with(&prefix));
             self.retained_file_bytes -= removed_bytes;
             self.volume_used_bytes -= removed_bytes;
         }
         let removed = self.directories.remove(&normalized);
+        self.denied_search_directories.remove(&normalized);
         if let Some(directory) = &removed {
             let bytes = directory.extended_attribute_bytes();
             self.retained_file_bytes -= bytes;
@@ -1044,7 +1118,7 @@ impl Host for VirtualHost {
         }
         let existing_id = self.file_ids_by_path.get(&normalized).copied();
         let consumes_slot = self.file_at(&normalized).is_none_or(|file| file.baseline);
-        if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
+        if consumes_slot && self.retained_virtual_entry_count() >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }

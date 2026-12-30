@@ -1,7 +1,7 @@
 use super::{
-    content, display_path_for, virtual_host, DeletedFile, Engine, EventKind, Host, HostError,
-    HostPlatform, Observable, ObservableKind, OrphanedFile, TraceEvent, VirtualFile, VirtualHost,
-    WriteInspection,
+    content, display_path_for, virtual_host, DeletedFile, DeletedSymbolicLink, Engine, EventKind,
+    Host, HostError, HostPlatform, Observable, ObservableKind, OrphanedFile, TraceEvent,
+    VirtualFile, VirtualHost, WriteInspection,
 };
 use std::collections::BTreeMap;
 
@@ -101,26 +101,27 @@ impl VirtualHost {
         depth: usize,
         existing_handle: bool,
     ) -> Result<(), HostError> {
-        if !existing_handle && !self.existing_posix_parents(path)? {
+        let resolved_path = self.resolve_symbolic_link_path(path, true)?;
+        if !existing_handle && !self.existing_posix_parents(&resolved_path)? {
             return Err(HostError::NotFound);
         }
-        if !existing_handle && self.parent_is_file(path) {
+        if !existing_handle && self.parent_is_file(&resolved_path) {
             return Err(HostError::NotDirectory);
         }
         if !existing_handle
-            && (self.content_write_protected_path(path)
-                || (!self.is_file_path(&self.normalize_path(path))
-                    && self.parent_write_denied(path)))
+            && (self.content_write_protected_path(&resolved_path)
+                || (!self.is_file_path(&self.normalize_path(&resolved_path))
+                    && self.parent_write_denied(&resolved_path)))
         {
             return Err(HostError::AccessDenied);
         }
-        let normalized = self.normalize_path(path);
+        let normalized = self.normalize_path(&resolved_path);
         if self.directories.contains_key(&normalized) {
             return Err(HostError::IsDirectory);
         }
         let existing_id = self.file_ids_by_path.get(&normalized).copied();
         let consumes_slot = self.file_at(&normalized).is_none_or(|file| file.baseline);
-        if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
+        if consumes_slot && self.retained_virtual_entry_count() >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
@@ -163,7 +164,7 @@ impl VirtualHost {
         let storage_key = existing_id
             .and_then(|id| self.file_paths_by_id.get(&id).cloned())
             .unwrap_or_else(|| normalized.clone());
-        let display = self.display_path(&display_path_for(self.platform, path));
+        let display = self.display_path(&display_path_for(self.platform, &resolved_path));
         self.ensure_parent_directories(&display)?;
         let now = self.virtual_time().unix_millis;
         if let Some(id) = new_id {
@@ -250,16 +251,65 @@ impl VirtualHost {
         depth: usize,
         force: bool,
     ) -> Result<bool, HostError> {
-        if !self.existing_posix_parents(path)? {
+        self.reject_unlink_directory_syntax(path)?;
+        let resolved_path = match self.resolve_symbolic_link_path(path, false) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&resolved_path)? {
             return Ok(false);
         }
-        if self.parent_search_denied(path)
-            || self.parent_write_denied(path)
-            || (!force && self.write_protected_path(path))
+        if self.parent_search_denied(&resolved_path)
+            || self.parent_write_denied(&resolved_path)
+            || (!force && self.write_protected_path(&resolved_path))
         {
             return Ok(false);
         }
-        let normalized = self.normalize_path(path);
+        let normalized = self.normalize_path(&resolved_path);
+        if let Some(target) = self.symbolic_links.get(&normalized) {
+            if self.evidence.is_exhausted() {
+                self.record_evidence_limit(depth);
+                return Ok(false);
+            }
+            let target_len = target.len();
+            let sha256 = crate::sha256_hex(target.as_bytes());
+            let Ok(content_id) = self.evidence.retain(target.as_bytes()) else {
+                self.record_evidence_limit(depth);
+                return Ok(false);
+            };
+            let removed_target = self
+                .symbolic_links
+                .remove(&normalized)
+                .expect("symbolic link exists");
+            self.symbolic_link_index.remove(&normalized);
+            drop(removed_target);
+            self.retained_file_bytes -= target_len;
+            self.volume_used_bytes -= target_len;
+            self.memory_budget.release_retained(target_len);
+            self.deleted_symbolic_links.push(DeletedSymbolicLink {
+                id: self.deleted_symbolic_links.len() + 1,
+                path: normalized.clone(),
+                size: target_len,
+                sha256,
+            });
+            self.deleted_symbolic_link_content.push(content_id);
+            self.mark_parent_directory_modified(&normalized);
+            self.emit(
+                TraceEvent::new(
+                    depth,
+                    engine,
+                    EventKind::FileDelete,
+                    format!("deleted virtual symbolic link {normalized}"),
+                )
+                .with_data("found", "true")
+                .with_data("entry_type", "symbolic_link"),
+            );
+            if self.evidence.is_exhausted() {
+                self.record_evidence_limit(depth);
+            }
+            return Ok(true);
+        }
         if self.evidence.is_exhausted() {
             self.record_evidence_limit(depth);
             return Ok(false);

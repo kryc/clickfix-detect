@@ -265,6 +265,16 @@ links and open-handle semantics. `AnalysisLimits::max_virtual_hard_links`
 limits additional link paths beyond each file's first path (default 4,096)
 without counting duplicate file content or volume usage; unlinking or replacing
 a link frees a slot.
-Bash `ln` can create hard links; options such as `-s` and `-f` are not modeled.
-Cmd `mklink /H` also creates hard links; symbolic links and junctions are not
+Bash `ln` creates hard links and, on Linux and macOS, symbolic links with
+`-s`. Symbolic links retain their target text, can dangle, and resolve relative
+targets from their parent directory; cycles stop after 40 traversals. Link
+entries and target bytes count against virtual-file and volume limits.
+Snapshots include live links and deleted targets; deleting a link retains the
+complete target under the evidence budget, including the item that triggers
+exhaustion. Hard links through intermediate symbolic links are supported, but
+hard-linking a final symbolic link is not. Symbolic-link moves, link-aware
+listings and `readlink` are not yet modeled; `ln -f` is unsupported.
+Active link targets count against the soft memory budget; path strings, index
+entries and snapshot copies are not yet comprehensively accounted.
+Cmd `mklink /H` creates hard links; Windows symbolic links and junctions are not
 modeled.

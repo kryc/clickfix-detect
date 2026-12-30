@@ -1,6 +1,7 @@
 use crate::{
-    content, event_log, DeletedFile, DisplacedFile, HostCheckpoint, HostSnapshot, TraceEvent,
-    UnlinkedFileWrite, VirtualDirectorySnapshot, VirtualFileSnapshot, VirtualHost,
+    content, event_log, DeletedFile, DeletedSymbolicLink, DeletedSymbolicLinkSnapshot,
+    DisplacedFile, HostCheckpoint, HostSnapshot, TraceEvent, UnlinkedFileWrite,
+    VirtualDirectorySnapshot, VirtualFileSnapshot, VirtualHost,
 };
 
 impl VirtualHost {
@@ -109,6 +110,50 @@ impl VirtualHost {
         let Some(content_id) = id
             .checked_sub(1)
             .and_then(|index| self.deleted_file_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read_range(*content_id, offset, length)
+    }
+
+    /// Symbolic links in the order their targets were retained.
+    #[must_use]
+    pub fn deleted_symbolic_links(&self) -> &[DeletedSymbolicLink] {
+        &self.deleted_symbolic_links
+    }
+
+    /// Reads the complete retained target bytes of a deleted symbolic link.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn deleted_symbolic_link_content(
+        &self,
+        id: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.deleted_symbolic_link_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read(*content_id)
+    }
+
+    /// Reads a byte range of retained deleted-symbolic-link target content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn deleted_symbolic_link_content_range(
+        &self,
+        id: usize,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.deleted_symbolic_link_content.get(index))
         else {
             return Ok(None);
         };
@@ -256,6 +301,34 @@ impl VirtualHost {
                     .collect(),
             })
             .collect();
+        let virtual_symbolic_links = self
+            .symbolic_links
+            .iter()
+            .map(|(path, target)| crate::VirtualSymbolicLinkSnapshot {
+                path: path.clone(),
+                target: target.clone(),
+            })
+            .collect();
+        let deleted_symbolic_links = self
+            .deleted_symbolic_links
+            .iter()
+            .zip(&self.deleted_symbolic_link_content)
+            .map(|(link, content_id)| {
+                let target = self
+                    .evidence
+                    .read(*content_id)
+                    .expect("deleted symbolic-link target decompression failed")
+                    .expect("deleted symbolic-link target evidence exists");
+                DeletedSymbolicLinkSnapshot {
+                    id: link.id,
+                    path: link.path.clone(),
+                    size: link.size,
+                    sha256: link.sha256.clone(),
+                    target: String::from_utf8(target)
+                        .expect("symbolic-link target evidence is valid UTF-8"),
+                }
+            })
+            .collect();
 
         HostSnapshot {
             platform: self.platform,
@@ -266,6 +339,8 @@ impl VirtualHost {
             artifacts: self.artifacts.clone(),
             virtual_files,
             virtual_directories,
+            virtual_symbolic_links,
+            deleted_symbolic_links,
             binary_inspections: self.binary_inspections.values().cloned().collect(),
             script_signatures: self.script_signatures.values().cloned().collect(),
             causal_edges: self.causal_edges.clone(),

@@ -52,9 +52,10 @@ pub use environment::EnvironmentSnapshot;
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use extended_attributes::AccountedAttributeNames;
 pub use file_models::{
-    Artifact, ArtifactKind, DeletedFile, DisplacedFile, UnlinkedFileWrite,
-    VirtualDirectoryAttributes, VirtualDirectorySnapshot, VirtualExtendedAttributeSnapshot,
-    VirtualFileAttributes, VirtualFileSnapshot, VirtualTimestamps, VirtualVolume,
+    Artifact, ArtifactKind, DeletedFile, DeletedSymbolicLink, DeletedSymbolicLinkSnapshot,
+    DisplacedFile, UnlinkedFileWrite, VirtualDirectoryAttributes, VirtualDirectorySnapshot,
+    VirtualExtendedAttributeSnapshot, VirtualFileAttributes, VirtualFileSnapshot,
+    VirtualSymbolicLinkSnapshot, VirtualTimestamps, VirtualVolume,
 };
 pub use host::{with_execution, Host};
 pub use network::{
@@ -247,6 +248,8 @@ pub enum HostError {
     NotDirectory,
     #[error("path does not exist")]
     NotFound,
+    #[error("too many levels of symbolic links")]
+    TooManySymbolicLinks,
     #[error("child process limit reached")]
     ChildProcessLimit,
     #[error("process record limit reached")]
@@ -316,6 +319,8 @@ pub struct VirtualHost {
     artifact_content: Vec<content::ContentId>,
     deleted_files: Vec<DeletedFile>,
     deleted_file_content: Vec<content::ContentId>,
+    deleted_symbolic_links: Vec<DeletedSymbolicLink>,
+    deleted_symbolic_link_content: Vec<content::ContentId>,
     displaced_files: Vec<DisplacedFile>,
     displaced_file_content: Vec<content::ContentId>,
     binary_inspections: BTreeMap<String, BinaryInspectionRecord>,
@@ -326,6 +331,9 @@ pub struct VirtualHost {
     file_links_by_id: BTreeMap<VirtualFileId, BTreeSet<String>>,
     file_ids_by_path: BTreeMap<String, VirtualFileId>,
     file_display_paths_by_path: BTreeMap<String, String>,
+    symbolic_links: BTreeMap<String, String>,
+    symbolic_link_index: links::SymbolicLinkIndex,
+    denied_search_directories: BTreeSet<String>,
     next_file_id: u64,
     open_read_handles: BTreeMap<VirtualReadHandle, ReadHandleState>,
     open_write_handles: BTreeMap<VirtualWriteHandle, WriteHandleState>,
@@ -481,7 +489,7 @@ impl VirtualHost {
             HostPlatform::Linux => Self::linux_executables(),
         };
         let baseline_time = VirtualTime::deterministic().unix_millis;
-        let directories = directory_paths
+        let directories: BTreeMap<String, VirtualDirectory> = directory_paths
             .into_iter()
             .map(|path| {
                 (
@@ -496,6 +504,11 @@ impl VirtualHost {
                     },
                 )
             })
+            .collect();
+        let denied_search_directories: BTreeSet<String> = directories
+            .iter()
+            .filter(|(_, directory)| directory.posix_mode & 0o100 == 0)
+            .map(|(path, _)| path.clone())
             .collect();
         let mut next_file_id = 1_u64;
         let mut files: BTreeMap<String, VirtualFile> = executable_paths
@@ -577,6 +590,8 @@ impl VirtualHost {
             artifact_content: Vec::new(),
             deleted_files: Vec::new(),
             deleted_file_content: Vec::new(),
+            deleted_symbolic_links: Vec::new(),
+            deleted_symbolic_link_content: Vec::new(),
             displaced_files: Vec::new(),
             displaced_file_content: Vec::new(),
             binary_inspections: BTreeMap::new(),
@@ -587,6 +602,9 @@ impl VirtualHost {
             file_links_by_id,
             file_ids_by_path,
             file_display_paths_by_path,
+            symbolic_links: BTreeMap::new(),
+            symbolic_link_index: links::SymbolicLinkIndex::default(),
+            denied_search_directories,
             next_file_id,
             open_read_handles: BTreeMap::new(),
             open_write_handles: BTreeMap::new(),
@@ -681,6 +699,11 @@ impl VirtualHost {
 
     fn normalize_path(&self, path: &str) -> String {
         normalize_path_for(self.platform, path)
+    }
+
+    fn retained_virtual_entry_count(&self) -> usize {
+        self.retained_file_count
+            .saturating_add(self.symbolic_links.len())
     }
 
     fn file_at(&self, path: &str) -> Option<&VirtualFile> {
@@ -1006,7 +1029,8 @@ impl VirtualHost {
     /// Panics if the file cannot be decompressed or allocated.
     #[must_use]
     pub fn virtual_file(&self, path: &str) -> Option<&[u8]> {
-        self.file_at(&self.normalize_path(path)).map(|file| {
+        let path = self.resolve_symbolic_link_path(path, true).ok()?;
+        self.file_at(&self.normalize_path(&path)).map(|file| {
             file.borrowed_bytes()
                 .expect("virtual file decompression failed")
         })
@@ -1180,8 +1204,12 @@ impl VirtualHost {
                 timestamps: VirtualTimestamps::at(now),
             });
         current.clone_from(&directory.display_path);
+        let denied_search = directory.posix_mode & 0o100 == 0;
         if is_new {
             self.mark_parent_directory_modified(&key);
+            if denied_search {
+                self.denied_search_directories.insert(key);
+            }
         }
         Ok(())
     }

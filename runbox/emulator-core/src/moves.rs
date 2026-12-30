@@ -44,7 +44,7 @@ impl VirtualHost {
         let removed_retained_target = destination_file
             .filter(|(_, _, baseline, _)| destination_last && !baseline)
             .map_or(0, |(_, len, _, _)| len);
-        let retained_count = self.retained_file_count + usize::from(source_promotion)
+        let retained_count = self.retained_virtual_entry_count() + usize::from(source_promotion)
             - usize::from(
                 destination_file
                     .as_ref()
@@ -301,6 +301,25 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        // Resolve linked parents before mutating, keeping final entries unfollowed.
+        let requested_destination = destination;
+        let (source, destination) = match (
+            self.resolve_symbolic_link_path(source, false),
+            self.resolve_symbolic_link_path(destination, false),
+        ) {
+            (Ok(source), Ok(destination)) => (source, destination),
+            (Err(HostError::NotFound), _) | (_, Err(HostError::NotFound)) => return Ok(false),
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+        };
+        let (source, destination) = (source.as_str(), destination.as_str());
+        // A dangling linked parent must not be created implicitly by the move.
+        if destination != requested_destination
+            && destination.rsplit_once('/').is_some_and(|(parent, _)| {
+                !parent.is_empty() && !self.directories.contains_key(&self.normalize_path(parent))
+            })
+        {
+            return Ok(false);
+        }
         if !self.existing_posix_parents(source)? || !self.existing_posix_parents(destination)? {
             return Ok(false);
         }
@@ -325,6 +344,9 @@ impl VirtualHost {
         }
         if source_key == destination_key {
             return Ok(self.finish_file_move(source, destination, engine, depth));
+        }
+        if self.symbolic_links.contains_key(&destination_key) {
+            return Err(HostError::AlreadyExists);
         }
         if self.write_protected_path(destination) {
             return Err(HostError::AccessDenied);
@@ -356,7 +378,7 @@ impl VirtualHost {
         });
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
-        let count = self.retained_file_count - source_count - target_count + 1;
+        let count = self.retained_virtual_entry_count() - source_count - target_count + 1;
         if count > self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);

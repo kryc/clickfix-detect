@@ -214,7 +214,7 @@ impl VirtualHost {
         }
         self.check_extended_attribute_access(&key, true)?;
         let baseline = file.is_some_and(|file| file.baseline);
-        if baseline && self.retained_file_count >= self.limits.max_virtual_files {
+        if baseline && self.retained_virtual_entry_count() >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }

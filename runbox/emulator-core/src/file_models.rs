@@ -106,6 +106,15 @@ pub struct DeletedFile {
     pub posix_mode: Option<u16>,
 }
 
+/// Metadata for a symbolic link retained after its directory entry is removed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletedSymbolicLink {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+}
+
 /// Metadata for an open replacement target retained during a move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplacedFile {
@@ -140,6 +149,23 @@ pub struct VirtualDirectorySnapshot {
     pub posix_mode: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extended_attributes: Vec<VirtualExtendedAttributeSnapshot>,
+}
+
+/// A symbolic-link directory entry and its uninterpreted target text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualSymbolicLinkSnapshot {
+    pub path: String,
+    pub target: String,
+}
+
+/// A deleted symbolic link and its fully retained target text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedSymbolicLinkSnapshot {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub target: String,
 }
 
 /// Logical capacity of the host's single virtual volume.
