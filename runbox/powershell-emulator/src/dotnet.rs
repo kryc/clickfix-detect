@@ -17,6 +17,7 @@ use emulator_core::{
     ArtifactKind, Engine, Host, HostError, NetworkIntent, NetworkRequest, NetworkResponse,
 };
 use regex::Regex;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub(crate) use file_stream::construct_file_stream;
@@ -25,6 +26,46 @@ pub(crate) use filesystem::temporary_path;
 pub(crate) enum DotNetDispatch {
     NotHandled,
     Handled(Value),
+}
+
+fn string_from_utf16_units<I>(
+    units: I,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError>
+where
+    I: Iterator<Item = u16> + Clone,
+{
+    let size = std::char::decode_utf16(units.clone())
+        .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .try_fold(0usize, |size, character| {
+            size.checked_add(character.len_utf8())
+        });
+    let reservation = size.and_then(|size| {
+        host.memory_budget()
+            .map(|budget| budget.reserve(size))
+            .transpose()
+            .ok()
+            .map(|reservation| (size, reservation))
+    });
+    let Some((size, _reservation)) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string operation exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut output = String::new();
+    if output.try_reserve_exact(size).is_err() {
+        host.record_resource_limit(Engine::PowerShell, depth, "string allocation failed");
+        return Err(HostError::MemoryLimit.into());
+    }
+    output.extend(
+        std::char::decode_utf16(units)
+            .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER)),
+    );
+    Ok(Value::String(output))
 }
 
 fn pad_string(
@@ -445,15 +486,18 @@ impl PowerShellEmulator {
                 let start = args.first().and_then(Value::as_i64).unwrap_or_default();
                 let start = usize::try_from(start.max(0)).unwrap_or_default();
                 let length = args.get(1).and_then(Value::as_i64);
-                let characters = value.encode_utf16().collect::<Vec<_>>();
-                let end = length.map_or(characters.len(), |length| {
+                let count = value.encode_utf16().count();
+                let end = length.map_or(count, |length| {
                     start.saturating_add(usize::try_from(length.max(0)).unwrap_or_default())
                 });
-                Value::String(String::from_utf16_lossy(
-                    characters
-                        .get(start..end.min(characters.len()))
-                        .unwrap_or_default(),
-                ))
+                string_from_utf16_units(
+                    value
+                        .encode_utf16()
+                        .skip(start)
+                        .take(end.min(count).saturating_sub(start)),
+                    host,
+                    depth,
+                )?
             }
             (Value::String(value), "tochararray") => Value::Array(
                 value
@@ -482,26 +526,42 @@ impl PowerShellEmulator {
             ),
             (Value::String(value), "insert") => {
                 let index = args.first().and_then(Value::as_i64).unwrap_or_default();
-                let mut output = value.encode_utf16().collect::<Vec<_>>();
                 let index = usize::try_from(index.max(0))
                     .unwrap_or_default()
-                    .min(output.len());
-                let insertion = args.get(1).map_or_else(String::new, Value::as_string);
-                output.splice(index..index, insertion.encode_utf16());
-                Value::String(String::from_utf16_lossy(&output))
+                    .min(value.encode_utf16().count());
+                let insertion = match args.get(1) {
+                    Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
+                    Some(value) => Cow::Owned(value.as_string()),
+                    None => Cow::Borrowed(""),
+                };
+                string_from_utf16_units(
+                    value
+                        .encode_utf16()
+                        .take(index)
+                        .chain(insertion.encode_utf16())
+                        .chain(value.encode_utf16().skip(index)),
+                    host,
+                    depth,
+                )?
             }
             (Value::String(value), "remove") => {
                 let start = args.first().and_then(Value::as_i64).unwrap_or_default();
-                let mut output = value.encode_utf16().collect::<Vec<_>>();
+                let length = value.encode_utf16().count();
                 let start = usize::try_from(start.max(0))
                     .unwrap_or_default()
-                    .min(output.len());
+                    .min(length);
                 let count = args.get(1).and_then(Value::as_i64).unwrap_or(i64::MAX);
                 let end = start
                     .saturating_add(usize::try_from(count.max(0)).unwrap_or(usize::MAX))
-                    .min(output.len());
-                output.drain(start..end);
-                Value::String(String::from_utf16_lossy(&output))
+                    .min(length);
+                string_from_utf16_units(
+                    value
+                        .encode_utf16()
+                        .take(start)
+                        .chain(value.encode_utf16().skip(end)),
+                    host,
+                    depth,
+                )?
             }
             (Value::String(value), "padleft" | "padright") => {
                 let width = args.first().and_then(Value::as_i64).unwrap_or_default();

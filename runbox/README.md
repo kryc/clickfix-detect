@@ -28,6 +28,10 @@ for dispersed trees.
 Recursive traversal accounts its pending stack, but directory-enumeration
 temporary allocations are not yet accounted.
 
+PowerShell string substring, insert and remove operations account for their
+UTF-8 result allocations against the shared memory budget without staging a
+UTF-16 buffer.
+
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
 listing and rendering are handled separately.

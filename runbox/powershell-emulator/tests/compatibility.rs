@@ -2776,6 +2776,54 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn utf16_string_operations_respect_accounted_memory() {
+    let mut failures = Vec::new();
+    for (expression, expected) in [
+        ("'A🦀B'.Substring(1, 1)", "�"),
+        ("'A🦀B'.Insert(2, 'x')", "A�x�B"),
+        ("'A🦀B'.Remove(1, 1)", "A�B"),
+    ] {
+        for (limit, succeeds) in [(expected.len() - 1, false), (expected.len(), true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = PowerShellEmulator::new().emulate(expression, &mut host, 0);
+            if succeeds {
+                assert_eq!(
+                    result.unwrap().last_value,
+                    Some(powershell_emulator::Value::String(expected.into())),
+                    "{expression}"
+                );
+            } else if !matches!(
+                result,
+                Err(powershell_emulator::PowerShellError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ) || host.snapshot().limits_reached == 0
+            {
+                failures.push(expression);
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+    assert!(failures.is_empty(), "unaccounted operations: {failures:?}");
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    });
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'abc'.Substring(0)", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 1);
+    drop(held);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn array_repetition_accounts_cloned_string_elements() {
     let elements = 6 * std::mem::size_of::<powershell_emulator::Value>();
     let cloned_bytes = 15;
