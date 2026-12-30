@@ -41,6 +41,7 @@ enforce missing intermediate directories. Embedders can check this case with
 `VirtualHost::check_posix_parent_traversal`. Host metadata lookups apply the
 same check; `Host::check_path_search` reports missing traversed parents.
 Direct virtual-file evidence inspection remains available.
+Cmd `type` reports access denied for files blocked by POSIX read permissions.
 Directory access checks follow symbolic links and update the target directory's
 access time after successful reads. Directory mode, attributes, and timestamps
 also follow final and intermediate symbolic links.

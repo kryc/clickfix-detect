@@ -613,6 +613,22 @@ fn file_builtins_copy_move_rename_and_delete() {
 }
 
 #[test]
+fn type_reports_access_denied_for_unreadable_posix_files() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let path = r"C:\Users\analysis\private.txt";
+    host.add_virtual_file(path, b"private").unwrap();
+    host.set_virtual_file_mode(path, 0).unwrap();
+
+    let result = CmdEmulator::new()
+        .emulate(r"type C:\Users\analysis\private.txt", &mut host, 0)
+        .unwrap();
+
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stderr, ["Access is denied."]);
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
 fn external_commands_and_start_emit_process_intents() {
     let mut host = host();
     let mut emulator = CmdEmulator::new();

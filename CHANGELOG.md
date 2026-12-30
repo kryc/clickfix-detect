@@ -7,6 +7,9 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Report access-denied rather than missing-file for CMD `type` on
+  unreadable files.
+
 - Prevent partial PowerShell directory moves when POSIX subtrees are
   inaccessible.
 

@@ -299,10 +299,14 @@ pub(super) fn type_files(
     let mut stderr = Vec::new();
     for word in words {
         let path = emulator.runtime.resolve_path(&word);
-        if let Some(bytes) = crate::read_cmd_file(host, &path, depth)? {
-            stdout.extend(OutputStream::from_bytes(&bytes));
-        } else {
-            stderr.push(format!("The system cannot find the file specified: {word}"));
+        match host.try_read_file(&path, Engine::Cmd, depth) {
+            Ok(Some(bytes)) => stdout.extend(OutputStream::from_bytes(&bytes)),
+            Ok(None)
+            | Err(HostError::NotFound | HostError::NotDirectory | HostError::IsDirectory) => {
+                stderr.push(format!("The system cannot find the file specified: {word}"));
+            }
+            Err(HostError::AccessDenied) => stderr.push("Access is denied.".into()),
+            Err(error) => return Err(error.into()),
         }
     }
     Ok(CommandOutput {
