@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Move Windows Script COM tests into a dedicated module.
+
 - Preserve isolated UTF-16 surrogate units in modeled PowerShell string operations.
 
 ### Improved

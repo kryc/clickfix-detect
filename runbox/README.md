@@ -220,6 +220,8 @@ Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 PowerShell tokenizer unit tests are grouped in
 `powershell-emulator/src/tokenizer/tests.rs`.
+Windows Script COM unit tests are grouped in
+`windows-script-emulator/src/com/tests.rs`.
 Filesystem integration tests are grouped in
 `runbox-emulator/src/tests/filesystem.rs`.
 Evidence integration tests are grouped in
