@@ -176,20 +176,13 @@ impl Runbox {
         }
         let path = &paths[0];
         let resolved = self.resolve_launch_access_path(&intent.current_directory, path);
-        let mut stdout = Vec::new();
+        let mut output = XattrOutput {
+            bytes: Vec::new(),
+            reservation: self.reserve_xattr_memory(0, intent.depth)?,
+        };
         let mut _memory_reservation = None;
         let result = match operation {
-            "list" => self.host.list_extended_attributes(&resolved).map(|names| {
-                if let Some(names) = names {
-                    for name in names {
-                        stdout.extend_from_slice(name.as_bytes());
-                        stdout.push(b'\n');
-                    }
-                    true
-                } else {
-                    false
-                }
-            }),
+            "list" => self.xattr_single_list(&resolved, &mut output, intent.depth)?,
             "print" => match self.host.read_extended_attribute(&resolved, name) {
                 Ok(Some(value)) => {
                     let output_length = if hex {
@@ -200,20 +193,14 @@ impl Runbox {
                     } else {
                         value.len().checked_add(1)
                     };
-                    let bytes = output_length
-                        .and_then(|length| length.checked_mul(2))
-                        .and_then(|length| length.checked_add(value.len()));
-                    let Some((length, bytes)) = output_length.zip(bytes) else {
-                        return Err(self.xattr_memory_error(intent.depth));
-                    };
-                    _memory_reservation = Some(self.reserve_xattr_memory(bytes, intent.depth)?);
-                    if stdout.try_reserve_exact(length).is_err() {
-                        return Err(self.xattr_memory_error(intent.depth));
-                    }
-                    append_xattr_output(&mut stdout, &value, hex);
+                    _memory_reservation =
+                        Some(self.reserve_xattr_memory(value.len(), intent.depth)?);
+                    self.reserve_xattr_output(&mut output, output_length, intent.depth)?;
+                    append_xattr_output(&mut output.bytes, &value, hex);
                     Ok(true)
                 }
                 Ok(None) => Ok(false),
+                Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
                 Err(error) => Err(error),
             },
             "write" => {
@@ -252,9 +239,28 @@ impl Runbox {
             Ok(false) => vec![format!("xattr: {path}: file or attribute not found")],
             Err(error) => vec![format!("xattr: {path}: {error}")],
         };
-        self.finish_xattr(&stdout, &errors, intent.depth);
+        self.finish_xattr(&output.bytes, &errors, intent.depth);
         self.host.check_analysis_limit()?;
         Ok(())
+    }
+
+    fn xattr_single_list(
+        &mut self,
+        path: &str,
+        output: &mut XattrOutput,
+        depth: usize,
+    ) -> Result<Result<bool, HostError>, RunboxError> {
+        let names = match self.host.list_extended_attributes(path) {
+            Ok(Some(names)) => names,
+            Ok(None) => return Ok(Ok(false)),
+            Err(error) => return Ok(Err(error)),
+        };
+        for name in names {
+            self.reserve_xattr_output(output, name.len().checked_add(1), depth)?;
+            output.bytes.extend_from_slice(name.as_bytes());
+            output.bytes.push(b'\n');
+        }
+        Ok(Ok(true))
     }
 
     fn finish_xattr(&mut self, stdout: &[u8], errors: &[String], depth: usize) {
