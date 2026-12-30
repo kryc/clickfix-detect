@@ -125,6 +125,8 @@ Runbox named-stream integration tests are grouped under
 `runbox-emulator/src/tests/named_streams.rs`.
 Runbox PowerShell Unicode and value-memory tests are grouped under
 `runbox-emulator/src/tests/powershell_values.rs`.
+Runbox Windows and POSIX dispatch integration tests are grouped in
+`runbox-emulator/src/tests/{windows,posix}_dispatch.rs`.
 Cooperative Bash pipelines ending in `wc -c` count bytes as they pass through
 the bounded pipe rather than retaining the full pipeline output.
 Windows Script text-stream handling is maintained separately from COM dispatch.
