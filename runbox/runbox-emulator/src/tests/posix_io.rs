@@ -12,33 +12,35 @@ fn chmod_omitted_classes_obey_default_umask_through_dispatch() {
             .host_mut()
             .add_virtual_file("/tmp/file", b"data")
             .unwrap();
-        runbox
-            .host_mut()
-            .set_virtual_file_mode("/tmp/file", 0)
-            .unwrap();
-        let intent = ProcessIntent {
-            program: "/usr/bin/chmod".into(),
-            args: vec!["+w".into(), "/tmp/file".into()],
-            command_line: "chmod +w /tmp/file".into(),
-            origin: "test".into(),
-            depth: 0,
-            stdin: Vec::new(),
-            current_directory: "/".into(),
-            causes: Vec::new(),
-        };
-        let result = if scheduled {
-            runbox.process_intent(intent).unwrap();
+        for (initial, specification, expected) in [(0, "+w", 0o200), (0o777, "=rw", 0o644)] {
             runbox
-                .run_next_process_slice()
-                .unwrap()
-                .unwrap()
-                .result
-                .unwrap()
-        } else {
-            runbox.process_request(intent).unwrap().unwrap()
-        };
-        assert_eq!(result.exit_code, 0);
-        assert_eq!(runbox.host().virtual_file_mode("/tmp/file"), Some(0o200));
+                .host_mut()
+                .set_virtual_file_mode("/tmp/file", initial)
+                .unwrap();
+            let intent = ProcessIntent {
+                program: "/usr/bin/chmod".into(),
+                args: vec![specification.into(), "/tmp/file".into()],
+                command_line: format!("chmod {specification} /tmp/file"),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, 0);
+            assert_eq!(runbox.host().virtual_file_mode("/tmp/file"), Some(expected));
+        }
     }
 }
 

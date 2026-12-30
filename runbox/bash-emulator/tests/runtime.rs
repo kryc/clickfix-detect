@@ -785,7 +785,7 @@ fn chmod_omitted_classes_obey_default_umask() {
     for (command, expected) in [
         ("chmod 000 /tmp/file; chmod +w /tmp/file", 0o200),
         ("chmod 777 /tmp/file; chmod -w /tmp/file", 0o577),
-        ("chmod 777 /tmp/file; chmod =rw /tmp/file", 0o666),
+        ("chmod 777 /tmp/file; chmod =rw /tmp/file", 0o644),
         ("chmod 000 /tmp/file; chmod a+w /tmp/file", 0o222),
     ] {
         assert_eq!(bash.emulate(command, &mut host, 0).unwrap().exit_code, 0);

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Correct omitted-class chmod assignment when the umask masks existing bits.
 - Account immediate string and byte clones in PowerShell array repetition.
 - Account PowerShell array-repetition element storage against the soft memory budget.
 - Account PowerShell byte-array concatenation against the soft memory budget.

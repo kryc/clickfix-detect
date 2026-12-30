@@ -1,6 +1,6 @@
 //! POSIX file-mode operations shared by shell models.
 
-use crate::{Engine, Host, HostError, HostPlatform};
+use crate::{Engine, Host, HostError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeUpdate {
@@ -51,13 +51,7 @@ pub fn apply_to_path_with_umask(
     let Some(current) = host.directory_mode(path) else {
         return Ok(ModeUpdate::Unsupported);
     };
-    let Some(mode) = apply_mode_for_path(
-        current,
-        specification,
-        true,
-        umask,
-        host.platform() == HostPlatform::Linux,
-    ) else {
+    let Some(mode) = apply_mode_for_path(current, specification, true, umask) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_directory_mode(path, mode, engine, depth)? {
@@ -103,13 +97,7 @@ fn apply_to_file_with_umask(
             },
         );
     };
-    let Some(mode) = apply_mode_for_path(
-        current,
-        specification,
-        false,
-        umask,
-        host.platform() == HostPlatform::Linux,
-    ) else {
+    let Some(mode) = apply_mode_for_path(current, specification, false, umask) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_file_mode(path, mode, engine, depth)? {
@@ -124,7 +112,7 @@ fn apply_to_file_with_umask(
 /// An omitted class applies to all classes; an emulated umask is not modeled.
 #[must_use]
 pub fn apply_mode(current: u16, specification: &str) -> Option<u16> {
-    apply_mode_for_path(current, specification, false, 0, false)
+    apply_mode_for_path(current, specification, false, 0)
 }
 
 fn apply_mode_for_path(
@@ -132,7 +120,6 @@ fn apply_mode_for_path(
     specification: &str,
     directory: bool,
     umask: u16,
-    preserve_masked_on_assignment: bool,
 ) -> Option<u16> {
     if specification.is_empty() || current > 0o7777 {
         return None;
@@ -180,12 +167,9 @@ fn apply_mode_for_path(
             if omitted_classes {
                 bits &= !umask;
             }
-            let mut mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
+            let mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
                 | (if classes & 0b010 != 0 { 0o2070 } else { 0 })
                 | (if classes & 0b001 != 0 { 0o1007 } else { 0 });
-            if omitted_classes && preserve_masked_on_assignment {
-                mask &= !umask;
-            }
             mode = match operation {
                 b'+' => mode | bits,
                 b'-' => mode & !bits,
