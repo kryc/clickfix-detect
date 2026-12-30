@@ -24,16 +24,20 @@ impl BashExecution {
         {
             return None;
         }
+        let literal = |word: &super::ast::Word| {
+            let [span] = word.fragments.as_slice() else {
+                return None;
+            };
+            self.document.source().get(span.start..span.end)
+        };
         let (word, arguments) = match sink.words.as_slice() {
             [word] => (word, ""),
-            [word, argument] => {
-                let [span] = argument.fragments.as_slice() else {
-                    return None;
-                };
-                if self.document.source().get(span.start..span.end)? != "-" {
-                    return None;
-                }
-                (word, "-")
+            [word, argument] if literal(argument) == Some("-") => (word, "-"),
+            [word, argument] if literal(argument) == Some("--") => (word, "--"),
+            [word, option, argument]
+                if literal(option) == Some("--") && literal(argument) == Some("-") =>
+            {
+                (word, "-- -")
             }
             _ => return None,
         };
