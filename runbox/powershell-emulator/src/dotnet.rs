@@ -176,13 +176,16 @@ pub(crate) fn construct_file_stream(
     let open_or_create = matches!(mode.as_deref(), Some("openorcreate" | "4"));
     let truncate = matches!(mode.as_deref(), Some("truncate" | "5"));
     let append = matches!(mode.as_deref(), Some("append" | "6"));
+    let explicit = create_new || create || open || open_or_create || truncate || append;
+    if mode.is_some() && !explicit {
+        return Err(PowerShellError::Evaluation("invalid file mode".into()));
+    }
     let access = file_stream_access(args.get(2), append)?;
     if (append && access != (false, true)) || ((create_new || create || truncate) && !access.1) {
         return Err(PowerShellError::Evaluation(
             "file mode and access are incompatible".into(),
         ));
     }
-    let explicit = create_new || create || open || open_or_create || truncate || append;
     let may_create = create_new || create || open_or_create || append;
     let must_truncate = create || truncate;
     let mut content_unavailable = false;

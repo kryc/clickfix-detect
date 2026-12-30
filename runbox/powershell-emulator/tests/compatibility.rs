@@ -747,6 +747,23 @@ fn file_stream_rejects_incompatible_mode_and_access_without_mutation() {
 }
 
 #[test]
+fn file_stream_rejects_invalid_file_modes_without_creating_files() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            try { [IO.FileStream]::new('C:\Temp\missing', 0); 'unexpected' } catch { 'zero denied' }
+            try { [IO.FileStream]::new('C:\Temp\missing', 7); 'unexpected' } catch { 'unknown denied' }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["zero denied", "unknown denied"]);
+    assert_eq!(host.virtual_file(r"C:\Temp\missing"), None);
+}
+
+#[test]
 fn byte_array_cast_preserves_single_numeric_element() {
     let (stdout, _) = emulate(
         r"

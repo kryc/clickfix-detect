@@ -80,7 +80,8 @@ MemoryStream also supports `ReadByte`, returning -1 at end of stream.
 The static and `New-Object` FileStream constructors model `CreateNew`, `Create`,
 `Open`, `OpenOrCreate`, `Truncate` and `Append` file modes. Append streams are
 write-only and cannot seek or truncate before their original end. FileStream
-also enforces `Read`, `Write` and `ReadWrite` access modes.
+also enforces `Read`, `Write` and `ReadWrite` access modes and rejects invalid
+explicit file modes.
 Hosts without handle support and inaccessible or missing files retain path-based fallback.
 The modeled `Data` property is a snapshot. Readable handle-backed streams
 refresh it on writes and resizing; write-only streams update the cached snapshot
