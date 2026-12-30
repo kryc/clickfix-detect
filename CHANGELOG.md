@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Group Runbox profile, network, and process integration tests by topic.
 - Group Runbox evidence integration tests in a dedicated module.
 - Group Runbox filesystem integration tests in a dedicated module.
 - Remove manually started processes from the pending process queue.

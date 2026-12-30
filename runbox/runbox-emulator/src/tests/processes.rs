@@ -1,0 +1,298 @@
+use super::*;
+
+#[test]
+fn draining_stops_on_resource_failure_without_discarding_queued_processes() {
+    let mut runbox = Runbox::default();
+    let request = |program: &str, depth| ProcessIntent {
+        program: program.into(),
+        args: Vec::new(),
+        command_line: program.into(),
+        origin: "test".into(),
+        depth,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    };
+    let too_deep = runbox.host().limits().max_depth + 1;
+    runbox
+        .process_intent(request("first.exe", too_deep))
+        .unwrap();
+    runbox.process_intent(request("second.exe", 0)).unwrap();
+    assert!(runbox.drain_pending_processes().is_err());
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Queued
+    );
+    let pending = runbox.host_mut().take_process_intents();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].program, "second.exe");
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::HandedOff
+    );
+}
+
+#[test]
+fn process_records_preserve_distinct_synchronous_child_identities() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "missing.exe & missing.exe".into()],
+            command_line: "cmd.exe /c missing.exe & missing.exe".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 3);
+    assert_ne!(records[1].id, records[2].id);
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[2].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(1));
+    assert_eq!(records[2].state, emulator_core::ProcessState::Exited(1));
+}
+
+#[test]
+fn interrupted_synchronous_request_does_not_parent_later_requests() {
+    let mut runbox = Runbox::default();
+    let intent = |depth| ProcessIntent {
+        program: "cmd.exe".into(),
+        args: vec!["/c".into(), "echo ok".into()],
+        command_line: "cmd.exe /c echo ok".into(),
+        origin: "test".into(),
+        depth,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    };
+    let too_deep = runbox.host().limits().max_depth + 1;
+    assert!(runbox.process_request(intent(too_deep)).is_err());
+    assert!(runbox.process_request(intent(0)).is_ok());
+    let records = runbox.host().processes();
+    assert_eq!(records[0].state, emulator_core::ProcessState::Interrupted);
+    assert_eq!(records[1].parent, None);
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(0));
+}
+#[test]
+fn process_records_track_queued_child_and_lifecycle() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "start \"title\" cmd.exe /c echo child".into()],
+            command_line: "cmd.exe /c start \"title\" cmd.exe /c echo child".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].state, emulator_core::ProcessState::Exited(0));
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Queued);
+    runbox.drain_pending_processes().unwrap();
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Exited(0)
+    );
+}
+#[test]
+fn internal_command_dispatch_creates_child_process_records() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "wmic.exe".into(),
+            args: vec![
+                "process".into(),
+                "call".into(),
+                "create".into(),
+                "cmd.exe /c echo child".into(),
+            ],
+            command_line: "wmic.exe process call create cmd.exe /c echo child".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert!(result.stdout_lines().iter().any(|line| line == "child"));
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].program, "cmd.exe");
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(0));
+}
+
+#[test]
+fn internal_command_dispatch_obeys_child_process_budget() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_child_processes: 1,
+        ..AnalysisLimits::default()
+    });
+    let result = runbox.process_request(ProcessIntent {
+        program: "wmic.exe".into(),
+        args: vec![
+            "process".into(),
+            "call".into(),
+            "create".into(),
+            "cmd.exe /c echo child".into(),
+        ],
+        command_line: "wmic.exe process call create cmd.exe /c echo child".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    });
+    assert!(matches!(
+        result,
+        Err(emulator_core::HostError::ChildProcessLimit)
+    ));
+    assert_eq!(runbox.host().processes().len(), 1);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+}
+#[test]
+fn top_level_command_and_script_have_process_records() {
+    let mut runbox = Runbox::default();
+    let result = runbox
+        .emulate(RunboxInput::RawCommand("cmd.exe /c missing.exe".into()))
+        .unwrap();
+    assert_eq!(
+        result.snapshot.processes[0].state,
+        emulator_core::ProcessState::Exited(1)
+    );
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records[0].program, "cmd.exe");
+    assert_eq!(records[0].parent, None);
+    assert_eq!(records[0].state, emulator_core::ProcessState::Exited(1));
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(1));
+    runbox
+        .emulate(RunboxInput::PowerShellScript("Write-Output 'ok'".into()))
+        .unwrap();
+    let records = runbox.host().processes();
+    assert_eq!(records[2].program, "powershell");
+    assert_eq!(records[2].parent, None);
+    assert_eq!(records[2].state, emulator_core::ProcessState::Exited(0));
+}
+
+#[test]
+fn entry_processes_use_separate_bounded_record_budget() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_child_processes: 0,
+        max_process_records: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .emulate(RunboxInput::RawCommand("cmd.exe /c echo ok".into()))
+        .unwrap();
+    let result = runbox.emulate(RunboxInput::RawCommand("cmd.exe /c echo again".into()));
+    assert!(matches!(
+        result,
+        Err(crate::RunboxError::Host(
+            emulator_core::HostError::ProcessRecordLimit
+        ))
+    ));
+    assert_eq!(runbox.host().processes().len(), 1);
+}
+
+#[test]
+fn nested_process_record_limit_stops_execution() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_process_records: 1,
+        ..AnalysisLimits::default()
+    });
+    let result = runbox.emulate(RunboxInput::RawCommand("cmd.exe /c missing.exe".into()));
+    assert!(
+        matches!(
+            result,
+            Err(crate::RunboxError::Cmd(cmd_emulator::CmdError::Host(
+                emulator_core::HostError::ProcessRecordLimit
+            )))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+}
+#[test]
+fn background_dispatch_failure_does_not_interrupt_completed_entry_process() {
+    let mut runbox = Runbox::default();
+    let too_deep = runbox.host().limits().max_depth + 1;
+    runbox
+        .process_intent(ProcessIntent {
+            program: "first.exe".into(),
+            args: Vec::new(),
+            command_line: "first.exe".into(),
+            origin: "test".into(),
+            depth: too_deep,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        })
+        .unwrap();
+    assert!(runbox
+        .emulate(RunboxInput::RawCommand("cmd.exe /c echo ok".into()))
+        .is_err());
+    let records = runbox.host().processes();
+    assert_eq!(records[0].state, emulator_core::ProcessState::Interrupted);
+    assert_eq!(records[1].state, emulator_core::ProcessState::Exited(0));
+}
+#[test]
+fn queued_processes_can_be_dispatched_one_at_a_time_in_fifo_order() {
+    let mut runbox = Runbox::default();
+    for program in ["first.exe", "second.exe"] {
+        runbox
+            .process_intent(ProcessIntent {
+                program: program.into(),
+                args: Vec::new(),
+                command_line: program.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "C:\\Temp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap();
+    }
+    assert!(runbox.run_next_process().unwrap());
+    assert_eq!(runbox.host().processes()[0].origin, "test");
+    assert_eq!(runbox.host().processes()[0].current_directory, "C:\\Temp");
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Exited(1)
+    );
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Queued
+    );
+    assert!(runbox.run_next_process().unwrap());
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Exited(1)
+    );
+    assert!(!runbox.run_next_process().unwrap());
+}
