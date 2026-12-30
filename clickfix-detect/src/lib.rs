@@ -27,7 +27,8 @@ pub use report_binary::{
 };
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 pub use report_files::{
-    ReportArtifact, ReportArtifactKind, ReportVirtualDirectory, ReportVirtualFile,
+    ReportArtifact, ReportArtifactKind, ReportExtendedAttribute, ReportVirtualDirectory,
+    ReportVirtualFile,
 };
 pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
 pub use report_platform::ReportHostPlatform;

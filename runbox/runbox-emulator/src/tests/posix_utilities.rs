@@ -10,13 +10,8 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
             .unwrap();
         let intent = ProcessIntent {
             program: "xattr".into(),
-            args: vec![
-                "-w".into(),
-                "user.example".into(),
-                "value".into(),
-                "/tmp/file".into(),
-            ],
-            command_line: "xattr -w user.example value /tmp/file".into(),
+            args: vec!["-r".into(), "/tmp/file".into()],
+            command_line: "xattr -r /tmp/file".into(),
             origin: "test".into(),
             depth: 0,
             stdin: b"unread".to_vec(),
@@ -45,6 +40,96 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
             runbox.host().virtual_file("/tmp/file"),
             Some(b"data".as_slice())
         );
+    }
+}
+
+#[test]
+fn macos_xattr_round_trips_attributes_on_files_and_directories() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"data")
+            .unwrap();
+        runbox
+            .host_mut()
+            .create_hard_link("/tmp/file", "/tmp/alias")
+            .unwrap();
+        for (args, expected, code) in [
+            (vec!["-w", "user.example", "hello", "/tmp/file"], "", 0),
+            (vec!["-p", "user.example", "/tmp/alias"], "hello\n", 0),
+            (vec!["/tmp/file"], "user.example\n", 0),
+            (vec!["-d", "user.example", "/tmp/alias"], "", 0),
+            (vec!["-p", "user.example", "/tmp/file"], "", 1),
+            (vec!["-w", "user.example", "directory", "/tmp"], "", 0),
+            (vec!["-p", "user.example", "/tmp"], "directory\n", 0),
+            (vec!["-c", "/tmp"], "", 0),
+            (vec!["/tmp"], "", 0),
+        ] {
+            let intent = ProcessIntent {
+                program: "xattr".into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: format!("xattr {}", args.join(" ")),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"unread".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, code, "{args:?}");
+            assert_eq!(result.stdout, expected.as_bytes(), "{args:?}");
+            assert_eq!(result.stdin_consumed, Some(0), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn macos_xattr_print_preserves_binary_attribute_bytes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_extended_attribute("/tmp/file", "binary", b"\0\xff\n", Engine::Runbox, 0)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["-p".into(), "binary".into(), "file".into()],
+            command_line: "xattr -p binary file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"unread".to_vec(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.stdout, b"\0\xff\n\n");
+        assert_eq!(result.stdin_consumed, Some(0));
     }
 }
 

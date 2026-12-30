@@ -223,6 +223,11 @@ impl VirtualHost {
                 timestamps: file.timestamps,
                 attributes: file.attributes,
                 posix_mode: Some(file.posix_mode),
+                extended_attributes: file
+                    .extended_attributes
+                    .iter()
+                    .map(|(name, attribute)| attribute.snapshot(name))
+                    .collect(),
                 text: String::from_utf8(
                     file.content
                         .read()
@@ -244,6 +249,11 @@ impl VirtualHost {
                 timestamps: directory.timestamps,
                 attributes: directory.attributes,
                 posix_mode: Some(directory.posix_mode),
+                extended_attributes: directory
+                    .extended_attributes
+                    .iter()
+                    .map(|(name, attribute)| attribute.snapshot(name))
+                    .collect(),
             })
             .collect();
 

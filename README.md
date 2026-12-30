@@ -704,6 +704,11 @@ Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards
 `/S` recursion, and `/D` directory selection. Wildcard directory components
 are not yet supported. Attribute queries are recorded as
 invocations, not metadata changes.
+Runbox retains named extended attributes on virtual files and directories;
+hard links share them. Their snapshots identify artifacts containing complete
+current values; replaced or removed values remain in the artifact list. Basic macOS
+`xattr` list, print, write, delete and clear operations support a single path;
+recursive, hex and symlink-specific options are not modeled.
 `VirtualHost` also offers bounded read and write handles with independent
 positions that survive moves and deletion. Append handles write at the current
 end; sparse writes fill gaps with zero bytes. Open files replaced by a move are

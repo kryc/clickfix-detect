@@ -48,7 +48,7 @@ impl VirtualHost {
             let file = &self.files[canonical];
             (
                 id,
-                file.content.len(),
+                file.content.len() + file.extended_attribute_bytes(),
                 file.baseline,
                 file.content.has_shared_chunks(),
             )
@@ -947,7 +947,9 @@ impl Host for VirtualHost {
                 true,
             );
         }
-        let target_len = target_file.map_or(0, |file| file.content.len());
+        let target_len = target_file.map_or(0, |file| {
+            file.content.len() + file.extended_attribute_bytes()
+        });
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
         let count = self.retained_file_count - source_count - target_count + 1;
@@ -957,9 +959,9 @@ impl Host for VirtualHost {
         }
         let retained_without_files = self.retained_file_bytes
             - if source_file.baseline { 0 } else { source_len }
-            - target_file
-                .filter(|file| !file.baseline)
-                .map_or(0, |file| file.content.len());
+            - target_file.filter(|file| !file.baseline).map_or(0, |file| {
+                file.content.len() + file.extended_attribute_bytes()
+            });
         let Some(total_bytes) = retained_without_files
             .checked_add(source_len)
             .filter(|total| {
@@ -1239,7 +1241,7 @@ impl Host for VirtualHost {
                 },
             );
         }
-        if let Some(file) = self.files.remove(&source) {
+        if let Some(mut file) = self.files.remove(&source) {
             self.file_ids_by_path.remove(&source);
             self.file_display_paths_by_path.remove(&source);
             self.file_ids_by_path.remove(&destination);
@@ -1256,9 +1258,16 @@ impl Host for VirtualHost {
             self.file_display_paths_by_path
                 .insert(destination.clone(), destination_display.clone());
             if let Some(destination_file) = self.files.get_mut(&destination) {
+                let old_attributes = destination_file.extended_attribute_bytes();
+                self.volume_used_bytes -= old_attributes;
+                if !destination_file.baseline {
+                    self.retained_file_bytes -= old_attributes;
+                }
                 destination_file.id = file.id;
                 destination_file.executable = file.executable;
                 destination_file.attributes = file.attributes;
+                destination_file.extended_attributes =
+                    std::mem::take(&mut file.extended_attributes);
                 destination_file.posix_mode = file.posix_mode;
                 destination_file.timestamps = file.timestamps;
             }
@@ -1391,6 +1400,7 @@ impl Host for VirtualHost {
                 baseline: false,
                 display_path: display,
                 attributes: VirtualDirectoryAttributes::default(),
+                extended_attributes: BTreeMap::new(),
                 posix_mode: mode,
                 timestamps: VirtualTimestamps::at(now),
             });
@@ -1588,10 +1598,24 @@ impl Host for VirtualHost {
                     return Ok(false);
                 }
             }
+            let removed_bytes: usize = self
+                .directories
+                .iter()
+                .filter(|(candidate, _)| candidate.starts_with(&prefix))
+                .map(|(_, directory)| directory.extended_attribute_bytes())
+                .sum();
             self.directories
                 .retain(|candidate, _| !candidate.starts_with(&prefix));
+            self.retained_file_bytes -= removed_bytes;
+            self.volume_used_bytes -= removed_bytes;
         }
-        let removed = self.directories.remove(&normalized).is_some();
+        let removed = self.directories.remove(&normalized);
+        if let Some(directory) = &removed {
+            let bytes = directory.extended_attribute_bytes();
+            self.retained_file_bytes -= bytes;
+            self.volume_used_bytes -= bytes;
+        }
+        let removed = removed.is_some();
         if removed {
             self.mark_parent_directory_modified(&normalized);
         }

@@ -20,6 +20,7 @@ mod environment;
 pub mod event_log;
 mod events;
 pub mod evidence;
+mod extended_attributes;
 mod file_handles;
 mod file_metadata;
 mod filesystem;
@@ -71,6 +72,7 @@ pub enum ArtifactKind {
     DecodedText,
     Script,
     VirtualFile,
+    ExtendedAttribute,
     Binary,
 }
 
@@ -93,6 +95,13 @@ pub struct Artifact {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualExtendedAttributeSnapshot {
+    pub name: String,
+    pub size: usize,
+    pub artifact_id: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VirtualFileSnapshot {
     pub path: String,
     pub size: usize,
@@ -103,6 +112,8 @@ pub struct VirtualFileSnapshot {
     pub attributes: VirtualFileAttributes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub posix_mode: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extended_attributes: Vec<VirtualExtendedAttributeSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub truncated: bool,
@@ -197,6 +208,8 @@ pub struct VirtualDirectorySnapshot {
     pub attributes: VirtualDirectoryAttributes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub posix_mode: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extended_attributes: Vec<VirtualExtendedAttributeSnapshot>,
 }
 
 /// Logical capacity of the host's single virtual volume.
@@ -378,6 +391,7 @@ struct VirtualFile {
     truncated: bool,
     executable: bool,
     attributes: VirtualFileAttributes,
+    extended_attributes: BTreeMap<String, extended_attributes::StoredAttribute>,
     posix_mode: u16,
     timestamps: VirtualTimestamps,
     baseline: bool,
@@ -396,6 +410,7 @@ impl Clone for VirtualFile {
             truncated: self.truncated,
             executable: self.executable,
             attributes: self.attributes,
+            extended_attributes: self.extended_attributes.clone(),
             posix_mode: self.posix_mode,
             timestamps: self.timestamps,
             baseline: self.baseline,
@@ -406,6 +421,13 @@ impl Clone for VirtualFile {
 }
 
 impl VirtualFile {
+    fn extended_attribute_bytes(&self) -> usize {
+        self.extended_attributes
+            .values()
+            .map(|attribute| attribute.size)
+            .sum()
+    }
+
     fn new(
         id: VirtualFileId,
         bytes: Vec<u8>,
@@ -425,6 +447,7 @@ impl VirtualFile {
             truncated: false,
             executable,
             attributes: VirtualFileAttributes::default(),
+            extended_attributes: BTreeMap::new(),
             posix_mode: if executable {
                 0o755
             } else {
@@ -474,8 +497,18 @@ struct VirtualDirectory {
     baseline: bool,
     display_path: String,
     attributes: VirtualDirectoryAttributes,
+    extended_attributes: BTreeMap<String, extended_attributes::StoredAttribute>,
     posix_mode: u16,
     timestamps: VirtualTimestamps,
+}
+
+impl VirtualDirectory {
+    fn extended_attribute_bytes(&self) -> usize {
+        self.extended_attributes
+            .values()
+            .map(|attribute| attribute.size)
+            .sum()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -569,10 +602,14 @@ pub enum HostError {
     CmdNativeCallLimit { limit: usize },
     #[error("virtual file limit reached")]
     FileLimit,
+    #[error("artifact limit reached")]
+    ArtifactLimit,
     #[error("virtual hard-link limit reached")]
     HardLinkLimit,
     #[error("invalid POSIX file mode")]
     InvalidFileMode,
+    #[error("invalid extended attribute name")]
+    InvalidExtendedAttributeName,
     #[error("input exceeds the configured {limit}-byte limit")]
     InputLimit { limit: usize },
     #[error("virtual file handle limit reached")]
@@ -812,6 +849,7 @@ impl VirtualHost {
                         baseline: true,
                         display_path: display_path_for(platform, path),
                         attributes: VirtualDirectoryAttributes::default(),
+                        extended_attributes: BTreeMap::new(),
                         posix_mode: 0o755,
                         timestamps: VirtualTimestamps::at(baseline_time),
                     },
@@ -1448,6 +1486,7 @@ impl VirtualHost {
                 baseline: false,
                 display_path: current.clone(),
                 attributes: VirtualDirectoryAttributes::default(),
+                extended_attributes: BTreeMap::new(),
                 posix_mode: mode,
                 timestamps: VirtualTimestamps::at(now),
             });

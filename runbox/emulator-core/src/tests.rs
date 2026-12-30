@@ -1,5 +1,6 @@
 use super::*;
 
+mod extended_attributes;
 mod file_handles;
 mod hard_links;
 mod memory_limits;

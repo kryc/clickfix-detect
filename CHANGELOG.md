@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Model virtual extended attributes and basic macOS xattr operations.
 - Bound PowerShell string padding and account its result allocation.
 - Prevent Bash arithmetic division and remainder overflow from panicking.
 - Separate PowerShell repetition handling from binary operator dispatch.

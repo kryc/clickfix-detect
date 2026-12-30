@@ -239,10 +239,11 @@ impl VirtualHost {
                 }
             }
             if last_link {
-                self.volume_used_bytes -= file.content.len();
+                self.volume_used_bytes -= file.content.len() + file.extended_attribute_bytes();
                 if !file.baseline {
                     self.retained_file_count -= 1;
-                    self.retained_file_bytes -= file.content.len();
+                    self.retained_file_bytes -=
+                        file.content.len() + file.extended_attribute_bytes();
                 }
             }
             self.deleted_files.push(DeletedFile {

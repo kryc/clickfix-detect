@@ -6,6 +6,7 @@ pub enum ReportArtifactKind {
     DecodedText,
     Script,
     VirtualFile,
+    ExtendedAttribute,
     Binary,
 }
 
@@ -15,6 +16,7 @@ impl From<emulator_core::ArtifactKind> for ReportArtifactKind {
             emulator_core::ArtifactKind::DecodedText => Self::DecodedText,
             emulator_core::ArtifactKind::Script => Self::Script,
             emulator_core::ArtifactKind::VirtualFile => Self::VirtualFile,
+            emulator_core::ArtifactKind::ExtendedAttribute => Self::ExtendedAttribute,
             emulator_core::ArtifactKind::Binary => Self::Binary,
         }
     }
@@ -55,10 +57,29 @@ impl From<emulator_core::Artifact> for ReportArtifact {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportExtendedAttribute {
+    pub name: String,
+    pub size: usize,
+    pub artifact_id: usize,
+}
+
+impl From<emulator_core::VirtualExtendedAttributeSnapshot> for ReportExtendedAttribute {
+    fn from(attribute: emulator_core::VirtualExtendedAttributeSnapshot) -> Self {
+        Self {
+            name: attribute.name,
+            size: attribute.size,
+            artifact_id: attribute.artifact_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportVirtualFile {
     pub path: String,
     pub size: usize,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extended_attributes: Vec<ReportExtendedAttribute>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub truncated: bool,
@@ -76,6 +97,11 @@ impl From<emulator_core::VirtualFileSnapshot> for ReportVirtualFile {
             path: file.path,
             size: file.size,
             sha256: file.sha256,
+            extended_attributes: file
+                .extended_attributes
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             text: file.text,
             truncated: file.truncated,
             executable: file.executable,
@@ -88,12 +114,19 @@ impl From<emulator_core::VirtualFileSnapshot> for ReportVirtualFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportVirtualDirectory {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extended_attributes: Vec<ReportExtendedAttribute>,
 }
 
 impl From<emulator_core::VirtualDirectorySnapshot> for ReportVirtualDirectory {
     fn from(directory: emulator_core::VirtualDirectorySnapshot) -> Self {
         Self {
             path: directory.path,
+            extended_attributes: directory
+                .extended_attributes
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         }
     }
 }
@@ -128,6 +161,7 @@ mod tests {
             timestamps: emulator_core::VirtualTimestamps::default(),
             attributes: emulator_core::VirtualFileAttributes::default(),
             posix_mode: Some(0o644),
+            extended_attributes: Vec::new(),
             text: Some("hello".into()),
             truncated: false,
             executable: true,
@@ -155,6 +189,7 @@ mod tests {
             timestamps: emulator_core::VirtualTimestamps::default(),
             attributes: emulator_core::VirtualDirectoryAttributes::default(),
             posix_mode: Some(0o755),
+            extended_attributes: Vec::new(),
         };
         let mut before = serde_json::to_value(&directory).unwrap();
         before.as_object_mut().unwrap().remove("timestamps");
@@ -171,5 +206,46 @@ mod tests {
             serde_json::to_value(ReportVirtualDirectory::from(directory)).unwrap(),
             before
         );
+    }
+
+    #[test]
+    fn file_and_directory_mapping_preserves_extended_attribute_names() {
+        let file = emulator_core::VirtualFileSnapshot {
+            path: "/tmp/example".into(),
+            size: 0,
+            sha256: "hash".into(),
+            timestamps: emulator_core::VirtualTimestamps::default(),
+            attributes: emulator_core::VirtualFileAttributes::default(),
+            posix_mode: Some(0o644),
+            extended_attributes: vec![emulator_core::VirtualExtendedAttributeSnapshot {
+                name: "user.example".into(),
+                size: 2,
+                artifact_id: 1,
+            }],
+            text: None,
+            truncated: false,
+            executable: false,
+            binary_inspection_sha256: None,
+            script_signature_sha256: None,
+        };
+        let directory = emulator_core::VirtualDirectorySnapshot {
+            path: "/tmp".into(),
+            timestamps: emulator_core::VirtualTimestamps::default(),
+            attributes: emulator_core::VirtualDirectoryAttributes::default(),
+            posix_mode: Some(0o755),
+            extended_attributes: vec![emulator_core::VirtualExtendedAttributeSnapshot {
+                name: "user.directory".into(),
+                size: 3,
+                artifact_id: 2,
+            }],
+        };
+        let file = ReportVirtualFile::from(file);
+        assert_eq!(file.extended_attributes[0].name, "user.example");
+        assert_eq!(file.extended_attributes[0].size, 2);
+        assert_eq!(file.extended_attributes[0].artifact_id, 1);
+        let directory = ReportVirtualDirectory::from(directory);
+        assert_eq!(directory.extended_attributes[0].name, "user.directory");
+        assert_eq!(directory.extended_attributes[0].size, 3);
+        assert_eq!(directory.extended_attributes[0].artifact_id, 2);
     }
 }
