@@ -141,6 +141,8 @@ On hosts without stable file leases, text reads propagate resource errors and
 account for the input and decoded output instead of treating failures as EOF.
 Positioned text writes on those hosts propagate read errors and reserve their
 staging buffers before replacing file contents.
+Append-only text streams do not reread files just to estimate the cursor when
+the host cannot report file sizes.
 When a host does not provide file sizes, text-stream opens propagate existence
 read errors instead of treating an unreadable file as missing.
 The `AtEndOfStream` property likewise propagates failed size-fallback reads

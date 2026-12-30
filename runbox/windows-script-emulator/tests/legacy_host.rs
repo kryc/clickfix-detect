@@ -476,3 +476,39 @@ fn file_exists_uses_metadata_without_reading_file_contents() {
         .iter()
         .any(|event| event.kind == EventKind::FileRead));
 }
+
+#[test]
+fn legacy_append_does_not_read_file_to_estimate_cursor() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
+    host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator.emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var output = f.OpenTextFile("C:\\file.txt", 8);"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    host.1 = true;
+    emulator
+        .emulate(
+            r#"output.Write("Z"); output.Write("Y");"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"ABCZY"[..]));
+    assert_eq!(host.0.snapshot().limits_reached, 0);
+    assert!(!host
+        .0
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::FileRead));
+}

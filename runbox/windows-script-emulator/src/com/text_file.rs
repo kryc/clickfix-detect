@@ -59,10 +59,8 @@ pub(super) fn call_text_file(
                 position.saturating_add(text.len())
             } else if mode == TextFileMode::Append {
                 host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
-                host.virtual_file_size(path).unwrap_or_else(|| {
-                    host.read_file(path, runtime.engine(), depth)
-                        .map_or(0, |bytes| bytes.len())
-                })
+                host.virtual_file_size(path)
+                    .unwrap_or_else(|| position.saturating_add(text.len()))
             } else if host.virtual_file_size(path) == Some(position) {
                 host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
                 end
