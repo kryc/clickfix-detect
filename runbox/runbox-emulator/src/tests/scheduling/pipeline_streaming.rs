@@ -259,6 +259,43 @@ fn streamed_loop_conditions_preserve_output_and_stdin_consumption() {
 }
 
 #[test]
+fn conditional_pipeline_producers_stream_before_branch_finishes() {
+    for (script, first, expected) in [
+        (
+            "if { printf C; true; }; then printf A; printf Z > /tmp/progress; else printf no; fi | cat > /tmp/streamed",
+            &b"C"[..],
+            &b"CA"[..],
+        ),
+        (
+            "case x in x) printf A; printf Z > /tmp/progress;; *) printf no;; esac | cat > /tmp/streamed",
+            &b"A"[..],
+            &b"A"[..],
+        ),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox.process_intent(scheduled_bash(script)).unwrap();
+        let mut observed_partial = false;
+        loop {
+            let slice = runbox.run_next_process_slice().unwrap().unwrap();
+            if let Some(result) = slice.result {
+                assert_eq!(result.exit_code, 0, "{script}");
+                break;
+            }
+            if runbox.host().virtual_file("/tmp/streamed") == Some(first)
+                && runbox.host().virtual_file("/tmp/progress").is_none()
+            {
+                observed_partial = true;
+            }
+        }
+        assert!(observed_partial, "{script}");
+        assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(expected));
+    }
+}
+
+#[test]
 fn interrupting_streamed_loop_releases_resources() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 1,

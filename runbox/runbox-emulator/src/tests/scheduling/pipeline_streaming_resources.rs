@@ -237,6 +237,68 @@ fn streamed_while_and_arithmetic_loops_preserve_input_causes() {
 }
 
 #[test]
+fn streamed_conditional_preserves_condition_and_branch_causes() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    for (path, bytes) in [
+        ("/tmp/condition1", &b"1"[..]),
+        ("/tmp/condition2", &b"2"[..]),
+        ("/tmp/selected", &b"3"[..]),
+    ] {
+        runbox.host_mut().add_virtual_file(path, bytes).unwrap();
+    }
+    runbox
+        .process_intent(scheduled_bash(
+            "if { cat /tmp/condition1; false; }; then printf wrong; elif { cat /tmp/condition2; true; }; then cat /tmp/selected; else printf wrong; fi | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"123"[..])
+    );
+    let edges = runbox.host().snapshot().causal_edges;
+    for path in ["/tmp/condition1", "/tmp/condition2", "/tmp/selected"] {
+        assert!(
+            edges.iter().any(|edge| {
+                edge.from == emulator_core::CausalEntity::VirtualFile { path: path.into() }
+                    && edge.to
+                        == emulator_core::CausalEntity::VirtualFile {
+                            path: "/tmp/streamed".into(),
+                        }
+            }),
+            "{path}: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn conditional_with_unsupported_branch_keeps_buffered_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "if true; then printf A; printf Z > /tmp/progress; else unknown; fi | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    let mut observed_buffered = false;
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        if slice.result.is_some() {
+            break;
+        }
+        if runbox.host().virtual_file("/tmp/progress") == Some(&b"Z"[..])
+            && runbox.host().virtual_file("/tmp/streamed").is_none()
+        {
+            observed_buffered = true;
+        }
+    }
+    assert!(observed_buffered);
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b"A"[..]));
+}
+
+#[test]
 fn shadowed_loop_command_uses_buffered_fallback() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

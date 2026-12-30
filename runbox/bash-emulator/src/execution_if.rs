@@ -64,6 +64,10 @@ impl BashExecution {
         let mut execution = *active.execution;
         continuation.output.append_stdout(&mut execution.aggregate);
         continuation.output.append_stderr(&mut execution.aggregate);
+        continuation
+            .output
+            .causes
+            .append(&mut execution.aggregate.causes);
         if continuation.in_condition {
             let next = if execution.aggregate.code == 0 {
                 continuation.in_condition = false;

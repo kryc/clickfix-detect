@@ -95,6 +95,30 @@ impl BashExecution {
                         return false;
                     }
                 }
+                Command::If {
+                    branches,
+                    else_body,
+                } => {
+                    for (condition, body) in branches {
+                        if !Self::push_stream_program(&mut pending, condition)
+                            || !Self::push_stream_program(&mut pending, body)
+                        {
+                            return false;
+                        }
+                    }
+                    if let Some(body) = else_body {
+                        if !Self::push_stream_program(&mut pending, body) {
+                            return false;
+                        }
+                    }
+                }
+                Command::Case { arms, .. } => {
+                    for arm in arms {
+                        if !Self::push_stream_program(&mut pending, &arm.body) {
+                            return false;
+                        }
+                    }
+                }
                 _ => return false,
             }
         }
@@ -194,6 +218,7 @@ impl BashExecution {
                 Some(Repetition::For(repetition)) => Some(&mut repetition.output),
                 Some(Repetition::While(repetition)) => Some(&mut repetition.output),
                 Some(Repetition::Arithmetic(repetition)) => Some(&mut repetition.output),
+                Some(Repetition::If(continuation)) => Some(&mut continuation.output),
                 _ => None,
             };
             if let Some(completed) = completed {
