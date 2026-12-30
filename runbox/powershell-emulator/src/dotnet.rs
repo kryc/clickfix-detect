@@ -12,7 +12,9 @@ use crate::transforms::{
     reverse_bytes, reverse_string, sha1_hash, sha256_hash,
 };
 use crate::{PowerShellEmulator, PowerShellError, Value};
-use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest, NetworkResponse};
+use emulator_core::{
+    ArtifactKind, Engine, Host, HostError, NetworkIntent, NetworkRequest, NetworkResponse,
+};
 use regex::Regex;
 use std::collections::BTreeMap;
 
@@ -71,7 +73,7 @@ fn construct_object(
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,
-) -> Option<Value> {
+) -> Result<Option<Value>, PowerShellError> {
     let value = match type_name {
         "io.memorystream" => object(
             "MemoryStream",
@@ -91,9 +93,13 @@ fn construct_object(
         ),
         "io.filestream" => {
             let path = args.first().map_or_else(String::new, Value::as_string);
-            let data = host
-                .read_file(&path, Engine::PowerShell, depth)
-                .unwrap_or_default();
+            let data = match host.try_read_file(&path, Engine::PowerShell, depth) {
+                Ok(data) => data.unwrap_or_default(),
+                Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+                    Vec::new()
+                }
+                Err(error) => return Err(error.into()),
+            };
             object(
                 "FileStream",
                 [
@@ -147,9 +153,9 @@ fn construct_object(
             "CompressionStream",
             [("Data".into(), args.first().cloned().unwrap_or(Value::Null))],
         ),
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(value)
+    Ok(Some(value))
 }
 
 fn object(type_name: &str, properties: impl IntoIterator<Item = (String, Value)>) -> Value {
@@ -172,7 +178,7 @@ impl PowerShellEmulator {
         let type_name = normalize_type(type_name);
         let method = method.to_ascii_lowercase();
         if method == "new" {
-            return Ok(construct_object(&type_name, args, host, depth)
+            return Ok(construct_object(&type_name, args, host, depth)?
                 .map_or(DotNetDispatch::NotHandled, DotNetDispatch::Handled));
         }
         if let Some(value) = Self::eval_static_text_call(&type_name, &method, args, host, depth)? {

@@ -373,6 +373,43 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
 }
 
 #[test]
+fn file_stream_constructor_propagates_resource_errors() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source", b"data").unwrap();
+    let result = PowerShellEmulator::new().emulate(
+        r"$stream = [IO.FileStream]::new('C:\source')",
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(powershell_emulator::PowerShellError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert_eq!(host.virtual_file(r"C:\source"), Some(b"data".as_slice()));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source", b"data").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\source'); [Convert]::ToBase64String($stream.Data)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["ZGF0YQ=="]);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn new_object_memory_stream_preserves_initial_bytes() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()
