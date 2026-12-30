@@ -3,9 +3,14 @@ use crate::{PowerShellError, Value};
 use emulator_core::{Engine, Host, HostError};
 use std::borrow::Cow;
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn utf16_index(value: &Value) -> Option<usize> {
     match value {
         Value::Null => Some(0),
+        Value::Float(value) if value.is_finite() => {
+            let rounded = value.round_ties_even();
+            (rounded >= 0.0 && rounded <= f64::from(i32::MAX)).then_some(rounded as usize)
+        }
         value => value.as_i64().and_then(|value| usize::try_from(value).ok()),
     }
 }

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Round floating-point PowerShell string indices using nearest-even conversion.
 - Convert PowerShell `$null` insertion text to an empty string.
 - Resolve dot components in drive-absolute Windows virtual paths.
 - Reject out-of-range PowerShell `Remove` arguments.

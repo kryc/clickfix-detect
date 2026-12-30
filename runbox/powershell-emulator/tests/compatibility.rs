@@ -2983,6 +2983,33 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_string_indices_round_floats_to_nearest_even() {
+    for (expression, expected) in [
+        ("'abcd'.Substring(1.6, 1)", "c"),
+        ("'abcd'.Substring(2.5, 1)", "c"),
+        ("'abcd'.Insert(1.5, 'x')", "abxcd"),
+        ("'abcd'.Remove(1.5, 1)", "abd"),
+        ("'abcd'.Remove(-0.5, 1)", "bcd"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::String(expected.into())),
+            "{expression}"
+        );
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'abc'.Substring(-0.6)", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+}
+
+#[test]
 fn dotnet_remove_rejects_out_of_range_arguments() {
     for expression in [
         "'abc'.Remove(-1)",
