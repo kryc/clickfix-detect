@@ -42,7 +42,7 @@ impl Parser<'_> {
             if flow != Flow::Continue {
                 return Ok(flow);
             }
-            self.runtime.collect_after_top_level_statement(self.host);
+            self.runtime.collect_after_statement(self.host);
         }
         Ok(Flow::Continue)
     }
@@ -201,7 +201,7 @@ impl Parser<'_> {
                 Flow::Break => return Ok(Flow::Continue),
                 flow => return Ok(flow),
             }
-            self.runtime.collect_after_top_level_statement(self.host);
+            self.runtime.collect_after_statement(self.host);
         }
         self.finish_limited_loop(&condition)
     }
@@ -243,15 +243,16 @@ impl Parser<'_> {
                 let value = std::mem::replace(&mut values[iteration], Value::Undefined);
                 self.runtime
                     .set_variable(name, value, self.host, self.depth);
-                match execute(&body, self.runtime, self.host, self.depth)? {
+                self.runtime.enter_collection_loop_body();
+                let result = execute(&body, self.runtime, self.host, self.depth);
+                self.runtime.leave_collection_loop_body();
+                match result? {
                     Flow::Continue => {}
                     Flow::Break => break,
                     flow => return Ok(flow),
                 }
-                self.runtime.collect_after_top_level_statement_with_roots(
-                    self.host,
-                    &values[iteration + 1..],
-                );
+                self.runtime
+                    .collect_after_statement_with_roots(self.host, &values[iteration + 1..]);
             }
             return Ok(Flow::Continue);
         }
@@ -290,7 +291,7 @@ impl Parser<'_> {
                 Flow::Break => return Ok(Flow::Continue),
                 flow => return Ok(flow),
             }
-            self.runtime.collect_after_top_level_statement(self.host);
+            self.runtime.collect_after_statement(self.host);
             execute(increment, self.runtime, self.host, self.depth)?;
         }
         self.finish_limited_loop(condition)

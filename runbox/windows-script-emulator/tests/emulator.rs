@@ -400,6 +400,116 @@ input.Close"#,
 }
 
 #[test]
+fn nested_script_statements_reclaim_discarded_cycles() {
+    let scripts = [
+        (
+            ScriptLanguage::JScript,
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+if (true) {
+  var a = [f.OpenTextFile("C:\\file.txt", 1)]; a.push(a); a = null;
+  var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.ReadAll()); input.Close();
+}"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+If True Then
+Set a = Array(f.OpenTextFile("C:\file.txt", 1))
+a.push a
+Set a = Nothing
+Set input = f.OpenTextFile("C:\file.txt", 1)
+WScript.Echo input.ReadAll()
+input.Close
+End If"#,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (language, script) in scripts {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 1,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+        match WindowsScriptEmulator::new().emulate(
+            script,
+            language,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        ) {
+            Ok(result) => assert_eq!(result.stdout, ["data"], "{language:?}"),
+            Err(error) => failures.push(format!("{language:?}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn failed_collection_loop_restores_nested_collection_safety() {
+    let scripts = [
+        (
+            ScriptLanguage::JScript,
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+for (var i in [1]) { f.OpenTextFile("C:\\file.txt", 1); }"#,
+            r#"if (true) {
+  var a = [f.OpenTextFile("C:\\file.txt", 1)]; a.push(a); a = null;
+  var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.ReadAll()); input.Close();
+}"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+For Each i In Array(1)
+Set input = f.OpenTextFile("C:\file.txt", 1)
+Next"#,
+            r#"If True Then
+Set a = Array(f.OpenTextFile("C:\file.txt", 1))
+a.push a
+Set a = Nothing
+Set input = f.OpenTextFile("C:\file.txt", 1)
+WScript.Echo input.ReadAll()
+input.Close
+End If"#,
+        ),
+    ];
+    for (language, failing, succeeding) in scripts {
+        let mut emulator = WindowsScriptEmulator::new();
+        let mut limited = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 0,
+            ..AnalysisLimits::default()
+        });
+        limited.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+        assert!(emulator
+            .emulate(
+                failing,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut limited,
+                0,
+            )
+            .is_err());
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 1,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+        let result = emulator
+            .emulate(
+                succeeding,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout, ["data"], "{language:?}");
+    }
+}
+
+#[test]
 fn discarded_cyclic_streams_are_reclaimed_between_collection_iterations() {
     let scripts = [
         (

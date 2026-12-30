@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reclaim discarded cyclic Windows Script streams within safe nested blocks.
 - Group Runbox batch-call integration tests in a dedicated module.
 - Reclaim cyclic Windows Script streams between collection-loop iterations.
 - Reclaim discarded cyclic Windows Script streams between eligible loop iterations.

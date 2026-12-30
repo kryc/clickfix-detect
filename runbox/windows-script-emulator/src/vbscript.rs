@@ -37,7 +37,7 @@ fn execute_range_inner(
 ) -> Result<Flow, ScriptError> {
     let mut index = start;
     while index < end {
-        runtime.collect_after_top_level_statement(host);
+        runtime.collect_after_statement(host);
         if runtime.exited() {
             break;
         }
@@ -129,13 +129,15 @@ fn execute_range_inner(
                 }
                 let value = std::mem::replace(&mut values[iteration], Value::Undefined);
                 runtime.set_variable(name, value, host, depth);
-                match execute_range(lines, index + 1, block_end, runtime, host, depth)? {
+                runtime.enter_collection_loop_body();
+                let result = execute_range(lines, index + 1, block_end, runtime, host, depth);
+                runtime.leave_collection_loop_body();
+                match result? {
                     Flow::Continue => {}
                     Flow::Break => break,
                     flow => return Ok(flow),
                 }
-                runtime
-                    .collect_after_top_level_statement_with_roots(host, &values[iteration + 1..]);
+                runtime.collect_after_statement_with_roots(host, &values[iteration + 1..]);
             }
             index = block_end + 1;
             continue;
@@ -184,7 +186,7 @@ fn execute_range_inner(
                     Flow::Break => break,
                     flow => return Ok(flow),
                 }
-                runtime.collect_after_top_level_statement(host);
+                runtime.collect_after_statement(host);
                 value += step;
                 iterations += 1;
             }
@@ -220,7 +222,7 @@ fn execute_range_inner(
                     }
                     flow => return Ok(flow),
                 }
-                runtime.collect_after_top_level_statement(host);
+                runtime.collect_after_statement(host);
             }
             if !completed && evaluate_condition(condition, runtime, host, depth)? != invert {
                 return Err(ScriptError::LoopLimit {

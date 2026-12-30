@@ -35,6 +35,7 @@ pub(crate) struct Runtime {
     source_depth: usize,
     jscript_depth: usize,
     vbscript_depth: usize,
+    collection_loop_depth: usize,
 }
 
 impl Clone for Runtime {
@@ -57,6 +58,7 @@ impl Clone for Runtime {
             source_depth: 0,
             jscript_depth: 0,
             vbscript_depth: 0,
+            collection_loop_depth: 0,
         }
     }
 }
@@ -142,18 +144,23 @@ impl Runtime {
         self.vbscript_depth -= 1;
     }
 
-    pub fn collect_after_top_level_statement(&mut self, host: &dyn Host) {
-        self.collect_after_top_level_statement_with_roots(host, &[]);
+    pub fn enter_collection_loop_body(&mut self) {
+        self.collection_loop_depth += 1;
     }
 
-    pub fn collect_after_top_level_statement_with_roots(
-        &mut self,
-        host: &dyn Host,
-        roots: &[Value],
-    ) {
+    pub fn leave_collection_loop_body(&mut self) {
+        self.collection_loop_depth -= 1;
+    }
+
+    pub fn collect_after_statement(&mut self, host: &dyn Host) {
+        self.collect_after_statement_with_roots(host, &[]);
+    }
+
+    pub fn collect_after_statement_with_roots(&mut self, host: &dyn Host, roots: &[Value]) {
         if self.source_depth == 1
-            && ((self.jscript_depth == 1 && self.vbscript_depth == 0)
-                || (self.vbscript_depth == 1 && self.jscript_depth == 0))
+            && self.collection_loop_depth == 0
+            && ((self.jscript_depth > 0 && self.vbscript_depth == 0)
+                || (self.vbscript_depth > 0 && self.jscript_depth == 0))
             && host
                 .open_virtual_file_count()
                 .is_none_or(|count| count >= host.limits().max_open_virtual_files)
