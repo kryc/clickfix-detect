@@ -2,11 +2,11 @@ use super::{
     content, display_path_for, memory, probe_format, sha256_hex, AnalysisLimits, Arc, Artifact,
     ArtifactKind, BTreeMap, CausalEdge, CausalEntity, CausalRelation, ClockSource, Engine,
     EnvironmentSnapshot, EventKind, ExecutionCounter, Host, HostError, HostPlatform, NetworkIntent,
-    NetworkRequest, NetworkResponse, Observable, ObservableKind, ProcessId, ProcessIntent,
-    ProcessState, RandomSource, ReadHandleState, RetentionLimit, ScriptSignatureInspection,
-    TraceEvent, VirtualDirectory, VirtualDirectoryAttributes, VirtualFile, VirtualFileAttributes,
-    VirtualHost, VirtualReadHandle, VirtualReadLease, VirtualTime, VirtualTimestamps,
-    VirtualVolume, VirtualWriteHandle, VirtualWriteLease, WriteHandleState,
+    NetworkRequest, NetworkResponse, Observable, ProcessId, ProcessIntent, ProcessState,
+    RandomSource, ReadHandleState, RetentionLimit, ScriptSignatureInspection, TraceEvent,
+    VirtualDirectory, VirtualDirectoryAttributes, VirtualFile, VirtualFileAttributes, VirtualHost,
+    VirtualReadHandle, VirtualReadLease, VirtualTime, VirtualTimestamps, VirtualVolume,
+    VirtualWriteHandle, VirtualWriteLease, WriteHandleState,
 };
 use std::sync::atomic::Ordering;
 
@@ -1435,37 +1435,11 @@ impl Host for VirtualHost {
     }
 
     fn write_registry(&mut self, path: &str, value: &str, engine: Engine, depth: usize) {
-        let normalized = path.to_ascii_lowercase();
-        self.registry.insert(normalized.clone(), value.into());
-        self.add_observable(Observable {
-            kind: ObservableKind::RegistryPath,
-            value: path.into(),
-            source: format!("{engine:?} registry write"),
-            depth,
-        });
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::RegistryWrite,
-                format!("wrote virtual registry value {path}"),
-            )
-            .with_data("value", value),
-        );
+        self.write_registry_internal(path, value, engine, depth);
     }
 
     fn read_registry(&mut self, path: &str, engine: Engine, depth: usize) -> Option<String> {
-        let value = self.registry.get(&path.to_ascii_lowercase()).cloned();
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::RegistryRead,
-                format!("read virtual registry value {path}"),
-            )
-            .with_data("found", value.is_some().to_string()),
-        );
-        value
+        self.read_registry_internal(path, engine, depth)
     }
 
     fn list_registry(
@@ -1474,24 +1448,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Vec<(String, String)> {
-        let normalized = prefix.trim_end_matches('\\').to_ascii_lowercase();
-        let child_prefix = format!("{normalized}\\");
-        let values = self
-            .registry
-            .iter()
-            .filter(|(path, _)| path.as_str() == normalized || path.starts_with(&child_prefix))
-            .map(|(path, value)| (path.clone(), value.clone()))
-            .collect::<Vec<_>>();
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::RegistryRead,
-                format!("listed virtual registry values under {prefix}"),
-            )
-            .with_data("count", values.len().to_string()),
-        );
-        values
+        self.list_registry_internal(prefix, engine, depth)
     }
 
     fn delete_registry(
@@ -1501,31 +1458,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> usize {
-        let normalized = path.to_ascii_lowercase();
-        let prefix = format!("{}\\", normalized.trim_end_matches('\\'));
-        let keys = self
-            .registry
-            .keys()
-            .filter(|candidate| {
-                candidate.as_str() == normalized
-                    || (recurse && candidate.starts_with(prefix.as_str()))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in &keys {
-            self.registry.remove(key);
-        }
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::RegistryWrite,
-                format!("deleted virtual registry item {path}"),
-            )
-            .with_data("removed", keys.len().to_string())
-            .with_data("recurse", recurse.to_string()),
-        );
-        keys.len()
+        self.delete_registry_internal(path, recurse, engine, depth)
     }
 
     fn network_intent(&mut self, intent: NetworkIntent) {

@@ -32,6 +32,7 @@ pub mod pipe;
 mod platform_defaults;
 pub mod process;
 mod profile;
+mod registry_runtime;
 mod report_models;
 mod snapshots;
 mod virtual_file;

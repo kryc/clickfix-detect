@@ -217,6 +217,7 @@ The cmd emulator keeps filesystem command implementations in
 listing and rendering are handled separately.
 Virtual file logical-size and attribute-metadata accounting helpers are in
 `emulator-core/src/virtual_file.rs`.
+Virtual registry operations are in `emulator-core/src/registry_runtime.rs`.
 Some batch calls still use a recursive fallback. `AnalysisLimits` bounds these
 with `max_cmd_native_call_depth` (default 8), independently of stack-safe
 batch continuations. Supported single `IF` commands and unredirected `FOR`
