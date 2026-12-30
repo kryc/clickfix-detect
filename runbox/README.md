@@ -94,9 +94,6 @@ Hard links retain their shared identity and do not consume additional file quota
 Native tree moves record destination paths without reporting file-content writes.
 Case-only Windows directory renames update spelling in place.
 `Host::move_directory` returns an unsupported-operation error for other shapes.
-Directory- and file-move implementations are maintained in separate core modules.
-Core process lifecycle regressions are grouped under `emulator-core/src/tests/process.rs`.
-Network policy and responder regressions are grouped under `emulator-core/src/tests/network.rs`.
 Its default implementation reports evidence exhaustion before unsupported operations.
 Directory moves
 include their contents without requiring `-Recurse` and reject an existing
@@ -120,6 +117,10 @@ Modeled Cmd `copy`, Xcopy and Robocopy copy file streams by default; Robocopy
 `/COPY:...X` skips them unless `/B` or `/ZB` is supplied. The shared
 `copy_file_alternate_streams` helper is also available to embedders and used
 by the modeled Windows Script file-copy operations.
+
+Directory- and file-move implementations are maintained in separate core modules.
+Core process, network and path regressions are grouped under
+`emulator-core/src/tests/`.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values
