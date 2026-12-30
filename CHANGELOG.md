@@ -817,6 +817,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Enumerate linked directory roots in PowerShell `Get-ChildItem`.
 - Follow symbolic links for virtual directory metadata.
 - Include symbolic links in recursive macOS `xattr` traversal.
 - Follow symbolic links for virtual directory access checks and read timestamps.

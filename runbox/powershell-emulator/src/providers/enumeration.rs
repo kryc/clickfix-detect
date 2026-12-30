@@ -6,6 +6,18 @@ use super::{
     EventKind, Host, HostError, PowerShellEmulator, PowerShellError, Provider, TraceEvent, Value,
 };
 
+fn rebase_child(path: String, physical_root: &str, root: &str, separator: char) -> Option<String> {
+    if physical_root == root {
+        return Some(path);
+    }
+    let prefix = format!("{}{separator}", physical_root.trim_end_matches(separator));
+    let suffix = path.strip_prefix(&prefix)?;
+    Some(format!(
+        "{}{separator}{suffix}",
+        root.trim_end_matches(separator)
+    ))
+}
+
 impl PowerShellEmulator {
     pub(super) fn get_provider_children(
         &mut self,
@@ -122,8 +134,26 @@ impl PowerShellEmulator {
         } else {
             normalized.trim_end_matches(separator).to_owned()
         };
+        let resolved = match host.resolve_symbolic_links(path) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let physical_root = if posix {
+            emulator_core::normalize_posix_path(&resolved)
+        } else {
+            normalize_windows_path(&resolved)
+        };
+        let physical_root = if physical_root == "/" {
+            physical_root
+        } else {
+            physical_root.trim_end_matches(separator).to_owned()
+        };
         let mut entries = BTreeMap::<String, bool>::new();
-        for file in host.list_files(&root, Engine::PowerShell, depth) {
+        for file in host.list_files(&physical_root, Engine::PowerShell, depth) {
+            let Some(file) = rebase_child(file, &physical_root, &root, separator) else {
+                continue;
+            };
             if recurse {
                 add_filesystem_ancestors(&mut entries, &root, &file, posix);
             }
@@ -132,7 +162,10 @@ impl PowerShellEmulator {
         for directory in self.directories.values() {
             add_filesystem_child(&mut entries, &root, directory, true, recurse, posix);
         }
-        for directory in host.list_directories(&root, Engine::PowerShell, depth) {
+        for directory in host.list_directories(&physical_root, Engine::PowerShell, depth) {
+            let Some(directory) = rebase_child(directory, &physical_root, &root, separator) else {
+                continue;
+            };
             add_filesystem_child(&mut entries, &root, &directory, true, recurse, posix);
         }
         let limit = virtual_traversal_limit(host);

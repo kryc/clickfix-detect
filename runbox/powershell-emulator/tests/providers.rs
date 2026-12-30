@@ -959,6 +959,54 @@ fn powershell_posix_listing_preserves_names_and_boundaries() {
 }
 
 #[test]
+fn powershell_posix_listing_follows_linked_directory_roots() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/sub/file.txt", b"data")
+        .unwrap();
+    host.add_virtual_file("/tmp/tree-other/unrelated", b"data")
+        .unwrap();
+    host.create_symbolic_link("tree", "/tmp/link").unwrap();
+    for path in ["/tmp/link", "/tmp/link/sub/.."] {
+        let result = emulator
+            .emulate(
+                &format!("Get-ChildItem '{path}' -Recurse -Name"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert!(
+            result.stdout.iter().any(|name| name == "file.txt"),
+            "{path}"
+        );
+        assert!(
+            !result.stdout.iter().any(|name| name == "unrelated"),
+            "{path}"
+        );
+        emulator.drain_stdout();
+    }
+    let result = emulator
+        .emulate(
+            "$items = Get-ChildItem '/tmp/link/sub'; $items.FullName",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["/tmp/link/sub/file.txt"]);
+    emulator.drain_stdout();
+    host.set_virtual_directory_mode("/tmp/tree/sub", 0o100)
+        .unwrap();
+    let result = emulator
+        .emulate(
+            "try { Get-ChildItem '/tmp/link' -Recurse -ErrorAction Stop } catch { 'caught' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
 fn recursive_get_childitem_skips_unreadable_directories() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());
