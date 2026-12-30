@@ -144,7 +144,8 @@ When a host does not provide file sizes, text-stream opens propagate existence
 read errors instead of treating an unreadable file as missing.
 The `AtEndOfStream` property likewise propagates failed size-fallback reads
 instead of reporting a false end of stream.
-`FileExists` propagates host read errors rather than reporting false absence.
+`FileExists` uses file-size metadata when available, without reading content or
+emitting a file-read event; its fallback propagates host read errors.
 These error distinctions require hosts to implement `Host::try_read_file`; its
 legacy default cannot distinguish a failed read from a missing file.
 Windows Script file copies propagate source-read failures and retain the

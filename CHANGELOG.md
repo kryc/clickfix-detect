@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Avoid reading file contents for Windows Script FileExists when metadata is available.
+
 - Clarify fallible-read requirements for custom Runbox hosts.
 
 - Group Runbox named-stream integration tests in a dedicated module.

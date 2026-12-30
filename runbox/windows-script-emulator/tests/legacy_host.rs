@@ -1,6 +1,6 @@
 use emulator_core::{
-    AnalysisLimits, ArtifactKind, CausalEdge, Engine, Host, HostError, NetworkIntent, Observable,
-    ProcessIntent, ScriptSignatureInspection, TraceEvent, VirtualHost,
+    AnalysisLimits, ArtifactKind, CausalEdge, Engine, EventKind, Host, HostError, NetworkIntent,
+    Observable, ProcessIntent, ScriptSignatureInspection, TraceEvent, VirtualHost,
 };
 use windows_script_emulator::{ScriptError, ScriptHost, ScriptLanguage, WindowsScriptEmulator};
 
@@ -450,4 +450,29 @@ fn legacy_file_exists_propagates_read_errors() {
         ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
     ).unwrap();
     assert_eq!(output.stdout, ["true", "false"]);
+}
+
+#[test]
+fn file_exists_uses_metadata_without_reading_file_contents() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
+    host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    let output = emulator.emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject"); WScript.Echo(f.FileExists("C:\\file.txt"));"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    assert_eq!(output.stdout, ["true"]);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    assert!(!host
+        .0
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::FileRead));
 }

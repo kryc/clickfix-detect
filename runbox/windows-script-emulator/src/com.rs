@@ -456,8 +456,10 @@ fn call_fso(
             Ok(Value::Com(reference))
         }
         "fileexists" => Ok(Value::Bool(
-            host.try_read_file(&path, runtime.engine(), depth)?
-                .is_some(),
+            host.virtual_file_size(&path).is_some()
+                || host
+                    .try_read_file(&path, runtime.engine(), depth)?
+                    .is_some(),
         )),
         "deletefile" => {
             let removed = if argument(arguments, 1).truthy() {
