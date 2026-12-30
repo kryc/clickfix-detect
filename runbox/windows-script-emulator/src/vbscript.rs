@@ -181,6 +181,7 @@ fn execute_range_inner(
                     Flow::Break => break,
                     flow => return Ok(flow),
                 }
+                runtime.collect_after_top_level_statement(host);
                 value += step;
                 iterations += 1;
             }
@@ -216,6 +217,7 @@ fn execute_range_inner(
                     }
                     flow => return Ok(flow),
                 }
+                runtime.collect_after_top_level_statement(host);
             }
             if !completed && evaluate_condition(condition, runtime, host, depth)? != invert {
                 return Err(ScriptError::LoopLimit {

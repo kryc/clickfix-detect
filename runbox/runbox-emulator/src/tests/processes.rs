@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn associated_vbscript_reclaims_cyclic_streams_between_loop_iterations() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file.txt", b"data")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(
+            r"C:\test.vbs",
+            b"Set f = CreateObject(\"Scripting.FileSystemObject\")\nFor i = 1 To 3\nSet a = Array(f.OpenTextFile(\"C:\\file.txt\", 1))\na.push a\nSet a = Nothing\nNext\nSet input = f.OpenTextFile(\"C:\\file.txt\", 1)\nWScript.Echo input.ReadAll()\ninput.Close\n",
+        )
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: r"C:\test.vbs".into(),
+            args: Vec::new(),
+            command_line: r"C:\test.vbs".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout_lines(), ["data"]);
+}
+
+#[test]
 fn synchronous_batch_native_call_limit_interrupts_the_process() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_cmd_native_call_depth: 0,

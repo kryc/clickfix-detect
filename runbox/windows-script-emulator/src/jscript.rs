@@ -201,6 +201,7 @@ impl Parser<'_> {
                 Flow::Break => return Ok(Flow::Continue),
                 flow => return Ok(flow),
             }
+            self.runtime.collect_after_top_level_statement(self.host);
         }
         self.finish_limited_loop(&condition)
     }
@@ -284,6 +285,7 @@ impl Parser<'_> {
                 Flow::Break => return Ok(Flow::Continue),
                 flow => return Ok(flow),
             }
+            self.runtime.collect_after_top_level_statement(self.host);
             execute(increment, self.runtime, self.host, self.depth)?;
         }
         self.finish_limited_loop(condition)
