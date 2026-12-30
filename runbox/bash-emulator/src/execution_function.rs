@@ -1,6 +1,7 @@
 use super::{
-    ActiveGroup, BashEmulator, BashError, BashExecution, BashFunction, Command, Engine, EventKind,
-    FlowControl, FunctionContinuation, Host, ListItem, Repetition, SimpleCommand, TraceEvent,
+    is_assignment_word, is_declaration_word, ActiveGroup, BashEmulator, BashError, BashExecution,
+    BashFunction, Command, Engine, EventKind, FlowControl, FunctionContinuation, Host, ListItem,
+    Repetition, SimpleCommand, TraceEvent,
 };
 
 impl BashExecution {
@@ -45,13 +46,23 @@ impl BashExecution {
         let result = (|| {
             host.consume_step(Engine::Bash, self.depth, "executing Bash command")?;
             let mut arguments = Vec::new();
+            let declaration = is_declaration_word(&self.document, &command.words[0]);
             for word in &command.words[1..] {
-                arguments.extend(self.emulator.expand_word_values(
-                    &self.document,
-                    word,
-                    host,
-                    self.depth,
-                )?);
+                if declaration && is_assignment_word(&self.document, word) {
+                    arguments.push(self.emulator.expand_word(
+                        &self.document,
+                        word,
+                        host,
+                        self.depth,
+                    )?);
+                } else {
+                    arguments.extend(self.emulator.expand_word_values(
+                        &self.document,
+                        word,
+                        host,
+                        self.depth,
+                    )?);
+                }
             }
             let name = self
                 .document

@@ -12,6 +12,7 @@ fn cooperative_functions_match_direct_execution_and_keep_defining_source() {
         "! outer argument; echo \"status:$?\"",
         "outer argument > /tmp/function-output; cat /tmp/function-output",
         "f() { echo first; exit 4; echo wrong; }; f; echo wrong",
+        "export() { echo \"count:$# first:$1 second:$2\"; }; value='one two'; export name=$value",
     ] {
         let mut direct_host = VirtualHost::linux(AnalysisLimits::default());
         let mut direct = BashEmulator::new();

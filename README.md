@@ -329,8 +329,9 @@ between top-level pipelines. Callers must preserve one host execution scope
 across all steps. With cooperative background enabled, unredirected standalone
 brace groups, subshell groups, loops, `if`/`case` statements, and literal
 unredirected function calls also yield between their pipelines, including when
-negated. Subshell groups do not yet receive separate process records. Other
-compound commands and pipeline stages remain synchronous.
+negated. Functions named like declaration builtins retain declaration-style
+assignment argument expansion. Subshell groups do not yet receive separate
+process records. Other compound commands and pipeline stages remain synchronous.
 The virtual host can suspend and resume process records while preserving the
 active process context for child launches.
 Its outer execution scopes can also be suspended and resumed without resetting

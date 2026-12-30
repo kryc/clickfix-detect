@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve declaration-style argument expansion in cooperative Bash functions.
 - Cooperatively schedule literal unredirected Bash function calls.
 - Cooperatively schedule Bash `if` conditions and selected branches.
 - Cooperatively schedule Bash `case` arm bodies.
