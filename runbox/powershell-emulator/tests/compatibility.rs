@@ -4376,6 +4376,16 @@ fn case_sensitive_literal_replace_preserves_utf16_units() {
 }
 
 #[test]
+fn case_sensitive_literal_replace_preserves_surrogate_characters() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $r = $h -creplace 'x', ''; ($r + $l) -eq '🦀'; \
+         $r = 'a-b' -creplace '-', $h; ($r[1] + $l) -eq '🦀'",
+    );
+    assert_eq!(stdout, ["True", "True"]);
+}
+
+#[test]
 fn format_operator_preserves_isolated_utf16_units() {
     let (stdout, _) = emulate(
         "$h = [char]55358; $l = [char]56704; \

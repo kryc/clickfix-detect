@@ -513,8 +513,14 @@ impl PowerShellEmulator {
                 let replacement = replacement_parts
                     .get(1)
                     .map_or_else(String::new, Value::as_string);
+                let replacement_value = replacement_parts.get(1).unwrap_or(&Value::Null);
+                let has_surrogate = |value: &Value| {
+                    matches!(value, Value::Utf16String(_))
+                        || matches!(value, Value::Char(unit) if (0xd800..=0xdfff).contains(unit))
+                };
                 if normalized == "-creplace"
-                    && matches!(left, Value::Utf16String(_))
+                    && (has_surrogate(&left)
+                        || matches!(left, Value::String(_)) && has_surrogate(replacement_value))
                     && matches!(replacement_parts.first(), Some(Value::String(_)))
                     && !pattern.is_empty()
                     && pattern
@@ -522,10 +528,18 @@ impl PowerShellEmulator {
                         .all(|character| !".^$|?*+()[]{}\\".contains(character))
                     && !replacement.contains('$')
                 {
+                    let left = match left {
+                        Value::Char(unit) => crate::dotnet::string_from_utf16_units(
+                            std::iter::once(unit),
+                            host,
+                            depth,
+                        )?,
+                        other => other,
+                    };
                     return crate::dotnet::replace_format_value(
                         &left,
                         pattern,
-                        replacement_parts.get(1).unwrap_or(&Value::Null),
+                        replacement_value,
                         host,
                         depth,
                     );
