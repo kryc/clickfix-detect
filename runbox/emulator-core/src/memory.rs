@@ -14,7 +14,7 @@ pub enum BoundedReadError {
     Allocation,
 }
 
-/// Read a stream into a fallibly allocated buffer, reserving logical bytes
+/// Read a stream into a fallibly allocated buffer, reserving its capacity
 /// against the optional shared budget until the read finishes.
 ///
 /// # Errors
@@ -39,17 +39,53 @@ pub fn read_bounded(
         if count > limit.saturating_sub(output.len()) {
             return Err(BoundedReadError::Limit);
         }
-        if let Some(reservation) = &mut reservation {
-            reservation
-                .grow(count)
-                .map_err(|_| BoundedReadError::MemoryLimit)?;
+        if let (Some(budget), Some(reservation)) = (budget, &mut reservation) {
+            reserve_read_buffer(&mut output, count, limit, budget, reservation)?;
+        } else {
+            output
+                .try_reserve(count)
+                .map_err(|_| BoundedReadError::Allocation)?;
         }
-        output
-            .try_reserve(count)
-            .map_err(|_| BoundedReadError::Allocation)?;
         output.extend_from_slice(&buffer[..count]);
     }
     Ok(output)
+}
+
+fn reserve_read_buffer(
+    output: &mut Vec<u8>,
+    additional: usize,
+    limit: usize,
+    budget: &MemoryBudget,
+    reservation: &mut MemoryReservation,
+) -> Result<(), BoundedReadError> {
+    let required = output
+        .len()
+        .checked_add(additional)
+        .ok_or(BoundedReadError::MemoryLimit)?;
+    let capacity = output.capacity();
+    if required <= capacity {
+        return Ok(());
+    }
+    let available = budget
+        .limit
+        .map_or(usize::MAX, |limit| limit.saturating_sub(budget.used()));
+    let target = required
+        .max(capacity.saturating_mul(2))
+        .max(8)
+        .min(limit)
+        .min(capacity.saturating_add(available));
+    if target < required {
+        return Err(BoundedReadError::MemoryLimit);
+    }
+    reservation
+        .grow(target - capacity)
+        .map_err(|_| BoundedReadError::MemoryLimit)?;
+    output
+        .try_reserve_exact(target - output.len())
+        .map_err(|_| BoundedReadError::Allocation)?;
+    reservation
+        .grow(output.capacity() - target)
+        .map_err(|_| BoundedReadError::MemoryLimit)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -192,6 +228,69 @@ mod tests {
         ));
         assert!(matches!(
             read_bounded(&b"abc"[..], 3, Some(&budget)),
+            Err(BoundedReadError::MemoryLimit)
+        ));
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn bounded_read_accounts_for_allocated_buffer_capacity() {
+        struct InspectingReader<'a> {
+            budget: &'a MemoryBudget,
+            observed: &'a std::cell::Cell<usize>,
+            read: bool,
+        }
+
+        impl std::io::Read for InspectingReader<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if self.read {
+                    self.observed.set(self.budget.used());
+                    return Ok(0);
+                }
+                self.read = true;
+                buffer[0] = b'x';
+                Ok(1)
+            }
+        }
+
+        let budget = MemoryBudget::new(Some(64));
+        let observed = std::cell::Cell::new(0);
+        let output = read_bounded(
+            InspectingReader {
+                budget: &budget,
+                observed: &observed,
+                read: false,
+            },
+            64,
+            Some(&budget),
+        )
+        .unwrap();
+        assert_eq!(output, b"x");
+        assert!(observed.get() >= output.capacity());
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn bounded_read_grows_within_the_available_budget() {
+        struct SingleByteReader(usize);
+
+        impl std::io::Read for SingleByteReader {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Ok(0);
+                }
+                self.0 -= 1;
+                buffer[0] = b'x';
+                Ok(1)
+            }
+        }
+
+        let budget = MemoryBudget::new(Some(19));
+        let output = read_bounded(SingleByteReader(19), 20, Some(&budget)).unwrap();
+        assert_eq!(output, b"xxxxxxxxxxxxxxxxxxx");
+        assert_eq!(budget.used(), 0);
+        assert!(matches!(
+            read_bounded(SingleByteReader(20), 20, Some(&budget)),
             Err(BoundedReadError::MemoryLimit)
         ));
         assert_eq!(budget.used(), 0);

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account allocated capacity during bounded stream reads.
 - Reject trailing slashes on modeled `find` file-link operands.
 - Move PowerShell provider enumeration into a focused module.
 - Support forced Bash hard-link replacement without unlinking the source.
