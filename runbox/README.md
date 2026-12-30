@@ -93,7 +93,8 @@ Padding validates widths and UTF-16 character arguments.
 `Insert` converts a PowerShell `$null` string argument to an empty string.
 `ToCharArray`, `[char[]]` casts and string indexing split supplementary
 characters into UTF-16 code units; surrogate units are represented as
-`Value::Char(u16)`. Joining paired units reconstructs the original text.
+`Value::Char(u16)`. Equality with text preserves isolated units instead of
+equating them with U+FFFD. Joining paired units reconstructs the original text.
 String joins account result and top-level mixed-value staging against the shared budget.
 Their implementation is organized under `dotnet/strings/join.rs`.
 Mixed-value string concatenation also accounts its result and conversion staging.

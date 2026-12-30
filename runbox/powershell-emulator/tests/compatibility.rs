@@ -1577,6 +1577,20 @@ fn substring_preserves_individual_utf16_surrogate_units() {
 }
 
 #[test]
+fn isolated_surrogate_characters_do_not_equal_replacement_text() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $h -eq '�'; '�' -eq $h; \
+         $l -eq '�'; '�' -eq $l; \
+         $h -eq $h; $h -eq $l; [char]65 -eq 'a'; [char]65 -ceq 'a'",
+    );
+    assert_eq!(
+        stdout,
+        ["False", "False", "False", "False", "True", "False", "True", "False"]
+    );
+}
+
+#[test]
 fn ordinary_join_preserves_empty_unicode_and_mixed_values() {
     let (stdout, _) = emulate(
         "(@('a', '🦀', '') -join ':') -eq 'a:🦀:'; \

@@ -472,6 +472,12 @@ fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
     if let (Some(left), Some(right)) = (left.as_f64(), right.as_f64()) {
         return (left - right).abs() < f64::EPSILON;
     }
+    if let Value::Char(unit) = left {
+        return utf16_units_equal_value(std::slice::from_ref(unit), right, case_sensitive);
+    }
+    if let Value::Char(unit) = right {
+        return utf16_units_equal_value(std::slice::from_ref(unit), left, case_sensitive);
+    }
     if let Value::Utf16String(units) = left {
         return utf16_units_equal_value(units, right, case_sensitive);
     }
