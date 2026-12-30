@@ -1698,27 +1698,26 @@ impl Host for VirtualHost {
     }
 
     fn set_environment(&mut self, name: &str, value: &str) {
-        self.environment
-            .insert(self.environment_name(name), value.into());
+        let name = self.environment_name(name);
+        self.current_environment_mut().insert(name, value.into());
     }
 
     fn environment(&self, name: &str) -> Option<&str> {
-        self.environment
+        self.current_environment()
             .get(&self.environment_name(name))
             .map(String::as_str)
     }
 
     fn environment_entries(&self) -> Vec<(String, String)> {
-        self.environment
+        self.current_environment()
             .iter()
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect()
     }
 
     fn remove_environment(&mut self, name: &str) -> bool {
-        self.environment
-            .remove(&self.environment_name(name))
-            .is_some()
+        let name = self.environment_name(name);
+        self.current_environment_mut().remove(&name).is_some()
     }
 
     fn write_registry(&mut self, path: &str, value: &str, engine: Engine, depth: usize) {

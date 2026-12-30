@@ -1141,6 +1141,50 @@ fn default_process_requests_remain_deferred() {
 }
 
 #[test]
+fn process_environments_are_inherited_at_launch_and_isolated_across_slices() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.set_environment("TEST", "host");
+    let first = host.register_entry_process("first", "first").unwrap();
+    let second = host.register_entry_process("second", "second").unwrap();
+    assert!(host.begin_process(first));
+    host.set_environment("TEST", "first");
+    let child = host.register_entry_process("child", "child").unwrap();
+    host.set_environment("TEST", "first-later");
+    assert!(host.begin_process(child));
+    assert_eq!(host.environment("TEST"), Some("first"));
+    host.set_environment("TEST", "child");
+    assert!(host.finish_process(child, Some(0)));
+    assert_eq!(host.environment("TEST"), Some("first-later"));
+    assert!(host.suspend_process(first));
+    assert!(host.begin_process(second));
+    assert_eq!(host.environment("TEST"), Some("host"));
+    host.remove_environment("TEST");
+    assert!(host.suspend_process(second));
+    assert!(host.resume_process(first));
+    assert_eq!(host.environment("TEST"), Some("first-later"));
+    assert!(host.finish_process(first, Some(0)));
+    assert!(host.resume_process(second));
+    assert_eq!(host.environment("TEST"), None);
+    assert!(host.finish_process(second, Some(0)));
+    assert_eq!(host.environment("TEST"), Some("host"));
+    assert!(host.process_environments.is_empty());
+}
+
+#[test]
+fn windows_process_environment_keeps_case_insensitive_lookup() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_environment("Example", "original");
+    let process = host.register_entry_process("test", "test").unwrap();
+    assert!(host.begin_process(process));
+    host.set_environment("EXAMPLE", "changed");
+    assert_eq!(host.environment("example"), Some("changed"));
+    assert!(host.remove_environment("eXaMpLe"));
+    assert_eq!(host.environment("EXAMPLE"), None);
+    assert!(host.finish_process(process, None));
+    assert_eq!(host.environment("example"), Some("original"));
+}
+
+#[test]
 fn suspended_processes_resume_with_correct_child_parentage() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let first = host.register_entry_process("first", "first").unwrap();

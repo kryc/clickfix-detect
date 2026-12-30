@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn scheduled_process_environments_are_inherited_and_isolated() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.host_mut().set_environment("TEST", "host");
+    runbox
+        .process_intent(scheduled_bash(
+            "export TEST=first; bash -c 'echo child:$TEST'; echo first:$TEST",
+        ))
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("export TEST=second; echo second:$TEST"))
+        .unwrap();
+    let mut outputs = Vec::new();
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if let Some(result) = slice.result {
+            outputs.push(result.stdout);
+        }
+    }
+    assert!(outputs.contains(&b"child:first\nfirst:first\n".to_vec()));
+    assert!(outputs.contains(&b"second:second\n".to_vec()));
+    assert_eq!(runbox.host().environment("TEST"), Some("host"));
+}
+
+#[test]
+fn background_children_keep_launch_environment_without_changing_parent() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "export TEST=parent; { export TEST=child; bash -c 'echo $TEST > /tmp/child-env'; } & export TEST=after; wait; bash -c 'echo $TEST > /tmp/parent-env'",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/child-env"),
+        Some(&b"child\n"[..])
+    );
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/parent-env"),
+        Some(&b"after\n"[..])
+    );
+    assert_eq!(runbox.host().environment("TEST"), None);
+}
+
+#[test]
 fn cooperative_slices_interleave_preserve_output_and_child_parentage() {
     use emulator_core::ProcessState;
 

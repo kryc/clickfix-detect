@@ -664,7 +664,8 @@ pub struct VirtualHost {
     retained_file_bytes: usize,
     volume_used_bytes: usize,
     directories: BTreeMap<String, VirtualDirectory>,
-    environment: BTreeMap<String, String>,
+    environment: Arc<BTreeMap<String, String>>,
+    process_environments: BTreeMap<ProcessId, Arc<BTreeMap<String, String>>>,
     registry: BTreeMap<String, String>,
     network_responses: BTreeMap<(String, String), NetworkResponse>,
     network_responder: Option<ResponderHandle>,
@@ -908,7 +909,8 @@ impl VirtualHost {
             retained_file_bytes: 0,
             volume_used_bytes,
             directories,
-            environment,
+            environment: Arc::new(environment),
+            process_environments: BTreeMap::new(),
             registry: BTreeMap::new(),
             network_responses: BTreeMap::new(),
             network_responder: None,
@@ -1009,6 +1011,24 @@ impl VirtualHost {
             HostPlatform::Windows => name.to_ascii_lowercase(),
             HostPlatform::MacOs | HostPlatform::Linux => name.into(),
         }
+    }
+
+    fn current_environment(&self) -> &Arc<BTreeMap<String, String>> {
+        self.active_processes
+            .last()
+            .and_then(|id| self.process_environments.get(id))
+            .unwrap_or(&self.environment)
+    }
+
+    fn current_environment_mut(&mut self) -> &mut BTreeMap<String, String> {
+        let environment = if let Some(id) = self.active_processes.last() {
+            self.process_environments
+                .get_mut(id)
+                .expect("active process has an environment")
+        } else {
+            &mut self.environment
+        };
+        Arc::make_mut(environment)
     }
 
     const fn path_separator(&self) -> char {

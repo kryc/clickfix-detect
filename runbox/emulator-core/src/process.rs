@@ -98,6 +98,7 @@ impl VirtualHost {
             if let Some(record) = self.process_record_mut(*id) {
                 record.state = ProcessState::HandedOff;
             }
+            self.process_environments.remove(id);
         }
         intents.into_iter().map(|(_, intent)| intent).collect()
     }
@@ -108,6 +109,7 @@ impl VirtualHost {
         if let Some(record) = self.process_record_mut(id) {
             record.state = ProcessState::HandedOff;
         }
+        self.process_environments.remove(&id);
         Some(intent)
     }
 
@@ -179,6 +181,7 @@ impl VirtualHost {
             return false;
         }
         self.active_processes.pop();
+        self.process_environments.remove(&id);
         if let Some(record) = self.process_record_mut(id) {
             record.state = exit_code.map_or(ProcessState::Interrupted, ProcessState::Exited);
             self.process_completion_order
@@ -200,6 +203,7 @@ impl VirtualHost {
         if let Some(record) = self.process_record_mut(id) {
             record.state = ProcessState::HandedOff;
         }
+        self.process_environments.remove(&id);
         Ok(())
     }
 
@@ -285,6 +289,8 @@ impl VirtualHost {
                 .unwrap_or(u64::MAX)
                 .saturating_add(1),
         );
+        self.process_environments
+            .insert(id, self.current_environment().clone());
         self.processes.push(ProcessRecord {
             id,
             parent: self.active_processes.last().copied(),
