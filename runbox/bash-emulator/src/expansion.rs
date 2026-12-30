@@ -78,14 +78,14 @@ impl BashEmulator {
                         if right == 0 {
                             0
                         } else {
-                            current / right
+                            current.wrapping_div(right)
                         }
                     }
                     "%=" => {
                         if right == 0 {
                             0
                         } else {
-                            current % right
+                            current.wrapping_rem(right)
                         }
                     }
                     _ => right,
@@ -800,10 +800,18 @@ impl<'a, F: Fn(&str) -> i64> ArithmeticParser<'a, F> {
                 value = value.wrapping_mul(self.parse_factor());
             } else if self.consume('/') {
                 let divisor = self.parse_factor();
-                value = if divisor == 0 { 0 } else { value / divisor };
+                value = if divisor == 0 {
+                    0
+                } else {
+                    value.wrapping_div(divisor)
+                };
             } else if self.consume('%') {
                 let divisor = self.parse_factor();
-                value = if divisor == 0 { 0 } else { value % divisor };
+                value = if divisor == 0 {
+                    0
+                } else {
+                    value.wrapping_rem(divisor)
+                };
             } else {
                 break;
             }

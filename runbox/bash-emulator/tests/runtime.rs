@@ -4,6 +4,30 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn arithmetic_division_and_remainder_wrap_signed_minimum() {
+    for (expression, expected) in [
+        ("echo \"$((x / -1))\"", "-9223372036854775808"),
+        ("echo \"$((x % -1))\"", "0"),
+        ("((x /= -1)); echo \"$x\"", "-9223372036854775808"),
+        ("((x %= -1)); echo \"$x\"", "0"),
+        ("echo \"$((x / 0))\"", "0"),
+        ("echo \"$((x % 0))\"", "0"),
+        ("((x /= 0)); echo \"$x\"", "0"),
+        ("((x %= 0)); echo \"$x\"", "0"),
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        let result = BashEmulator::new()
+            .emulate(
+                &format!("x=-9223372036854775808; {expression}"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout, [expected], "{expression}");
+    }
+}
+
+#[test]
 fn cooperative_pipeline_stages_inherit_the_launch_environment() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.set_environment("TEST", "original");

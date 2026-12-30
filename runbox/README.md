@@ -20,6 +20,8 @@ by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.
 The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
+Bash signed integer division and remainder wrap the minimum integer divided
+by -1, including compound assignments.
 Copies passed as stdin to external Bash commands are fallibly allocated and
 accounted against the shared memory budget while the child request runs.
 Sourced Bash script bytes and any lossy UTF-8 conversion are accounted while
