@@ -134,6 +134,138 @@ fn macos_xattr_print_preserves_binary_attribute_bytes() {
 }
 
 #[test]
+fn macos_xattr_hex_round_trips_binary_values() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        for (args, stdout, exit_code) in [
+            (vec!["-wx", "binary", "00 ff 41 0a", "file"], "", 0),
+            (vec!["-px", "binary", "file"], "00 FF 41 0A \n", 0),
+            (vec!["-x", "-w", "binary", "41GG", "file"], "", 1),
+            (vec!["-x", "-p", "binary", "file"], "00 FF 41 0A \n", 0),
+            (
+                vec![
+                    "-wx",
+                    "binary",
+                    "000102030405060708090a0b0c0d0e0f10111213",
+                    "file",
+                ],
+                "",
+                0,
+            ),
+            (
+                vec!["-px", "binary", "file"],
+                "00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F \n10 11 12 13 \n",
+                0,
+            ),
+            (vec!["-wx", "binary", "", "file"], "", 0),
+            (vec!["-px", "binary", "file"], "", 0),
+        ] {
+            let intent = ProcessIntent {
+                program: "xattr".into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: format!("xattr {}", args.join(" ")),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"unread".to_vec(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, exit_code, "{args:?}");
+            assert_eq!(result.stdout, stdout.as_bytes(), "{args:?}");
+            assert_eq!(result.stdin_consumed, Some(0), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn macos_xattr_hex_conversion_respects_shared_memory_budget() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/file", b"")
+        .unwrap();
+    let intent = ProcessIntent {
+        program: "xattr".into(),
+        args: vec![
+            "-wx".into(),
+            "binary".into(),
+            "00010203".into(),
+            "/tmp/file".into(),
+        ],
+        command_line: "xattr -wx binary 00010203 /tmp/file".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/".into(),
+        causes: Vec::new(),
+    };
+    assert!(matches!(
+        runbox.process_request(intent),
+        Err(emulator_core::HostError::MemoryLimit)
+    ));
+    assert!(runbox.host().snapshot().limits_reached > 0);
+    assert!(runbox
+        .host()
+        .list_extended_attributes("/tmp/file")
+        .unwrap()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn macos_xattr_hex_output_respects_shared_memory_budget() {
+    for (limit, succeeds) in [(29, false), (30, true)] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_extended_attribute("/tmp/file", "binary", b"\0\x01\x02\x03", Engine::Runbox, 0)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["-px".into(), "binary".into(), "/tmp/file".into()],
+            command_line: "xattr -px binary /tmp/file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = runbox.process_request(intent);
+        if succeeds {
+            assert_eq!(result.unwrap().unwrap().stdout, b"00 01 02 03 \n");
+        } else {
+            assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+            assert!(runbox.host().snapshot().limits_reached > 0);
+        }
+    }
+}
+
+#[test]
 fn posix_utilities_distinguish_unreadable_file_operands() {
     for (mut runbox, program) in [
         (Runbox::new_linux(AnalysisLimits::default()), "base64"),

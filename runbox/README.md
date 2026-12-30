@@ -11,7 +11,8 @@ The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports
-single-path list, print, write, delete and clear operations; recursive, hex,
+single-path list, print, write, delete and clear operations, including `-x`
+hexadecimal values. Hex input must contain complete byte pairs; recursive,
 symlink-specific and other options remain unsupported.
 
 The cmd emulator keeps filesystem command implementations in

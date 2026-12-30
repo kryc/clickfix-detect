@@ -1,4 +1,4 @@
-use emulator_core::{ArtifactKind, Engine, EventKind, Host, ProcessIntent, TraceEvent};
+use emulator_core::{ArtifactKind, Engine, EventKind, Host, HostError, ProcessIntent, TraceEvent};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -8,6 +8,75 @@ static DO_SHELL_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)do\s+shell\s+script\s+["']([^"']+)["']"#)
         .expect("valid AppleScript shell regex")
 });
+
+fn xattr_arguments(args: &[String]) -> Option<(&str, bool, &str, &str, &str)> {
+    let mut operation = "list";
+    let mut hex = false;
+    let mut index = 0;
+    while let Some(argument) = args.get(index) {
+        if argument == "--" {
+            index += 1;
+            break;
+        }
+        let Some(options) = argument
+            .strip_prefix('-')
+            .filter(|options| !options.is_empty())
+        else {
+            break;
+        };
+        for option in options.chars() {
+            let next = match option {
+                'x' => {
+                    hex = true;
+                    continue;
+                }
+                'p' => "print",
+                'w' => "write",
+                'd' => "delete",
+                'c' => "clear",
+                _ => return None,
+            };
+            if operation != "list" {
+                return None;
+            }
+            operation = next;
+        }
+        index += 1;
+    }
+    let (name, value, path) = match (operation, &args[index..]) {
+        ("list" | "clear", [path]) => ("", "", path.as_str()),
+        ("print" | "delete", [name, path]) => (name.as_str(), "", path.as_str()),
+        ("write", [name, value, path]) => (name.as_str(), value.as_str(), path.as_str()),
+        _ => return None,
+    };
+    Some((operation, hex, name, value, path))
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn append_xattr_output(output: &mut Vec<u8>, value: &[u8], hex: bool) {
+    if hex {
+        const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+        for (index, byte) in value.iter().enumerate() {
+            output.push(DIGITS[usize::from(byte >> 4)]);
+            output.push(DIGITS[usize::from(byte & 0x0f)]);
+            output.push(b' ');
+            if index % 16 == 15 || index + 1 == value.len() {
+                output.push(b'\n');
+            }
+        }
+    } else {
+        output.extend_from_slice(value);
+        output.push(b'\n');
+    }
+}
 
 impl Runbox {
     pub(crate) fn dispatch_macos_utility(
@@ -46,22 +115,13 @@ impl Runbox {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(0);
         }
-        let args = &intent.args;
-        let (operation, name, value, path) = match args.as_slice() {
-            [path] if !path.starts_with('-') => ("list", "", "", path),
-            [option, name, path] if option == "-p" => ("print", name.as_str(), "", path),
-            [option, name, value, path] if option == "-w" => {
-                ("write", name.as_str(), value.as_str(), path)
-            }
-            [option, name, path] if option == "-d" => ("delete", name.as_str(), "", path),
-            [option, path] if option == "-c" => ("clear", "", "", path),
-            _ => {
-                self.unsupported_executable(intent.depth, "xattr: options are not modeled");
-                return Ok(());
-            }
+        let Some((operation, hex, name, value, path)) = xattr_arguments(&intent.args) else {
+            self.unsupported_executable(intent.depth, "xattr: options are not modeled");
+            return Ok(());
         };
         let resolved = self.resolve_launch_access_path(&intent.current_directory, path);
         let mut stdout = Vec::new();
+        let mut _memory_reservation = None;
         let result = match operation {
             "list" => self.host.list_extended_attributes(&resolved).map(|names| {
                 if let Some(names) = names {
@@ -74,25 +134,56 @@ impl Runbox {
                     false
                 }
             }),
-            "print" => self
-                .host
-                .read_extended_attribute(&resolved, name)
-                .map(|value| {
-                    if let Some(value) = value {
-                        stdout.extend_from_slice(&value);
-                        stdout.push(b'\n');
-                        true
+            "print" => match self.host.read_extended_attribute(&resolved, name) {
+                Ok(Some(value)) => {
+                    let output_length = if hex {
+                        value
+                            .len()
+                            .checked_mul(3)
+                            .and_then(|length| length.checked_add(value.len().div_ceil(16)))
                     } else {
-                        false
+                        value.len().checked_add(1)
+                    };
+                    let bytes = output_length
+                        .and_then(|length| length.checked_mul(2))
+                        .and_then(|length| length.checked_add(value.len()));
+                    let Some((length, bytes)) = output_length.zip(bytes) else {
+                        return Err(self.xattr_memory_error(intent.depth));
+                    };
+                    _memory_reservation = Some(self.reserve_xattr_memory(bytes, intent.depth)?);
+                    if stdout.try_reserve_exact(length).is_err() {
+                        return Err(self.xattr_memory_error(intent.depth));
                     }
-                }),
-            "write" => self.host.set_extended_attribute(
-                &resolved,
-                name,
-                value.as_bytes(),
-                Engine::Runbox,
-                intent.depth,
-            ),
+                    append_xattr_output(&mut stdout, &value, hex);
+                    Ok(true)
+                }
+                Ok(None) => Ok(false),
+                Err(error) => Err(error),
+            },
+            "write" => {
+                let mut decoded = Vec::new();
+                if hex {
+                    let Some((bytes, reservation)) = self.decode_xattr_hex(value, intent.depth)?
+                    else {
+                        self.emit_utility_result(
+                            &[],
+                            &["xattr: invalid hexadecimal value".into()],
+                            1,
+                            intent.depth,
+                        );
+                        return Ok(());
+                    };
+                    decoded = bytes;
+                    _memory_reservation = Some(reservation);
+                }
+                self.host.set_extended_attribute(
+                    &resolved,
+                    name,
+                    if hex { &decoded } else { value.as_bytes() },
+                    Engine::Runbox,
+                    intent.depth,
+                )
+            }
             "delete" => {
                 self.host
                     .remove_extended_attribute(&resolved, name, Engine::Runbox, intent.depth)
@@ -118,24 +209,83 @@ impl Runbox {
             Ok(false) => vec![format!("xattr: {path}: file or attribute not found")],
             Err(error) => vec![format!("xattr: {path}: {error}")],
         };
+        self.finish_xattr(&stdout, &errors, intent.depth);
+        self.host.check_analysis_limit()?;
+        Ok(())
+    }
+
+    fn finish_xattr(&mut self, stdout: &[u8], errors: &[String], depth: usize) {
         let code = i32::from(!errors.is_empty());
-        self.record_process_result_with_stdout_bytes(&[], Some(&stdout), &errors, code);
-        for line in String::from_utf8_lossy(&stdout).lines() {
+        self.record_process_result_with_stdout_bytes(&[], Some(stdout), errors, code);
+        for line in String::from_utf8_lossy(stdout).lines() {
             self.host.emit(
-                TraceEvent::new(intent.depth, Engine::Runbox, EventKind::Output, line)
+                TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)
                     .with_data("stream", "stdout")
                     .with_data("exit_code", code.to_string()),
             );
         }
         for line in errors {
             self.host.emit(
-                TraceEvent::new(intent.depth, Engine::Runbox, EventKind::Output, line)
+                TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)
                     .with_data("stream", "stderr")
                     .with_data("exit_code", code.to_string()),
             );
         }
-        self.host.check_analysis_limit()?;
-        Ok(())
+    }
+
+    fn xattr_memory_error(&mut self, depth: usize) -> RunboxError {
+        self.host.record_resource_limit(
+            Engine::Runbox,
+            depth,
+            "extended attribute conversion exceeds accounted memory limit",
+        );
+        HostError::MemoryLimit.into()
+    }
+
+    fn decode_xattr_hex(
+        &mut self,
+        value: &str,
+        depth: usize,
+    ) -> Result<Option<(Vec<u8>, emulator_core::memory::MemoryReservation)>, RunboxError> {
+        let digits = value.bytes().filter(|byte| !byte.is_ascii_whitespace());
+        let count = digits.clone().count();
+        if count % 2 != 0 || !digits.clone().all(|byte| hex_nibble(byte).is_some()) {
+            return Ok(None);
+        }
+        let length = count / 2;
+        if length > self.host.limits().max_artifact_bytes {
+            self.host.record_resource_limit(
+                Engine::Runbox,
+                depth,
+                "extended attribute exceeds virtual file budget",
+            );
+            return Err(HostError::DiskFull.into());
+        }
+        let reservation = self.reserve_xattr_memory(length, depth)?;
+        let mut decoded = Vec::new();
+        if decoded.try_reserve_exact(length).is_err() {
+            return Err(self.xattr_memory_error(depth));
+        }
+        let mut digits = digits;
+        while let (Some(high), Some(low)) = (digits.next(), digits.next()) {
+            decoded.push(
+                (hex_nibble(high).expect("validated hexadecimal digit") << 4)
+                    | hex_nibble(low).expect("validated hexadecimal digit"),
+            );
+        }
+        Ok(Some((decoded, reservation)))
+    }
+
+    fn reserve_xattr_memory(
+        &mut self,
+        bytes: usize,
+        depth: usize,
+    ) -> Result<emulator_core::memory::MemoryReservation, RunboxError> {
+        self.host
+            .memory_budget()
+            .expect("virtual hosts provide a memory budget")
+            .reserve(bytes)
+            .map_err(|_| self.xattr_memory_error(depth))
     }
 
     fn emulate_osascript(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
