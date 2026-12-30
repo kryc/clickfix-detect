@@ -305,13 +305,19 @@ pub(super) fn type_files(
     })
 }
 
-fn copy_paths(emulator: &CmdEmulator, source: &str, target: &str) -> (String, String) {
+fn copy_paths(
+    emulator: &CmdEmulator,
+    source: &str,
+    target: &str,
+    host: &dyn Host,
+) -> (String, String) {
     let source = emulator.runtime.resolve_path(source);
     let mut target = emulator.runtime.resolve_path(target);
     if emulator
         .runtime
         .directories
         .contains(&emulator_core::normalize_windows_path(&target))
+        || host.directory_exists(&target)
     {
         let name = source.rsplit('\\').next().unwrap_or(&source);
         target = format!(r"{}\{name}", target.trim_end_matches('\\'));
@@ -332,7 +338,7 @@ pub(super) fn copy(
     if words.len() < 2 {
         return Ok(failure("The syntax of the command is incorrect."));
     }
-    let (source, target) = copy_paths(emulator, &words[0], &words[1]);
+    let (source, target) = copy_paths(emulator, &words[0], &words[1], host);
     let Some(bytes) = crate::read_cmd_file(host, &source, depth)? else {
         return Ok(failure("The system cannot find the file specified."));
     };
@@ -353,7 +359,7 @@ pub(super) fn move_files(
     if words.len() < 2 {
         return Ok(failure("The syntax of the command is incorrect."));
     }
-    let (source, target) = copy_paths(emulator, &words[0], &words[1]);
+    let (source, target) = copy_paths(emulator, &words[0], &words[1], host);
     if !host.move_file(&source, &target, Engine::Cmd, depth)? {
         return Ok(failure("The file could not be moved."));
     }

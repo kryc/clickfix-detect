@@ -93,6 +93,32 @@ fn explicitly_set_starting_directory_is_used_for_paths_and_cd() {
 }
 
 #[test]
+fn copy_and_move_target_directories_created_by_host() {
+    for command in ["copy", "move"] {
+        let mut host = host();
+        host.create_directory(r"C:\destination", Engine::Cmd, 0)
+            .unwrap();
+        host.add_virtual_file(r"C:\source.txt", b"data").unwrap();
+        let result = CmdEmulator::new()
+            .emulate(
+                &format!(r"{command} C:\source.txt C:\destination"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.exit_code, 0, "{command}");
+        assert_eq!(
+            host.virtual_file(r"C:\destination\source.txt"),
+            Some(&b"data"[..])
+        );
+        assert_eq!(
+            host.virtual_file(r"C:\source.txt").is_some(),
+            command == "copy"
+        );
+    }
+}
+
+#[test]
 fn file_stream_chunks_are_joined_before_decoding_lines() {
     let mut host = host();
     host.add_virtual_file(r"C:\one", b"first").unwrap();

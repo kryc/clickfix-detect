@@ -10,6 +10,8 @@ The parent ClickFix workspace uses these crates through local path dependencies.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch.
+Its `copy` and `move` commands recognize destination directories supplied
+by the virtual host, including directories created outside the cmd session.
 
 `VirtualHost::create_hard_link` creates a second path for the same virtual
 file without copying data or charging file/byte quotas twice. Linked paths

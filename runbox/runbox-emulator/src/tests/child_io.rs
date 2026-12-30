@@ -71,6 +71,49 @@ fn cmd_hard_links_share_content_through_direct_and_scheduled_dispatch() {
 }
 
 #[test]
+fn cmd_copy_and_move_use_host_directories_in_both_execution_modes() {
+    for scheduled in [false, true] {
+        for command in ["copy", "move"] {
+            let mut runbox = Runbox::default();
+            runbox
+                .host_mut()
+                .create_directory(r"C:\destination", Engine::Cmd, 0)
+                .unwrap();
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\source.txt", b"data")
+                .unwrap();
+            let script = format!(r"{command} C:\source.txt C:\destination");
+            let intent = ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), script],
+                command_line: "cmd directory target test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, 0, "{command}, scheduled={scheduled}");
+            assert_eq!(
+                runbox.host().virtual_file(r"C:\destination\source.txt"),
+                Some(&b"data"[..])
+            );
+        }
+    }
+}
+
+#[test]
 fn windows_script_host_file_memory_errors_propagate() {
     for (program, path) in [
         ("wscript.exe", r"C:\test.js"),

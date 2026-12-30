@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Recognize host-created directory destinations in cmd `copy` and `move`.
 - Separate cmd filesystem builtins from command dispatch.
 - Make direct execution expose supported redirected-group writes to later commands.
 - Model cmd `mklink /H` with shared virtual-file identity.
