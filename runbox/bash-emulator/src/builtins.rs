@@ -2,17 +2,19 @@ mod files;
 mod listing;
 mod read;
 mod text;
+mod touch;
 
 use crate::runtime::FlowControl;
 use crate::{BashEmulator, BashError, CommandOutput};
 use emulator_core::{CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, TraceEvent};
 use files::{
     base64_command, cat, chmod, copy, gzip_command, hard_link, mkdir, move_file, readlink, rm,
-    rmdir, touch,
+    rmdir,
 };
 use listing::ls;
 use read::read;
 use text::{text_operands, text_tool, Stdin};
+use touch::touch;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn execute(
