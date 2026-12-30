@@ -14,7 +14,9 @@ use crate::transforms::{
     reverse_bytes, reverse_string, sha1_hash, sha256_hash,
 };
 use crate::{PowerShellEmulator, PowerShellError, Value};
-use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest, NetworkResponse};
+use emulator_core::{
+    ArtifactKind, Engine, Host, HostError, NetworkIntent, NetworkRequest, NetworkResponse,
+};
 use regex::Regex;
 use std::collections::BTreeMap;
 
@@ -29,6 +31,35 @@ pub(crate) use strings::{
 pub(crate) enum DotNetDispatch {
     NotHandled,
     Handled(Value),
+}
+
+fn reverse_bytes_accounted(
+    bytes: &[u8],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let result = (|| {
+        let mut reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(bytes.len()))
+            .transpose()
+            .map_err(|_| HostError::MemoryLimit)?;
+        let output = reverse_bytes(bytes).map_err(|_| HostError::MemoryLimit)?;
+        if let Some(reservation) = &mut reservation {
+            reservation
+                .grow(output.capacity() - bytes.len())
+                .map_err(|_| HostError::MemoryLimit)?;
+        }
+        Ok(Value::Bytes(output))
+    })();
+    result.map_err(|error| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "byte reversal exceeds the accounted memory limit",
+        );
+        PowerShellError::Host(error)
+    })
 }
 
 pub(crate) fn webclient_response(
@@ -241,7 +272,7 @@ impl PowerShellEmulator {
                 .collect(),
             ),
             ("emulator.transforms", "reverse") => match args.first().unwrap_or(&Value::Null) {
-                Value::Bytes(bytes) => Value::Bytes(reverse_bytes(bytes)),
+                Value::Bytes(bytes) => reverse_bytes_accounted(bytes, host, depth)?,
                 Value::Utf16String(units) => strings::reverse_utf16(units, host, depth)?,
                 Value::Char(unit) if (0xd800..=0xdfff).contains(unit) => {
                     strings::reverse_utf16(std::slice::from_ref(unit), host, depth)?
@@ -416,7 +447,7 @@ impl PowerShellEmulator {
                     values,
                 }
             }
-            (Value::Bytes(bytes), "reverse") => Value::Bytes(reverse_bytes(bytes)),
+            (Value::Bytes(bytes), "reverse") => reverse_bytes_accounted(bytes, host, depth)?,
             (Value::Bytes(bytes), "toarray") => Value::Bytes(bytes.clone()),
             (Value::Stream(stream), "toarray")
                 if map_type(&stream.snapshot())

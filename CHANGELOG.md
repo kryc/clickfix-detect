@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account PowerShell byte-array reversal results against the shared memory budget.
+
 - Account PowerShell transform string reversal results against the shared memory budget.
 
 - Preserve isolated UTF-16 units in PowerShell transform reversal.

@@ -1830,6 +1830,43 @@ fn transform_string_reversal_respects_accounted_memory() {
 }
 
 #[test]
+fn transform_byte_reversal_respects_accounted_memory() {
+    for (script, limit, succeeds) in [
+        (
+            "[Emulator.Transforms]::Reverse([byte[]]@(1, 2, 3))",
+            2,
+            false,
+        ),
+        (
+            "[Emulator.Transforms]::Reverse([byte[]]@(1, 2, 3))",
+            3,
+            true,
+        ),
+        ("$b = [byte[]]@(1, 2, 3); $b.Reverse()", 2, false),
+        ("$b = [byte[]]@(1, 2, 3); $b.Reverse()", 3, true),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        if succeeds {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::Bytes(vec![3, 2, 1]))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \

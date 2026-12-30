@@ -339,8 +339,11 @@ pub(crate) fn reverse_string(input: &str) -> String {
     input.chars().rev().collect()
 }
 
-pub(crate) fn reverse_bytes(input: &[u8]) -> Vec<u8> {
-    input.iter().rev().copied().collect()
+pub(crate) fn reverse_bytes(input: &[u8]) -> Result<Vec<u8>, std::collections::TryReserveError> {
+    let mut output = Vec::new();
+    output.try_reserve_exact(input.len())?;
+    output.extend(input.iter().rev().copied());
+    Ok(output)
 }
 
 pub(crate) fn repeating_key_xor(input: &[u8], key: &[u8]) -> Result<Vec<u8>, TransformError> {
@@ -674,7 +677,7 @@ mod tests {
     #[test]
     fn reversal_handles_characters_and_raw_bytes() {
         assert_eq!(reverse_string("ab💣"), "💣ba");
-        assert_eq!(reverse_bytes(&[0, 1, 2, 3]), [3, 2, 1, 0]);
+        assert_eq!(reverse_bytes(&[0, 1, 2, 3]).unwrap(), [3, 2, 1, 0]);
     }
 
     #[test]
