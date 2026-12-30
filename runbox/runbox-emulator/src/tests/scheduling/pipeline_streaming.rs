@@ -66,6 +66,70 @@ fn pipeline_cat_streams_with_end_of_options() {
 }
 
 #[test]
+fn pipeline_cat_streams_with_repeated_stdin_operands() {
+    for sink in ["cat - -", "cat -- - -"] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .process_intent(scheduled_bash(&format!(
+                "{{ printf A; printf B; }} | {sink} > /tmp/streamed"
+            )))
+            .unwrap();
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(b"A".as_slice()),
+            "{sink}"
+        );
+        let result = loop {
+            if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                break result;
+            }
+        };
+        assert_eq!(result.exit_code, 0, "{sink}");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(b"AB".as_slice()),
+            "{sink}"
+        );
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    }
+}
+
+#[test]
+fn repeated_stdin_cat_stream_preserves_binary_output() {
+    for sink in ["cat - -", "cat -- - -"] {
+        let script = format!("cat | {sink}");
+        let mut intent = scheduled_bash(&script);
+        intent.stdin = vec![0, 0xff, b'A', b'\n'];
+        let mut direct = Runbox::new_linux(AnalysisLimits::default());
+        let expected = direct.process_request(intent.clone()).unwrap().unwrap();
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox.process_intent(intent).unwrap();
+        let actual = loop {
+            if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                break result;
+            }
+        };
+        assert_eq!(actual.stdout, expected.stdout, "{sink}");
+        assert_eq!(actual.stderr, expected.stderr, "{sink}");
+        assert_eq!(actual.exit_code, expected.exit_code, "{sink}");
+        assert_eq!(actual.stdout, [0, 0xff, b'A', b'\n']);
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    }
+}
+
+#[test]
 fn pipeline_cat_streams_with_stdout_and_stderr_file_redirections() {
     for sink in [
         "cat > /tmp/streamed 2> /tmp/errors",

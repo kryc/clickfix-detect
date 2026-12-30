@@ -39,6 +39,18 @@ impl BashExecution {
             {
                 (word, "-- -")
             }
+            [word, first, second]
+                if literal(first) == Some("-") && literal(second) == Some("-") =>
+            {
+                (word, "- -")
+            }
+            [word, option, first, second]
+                if literal(option) == Some("--")
+                    && literal(first) == Some("-")
+                    && literal(second) == Some("-") =>
+            {
+                (word, "-- - -")
+            }
             _ => return None,
         };
         let [span] = word.fragments.as_slice() else {

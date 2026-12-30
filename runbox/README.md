@@ -185,7 +185,8 @@ on supported compound producers. Redirected file input retains its causal
 source; later input redirections replace that source. Supported simple-command
 groups can also stream with stderr redirected to a file. Modeled filesystem and
 shell-state builtins may run within supported streaming producers.
-`cat` may have a literal `-`, `--`, or `-- -` argument sequence and optional stdout- and stderr-file
+`cat` may have a literal `-`, `--`, `-- -`, `- -`, or `-- - -` argument
+sequence and optional stdout- and stderr-file
 redirections, including stderr-only redirection. Destinations
 are expanded in the isolated sink stage, except
 that process-substitution targets use the buffered fallback. These stages are
