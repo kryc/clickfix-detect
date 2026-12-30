@@ -94,7 +94,8 @@ bodies may use unshadowed `break` and `continue`. Assignments, arithmetic, and
 `[[ ... ]]` conditional expressions are supported, as are input redirections
 on supported compound producers. Redirected file input retains its causal
 source; later input redirections replace that source. Supported simple-command
-groups can also stream with stderr redirected to a file.
+groups can also stream with stderr redirected to a file. Modeled filesystem and
+shell-state builtins may run within supported streaming producers.
 `cat` may have one literal `-` argument and an optional output-file
 redirection. Its destination is expanded in the isolated sink stage, except
 that process-substitution targets use the buffered fallback. These stages are

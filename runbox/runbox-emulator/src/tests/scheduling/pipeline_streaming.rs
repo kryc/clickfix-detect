@@ -159,6 +159,58 @@ fn file_utility_producers_stream_before_their_group_finishes() {
 }
 
 #[test]
+fn mutating_builtin_group_streams_and_preserves_virtual_filesystem_effects() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; mkdir /tmp/work; touch /tmp/work/a; cp /tmp/work/a /tmp/work/b; mv /tmp/work/b /tmp/work/c; ln /tmp/work/c /tmp/work/d; chmod 600 /tmp/work/d; rm /tmp/work/c; printf B; } | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b"A"[..]));
+    assert!(!runbox.host().directory_exists("/tmp/work"));
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    assert_eq!(runbox.host().virtual_file("/tmp/work/a"), Some(&b""[..]));
+    assert_eq!(runbox.host().virtual_file("/tmp/work/c"), None);
+    assert_eq!(runbox.host().virtual_file("/tmp/work/d"), Some(&b""[..]));
+    assert_eq!(runbox.host().virtual_file_mode("/tmp/work/d"), Some(0o600));
+}
+
+#[test]
+fn mutating_builtin_pipeline_keeps_shell_state_isolated() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "x=outer; { unset x; x=inner; printf \"$x\"; } | cat; printf \":$x\"",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"inner:outer");
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
 fn pipeline_producer_assignments_stream_and_stay_isolated() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 1,
