@@ -37,7 +37,8 @@ result allocation is accounted against shared memory. String splitting also
 accounts the result elements and their contents.
 The modeled case-conversion and trim results are memory-accounted. Case
 conversion handles single-scalar Unicode mappings; locale-sensitive and
-multi-scalar mappings are not modeled.
+multi-scalar mappings are not modeled. `TrimStart` and `TrimEnd` remove
+whitespace when called without arguments.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory

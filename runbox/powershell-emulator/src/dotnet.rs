@@ -714,16 +714,20 @@ impl PowerShellEmulator {
             (Value::String(value), "endswith") => Value::Bool(
                 value.ends_with(&args.first().map_or_else(String::new, Value::as_string)),
             ),
-            (Value::String(value), "trimstart") => Value::String(
-                value
-                    .trim_start_matches(&args.first().map_or_else(String::new, Value::as_string))
-                    .into(),
-            ),
-            (Value::String(value), "trimend") => Value::String(
-                value
-                    .trim_end_matches(&args.first().map_or_else(String::new, Value::as_string))
-                    .into(),
-            ),
+            (Value::String(value), "trimstart" | "trimend") => {
+                let argument = args.first().map(|value| match value {
+                    Value::String(text) => Cow::Borrowed(text.as_str()),
+                    value => Cow::Owned(value.as_string()),
+                });
+                let trimmed = match (method.as_str(), argument.as_deref()) {
+                    ("trimstart", None) => value.trim_start(),
+                    ("trimend", None) => value.trim_end(),
+                    ("trimstart", Some(pattern)) => value.trim_start_matches(pattern),
+                    ("trimend", Some(pattern)) => value.trim_end_matches(pattern),
+                    _ => unreachable!(),
+                };
+                transform_string(trimmed, "", host, depth)?
+            }
             (Value::String(value), "insert") => {
                 let index = args.first().and_then(Value::as_i64).unwrap_or_default();
                 let index = usize::try_from(index.max(0))

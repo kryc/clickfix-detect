@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Correct and account PowerShell TrimStart and TrimEnd results.
 - Handle single-scalar Unicode case mappings in PowerShell string methods.
 - Account PowerShell case-conversion and trim allocations.
 - Account PowerShell string-splitting result allocations.

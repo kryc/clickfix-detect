@@ -2776,6 +2776,54 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn dotnet_trim_start_and_end_handle_whitespace() {
+    let mut failures = Vec::new();
+    for (expression, expected) in [
+        ("'  aé  '.TrimStart()", "aé  "),
+        ("'  aé  '.TrimEnd()", "  aé"),
+        ("'xxaé'.TrimStart('x')", "aé"),
+        ("'aéxx'.TrimEnd('x')", "aé"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        if result.last_value != Some(powershell_emulator::Value::String(expected.into())) {
+            failures.push(expression);
+        }
+    }
+    assert!(failures.is_empty(), "incorrect trim results: {failures:?}");
+}
+
+#[test]
+fn dotnet_trim_start_and_end_respect_memory_limits() {
+    for (expression, expected) in [
+        ("'xxaé'.TrimStart('x')", "aé"),
+        ("'aéxx'.TrimEnd('x')", "aé"),
+    ] {
+        for (limit, succeeds) in [(expected.len() - 1, false), (expected.len(), true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = PowerShellEmulator::new().emulate(expression, &mut host, 0);
+            if succeeds {
+                assert_eq!(
+                    result.unwrap().last_value,
+                    Some(powershell_emulator::Value::String(expected.into()))
+                );
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn dotnet_case_conversion_handles_unicode_letters() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());
