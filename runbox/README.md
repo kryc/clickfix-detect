@@ -303,7 +303,8 @@ links, displays targets in long format and follows linked directory operands.
 Symbolic links can be moved to unoccupied paths without following their targets;
 replacement of existing entries is not yet modeled. Bash `ls -d` and
 `--directory` list directory operands without reading their contents;
-`ls -L`/`-F` and `ln -f` are not yet modeled.
+`ls -F`/`--classify` marks directories, executable files, and symbolic links;
+`ls -L` and `ln -f` are not yet modeled.
 Bash `mv` reports unsupported occupied link destinations as command failures
 rather than interrupting the shell.
 Active link targets, path bytes and an estimated fixed-size index entry count

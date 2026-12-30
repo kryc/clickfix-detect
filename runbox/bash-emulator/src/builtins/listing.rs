@@ -10,6 +10,7 @@ struct LsOptions {
     hidden: LsHidden,
     long: bool,
     directory: bool,
+    classify: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -60,6 +61,7 @@ impl LinkListing {
         path: &str,
         host: &mut dyn Host,
         depth: usize,
+        classify: bool,
     ) -> Result<Option<String>, BashError> {
         let target = host.symbolic_link_target(path);
         let length = target.map_or(0, str::len);
@@ -71,6 +73,7 @@ impl LinkListing {
             .checked_add(digits.max(8))
             .and_then(|size| size.checked_add(" Jan  1 00:00 ".len()))
             .and_then(|size| size.checked_add(name.len()))
+            .and_then(|size| size.checked_add(usize::from(classify)))
             .and_then(|size| {
                 if target.is_some() {
                     size.checked_add(" -> ".len())?.checked_add(length)
@@ -106,6 +109,9 @@ impl LinkListing {
             "lrwxrwxrwx 1 analysis analysis {length:>8} Jan  1 00:00 {name}"
         )
         .expect("writing to a string cannot fail");
+        if classify {
+            line.push('@');
+        }
         if let Some(target) = host.symbolic_link_target(path) {
             line.push_str(" -> ");
             line.push_str(target);
@@ -129,6 +135,7 @@ fn parse_ls_arguments(arguments: &[String]) -> Result<(LsOptions, Vec<String>), 
                 "--all" => options.hidden = LsHidden::All,
                 "--almost-all" => options.hidden = options.hidden.max(LsHidden::AlmostAll),
                 "--directory" => options.directory = true,
+                "--classify" => options.classify = true,
                 "--format=single-column" | "--color" | "--color=auto" | "--color=never" => {}
                 _ => return Err(format!("ls: unrecognized option '{argument}'")),
             }
@@ -142,6 +149,7 @@ fn parse_ls_arguments(arguments: &[String]) -> Result<(LsOptions, Vec<String>), 
                     'A' => options.hidden = options.hidden.max(LsHidden::AlmostAll),
                     'l' => options.long = true,
                     'd' => options.directory = true,
+                    'F' => options.classify = true,
                     _ => return Err(format!("ls: invalid option -- '{option}'")),
                 }
             }
@@ -185,7 +193,7 @@ pub(super) fn ls(
         let directory_suffix =
             target.ends_with('/') || matches!(target.rsplit('/').next(), Some("." | ".."));
         let link_operand = !directory_suffix && host.is_symbolic_link(&access);
-        if link_operand && (options.long || options.directory) {
+        if link_operand && (options.long || options.directory || options.classify) {
             if !append_ls_link(
                 &mut output,
                 target,
@@ -193,7 +201,7 @@ pub(super) fn ls(
                 &mut links,
                 host,
                 depth,
-                options.long,
+                &options,
             )? {
                 return Ok(failure("ls: output exceeded analysis limits"));
             }
@@ -222,7 +230,7 @@ pub(super) fn ls(
             if options.directory {
                 output
                     .stdout
-                    .push(format_ls_directory(target, path, options.long, host));
+                    .push(format_ls_directory(target, path, &options, host));
                 continue;
             }
             if !ls_can_read_directory(&mut output, target, &path, host)? {
@@ -253,6 +261,7 @@ pub(super) fn ls(
                 target,
                 &LsEntry::File { path, size },
                 options.long,
+                options.classify,
                 host,
             ));
             continue;
@@ -262,8 +271,14 @@ pub(super) fn ls(
     Ok(output)
 }
 
-fn format_ls_directory(target: &str, path: String, long: bool, host: &dyn Host) -> String {
-    format_ls_entry(target, &LsEntry::Directory { path }, long, host)
+fn format_ls_directory(target: &str, path: String, options: &LsOptions, host: &dyn Host) -> String {
+    format_ls_entry(
+        target,
+        &LsEntry::Directory { path },
+        options.long,
+        options.classify,
+        host,
+    )
 }
 
 fn ls_can_read_directory(
@@ -288,15 +303,19 @@ fn append_ls_link(
     links: &mut LinkListing,
     host: &mut dyn Host,
     depth: usize,
-    long: bool,
+    options: &LsOptions,
 ) -> Result<bool, BashError> {
-    if long {
-        let Some(line) = links.format(target, access, host, depth)? else {
+    if options.long {
+        let Some(line) = links.format(target, access, host, depth, options.classify)? else {
             return Ok(false);
         };
         output.stdout.push(line);
     } else {
-        output.stdout.push(target.into());
+        output.stdout.push(if options.classify {
+            format!("{target}@")
+        } else {
+            target.into()
+        });
     }
     Ok(true)
 }
@@ -367,6 +386,7 @@ fn list_directory(
             ".",
             &LsEntry::Directory { path: path.into() },
             options.long,
+            options.classify,
             host,
         ));
         output.push(format_ls_entry(
@@ -375,6 +395,7 @@ fn list_directory(
                 path: format!("{path}/.."),
             },
             options.long,
+            options.classify,
             host,
         ));
     }
@@ -384,12 +405,18 @@ fn list_directory(
         }
         match entry {
             LsEntry::Link { path } if options.long => {
-                let Some(line) = links.format(&name, &path, host, depth)? else {
+                let Some(line) = links.format(&name, &path, host, depth, options.classify)? else {
                     return Ok(None);
                 };
                 output.push(line);
             }
-            entry => output.push(format_ls_entry(&name, &entry, options.long, host)),
+            entry => output.push(format_ls_entry(
+                &name,
+                &entry,
+                options.long,
+                options.classify,
+                host,
+            )),
         }
     }
     Ok(Some(output))
@@ -405,13 +432,36 @@ fn direct_child_name<'a>(parent: &str, candidate: &'a str) -> Option<&'a str> {
     (!rest.is_empty() && !rest.contains('/')).then_some(rest)
 }
 
-fn format_ls_entry(name: &str, entry: &LsEntry, long: bool, host: &dyn Host) -> String {
+fn format_ls_entry(
+    name: &str,
+    entry: &LsEntry,
+    long: bool,
+    classify: bool,
+    host: &dyn Host,
+) -> String {
+    let name = if classify {
+        let suffix = match entry {
+            LsEntry::Directory { .. } => "/",
+            LsEntry::Link { .. } => "@",
+            LsEntry::File { path, .. }
+                if host
+                    .file_mode(path)
+                    .map_or_else(|| host.is_executable(path), |mode| mode & 0o111 != 0) =>
+            {
+                "*"
+            }
+            LsEntry::File { .. } => "",
+        };
+        format!("{name}{suffix}")
+    } else {
+        name.to_owned()
+    };
     if !long {
-        return name.into();
+        return name;
     }
     match entry {
         // Long-format links are formatted by `LinkListing`.
-        LsEntry::Link { .. } => name.into(),
+        LsEntry::Link { .. } => name,
         LsEntry::Directory { path } => {
             let mode = format_file_mode('d', host.directory_mode(path).unwrap_or(0o755));
             format!("{mode} 1 analysis analysis        0 Jan  1 00:00 {name}")

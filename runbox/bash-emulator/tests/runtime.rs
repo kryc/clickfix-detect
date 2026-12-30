@@ -3657,6 +3657,26 @@ fn ls_directory_option_lists_operands_without_reading_directories() {
 }
 
 #[test]
+fn ls_classifies_files_directories_and_links() {
+    let mut host = linked_listing_host();
+    host.add_virtual_file("/tmp/real/executable", b"").unwrap();
+    host.set_virtual_file_mode("/tmp/real/executable", 0o610)
+        .unwrap();
+    for option in ["-F", "--classify"] {
+        let result = run_ls(&mut host, &format!("ls {option} /tmp/real"));
+        assert_eq!(result.exit_code, 0, "{option}: {:?}", result.stderr);
+        assert_eq!(result.stdout, ["dangling@", "executable*", "file", "sub/"]);
+    }
+    let result = run_ls(&mut host, "ls -F /tmp/dirlink /tmp/dirlink/");
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(result.stdout[0], "/tmp/dirlink@");
+    assert!(result.stdout.iter().any(|line| line == "sub/"));
+    let result = run_ls(&mut host, "ls -ldF /tmp/dirlink /tmp/dirlink/");
+    assert!(result.stdout[0].ends_with("/tmp/dirlink@ -> /tmp/real"));
+    assert!(result.stdout[1].ends_with("/tmp/dirlink//"));
+}
+
+#[test]
 fn ls_all_takes_precedence_over_almost_all_in_either_order() {
     let mut host = linked_listing_host();
     for options in ["-aA", "-Aa"] {
@@ -3712,17 +3732,27 @@ fn ls_shows_a_link_without_reading_an_inaccessible_target() {
 
 #[test]
 fn ls_long_link_output_counts_the_complete_line_against_its_limit() {
-    let expected = "lrwxrwxrwx 1 analysis analysis        7 Jan  1 00:00 /tmp/link -> missing";
-    for (limit, succeeds) in [(expected.len(), false), (expected.len() + 1, true)] {
-        let mut host = VirtualHost::linux(AnalysisLimits {
-            max_total_artifact_bytes: limit,
-            ..AnalysisLimits::default()
-        });
-        host.create_symbolic_link("missing", "/tmp/link").unwrap();
-        let result = run_ls(&mut host, "ls -l /tmp/link");
-        assert_eq!(result.exit_code == 0, succeeds, "limit: {limit}");
-        if succeeds {
-            assert_eq!(result.stdout, [expected]);
+    for (option, expected) in [
+        (
+            "-l",
+            "lrwxrwxrwx 1 analysis analysis        7 Jan  1 00:00 /tmp/link -> missing",
+        ),
+        (
+            "-lF",
+            "lrwxrwxrwx 1 analysis analysis        7 Jan  1 00:00 /tmp/link@ -> missing",
+        ),
+    ] {
+        for (limit, succeeds) in [(expected.len(), false), (expected.len() + 1, true)] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_total_artifact_bytes: limit,
+                ..AnalysisLimits::default()
+            });
+            host.create_symbolic_link("missing", "/tmp/link").unwrap();
+            let result = run_ls(&mut host, &format!("ls {option} /tmp/link"));
+            assert_eq!(result.exit_code == 0, succeeds, "{option}, limit: {limit}");
+            if succeeds {
+                assert_eq!(result.stdout, [expected]);
+            }
         }
     }
 }

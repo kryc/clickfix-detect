@@ -73,6 +73,38 @@ fn ls_shows_links_in_direct_and_scheduled_bash_processes() {
 }
 
 #[test]
+fn ls_classifies_entries_in_direct_and_scheduled_bash_processes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let script = "mkdir /tmp/classify; touch /tmp/classify/file; chmod +x /tmp/classify/file; \
+                      ln -s missing /tmp/classify/link; ls -F /tmp/classify";
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), script.into()],
+            command_line: format!("bash -c {script}"),
+            origin: "ls-classify-test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                let slice = runbox.run_next_process_slice().unwrap().unwrap();
+                if let Some(result) = slice.result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "scheduled: {scheduled}");
+        assert_eq!(result.stdout, b"file*\nlink@\n", "scheduled: {scheduled}");
+    }
+}
+
+#[test]
 fn bash_symbolic_links_work_through_runbox_in_direct_and_scheduled_modes() {
     let script = "ln -s target alias; printf 'after\\n' > alias; cat target; rm alias; cat target";
     for scheduled in [false, true] {
