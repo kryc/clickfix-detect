@@ -25,6 +25,8 @@ move the relevant entries into a dated section.
 
 - Account Bash text operand and source metadata in the shared memory budget.
 
+- Stream cooperative Bash `wc -l` consumers by counting newline bytes in the bounded pipe.
+
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
 - Group Runbox process context, stream I/O, and stdin integration tests.

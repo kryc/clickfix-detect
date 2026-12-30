@@ -1350,6 +1350,59 @@ fn powershell_console_input_staging_respects_memory_budget() {
 }
 
 #[test]
+fn cooperative_wc_line_count_streams_bounded_producer_output() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(128),
+        max_trace_events: 0,
+        max_pipe_buffer_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let intent =
+        scheduled_bash("for i in {1..100}; do printf 'x\\n'; done | wc -l; printf x | wc -l");
+    runbox.process_intent(intent).unwrap();
+    let result = loop {
+        match runbox.run_next_process_slice() {
+            Ok(Some(completion)) => {
+                if let Some(result) = completion.result {
+                    break result;
+                }
+            }
+            Err(error) => panic!("{error:?}"),
+            Ok(None) => panic!("scheduled process yielded without a result"),
+        }
+    };
+    assert_eq!(result.stdout, b"100\n0\n");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn cooperative_wc_line_count_supports_stdout_redirection() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(128),
+        max_pipe_buffer_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "for i in {1..100}; do printf 'x\\n'; done | wc -l > /tmp/line-count",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert!(result.stdout.is_empty());
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/line-count"),
+        Some(&b"100\n"[..])
+    );
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn cmd_command_and_stdin_share_memory_budget() {
     let command = "echo test";
     let input = b"input";

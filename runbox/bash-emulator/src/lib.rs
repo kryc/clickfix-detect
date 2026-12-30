@@ -233,8 +233,9 @@ enum PipelineSink {
         redirections: Option<OutputRedirections>,
         buffered: Option<CommandOutput>,
     },
-    CountBytes {
+    CountWc {
         count: usize,
+        mode: WcMode,
         arguments: String,
         redirections: Option<OutputRedirections>,
     },
@@ -244,7 +245,13 @@ enum PipelineSink {
 #[derive(Debug)]
 enum PipelineConsumer {
     Cat { arguments: String },
-    WcBytes { arguments: String },
+    Wc { mode: WcMode, arguments: String },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum WcMode {
+    Bytes,
+    Lines,
 }
 
 #[derive(Debug)]

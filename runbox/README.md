@@ -129,8 +129,8 @@ Runbox Windows and POSIX dispatch integration tests are grouped in
 `runbox-emulator/src/tests/{windows,posix}_dispatch.rs`.
 Runbox child launch-context, byte-stream, and stdin tests are grouped in
 `runbox-emulator/src/tests/process_{context,io,stdin}.rs`.
-Cooperative Bash pipelines ending in `wc -c` count bytes as they pass through
-the bounded pipe rather than retaining the full pipeline output.
+Cooperative Bash pipelines ending in `wc -c` or `wc -l` count bytes or newline
+bytes as they pass through the bounded pipe rather than retaining full output.
 Bash Base64 file encoding and decoding use reserved input reads and fallible,
 budgeted intermediate-buffer and decoded-text allocations.
 Bash `cat` reserves file reads and fallible raw and text output allocations.

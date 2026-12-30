@@ -1,7 +1,7 @@
 use super::{
     ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Host, Pipeline,
     PipelineConsumer, PipelineContinuation, PipelineSink, PipelineStream, Program, RedirectKind,
-    Redirection, Repetition,
+    Redirection, Repetition, WcMode,
 };
 use emulator_core::memory::MemoryReservation;
 use emulator_core::pipe::{PipeRead, PipeWrite};
@@ -51,10 +51,13 @@ impl BashExecution {
                 }
             }
             "wc" if !self.emulator.runtime.functions.contains_key("wc") => {
-                if !matches!(arguments.as_slice(), ["-c"]) {
-                    return None;
-                }
-                PipelineConsumer::WcBytes {
+                let mode = match arguments.as_slice() {
+                    ["-c"] => WcMode::Bytes,
+                    ["-l"] => WcMode::Lines,
+                    _ => return None,
+                };
+                PipelineConsumer::Wc {
+                    mode,
                     arguments: argument_text,
                 }
             }
@@ -238,11 +241,10 @@ impl BashExecution {
         consumer: PipelineConsumer,
         host: &mut dyn Host,
     ) -> Result<PipelineStream, BashError> {
-        let (command_name, arguments) = match consumer {
-            PipelineConsumer::Cat { arguments } => ("cat", arguments),
-            PipelineConsumer::WcBytes { arguments } => ("wc", arguments),
+        let (arguments, wc_mode) = match consumer {
+            PipelineConsumer::Cat { arguments } => (arguments, None),
+            PipelineConsumer::Wc { mode, arguments } => (arguments, Some(mode)),
         };
-        let is_byte_counter = command_name == "wc";
         if !redirections.is_empty() {
             host.consume_step(Engine::Bash, self.depth, "executing Bash command")?;
         }
@@ -272,7 +274,7 @@ impl BashExecution {
         };
         let sink = if let Some(Err(output)) = prepared {
             PipelineSink::Failed(output)
-        } else if is_byte_counter {
+        } else if let Some(mode) = wc_mode {
             let redirections = prepared.map(|result| {
                 let Ok((_, output)) = result else {
                     unreachable!("failed redirection was handled")
@@ -280,8 +282,9 @@ impl BashExecution {
                 Self::emit_stream_wc_command(host, self.depth, &arguments);
                 output
             });
-            PipelineSink::CountBytes {
+            PipelineSink::CountWc {
                 count: 0,
+                mode,
                 arguments,
                 redirections,
             }
@@ -525,10 +528,11 @@ impl BashExecution {
                 host,
                 depth,
             ),
-            PipelineSink::CountBytes {
+            PipelineSink::CountWc {
                 count,
                 arguments,
                 redirections,
+                ..
             } => {
                 let (stdout, _reservation) = PipelineStream::format_wc_count(*count, host, depth)?;
                 let mut output = CommandOutput {
@@ -691,9 +695,13 @@ impl PipelineStream {
                     .map_err(|_| Self::memory_error(host, depth))?;
                 bytes.extend_from_slice(&buffer[..read]);
             }
-            PipelineSink::CountBytes { count, .. } => {
-                let Some(total) = count.checked_add(read) else {
-                    host.record_resource_limit(Engine::Bash, depth, "wc byte count overflow");
+            PipelineSink::CountWc { count, mode, .. } => {
+                let increment = match mode {
+                    WcMode::Bytes => read,
+                    WcMode::Lines => count_newlines(&buffer[..read]),
+                };
+                let Some(total) = count.checked_add(increment) else {
+                    host.record_resource_limit(Engine::Bash, depth, "wc count overflow");
                     return Err(HostError::DiskFull.into());
                 };
                 *count = total;
@@ -723,6 +731,7 @@ impl PipelineStream {
                 break;
             }
         }
+
         let line_len = digits.len() - start;
         let required = std::mem::size_of::<String>()
             .checked_add(line_len)
@@ -792,17 +801,23 @@ impl PipelineStream {
                 redirections: Some(redirections),
                 ..
             }
-            | PipelineSink::CountBytes {
+            | PipelineSink::CountWc {
                 redirections: Some(redirections),
                 ..
             } => redirections.close(host),
             PipelineSink::Captured {
                 redirections: None, ..
             }
-            | PipelineSink::CountBytes {
+            | PipelineSink::CountWc {
                 redirections: None, ..
             }
             | PipelineSink::Failed(_) => {}
         }
     }
+}
+
+// Pipe reads are capped at 4096 bytes, so avoid adding a separate byte-scan dependency.
+#[allow(clippy::naive_bytecount)]
+fn count_newlines(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|byte| **byte == b'\n').count()
 }
