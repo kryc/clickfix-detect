@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Resume cmd call groups with safe `echo` argument expansions while retaining group-wide snapshots.
 - Resume safely expanded cmd call groups with `echo` commands before pipelines without native stack growth.
 - Resume safely expanded single-call cmd groups before pipelines without native stack growth.
 - Resume safely expanded cmd batch calls before pipelines without native stack growth.

@@ -10179,8 +10179,12 @@ fn expanded_grouped_calls_before_pipelines_preserve_native_child_output() {
             "(echo before & call :%TARGET% %1 & echo inside)",
             vec!["before", "needle", "inside", "needle", "matched"],
         ),
+        (
+            "(echo %SNAPSHOT% & call :%TARGET% %1 & echo %SNAPSHOT%)",
+            vec!["old", "needle", "old", "needle", "matched"],
+        ),
     ] {
-        let script = format!("set TARGET=body\ncall :outer needle\ngoto :eof\n:outer\n{group} & echo needle | findstr needle && echo matched\nexit /b\n:body\necho %1\nexit /b\n");
+        let script = format!("set TARGET=body\nset SNAPSHOT=old\ncall :outer needle\ngoto :eof\n:outer\n{group} & echo needle | findstr needle && echo matched\nexit /b\n:body\nset SNAPSHOT=new\necho %1\nexit /b\n");
         let fallback = script.replace(":%TARGET% %1", ":%TARGET% %1%UNSET%");
         for trace_limit in [0, 1000] {
             let mut results = Vec::new();

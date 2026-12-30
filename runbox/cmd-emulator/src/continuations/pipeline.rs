@@ -96,10 +96,9 @@ impl CmdEmulator {
     ) -> Result<BatchCallStart, CmdError> {
         if let Some(call) = Self::expanded_group_call(document, &parts[0].command) {
             let group = render_core(document, &parts[0].command);
-            let call_text = render_core(document, call);
-            if group.matches(['%', '!']).count() == call_text.matches(['%', '!']).count()
-                && call_text.contains(['%', '!'])
+            if group.contains(['%', '!'])
                 && self.safe_pipeline_call_arguments(document, call, host)
+                && self.safe_expanded_group_arguments(document, &parts[0].command, call, host)
             {
                 let expanded = self.expand(&group, host)?;
                 let expanded_document = ParsedDocument::parse(&expanded);
@@ -148,6 +147,36 @@ impl CmdEmulator {
             }
         }
         Ok(BatchCallStart::NotHandled)
+    }
+
+    fn safe_expanded_group_arguments(
+        &self,
+        document: &ParsedDocument,
+        group: &Command,
+        call: &Command,
+        host: &dyn Host,
+    ) -> bool {
+        let mut accounted = render_core(document, call).matches(['%', '!']).count();
+        let mut commands = vec![group];
+        while let Some(command) = commands.pop() {
+            if let Some(group) = &command.group {
+                commands.extend(group.parts.iter().map(|part| &part.command));
+            } else if !std::ptr::eq(command, call) {
+                let CommandKind::Simple { arguments, .. } = &command.kind else {
+                    return false;
+                };
+                for argument in arguments {
+                    let argument = document.text(*argument);
+                    if argument.contains(['%', '!']) {
+                        if self.safe_pipeline_variable(argument, host).is_none() {
+                            return false;
+                        }
+                        accounted += argument.matches(['%', '!']).count();
+                    }
+                }
+            }
+        }
+        render_core(document, group).matches(['%', '!']).count() == accounted
     }
 
     fn expanded_group_call<'a>(

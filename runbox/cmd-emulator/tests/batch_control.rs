@@ -776,7 +776,7 @@ fn expanded_grouped_calls_before_pipelines_match_fallback() {
             for trace_limit in [0, 1000] {
                 for exit_code in [0, 1] {
                     let script = format!(
-                        "call :outer {argument}\ngoto :eof\n:outer\nset TARGET=inner\n{call} && echo input | echo final || echo failed & echo after-%RECEIVED%\nexit /b\n:inner\nset RECEIVED=%1\necho body\nexit /b {exit_code}\n"
+                        "call :outer {argument}\ngoto :eof\n:outer\nset TARGET=inner\nset RECEIVED=original\n{call} && echo input | echo final || echo failed & echo after-%RECEIVED%\nexit /b\n:inner\nset RECEIVED=%1\necho body\nexit /b {exit_code}\n"
                     );
                     let fallback = script.replace(call, &call.replace("%1", "%1%UNSET%"));
                     let limits = AnalysisLimits {
@@ -792,6 +792,16 @@ fn expanded_grouped_calls_before_pipelines_match_fallback() {
                         .emulate_batch(&fallback, &mut fallback_host, 0)
                         .unwrap();
                     assert_eq!(actual, expected, "{call}, {argument}, {exit_code}");
+                    if call.contains("echo %RECEIVED%") {
+                        assert_eq!(
+                            actual
+                                .stdout
+                                .iter()
+                                .filter(|line| *line == "original")
+                                .count(),
+                            2
+                        );
+                    }
                     let events = |host: &VirtualHost| {
                         host.snapshot()
                             .trace
@@ -828,6 +838,20 @@ fn expanded_grouped_call_fallback_does_not_repeat_volatile_expansion() {
     let actual = CmdEmulator::new()
         .emulate_batch(
             "(call echo %RANDOM%) & echo input | echo final\necho %RANDOM%",
+            &mut actual_host,
+            0,
+        )
+        .unwrap()
+        .stdout;
+    assert_eq!(
+        actual,
+        [expected[0].clone(), "final".into(), expected[1].clone()]
+    );
+
+    let mut actual_host = host();
+    let actual = CmdEmulator::new()
+        .emulate_batch(
+            "set TARGET=body\n(echo %RANDOM% & call :%TARGET%) & echo input | echo final\necho %RANDOM%\ngoto :eof\n:body\nexit /b\n",
             &mut actual_host,
             0,
         )
@@ -988,8 +1012,10 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..22 {
-        let mut script = String::from(if mode >= 12 {
+    for mode in 0..23 {
+        let mut script = String::from(if mode == 22 {
+            "set SNAPSHOT=old\ncall :level0 argument\ngoto :eof\n"
+        } else if mode >= 12 {
             "call :level0 argument\ngoto :eof\n"
         } else {
             "call :level0\ngoto :eof\n"
@@ -1035,14 +1061,20 @@ fn check_deep_piped_calls() {
                     "(echo before & call :level{} %1 & echo inside) & echo piped | echo final",
                     index + 1
                 ),
-                _ => format!(
+                21 => format!(
                     "set TARGET=level{}\n(echo before & call :%TARGET% %1 & echo inside) & echo piped | echo final",
+                    index + 1
+                ),
+                _ => format!(
+                    "(echo %SNAPSHOT% & call :level{} %1 & echo %SNAPSHOT%) & echo piped | echo final",
                     index + 1
                 ),
             };
             script.push_str(&format!(":level{index}\n{call} & echo returned\nexit /b\n"));
         }
-        script.push_str(":level400\necho inner\nexit /b\n:noop\nexit /b\n:fail\nexit /b 1\n");
+        script.push_str(
+            ":level400\nset SNAPSHOT=new\necho inner\nexit /b\n:noop\nexit /b\n:fail\nexit /b 1\n",
+        );
         let mut host = VirtualHost::new(AnalysisLimits {
             max_depth: 500,
             max_trace_events: 0,
@@ -1051,27 +1083,36 @@ fn check_deep_piped_calls() {
         let result = CmdEmulator::new()
             .emulate_batch(&script, &mut host, 0)
             .unwrap();
-        match mode {
-            1 | 6 | 7 | 13 => {
-                assert_eq!(result.stdout.len(), 401);
-                assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
-            }
-            2 | 4 | 14 => {
-                assert_eq!(result.stdout, ["before", "piped", "returned"]);
-            }
-            8 => assert_eq!(result.stdout, ["returned"]),
-            9 | 10 | 16 | 17 | 18 | 19 => {
-                assert_eq!(result.stdout.len(), 801);
-                assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
-                assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
-            }
-            11 | 20 | 21 => {
-                assert_eq!(result.stdout.len(), 1601);
-                assert_eq!(result.stdout.first().map(String::as_str), Some("before"));
-                assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
-            }
-            _ => assert_eq!(result.stdout, ["piped", "returned"]),
+        assert_deep_piped_output(mode, &result.stdout);
+    }
+}
+
+fn assert_deep_piped_output(mode: usize, output: &[String]) {
+    match mode {
+        1 | 6 | 7 | 13 => {
+            assert_eq!(output.len(), 401);
+            assert_eq!(output.first().map(String::as_str), Some("inner"));
         }
+        2 | 4 | 14 => {
+            assert_eq!(output, ["before", "piped", "returned"]);
+        }
+        8 => assert_eq!(output, ["returned"]),
+        9 | 10 | 16 | 17 | 18 | 19 => {
+            assert_eq!(output.len(), 801);
+            assert_eq!(output.first().map(String::as_str), Some("inner"));
+            assert_eq!(output.last().map(String::as_str), Some("returned"));
+        }
+        11 | 20 | 21 => {
+            assert_eq!(output.len(), 1601);
+            assert_eq!(output.first().map(String::as_str), Some("before"));
+            assert_eq!(output.last().map(String::as_str), Some("returned"));
+        }
+        22 => {
+            assert_eq!(output.len(), 1601);
+            assert_eq!(output.iter().filter(|line| *line == "old").count(), 800);
+            assert!(!output.iter().any(|line| line == "new"));
+        }
+        _ => assert_eq!(output, ["piped", "returned"]),
     }
 }
 
