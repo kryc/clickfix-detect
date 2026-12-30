@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Respect PowerShell error actions when Clear-Content cannot write a file.
 - Account PowerShell string-repetition allocations against the soft memory budget.
 - Prevent PowerShell Clear-Content from creating missing virtual files.
 - Prevent PowerShell temporary files from overwriting existing virtual entries.

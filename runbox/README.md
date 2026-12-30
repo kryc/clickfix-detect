@@ -69,7 +69,7 @@ On Linux and macOS, PowerShell temporary files use `TMPDIR` or `/tmp`.
 Temporary files are created exclusively; custom hosts must support exclusive
 creation rather than allowing an existing entry to be overwritten.
 `Clear-Content` requires an existing file and does not require read permission
-when the host provides file-size metadata.
+when the host provides file-size metadata. Access errors honor `-ErrorAction`.
 PowerShell string repetition accounts its result allocation against the shared
 memory budget; retaining resulting values is not yet comprehensively accounted.
 On POSIX profiles, file and directory attribute updates require search

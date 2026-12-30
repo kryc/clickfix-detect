@@ -228,7 +228,24 @@ impl PowerShellEmulator {
                     {
                         return Ok(ProviderDispatch::Handled(Some(Value::Null)));
                     }
-                    host.write_file(&target.path, b"", false, Engine::PowerShell, depth)?;
+                    if let Err(error) =
+                        host.write_file(&target.path, b"", false, Engine::PowerShell, depth)
+                    {
+                        match error {
+                            HostError::AccessDenied
+                            | HostError::IsDirectory
+                            | HostError::NotDirectory => {
+                                self.file_operation_error(
+                                    format!("Clear-Content: {error}: {}", target.path),
+                                    arguments,
+                                    host,
+                                    depth,
+                                )?;
+                                return Ok(ProviderDispatch::Handled(Some(Value::Null)));
+                            }
+                            error => return Err(error.into()),
+                        }
+                    }
                     self.get_provider_item(&target.path, host, depth)
                 } else {
                     host.unsupported(

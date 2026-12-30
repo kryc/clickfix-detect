@@ -96,6 +96,71 @@ fn clear_content_requires_an_existing_file_without_read_permission() {
 }
 
 #[test]
+fn clear_content_reports_denied_writes_and_honors_error_action() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/readonly", b"before").unwrap();
+    host.set_virtual_file_mode("/tmp/readonly", 0o400).unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            "Clear-Content '/tmp/readonly'; 'continued'"
+        ),
+        Some(Value::String("continued".into()))
+    );
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    assert_eq!(
+        host.virtual_file("/tmp/readonly"),
+        Some(b"before".as_slice())
+    );
+    assert!(emulator
+        .emulate(
+            "Clear-Content '/tmp/readonly' -ErrorAction Stop",
+            &mut host,
+            0
+        )
+        .is_err());
+    host.add_virtual_file("/tmp/private/file", b"before")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o600)
+        .unwrap();
+    run(
+        &mut emulator,
+        &mut host,
+        "Clear-Content '/tmp/private/file'",
+    );
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    assert_eq!(
+        host.virtual_file("/tmp/private/file"),
+        Some(b"before".as_slice())
+    );
+
+    let mut windows = VirtualHost::new(AnalysisLimits::default());
+    windows.add_virtual_file(r"C:\readonly", b"before").unwrap();
+    windows
+        .set_virtual_file_attributes(
+            r"C:\readonly",
+            emulator_core::VirtualFileAttributes {
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut powershell = PowerShellEmulator::new();
+    run(
+        &mut powershell,
+        &mut windows,
+        r"Clear-Content 'C:\readonly'",
+    );
+    assert!(powershell.drain_stderr()[0].contains("access denied"));
+    assert_eq!(
+        windows.virtual_file(r"C:\readonly"),
+        Some(b"before".as_slice())
+    );
+}
+
+#[test]
 fn temporary_files_use_posix_tmpdir_and_separators() {
     for mut host in [
         VirtualHost::linux(AnalysisLimits::default()),
