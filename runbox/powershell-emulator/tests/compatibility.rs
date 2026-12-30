@@ -397,6 +397,28 @@ fn new_object_file_stream_follows_file_identity_after_move() {
 }
 
 #[test]
+fn new_object_file_stream_accepts_path_and_mode_argument_list() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $values = ('first', [IO.FileMode]::Create)
+            $values.Count
+            $values[0]
+            $stream = New-Object IO.FileStream -ArgumentList ('C:\Temp\source', [IO.FileMode]::Create)
+            $stream.WriteByte(90)
+            $stream.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["2", "first"]);
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"Z"[..]));
+}
+
+#[test]
 fn new_object_file_stream_propagates_read_resource_errors() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),

@@ -185,6 +185,21 @@ fn parse_expression_kind(parser: &ParsedSource, expression: &str) -> Option<Expr
             null_conditional: false,
         });
     }
+    if starts_word(expression, "new-object") {
+        let words = split_powershell_word_ranges(parser, expression);
+        return Some(ExpressionKind::NewObject {
+            arguments: words.get(1..).unwrap_or_default().to_vec(),
+        });
+    }
+    let comma_values = split_top_level(parser, expression, ',');
+    if comma_values.len() > 1 {
+        return Some(ExpressionKind::Array(
+            comma_values
+                .into_iter()
+                .filter_map(|value| parse_expression(parser, value))
+                .collect(),
+        ));
+    }
     if let Some((type_name, method, arguments)) = parse_static_call(parser, expression) {
         return Some(ExpressionKind::StaticCall {
             type_name: parser.range(type_name)?,
@@ -215,21 +230,6 @@ fn parse_expression_kind(parser: &ParsedSource, expression: &str) -> Option<Expr
             member: parser.range(member)?,
             null_conditional,
         });
-    }
-    if starts_word(expression, "new-object") {
-        let words = split_powershell_word_ranges(parser, expression);
-        return Some(ExpressionKind::NewObject {
-            arguments: words.get(1..).unwrap_or_default().to_vec(),
-        });
-    }
-    let comma_values = split_top_level(parser, expression, ',');
-    if comma_values.len() > 1 {
-        return Some(ExpressionKind::Array(
-            comma_values
-                .into_iter()
-                .filter_map(|value| parse_expression(parser, value))
-                .collect(),
-        ));
     }
     Some(ExpressionKind::Bare)
 }

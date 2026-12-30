@@ -512,7 +512,11 @@ impl PowerShellEmulator {
                     .map(|argument| self.eval_expression(parser, argument, host, depth))
                     .transpose()?
                     .unwrap_or(Value::Null);
-                crate::dotnet::construct_file_stream(&[argument], host, depth)
+                let arguments = match argument {
+                    Value::Array(values) | Value::TypedArray { values, .. } => values,
+                    value => vec![value],
+                };
+                crate::dotnet::construct_file_stream(&arguments, host, depth)
             }
             "io.memorystream" => {
                 let data = if let Some(argument) = argument {
