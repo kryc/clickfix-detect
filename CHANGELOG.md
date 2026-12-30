@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account ordinary PowerShell string reversal results against the shared memory budget.
+
 - Preserve isolated UTF-16 units in PowerShell character ToString results.
 
 - Preserve isolated UTF-16 character units when comparing them with text.

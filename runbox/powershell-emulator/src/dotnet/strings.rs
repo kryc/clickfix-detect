@@ -1,4 +1,3 @@
-use crate::transforms::reverse_string;
 use crate::{PowerShellError, Value};
 use emulator_core::{Engine, Host, HostError};
 use std::borrow::Cow;
@@ -131,10 +130,26 @@ pub(super) fn eval_instance_string_call(
             };
             pad_string(value, width, fill, method == "padleft", host, depth)?
         }
-        "reverse" => Value::String(reverse_string(value)),
+        "reverse" => reverse_string_accounted(value, host, depth)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
+}
+
+fn reverse_string_accounted(
+    value: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    string_from_utf16_units(
+        value.chars().rev().flat_map(|character| {
+            let mut units = [0; 2];
+            let length = character.encode_utf16(&mut units).len();
+            units.into_iter().take(length)
+        }),
+        host,
+        depth,
+    )
 }
 
 fn insert_string(

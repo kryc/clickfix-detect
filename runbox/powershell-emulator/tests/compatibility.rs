@@ -1762,6 +1762,34 @@ fn reversing_preserves_isolated_surrogates_and_valid_pairs() {
 }
 
 #[test]
+fn ordinary_string_reversal_respects_accounted_memory() {
+    for (script, limit, expected) in [
+        ("'a🦀b'.Reverse()", 5, None),
+        ("'a🦀b'.Reverse()", 6, Some("b🦀a")),
+        ("''.Reverse()", 0, Some("")),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        if let Some(expected) = expected {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String(expected.into()))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \
