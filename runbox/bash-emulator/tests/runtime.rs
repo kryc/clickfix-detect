@@ -777,6 +777,34 @@ fn ls_lists_virtual_files_without_runbox_on_linux() {
 }
 
 #[test]
+fn chmod_conditional_execute_uses_platform_clause_semantics() {
+    for (mut host, first, second) in [
+        (VirtualHost::linux(AnalysisLimits::default()), 0o754, 0o644),
+        (VirtualHost::macos(AnalysisLimits::default()), 0o744, 0o654),
+    ] {
+        host.add_virtual_file("/tmp/file", b"data").unwrap();
+        host.set_virtual_file_mode("/tmp/file", 0o644).unwrap();
+        assert_eq!(
+            BashEmulator::new()
+                .emulate("chmod u+x,g+X /tmp/file", &mut host, 0)
+                .unwrap()
+                .exit_code,
+            0
+        );
+        assert_eq!(host.virtual_file_mode("/tmp/file"), Some(first));
+        host.set_virtual_file_mode("/tmp/file", 0o744).unwrap();
+        assert_eq!(
+            BashEmulator::new()
+                .emulate("chmod a-x,g+X /tmp/file", &mut host, 0)
+                .unwrap()
+                .exit_code,
+            0
+        );
+        assert_eq!(host.virtual_file_mode("/tmp/file"), Some(second));
+    }
+}
+
+#[test]
 fn linux_chmod_preserves_directory_setid_bits_unless_explicit() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/dir").unwrap();

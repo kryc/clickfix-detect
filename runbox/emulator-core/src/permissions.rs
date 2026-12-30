@@ -103,7 +103,13 @@ fn apply_to_file_with_umask(
             },
         );
     };
-    let Some(mode) = apply_mode_for_path(current, specification, false, umask, false) else {
+    let Some(mode) = apply_mode_for_path(
+        current,
+        specification,
+        false,
+        umask,
+        host.platform() == HostPlatform::Linux,
+    ) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_file_mode(path, mode, engine, depth)? {
@@ -126,7 +132,7 @@ fn apply_mode_for_path(
     specification: &str,
     directory: bool,
     umask: u16,
-    preserve_directory_setid: bool,
+    linux: bool,
 ) -> Option<u16> {
     if specification.is_empty() || current > 0o7777 {
         return None;
@@ -135,16 +141,13 @@ fn apply_mode_for_path(
         let mode = u16::from_str_radix(specification, 8)
             .ok()
             .filter(|mode| *mode <= 0o7777)?;
-        return Some(
-            if directory && preserve_directory_setid && specification.len() < 5 {
-                mode | (current & 0o6000)
-            } else {
-                mode
-            },
-        );
+        return Some(if directory && linux && specification.len() < 5 {
+            mode | (current & 0o6000)
+        } else {
+            mode
+        });
     }
     let mut mode = current;
-    let conditional_execute = directory || current & 0o111 != 0;
     for clause in specification.split(',') {
         let bytes = clause.as_bytes();
         let mut index = 0;
@@ -177,6 +180,8 @@ fn apply_mode_for_path(
             while index < bytes.len() && !matches!(bytes[index], b'+' | b'-' | b'=') {
                 index += 1;
             }
+            let conditional_execute =
+                directory || (if linux { mode } else { current }) & 0o111 != 0;
             let mut bits = symbolic_bits(mode, classes, &bytes[start..index], conditional_execute)?;
             if omitted_classes {
                 bits &= !umask;
@@ -184,7 +189,7 @@ fn apply_mode_for_path(
             let mut mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
                 | (if classes & 0b010 != 0 { 0o2070 } else { 0 })
                 | (if classes & 0b001 != 0 { 0o1007 } else { 0 });
-            if directory && preserve_directory_setid && !bytes[start..index].contains(&b's') {
+            if directory && linux && !bytes[start..index].contains(&b's') {
                 mask &= !0o6000;
             }
             mode = match operation {

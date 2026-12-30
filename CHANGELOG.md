@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Match Linux and macOS conditional chmod execute semantics across clauses.
 - Preserve Linux directory setuid/setgid bits for implicit chmod modes.
 - Correct omitted-class chmod assignment when the umask masks existing bits.
 - Account immediate string and byte clones in PowerShell array repetition.
