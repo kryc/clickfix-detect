@@ -205,14 +205,17 @@ impl PowerShellEmulator {
             }
             "new-temporaryfile" => {
                 self.temporary_file_counter = self.temporary_file_counter.saturating_add(1);
-                let temp = host
-                    .environment("temp")
-                    .unwrap_or(r"C:\Users\analysis\AppData\Local\Temp");
-                let path = format!(
-                    "{}\\emulator-{:04}.tmp",
-                    temp.trim_end_matches(['\\', '/']),
-                    self.temporary_file_counter
-                );
+                let temp = if host.platform() == emulator_core::HostPlatform::Windows {
+                    format!(
+                        "{}\\",
+                        host.environment("temp")
+                            .unwrap_or(r"C:\Users\analysis\AppData\Local\Temp")
+                            .trim_end_matches(['\\', '/'])
+                    )
+                } else {
+                    crate::dotnet::temporary_path(host)
+                };
+                let path = format!("{temp}emulator-{:04}.tmp", self.temporary_file_counter);
                 host.write_file(&path, b"", false, Engine::PowerShell, depth)?;
                 Some(Self::file_item(&path, 0, false))
             }

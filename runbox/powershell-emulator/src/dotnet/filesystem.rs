@@ -111,7 +111,7 @@ impl PowerShellEmulator {
     }
 }
 
-fn temporary_path(host: &dyn Host) -> String {
+pub(crate) fn temporary_path(host: &dyn Host) -> String {
     let windows = host.platform() == emulator_core::HostPlatform::Windows;
     let names: &[&str] = if windows {
         &["TMP", "TEMP", "USERPROFILE", "SystemRoot"]

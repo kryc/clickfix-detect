@@ -7,6 +7,38 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
+fn temporary_files_use_posix_tmpdir_and_separators() {
+    for mut host in [
+        VirtualHost::linux(AnalysisLimits::default()),
+        VirtualHost::macos(AnalysisLimits::default()),
+    ] {
+        host.set_environment("TMPDIR", "/tmp/custom/");
+        let mut emulator = PowerShellEmulator::new();
+        let item = run(&mut emulator, &mut host, "New-TemporaryFile").unwrap();
+        assert_eq!(
+            property(&item, "FullName"),
+            &Value::String("/tmp/custom/emulator-0001.tmp".into())
+        );
+        assert_eq!(
+            host.virtual_file("/tmp/custom/emulator-0001.tmp"),
+            Some(b"".as_slice())
+        );
+        host.set_environment("TMPDIR", "/");
+        let item = run(&mut emulator, &mut host, "New-TemporaryFile").unwrap();
+        assert_eq!(
+            property(&item, "FullName"),
+            &Value::String("/emulator-0002.tmp".into())
+        );
+        host.set_environment("TMPDIR", "");
+        let item = run(&mut emulator, &mut host, "New-TemporaryFile").unwrap();
+        assert_eq!(
+            property(&item, "FullName"),
+            &Value::String("/tmp/emulator-0003.tmp".into())
+        );
+    }
+}
+
+#[test]
 fn powershell_posix_paths_check_search_before_parent_components() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

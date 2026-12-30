@@ -65,6 +65,7 @@ Scheduler regression tests are grouped by control flow, redirection, and jobs.
 PowerShell FileStream construction lives in its own .NET handler module.
 `CreateNew` checks parent search access and available file metadata before
 attempting to read contents; custom hosts without metadata use the read fallback.
+On Linux and macOS, PowerShell temporary files use `TMPDIR` or `/tmp`.
 On POSIX profiles, file and directory attribute updates require search
 permission on parent directories, as do timestamp and mode updates.
 Hard-link creation also checks source and destination parent search permission

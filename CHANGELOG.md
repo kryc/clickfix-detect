@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Use POSIX temporary directories for PowerShell `New-TemporaryFile`.
 - Group cooperative scheduler regressions into focused test modules.
 - Avoid reading an existing file when PowerShell FileStream `CreateNew` fails.
 - Move PowerShell FileStream construction into a focused handler.

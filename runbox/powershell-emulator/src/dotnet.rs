@@ -18,6 +18,7 @@ use regex::Regex;
 use std::collections::BTreeMap;
 
 pub(crate) use file_stream::construct_file_stream;
+pub(crate) use filesystem::temporary_path;
 
 pub(crate) enum DotNetDispatch {
     NotHandled,

@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn powershell_temporary_files_use_posix_tmpdir_through_dispatch() {
+    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = if macos {
+            Runbox::new_macos(AnalysisLimits::default())
+        } else {
+            Runbox::new_linux(AnalysisLimits::default())
+        };
+        runbox.host_mut().set_environment("TMPDIR", "/tmp/custom");
+        let intent = ProcessIntent {
+            program: "powershell".into(),
+            args: vec!["-Command".into(), "New-TemporaryFile".into()],
+            command_line: "powershell -Command New-TemporaryFile".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/custom/emulator-0001.tmp"),
+            Some(b"".as_slice())
+        );
+    }
+}
+
+#[test]
 fn host_hard_links_obey_posix_parent_search_permission() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),
