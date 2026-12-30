@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Add configurable Runbox accounted-memory limits to the WASM analysis API.
+
 - Propagate service-unit read failures from modeled `systemctl`.
 
 - Propagate local `regsvr32` scriptlet read failures.

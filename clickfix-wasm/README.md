@@ -6,6 +6,7 @@ Browser wrapper for `clickfix-detect`.
 import init, {
   analyze_payload,
   analyze_payload_thorough,
+  analyze_payload_with_memory_limit,
   prefilter_payload,
 } from './clickfix_wasm.js';
 
@@ -28,6 +29,11 @@ inputs are not hashed, tokenized, or emulated.
 `analyze_payload_thorough` bypasses the hot-path skip and always attempts
 emulation. Reports identify their `analysis_mode` and whether analysis was
 `prefilter_only`, `emulated`, or `partial`.
+The default analysis functions use a 64 MiB Runbox accounted-memory budget.
+Use `analyze_payload_with_memory_limit` or
+`analyze_payload_thorough_with_memory_limit` to set a per-call budget in bytes.
+This is a soft Runbox allocation budget, not a hard limit on total WebAssembly
+or JavaScript memory; exhausted budgets produce partial reports.
 
 The current report schema is version 8. It includes `script_signatures`,
 `binary_inspections`, typed `causal_edges`, and optional binary-inspection and

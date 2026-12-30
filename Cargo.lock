@@ -363,6 +363,7 @@ name = "clickfix-wasm"
 version = "0.3.0"
 dependencies = [
  "clickfix-detect",
+ "emulator-core",
  "serde",
  "serde-wasm-bindgen",
  "wasm-bindgen",
