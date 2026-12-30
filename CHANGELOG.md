@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 units for PowerShell `-split` with simple literal separators.
+
 - Preserve isolated UTF-16 code units in PowerShell format-operator results.
 
 - Bound and account PowerShell replace-operator capture-reference results.

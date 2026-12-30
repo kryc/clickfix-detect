@@ -491,6 +491,18 @@ pub(crate) fn replace_format_value(
     replace_literal_string(&text, &from, &to, host, depth).map(Value::String)
 }
 
+pub(crate) fn split_literal_utf16(
+    units: &[u16],
+    separator: u8,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    match split::split_utf16(units, &[Value::Char(u16::from(separator))], host, depth)? {
+        Value::TypedArray { values, .. } => Ok(Value::Array(values)),
+        _ => unreachable!("UTF-16 split returns a typed array"),
+    }
+}
+
 fn string_array<'a>(
     parts: &(impl Iterator<Item = &'a str> + Clone),
     type_name: &str,

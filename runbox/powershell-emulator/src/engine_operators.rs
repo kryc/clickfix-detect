@@ -532,6 +532,21 @@ impl PowerShellEmulator {
             }
             "-split" | "-isplit" | "-csplit" => {
                 let pattern = right.as_string();
+                let units = match &left {
+                    Value::Utf16String(units) => Some(units.as_slice()),
+                    Value::Char(unit) if (0xd800..=0xdfff).contains(unit) => {
+                        Some(std::slice::from_ref(unit))
+                    }
+                    _ => None,
+                };
+                if let (Some(units), [separator]) = (units, pattern.as_bytes()) {
+                    if separator.is_ascii()
+                        && !separator.is_ascii_alphabetic()
+                        && !b".^$|?*+()[]{}\\".contains(separator)
+                    {
+                        return crate::dotnet::split_literal_utf16(units, *separator, host, depth);
+                    }
+                }
                 let mut builder = regex::RegexBuilder::new(&pattern);
                 builder.case_insensitive(normalized != "-csplit");
                 let text = left.as_string();
