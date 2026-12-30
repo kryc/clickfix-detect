@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid duplicating output from invoked PowerShell scripts.
 - Propagate file-read limits from PowerShell script invocation and `switch -File`.
 - Propagate PowerShell ADODB read limits and use metadata for COM `FileExists`.
 - Separate PowerShell provider filesystem copy and move handling into a module.

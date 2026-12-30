@@ -96,13 +96,20 @@ impl PowerShellEmulator {
                 continue;
             }
             host.consume_step(Engine::PowerShell, depth, "executing PowerShell statement")?;
+            let output_start = self.emitted_values.len();
+            let stdout_start = self.stdout.len();
             let value = self.execute_parsed_statement(parser, statement, host, depth)?;
             host.check_analysis_limit()?;
             if let Some(value) = value {
                 last = Some(value.clone());
-                if Self::parsed_statement_emits_value(statement) {
+                let invocation_emitted = matches!(statement.kind, StatementKind::Invocation { .. })
+                    && self.emitted_values.len() > output_start;
+                let invocation_wrote = matches!(statement.kind, StatementKind::Invocation { .. })
+                    && self.stdout.len() > stdout_start;
+                if Self::parsed_statement_emits_value(statement) && !invocation_emitted {
                     self.emit_value(value.clone());
                     if self.output_capture_depth == 0
+                        && !invocation_wrote
                         && !self.parsed_statement_writes_stdout(parser, statement)
                     {
                         self.append_stdout(value);

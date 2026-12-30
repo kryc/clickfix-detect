@@ -1917,6 +1917,37 @@ fn script_invocation_and_switch_file_propagate_read_limits() {
 }
 
 #[test]
+fn invoked_virtual_scripts_do_not_duplicate_output() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/input", b"Write-Output one; Write-Output two")
+        .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate("& '/tmp/input'", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["one", "two"]);
+
+    host.add_virtual_file(
+        "/tmp/outer",
+        b"& '/tmp/input'; Write-Host marker; Write-Output three",
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate("& '/tmp/outer'", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["one", "two", "marker", "three"]);
+
+    let result = PowerShellEmulator::new()
+        .emulate("& 'Write-Output' 'direct'", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["direct"]);
+
+    let result = PowerShellEmulator::new()
+        .emulate("& '/tmp/input' | ForEach-Object { $_ }", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["one", "two"]);
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_count_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::FileOptions::default();
