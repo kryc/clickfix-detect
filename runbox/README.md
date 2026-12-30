@@ -168,6 +168,7 @@ commands can resume calls without native recursion; other shapes still use the
 fallback. `FOR /L` ranges are evaluated lazily. Reaching
 the limit stops execution and reports a resource limit; increasing it can
 exhaust the native stack.
+Runbox tests verify that recursive fallback exhaustion interrupts the process.
 Its `copy` and `move` commands recognize destination directories supplied
 by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.

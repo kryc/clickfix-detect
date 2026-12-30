@@ -44,7 +44,7 @@ fn synchronous_batch_native_call_limit_interrupts_the_process() {
         .host_mut()
         .add_virtual_file(
             r"C:\test.bat",
-            b"call :first\ngoto :eof\n:first\nfor %%A in (1) do call :second\nexit /b\n:second\necho later\nexit /b\n",
+            b"call :first\ngoto :eof\n:first\ncmd /c call :second\nexit /b\n:second\necho later\nexit /b\n",
         )
         .unwrap();
     let result = runbox.process_request(ProcessIntent {
