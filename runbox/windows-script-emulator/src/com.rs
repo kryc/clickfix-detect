@@ -109,11 +109,11 @@ pub(crate) fn get(
                             )
                         })?,
                 )
+            } else if let Some(size) = host.virtual_file_size(path) {
+                Some(size)
             } else {
-                host.virtual_file_size(path).or_else(|| {
-                    host.read_file(path, runtime.engine(), depth)
-                        .map(|bytes| bytes.len())
-                })
+                host.try_read_file(path, runtime.engine(), depth)?
+                    .map(|bytes| bytes.len())
             };
             Value::Bool(*position >= size.unwrap_or(0))
         }

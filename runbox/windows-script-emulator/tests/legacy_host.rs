@@ -376,3 +376,46 @@ fn legacy_stream_load_replaces_content_on_success() {
     ).unwrap();
     assert_eq!(output.stdout, ["ABC"]);
 }
+
+#[test]
+fn legacy_end_of_stream_propagates_read_error() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
+    host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator.emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\file.txt", 1);"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    host.1 = true;
+    assert!(matches!(
+        emulator.emulate(
+            "WScript.Echo(input.AtEndOfStream);",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        ),
+        Err(ScriptError::Host(HostError::MemoryLimit))
+    ));
+    host.0
+        .write_file(r"C:\file.txt", b"A", false, Engine::Runbox, 0)
+        .unwrap();
+    let output = emulator
+        .emulate(
+            "WScript.Echo(input.AtEndOfStream); input.Read(1); WScript.Echo(input.AtEndOfStream);",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.stdout, ["false", "true"]);
+}
