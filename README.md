@@ -883,7 +883,10 @@ Detector platform, trace events, causal edges, artifacts, network activity, and
 virtual file and directory records are ClickFix-owned report types, mapped from
 Runbox facts. When present, `virtual_symbolic_links` records live POSIX link
 paths and targets, and `deleted_symbolic_links` retains deleted link targets,
-including the item that exhausts the evidence budget. Binary-inspection and
+including the item that exhausts the evidence budget. `deleted_files` and
+`displaced_files` contain retained file metadata and complete UTF-8 text when
+available, including evidence from interrupted moves. Binary bytes remain
+queryable through Runbox's content accessors, not the JSON report. Binary-inspection and
 script-signature records and their nested metadata are also ClickFix-owned.
 The WASM API returns JSON-compatible plain
 objects and throws JavaScript `Error` objects.

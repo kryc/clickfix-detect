@@ -389,6 +389,34 @@ fn move_stops_before_replacing_a_closed_file_when_evidence_is_exhausted() {
 }
 
 #[test]
+fn snapshots_report_binary_removed_files_without_losing_retained_bytes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/deleted", &[0xff, 0x00])
+        .unwrap();
+    host.add_virtual_file("/tmp/source", b"new").unwrap();
+    host.add_virtual_file("/tmp/target", &[0xfe, 0x01]).unwrap();
+    assert!(host
+        .try_delete_file("/tmp/deleted", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host
+        .move_file("/tmp/source", "/tmp/target", Engine::Runbox, 0)
+        .unwrap());
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.deleted_files[0].metadata.size, 2);
+    assert!(snapshot.deleted_files[0].text.is_none());
+    assert_eq!(snapshot.displaced_files[0].metadata.size, 2);
+    assert!(snapshot.displaced_files[0].text.is_none());
+    assert_eq!(
+        host.deleted_file_content(1).unwrap(),
+        Some(vec![0xff, 0x00])
+    );
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(vec![0xfe, 0x01])
+    );
+}
+
+#[test]
 fn moving_a_hard_link_to_a_script_extension_runs_destination_inspection() {
     let bytes =
         include_bytes!("../../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");

@@ -106,6 +106,15 @@ pub struct DeletedFile {
     pub posix_mode: Option<u16>,
 }
 
+/// Removed-file metadata and complete content when it is UTF-8.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletedFileSnapshot {
+    #[serde(flatten)]
+    pub metadata: DeletedFile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
 /// Metadata for a symbolic link retained after its directory entry is removed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeletedSymbolicLink {
@@ -132,6 +141,15 @@ pub struct DisplacedFile {
     /// False if the evidence budget stopped the move before replacement.
     #[serde(default = "default_true")]
     pub move_completed: bool,
+}
+
+/// Replacement-target metadata and complete content when it is UTF-8.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplacedFileSnapshot {
+    #[serde(flatten)]
+    pub metadata: DisplacedFile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 const fn default_true() -> bool {

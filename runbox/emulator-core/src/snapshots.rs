@@ -1,7 +1,8 @@
 use crate::{
-    content, event_log, DeletedFile, DeletedSymbolicLink, DeletedSymbolicLinkSnapshot,
-    DisplacedFile, HostCheckpoint, HostSnapshot, TraceEvent, UnlinkedFileWrite,
-    VirtualDirectorySnapshot, VirtualFileSnapshot, VirtualHost,
+    content, event_log, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
+    DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, HostCheckpoint,
+    HostSnapshot, TraceEvent, UnlinkedFileWrite, VirtualDirectorySnapshot, VirtualFileSnapshot,
+    VirtualHost,
 };
 
 impl VirtualHost {
@@ -248,6 +249,38 @@ impl VirtualHost {
         self.evidence.read_range(*content_id, offset, length)
     }
 
+    fn retained_file_text(&self, content_id: content::ContentId) -> Option<String> {
+        String::from_utf8(
+            self.evidence
+                .read(content_id)
+                .expect("retained file decompression failed")
+                .expect("retained file evidence exists"),
+        )
+        .ok()
+    }
+
+    fn snapshot_deleted_files(&self) -> Vec<DeletedFileSnapshot> {
+        self.deleted_files
+            .iter()
+            .zip(&self.deleted_file_content)
+            .map(|(metadata, content_id)| DeletedFileSnapshot {
+                metadata: metadata.clone(),
+                text: self.retained_file_text(*content_id),
+            })
+            .collect()
+    }
+
+    fn snapshot_displaced_files(&self) -> Vec<DisplacedFileSnapshot> {
+        self.displaced_files
+            .iter()
+            .zip(&self.displaced_file_content)
+            .map(|(metadata, content_id)| DisplacedFileSnapshot {
+                metadata: metadata.clone(),
+                text: self.retained_file_text(*content_id),
+            })
+            .collect()
+    }
+
     /// # Panics
     ///
     /// Panics if a file cannot be decompressed or allocated.
@@ -338,6 +371,8 @@ impl VirtualHost {
             observables: self.observables.clone(),
             artifacts: self.artifacts.clone(),
             virtual_files,
+            deleted_files: self.snapshot_deleted_files(),
+            displaced_files: self.snapshot_displaced_files(),
             virtual_directories,
             virtual_symbolic_links,
             deleted_symbolic_links,

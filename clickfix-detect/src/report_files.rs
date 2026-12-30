@@ -112,6 +112,56 @@ impl From<emulator_core::VirtualFileSnapshot> for ReportVirtualFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportDeletedFile {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub executable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl From<emulator_core::DeletedFileSnapshot> for ReportDeletedFile {
+    fn from(file: emulator_core::DeletedFileSnapshot) -> Self {
+        Self {
+            id: file.metadata.id,
+            path: file.metadata.path,
+            size: file.metadata.size,
+            sha256: file.metadata.sha256,
+            executable: file.metadata.executable,
+            text: file.text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportDisplacedFile {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub executable: bool,
+    pub move_completed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl From<emulator_core::DisplacedFileSnapshot> for ReportDisplacedFile {
+    fn from(file: emulator_core::DisplacedFileSnapshot) -> Self {
+        Self {
+            id: file.metadata.id,
+            path: file.metadata.path,
+            size: file.metadata.size,
+            sha256: file.metadata.sha256,
+            executable: file.metadata.executable,
+            move_completed: file.metadata.move_completed,
+            text: file.text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportVirtualDirectory {
     pub path: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -173,6 +223,18 @@ pub(crate) fn map_artifacts(artifacts: Vec<emulator_core::Artifact>) -> Vec<Repo
 
 pub(crate) fn map_files(files: Vec<emulator_core::VirtualFileSnapshot>) -> Vec<ReportVirtualFile> {
     files.into_iter().map(ReportVirtualFile::from).collect()
+}
+
+pub(crate) fn map_deleted_files(
+    files: Vec<emulator_core::DeletedFileSnapshot>,
+) -> Vec<ReportDeletedFile> {
+    files.into_iter().map(Into::into).collect()
+}
+
+pub(crate) fn map_displaced_files(
+    files: Vec<emulator_core::DisplacedFileSnapshot>,
+) -> Vec<ReportDisplacedFile> {
+    files.into_iter().map(Into::into).collect()
 }
 
 pub(crate) fn map_directories(

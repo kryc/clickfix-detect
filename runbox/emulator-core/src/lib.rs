@@ -52,10 +52,11 @@ pub use environment::EnvironmentSnapshot;
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use extended_attributes::AccountedAttributeNames;
 pub use file_models::{
-    Artifact, ArtifactKind, DeletedFile, DeletedSymbolicLink, DeletedSymbolicLinkSnapshot,
-    DisplacedFile, UnlinkedFileWrite, VirtualDirectoryAttributes, VirtualDirectorySnapshot,
-    VirtualExtendedAttributeSnapshot, VirtualFileAttributes, VirtualFileSnapshot,
-    VirtualSymbolicLinkSnapshot, VirtualTimestamps, VirtualVolume,
+    Artifact, ArtifactKind, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
+    DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, UnlinkedFileWrite,
+    VirtualDirectoryAttributes, VirtualDirectorySnapshot, VirtualExtendedAttributeSnapshot,
+    VirtualFileAttributes, VirtualFileSnapshot, VirtualSymbolicLinkSnapshot, VirtualTimestamps,
+    VirtualVolume,
 };
 pub use host::{with_execution, Host};
 pub use network::{
