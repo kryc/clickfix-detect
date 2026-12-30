@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate PowerShell .NET string helpers from the main dispatcher.
 - Preserve the `char[]` type returned by PowerShell ToCharArray.
 - Use whitespace separators for PowerShell Split with no arguments.
 - Correct and account PowerShell TrimStart and TrimEnd results.
