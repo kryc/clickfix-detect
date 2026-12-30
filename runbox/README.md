@@ -140,6 +140,8 @@ Positioned text writes on those hosts propagate read errors and reserve their
 staging buffers before replacing file contents.
 When a host does not provide file sizes, text-stream opens propagate existence
 read errors instead of treating an unreadable file as missing.
+Windows Script file copies propagate source-read failures and retain the
+source buffer's reservation while writing the destination.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

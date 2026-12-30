@@ -266,3 +266,49 @@ fn legacy_open_with_unknown_size_distinguishes_existing_and_missing_files() {
     assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"ABC"[..]));
     assert_eq!(host.0.virtual_file(r"C:\new.txt"), Some(&b""[..]));
 }
+
+#[test]
+fn legacy_copy_propagates_read_errors_without_overwriting_destination() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
+    host.0.add_virtual_file(r"C:\source.txt", b"ABC").unwrap();
+    host.0.add_virtual_file(r"C:\dest.txt", b"old").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    assert!(matches!(
+        emulator.emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); f.CopyFile("C:\\source.txt", "C:\\dest.txt");"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        ),
+        Err(ScriptError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.0.virtual_file(r"C:\dest.txt"), Some(&b"old"[..]));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn legacy_copy_succeeds_at_source_buffer_limit() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(3),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
+    host.0.add_virtual_file(r"C:\source.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator.emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject"); f.CopyFile("C:\\source.txt", "C:\\dest.txt");"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    assert_eq!(host.0.virtual_file(r"C:\dest.txt"), Some(&b"ABC"[..]));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}

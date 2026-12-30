@@ -749,16 +749,34 @@ fn read_legacy_text_file(
     engine: emulator_core::Engine,
     depth: usize,
 ) -> Result<emulator_core::ReservedFileHandleRead, ScriptError> {
+    Ok(read_file_reserved(host, path, engine, depth)?.unwrap_or_default())
+}
+
+fn read_file_reserved(
+    host: &mut dyn Host,
+    path: &str,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> Result<Option<emulator_core::ReservedFileHandleRead>, ScriptError> {
     match host.try_read_file_reserved(path, engine, depth) {
-        Ok(result) => Ok(result.unwrap_or_default()),
+        Ok(result) => Ok(result),
         Err(emulator_core::HostError::UnsupportedOperation) => {
-            let bytes = host.try_read_file(path, engine, depth)?.unwrap_or_default();
+            let Some(bytes) = host.try_read_file(path, engine, depth)? else {
+                return Ok(None);
+            };
             let reservation = host
                 .memory_budget()
                 .map(|budget| budget.reserve(bytes.capacity()))
                 .transpose()
-                .map_err(|_| text_stream_memory_error(host, engine, depth))?;
-            Ok((bytes, reservation))
+                .map_err(|_| {
+                    host.record_resource_limit(
+                        engine,
+                        depth,
+                        "virtual file read memory limit reached",
+                    );
+                    emulator_core::HostError::MemoryLimit
+                })?;
+            Ok(Some((bytes, reservation)))
         }
         Err(error) => Err(error.into()),
     }
@@ -1054,7 +1072,8 @@ fn copy_virtual(
     runtime: &Runtime,
     depth: usize,
 ) -> Result<(), ScriptError> {
-    if let Some(bytes) = host.read_file(source, runtime.engine(), depth) {
+    if let Some((bytes, _reservation)) = read_file_reserved(host, source, runtime.engine(), depth)?
+    {
         host.write_file(destination, &bytes, false, runtime.engine(), depth)?;
         emulator_core::copy_file_alternate_streams(
             host,
