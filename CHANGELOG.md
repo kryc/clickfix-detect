@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 units for case-folded literal split and replace patterns without marker exceptions.
+
 - Centralize virtual-file accounting helpers used by deletion and moves.
 
 - Preserve denied-input evidence for non-reading Bash redirections.

@@ -555,7 +555,6 @@ impl PowerShellEmulator {
                     && pattern
                         .chars()
                         .all(|character| !".^$|?*+()[]{}\\".contains(character))
-                    && crate::dotnet::folded_surrogate_marker(&pattern).is_some()
                     && !replacement.contains('$')
                 {
                     if let Ok(regex) = regex::RegexBuilder::new(&pattern)
@@ -635,7 +634,6 @@ impl PowerShellEmulator {
                         && pattern
                             .chars()
                             .all(|character| !".^$|?*+()[]{}\\".contains(character))
-                        && crate::dotnet::folded_surrogate_marker(&pattern).is_some()
                     {
                         if let Ok(regex) = regex::RegexBuilder::new(&pattern)
                             .case_insensitive(true)

@@ -124,16 +124,14 @@ conversion of non-string format values is not yet comprehensively accounted.
 The `-split` operator accounts for its result array and string contents; its
 input conversion and regex allocations are not yet comprehensively accounted.
 Literal `-split` separators preserve isolated UTF-16 units with Unicode case
-folding; `-csplit` supports Unicode literals. Case-insensitive patterns
-containing all of U+E000, U+E001, U+E002 and U+FFFD use the lossy fallback, as
-do other regex separator forms.
+folding; `-csplit` supports Unicode literals. Other regex separator forms use
+the lossy fallback.
 The `-replace` operator accounts for literal and capture-reference replacement
 results, including invalid-regex fallback; regex and input-conversion allocations
 are not yet comprehensively accounted. Literal `-creplace` patterns and
 case-folded literal `-replace` patterns preserve isolated UTF-16 string and
-character units when replacements contain no `$`. The same marker-collision
-exception as `-split` applies; other regex replacements still use lossy text
-conversion.
+character units when replacements contain no `$`. Other regex replacements
+still use lossy text conversion.
 `Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple

@@ -4456,8 +4456,8 @@ fn case_insensitive_replacement_character_literals_do_not_match_surrogates() {
          $parts = $s -split '\u{e000}�'; ($parts[0] + $parts[1]) -eq '🦀'; \
          $r = $s -replace '\u{e000}�', ''; $r -eq '🦀'; \
          $p = '\u{e000}\u{e001}\u{e002}�'; $s = $h + $p + $l; \
-         $parts = $s -split $p; $parts.Length; $parts[0] -eq '�'; \
-         $r = $s -replace $p, ''; $r -eq '��'",
+         $parts = $s -split $p; $parts.Length; ($parts[0] + $parts[1]) -eq '🦀'; \
+         $r = $s -replace $p, ''; $r -eq '🦀'",
     );
     assert_eq!(
         stdout,

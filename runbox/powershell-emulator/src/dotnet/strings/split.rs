@@ -22,17 +22,17 @@ enum Separators<'a> {
 pub(super) struct FoldedMatches<'a> {
     regex: &'a regex::Regex,
     text: &'a str,
-    surrogate_marker: char,
     units: std::char::DecodeUtf16<std::iter::Copied<std::slice::Iter<'a, u16>>>,
     byte_position: usize,
     unit_position: usize,
+    segment_end: Option<usize>,
 }
 
 impl FoldedMatches<'_> {
     fn advance_to(&mut self, position: usize) -> usize {
         while self.byte_position < position {
             let decoded = self.units.next().expect("match is within input");
-            let character = decoded.unwrap_or(self.surrogate_marker);
+            let character = decoded.unwrap_or('\0');
             self.byte_position += character.len_utf8();
             self.unit_position += character.len_utf16();
         }
@@ -45,11 +45,31 @@ impl Iterator for FoldedMatches<'_> {
     type Item = (usize, usize);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let found = self.regex.find_at(self.text, self.byte_position)?;
-        let (start, end) = (found.start(), found.end());
-        let start = self.advance_to(start);
-        let end = self.advance_to(end);
-        Some((start, end - start))
+        // A Unicode literal cannot match across an isolated UTF-16 surrogate.
+        loop {
+            let end = *self.segment_end.get_or_insert_with(|| {
+                let mut end = self.byte_position;
+                for unit in self.units.clone() {
+                    let Ok(character) = unit else {
+                        break;
+                    };
+                    end += character.len_utf8();
+                }
+                end
+            });
+            if let Some(found) = self.regex.find(&self.text[self.byte_position..end]) {
+                let start = self.byte_position + found.start();
+                let end = self.byte_position + found.end();
+                let start = self.advance_to(start);
+                let end = self.advance_to(end);
+                return Some((start, end - start));
+            }
+            if end == self.text.len() {
+                return None;
+            }
+            self.advance_to(end + 1);
+            self.segment_end = None;
+        }
     }
 }
 
@@ -69,18 +89,6 @@ impl Iterator for Separators<'_> {
             Self::Empty => None,
         }
     }
-}
-
-pub(crate) fn folded_surrogate_marker(pattern: &str) -> Option<char> {
-    // These characters have no case fold, so an absent marker cannot match a literal pattern.
-    [
-        '\u{e000}',
-        '\u{e001}',
-        '\u{e002}',
-        char::REPLACEMENT_CHARACTER,
-    ]
-    .into_iter()
-    .find(|character| !pattern.contains(*character))
 }
 
 pub(super) fn split_case_insensitive_literal(
@@ -115,9 +123,6 @@ pub(super) fn with_case_insensitive_literal<T>(
     depth: usize,
     action: impl FnOnce(FoldedMatches<'_>, &mut dyn Host) -> Result<T, PowerShellError>,
 ) -> Result<T, PowerShellError> {
-    let marker = folded_surrogate_marker(regex.as_str()).ok_or_else(|| {
-        PowerShellError::Evaluation("no surrogate marker available for literal matching".into())
-    })?;
     let error = |host: &mut dyn Host| {
         host.record_resource_limit(
             Engine::PowerShell,
@@ -128,7 +133,7 @@ pub(super) fn with_case_insensitive_literal<T>(
     };
     let size = std::char::decode_utf16(units.iter().copied())
         .try_fold(0usize, |size, unit| {
-            size.checked_add(unit.unwrap_or(marker).len_utf8())
+            size.checked_add(unit.unwrap_or('\0').len_utf8())
         })
         .ok_or_else(|| error(host))?;
     let mut reservation = host
@@ -143,14 +148,14 @@ pub(super) fn with_case_insensitive_literal<T>(
             .grow(text.capacity() - size)
             .map_err(|_| error(host))?;
     }
-    text.extend(std::char::decode_utf16(units.iter().copied()).map(|unit| unit.unwrap_or(marker)));
+    text.extend(std::char::decode_utf16(units.iter().copied()).map(|unit| unit.unwrap_or('\0')));
     let matches = FoldedMatches {
         regex,
         text: &text,
-        surrogate_marker: marker,
         units: std::char::decode_utf16(units.iter().copied()),
         byte_position: 0,
         unit_position: 0,
+        segment_end: None,
     };
     action(matches, host)
 }
@@ -568,7 +573,7 @@ mod tests {
     fn folded_split_matches_regex_boundaries_across_utf16_units() {
         let alphabet = [
             0xd83e, 0xdd80, 0x212a, 0x017f, 0xe9, 0xc9, 0x20, 0x61, 0x6b, 0x4b, 0x73, 0xe000,
-            0xe001, 0xfffd,
+            0xe001, 0xfffd, 0,
         ];
         let mut state = 17u32;
         let mut host = VirtualHost::new(AnalysisLimits::default());
@@ -582,6 +587,8 @@ mod tests {
             "\u{e000}",
             "\u{e000}�",
             "�",
+            "\0",
+            "\0k",
         ] {
             let regex = regex::RegexBuilder::new(pattern)
                 .case_insensitive(true)
@@ -636,6 +643,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn folded_literals_distinguish_nul_from_surrogate_boundaries() {
+        let regex = regex::RegexBuilder::new("\0k")
+            .case_insensitive(true)
+            .build()
+            .unwrap();
+        let units = [
+            0xd800,
+            0,
+            u16::from(b'K'),
+            0xd800,
+            u16::from(b'k'),
+            0,
+            0xdc00,
+            0,
+            u16::from(b'k'),
+        ];
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let matches = with_case_insensitive_literal(&units, &regex, &mut host, 0, |matches, _| {
+            Ok(matches.collect::<Vec<_>>())
+        })
+        .unwrap();
+        assert_eq!(matches, [(1, 2), (7, 2)]);
     }
 
     #[test]
