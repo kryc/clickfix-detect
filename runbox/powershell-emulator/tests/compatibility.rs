@@ -1882,6 +1882,41 @@ fn com_file_reads_respect_resource_limits_and_metadata() {
 }
 
 #[test]
+fn script_invocation_and_switch_file_propagate_read_limits() {
+    for (script, data, expected) in [
+        (
+            "switch -File ('/tmp/input') { 'hit' { 'matched' } }",
+            b"hit".as_slice(),
+            "matched",
+        ),
+        ("& '/tmp/input'", b"Write-Host hit".as_slice(), "hit"),
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(data.len() - 1),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/input", data).unwrap();
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        assert!(
+            matches!(result, Err(PowerShellError::Host(HostError::MemoryLimit))),
+            "{script}: {result:?}"
+        );
+        assert!(host.snapshot().limits_reached > 0);
+
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(data.len()),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/input", data).unwrap();
+        let result = PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, [expected]);
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_count_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::FileOptions::default();

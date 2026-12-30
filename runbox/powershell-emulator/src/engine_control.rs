@@ -9,6 +9,7 @@ use crate::ast::{
     DoStatement, ForStatement, ForeachStatement, IfBranch, IfStatement, Statement, StatementKind,
     SwitchInput, SwitchMatching, SwitchStatement, TryStatement, WhileStatement,
 };
+use crate::engine_support::read_optional_file;
 use crate::parser::ParsedSource;
 
 fn value_from_outputs(mut output: Vec<Value>) -> Value {
@@ -359,7 +360,7 @@ impl PowerShellEmulator {
                 depth + 1,
             );
         }
-        if let Some(bytes) = host.read_file(&target_text, Engine::PowerShell, depth) {
+        if let Some(bytes) = read_optional_file(host, &target_text, depth)? {
             return self.execute_source(&decode_utf8(&bytes), host, depth + 1);
         }
         let origin = if dot_source {
@@ -661,16 +662,15 @@ impl PowerShellEmulator {
             self.eval_expression(parser, parser.text(statement.condition.range), host, depth)?;
         let values = if statement.input == SwitchInput::File {
             let path = value.as_string();
-            host.read_file(&path, Engine::PowerShell, depth)
-                .map_or_else(
-                    || vec![Value::Null],
-                    |bytes| {
-                        decode_utf8(&bytes)
-                            .lines()
-                            .map(|line| Value::String(line.into()))
-                            .collect()
-                    },
-                )
+            read_optional_file(host, &path, depth)?.map_or_else(
+                || vec![Value::Null],
+                |bytes| {
+                    decode_utf8(&bytes)
+                        .lines()
+                        .map(|line| Value::String(line.into()))
+                        .collect()
+                },
+            )
         } else {
             match value {
                 Value::Array(values) | Value::TypedArray { values, .. } => values,

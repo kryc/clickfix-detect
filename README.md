@@ -395,6 +395,8 @@ PowerShell static `File.ReadAllText` and `File.ReadAllBytes` propagate resource
 errors from virtual-file reads.
 PowerShell ADODB streams also propagate read resource errors, while COM
 `FileExists` uses available file metadata without reading contents.
+PowerShell script invocation and `switch -File` also propagate virtual-file
+read resource errors.
 PowerShell scripts read from stdin also count their decoded text against it.
 PowerShell `-File` script text shares the budget with inherited stdin.
 PowerShell `-Command` text is also accounted alongside inherited stdin.
