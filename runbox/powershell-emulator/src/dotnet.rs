@@ -109,6 +109,7 @@ fn construct_object(
                     ("Position".into(), Value::Number(0)),
                 ],
             )
+            .into_shared_stream()
         }
         "io.binaryreader" => object(
             "BinaryReader",
@@ -513,9 +514,14 @@ impl PowerShellEmulator {
             }
             (Value::Bytes(bytes), "reverse") => Value::Bytes(reverse_bytes(bytes)),
             (Value::Bytes(bytes), "toarray") => Value::Bytes(bytes.clone()),
-            (Value::Stream(stream), "toarray") => map_property(&stream.snapshot(), "data")
-                .cloned()
-                .unwrap_or(Value::Null),
+            (Value::Stream(stream), "toarray")
+                if map_type(&stream.snapshot())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("MemoryStream")) =>
+            {
+                map_property(&stream.snapshot(), "data")
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            }
             (Value::Map(values), "toarray")
                 if map_type(values)
                     .is_some_and(|value| value.eq_ignore_ascii_case("MemoryStream")) =>
@@ -806,7 +812,6 @@ fn modeled_type(value: &Value) -> Option<&str> {
     match value {
         Value::Object(value) => Some(value),
         Value::Map(values) => map_type(values),
-        Value::Stream(_) => Some("MemoryStream"),
         _ => None,
     }
 }

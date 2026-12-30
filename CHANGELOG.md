@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Share PowerShell FileStream contents and positions across aliases and binary
+  readers and writers.
 - Share PowerShell memory-stream state across aliases and binary readers and
   writers; serialize stream values as map snapshots.
 - Add shared-position virtual read-write handles with access checks.

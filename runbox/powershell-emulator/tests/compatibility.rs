@@ -320,6 +320,35 @@ fn negative_file_stream_length_does_not_erase_the_file() {
 }
 
 #[test]
+fn file_stream_aliases_and_binary_writer_share_position() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\file", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\file')
+            $alias = $stream
+            $writer = [IO.BinaryWriter]::new($stream)
+            $alias.Position = 1
+            $writer.WriteByte(90)
+            $stream.Position
+            [Convert]::ToBase64String($alias.Data)
+            $stream.Position = 0
+            $reader = [IO.BinaryReader]::new($alias)
+            [Convert]::ToBase64String($reader.ReadBytes(2))
+            $stream.Position
+            $alias.SetLength(2)
+            [Convert]::ToBase64String($stream.Data)
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["2", "QVpD", "QVo=", "2", "QVo="]);
+    assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"AZ"[..]));
+}
+
+#[test]
 fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\file", b"ABCD").unwrap();

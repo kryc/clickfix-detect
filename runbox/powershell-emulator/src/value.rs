@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// Shared identity for an emulated memory stream.
+/// Shared identity for an emulated stream.
 ///
 /// Clones refer to the same mutable stream. Serialization through [`Value`]
 /// captures a map snapshot; deserialization does not restore shared identity.
