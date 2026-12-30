@@ -175,6 +175,15 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn create_empty_file_exclusive(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<bool>, HostError> {
+        self.host.create_empty_file_exclusive(path, engine, depth)
+    }
+
     fn memory_budget(&self) -> Option<&emulator_core::memory::MemoryBudget> {
         self.host.memory_budget()
     }

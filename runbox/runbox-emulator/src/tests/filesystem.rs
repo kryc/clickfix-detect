@@ -9,6 +9,14 @@ fn powershell_temporary_files_use_posix_tmpdir_through_dispatch() {
             Runbox::new_linux(AnalysisLimits::default())
         };
         runbox.host_mut().set_environment("TMPDIR", "/tmp/custom");
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/custom/emulator-0001.tmp", b"preserve")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_directory("/tmp/custom/emulator-0002.tmp")
+            .unwrap();
         let intent = ProcessIntent {
             program: "powershell".into(),
             args: vec!["-Command".into(), "New-TemporaryFile".into()],
@@ -32,9 +40,16 @@ fn powershell_temporary_files_use_posix_tmpdir_through_dispatch() {
         };
         assert_eq!(result.exit_code, 0);
         assert_eq!(
-            runbox.host().virtual_file("/tmp/custom/emulator-0001.tmp"),
+            runbox.host().virtual_file("/tmp/custom/emulator-0003.tmp"),
             Some(b"".as_slice())
         );
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/custom/emulator-0001.tmp"),
+            Some(b"preserve".as_slice())
+        );
+        assert!(runbox
+            .host()
+            .directory_exists("/tmp/custom/emulator-0002.tmp"));
     }
 }
 

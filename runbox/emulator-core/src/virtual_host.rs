@@ -739,6 +739,22 @@ impl Host for VirtualHost {
         self.write_file_internal(path, bytes, append, engine, depth, false)
     }
 
+    fn create_empty_file_exclusive(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<bool>, HostError> {
+        self.check_analysis_limit()?;
+        self.check_path_search(path)?;
+        let normalized = self.normalize_path(path);
+        if self.is_file_path(&normalized) || self.directories.contains_key(&normalized) {
+            return Ok(Some(false));
+        }
+        self.write_file_internal(path, &[], false, engine, depth, false)?;
+        Ok(Some(true))
+    }
+
     fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>> {
         self.try_read_file(path, engine, depth).ok().flatten()
     }

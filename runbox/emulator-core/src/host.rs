@@ -115,6 +115,23 @@ pub trait Host {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError>;
+
+    /// Atomically create an empty file without replacing an existing entry.
+    ///
+    /// Returns `Some(false)` if a file or directory already occupies the path,
+    /// or `None` if the host does not support exclusive creation.
+    ///
+    /// # Errors
+    ///
+    /// Returns path, access, or resource errors without replacing an entry.
+    fn create_empty_file_exclusive(
+        &mut self,
+        _path: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<Option<bool>, HostError> {
+        Ok(None)
+    }
     /// Writes a virtual file and records typed causal edges from its sources.
     ///
     /// # Errors

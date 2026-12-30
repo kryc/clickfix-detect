@@ -204,7 +204,6 @@ impl PowerShellEmulator {
                 }
             }
             "new-temporaryfile" => {
-                self.temporary_file_counter = self.temporary_file_counter.saturating_add(1);
                 let temp = if host.platform() == emulator_core::HostPlatform::Windows {
                     format!(
                         "{}\\",
@@ -215,9 +214,31 @@ impl PowerShellEmulator {
                 } else {
                     crate::dotnet::temporary_path(host)
                 };
-                let path = format!("{temp}emulator-{:04}.tmp", self.temporary_file_counter);
-                host.write_file(&path, b"", false, Engine::PowerShell, depth)?;
-                Some(Self::file_item(&path, 0, false))
+                loop {
+                    self.temporary_file_counter =
+                        self.temporary_file_counter.checked_add(1).ok_or_else(|| {
+                            PowerShellError::Evaluation("temporary file counter exhausted".into())
+                        })?;
+                    let path = format!("{temp}emulator-{:04}.tmp", self.temporary_file_counter);
+                    match host.create_empty_file_exclusive(&path, Engine::PowerShell, depth)? {
+                        Some(true) => break Some(Self::file_item(&path, 0, false)),
+                        Some(false) => host.consume_step(
+                            Engine::PowerShell,
+                            depth,
+                            "finding an unused temporary file name",
+                        )?,
+                        None => {
+                            host.unsupported(
+                                Engine::PowerShell,
+                                depth,
+                                "exclusive temporary-file creation is unavailable",
+                            );
+                            return Err(PowerShellError::Evaluation(
+                                "exclusive temporary-file creation is unavailable".into(),
+                            ));
+                        }
+                    }
+                }
             }
             "invoke-item" | "ii" => {
                 let path = self.provider_argument(

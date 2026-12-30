@@ -6,6 +6,33 @@ mod memory_limits;
 mod metadata;
 mod timestamps;
 
+#[test]
+fn exclusive_empty_file_creation_preserves_occupied_entries() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    for path in ["/tmp/file", "/tmp/dir"] {
+        assert_eq!(
+            host.create_empty_file_exclusive(path, Engine::Runbox, 0)
+                .unwrap(),
+            Some(false)
+        );
+    }
+    assert_eq!(host.virtual_file("/tmp/file"), Some(b"data".as_slice()));
+    assert!(host.directory_exists("/tmp/dir"));
+    assert_eq!(
+        host.create_empty_file_exclusive("/tmp/new", Engine::Runbox, 0)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(host.virtual_file("/tmp/new"), Some(b"".as_slice()));
+    host.set_virtual_directory_mode("/tmp/dir", 0o600).unwrap();
+    assert!(matches!(
+        host.create_empty_file_exclusive("/tmp/dir/new", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

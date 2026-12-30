@@ -7,6 +7,70 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
+fn temporary_files_do_not_replace_existing_files_or_directories() {
+    for (mut host, directory, first, second, expected) in [
+        (
+            VirtualHost::new(AnalysisLimits::default()),
+            r"C:\Temp",
+            r"C:\Temp\emulator-0001.tmp",
+            r"C:\Temp\emulator-0002.tmp",
+            r"c:\temp\emulator-0003.tmp",
+        ),
+        (
+            VirtualHost::linux(AnalysisLimits::default()),
+            "/tmp",
+            "/tmp/emulator-0001.tmp",
+            "/tmp/emulator-0002.tmp",
+            "/tmp/emulator-0003.tmp",
+        ),
+        (
+            VirtualHost::macos(AnalysisLimits::default()),
+            "/tmp",
+            "/tmp/emulator-0001.tmp",
+            "/tmp/emulator-0002.tmp",
+            "/tmp/emulator-0003.tmp",
+        ),
+    ] {
+        host.set_environment("TEMP", directory);
+        host.set_environment("TMPDIR", directory);
+        host.add_virtual_file(first, b"preserve").unwrap();
+        host.add_virtual_directory(second).unwrap();
+        let mut emulator = PowerShellEmulator::new();
+        let item = run(&mut emulator, &mut host, "New-TemporaryFile").unwrap();
+        assert_eq!(property(&item, "FullName"), &Value::String(expected.into()));
+        assert_eq!(host.virtual_file(first), Some(b"preserve".as_slice()));
+        assert!(host.directory_exists(second));
+        assert_eq!(host.virtual_file(expected), Some(b"".as_slice()));
+    }
+}
+
+#[test]
+fn temporary_file_collisions_consume_the_execution_budget() {
+    let limits = AnalysisLimits {
+        max_steps: 20,
+        ..AnalysisLimits::default()
+    };
+    let mut host = VirtualHost::linux(limits);
+    for number in 1..=25 {
+        host.add_virtual_file(&format!("/tmp/emulator-{number:04}.tmp"), b"keep")
+            .unwrap();
+    }
+    let error = PowerShellEmulator::new()
+        .emulate("New-TemporaryFile", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Host(emulator_core::HostError::StepLimit)
+    ));
+    for number in 1..=25 {
+        assert_eq!(
+            host.virtual_file(&format!("/tmp/emulator-{number:04}.tmp")),
+            Some(b"keep".as_slice())
+        );
+    }
+}
+
+#[test]
 fn temporary_files_use_posix_tmpdir_and_separators() {
     for mut host in [
         VirtualHost::linux(AnalysisLimits::default()),
