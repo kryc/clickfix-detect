@@ -84,6 +84,30 @@ fn integer_addition_promotes_past_int32_maximum() {
 }
 
 #[test]
+fn integer_arithmetic_preserves_large_values() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for (script, expected) in [
+        (
+            "9223372036854775807 - 1",
+            powershell_emulator::Value::Int64(i64::MAX - 1),
+        ),
+        (
+            "9007199254740993 * 1",
+            powershell_emulator::Value::Int64(9_007_199_254_740_993),
+        ),
+        (
+            "2147483647 * 2",
+            powershell_emulator::Value::Float(4_294_967_294.0),
+        ),
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.last_value, Some(expected), "{script}");
+    }
+}
+
+#[test]
 fn create_new_existing_file_does_not_read_contents() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),

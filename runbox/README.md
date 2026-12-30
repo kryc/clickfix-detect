@@ -80,7 +80,8 @@ allocation is not fallible.
 PowerShell string `Contains`, `StartsWith` and `EndsWith` use case-sensitive
 matching by default; .NET comparison-mode and culture overloads are not modeled.
 PowerShell integer addition promotes overflowing 32-bit and 64-bit results to
-floating point.
+floating point. Integer subtraction and multiplication preserve 64-bit
+precision until their result requires floating-point promotion.
 Symbolic `chmod` clauses without a class use the current process umask;
 assignment clears existing permissions before applying the mask. Runbox carries
 the mask in process handoffs and applies it to virtual content and directory
