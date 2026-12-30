@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Use stable virtual handles for PowerShell FileStream reads, writes and
+  resizing, preserving moved-file identity and unlinked-write evidence.
 - Share PowerShell FileStream contents and positions across aliases and binary
   readers and writers.
 - Share PowerShell memory-stream state across aliases and binary readers and

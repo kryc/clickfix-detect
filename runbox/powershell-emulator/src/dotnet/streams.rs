@@ -1,4 +1,5 @@
 use super::{map_type, stream_data, Engine, Host, PowerShellEmulator, PowerShellError, Value};
+use emulator_core::VirtualWriteLease;
 use std::collections::BTreeMap;
 
 fn stream_limit_error(host: &mut dyn Host, depth: usize, message: &str) -> PowerShellError {
@@ -64,15 +65,33 @@ fn stream_write_bytes(method: &str, args: &[Value]) -> Result<Vec<u8>, PowerShel
     Ok(bytes[offset..offset + count].to_vec())
 }
 
+fn read_handle_data(
+    host: &mut dyn Host,
+    lease: &VirtualWriteLease,
+) -> Result<Vec<u8>, PowerShellError> {
+    let handle = lease.handle();
+    let invalid = || PowerShellError::Evaluation("invalid file stream handle".into());
+    let length = host.virtual_write_handle_size(handle).ok_or_else(invalid)?;
+    if !host.seek_virtual_file_write_handle(handle, 0) {
+        return Err(invalid());
+    }
+    host.read_virtual_file_write_handle(handle, length)?
+        .ok_or_else(invalid)
+}
+
 fn write_stream_data(
     values: &BTreeMap<String, Value>,
     method: &str,
     args: &[Value],
+    lease: Option<&VirtualWriteLease>,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<(Vec<u8>, i64), PowerShellError> {
-    let mut data = stream_data(values);
     let bytes = stream_write_bytes(method, args)?;
+    let mut data = match lease {
+        Some(lease) => read_handle_data(host, lease)?,
+        None => stream_data(values),
+    };
     let position = values
         .get("Position")
         .and_then(Value::as_i64)
@@ -87,13 +106,111 @@ fn write_stream_data(
         data.resize(length, 0);
         data[position..end].copy_from_slice(&bytes);
     }
-    persist_file_stream(values, &data, host, depth)?;
+    if let Some(lease) = lease {
+        let handle = lease.handle();
+        if !host.seek_virtual_file_write_handle(handle, position)
+            || !host.write_virtual_file_handle(handle, &bytes, Engine::PowerShell, depth)?
+        {
+            return Err(PowerShellError::Evaluation(
+                "invalid file stream handle".into(),
+            ));
+        }
+    } else {
+        persist_file_stream(values, &data, host, depth)?;
+    }
     Ok((data, i64::try_from(end).unwrap_or(i64::MAX)))
+}
+
+fn resize_stream_data(
+    values: &BTreeMap<String, Value>,
+    lease: Option<&VirtualWriteLease>,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(Vec<u8>, i64), PowerShellError> {
+    let length = args
+        .first()
+        .and_then(Value::as_i64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| PowerShellError::Evaluation("invalid stream length".into()))?;
+    let mut data = match lease {
+        Some(lease) => read_handle_data(host, lease)?,
+        None => stream_data(values),
+    };
+    reserve_stream_length(&mut data, length, host, depth)?;
+    data.resize(length, 0);
+    if let Some(lease) = lease {
+        if !host.set_virtual_file_write_handle_len(
+            lease.handle(),
+            length,
+            Engine::PowerShell,
+            depth,
+        )? {
+            return Err(PowerShellError::Evaluation(
+                "invalid file stream handle".into(),
+            ));
+        }
+    } else {
+        persist_file_stream(values, &data, host, depth)?;
+    }
+    let position = values
+        .get("Position")
+        .and_then(Value::as_i64)
+        .unwrap_or_default()
+        .min(i64::try_from(length).unwrap_or(i64::MAX));
+    Ok((data, position))
+}
+
+fn file_lease(value: &Value) -> Option<VirtualWriteLease> {
+    match value {
+        Value::Stream(stream) => stream.file_lease(),
+        _ => None,
+    }
+}
+
+fn write_target<'a>(
+    receiver: &'a Value,
+    values: &'a BTreeMap<String, Value>,
+) -> (&'a Value, Option<BTreeMap<String, Value>>) {
+    match values.get("Stream") {
+        Some(value @ Value::Stream(stream))
+            if map_type(values).is_some_and(|name| name.eq_ignore_ascii_case("BinaryWriter")) =>
+        {
+            (value, Some(stream.snapshot()))
+        }
+        _ => (receiver, None),
+    }
+}
+
+fn file_length(receiver: &Value, host: &dyn Host) -> Result<Option<usize>, PowerShellError> {
+    file_lease(receiver)
+        .map(|lease| {
+            host.virtual_write_handle_size(lease.handle())
+                .ok_or_else(|| PowerShellError::Evaluation("invalid file stream handle".into()))
+        })
+        .transpose()
+}
+
+fn close_file_stream(receiver: &Value, host: &mut dyn Host) -> Result<(), PowerShellError> {
+    if let Value::Stream(stream) = receiver {
+        if let Some(lease) = stream.file_lease() {
+            if host.virtual_write_handle_size(lease.handle()).is_none() {
+                return Err(PowerShellError::Evaluation(
+                    "invalid file stream handle".into(),
+                ));
+            }
+        }
+        if let Some(lease) = stream.close_file() {
+            host.close_virtual_file_write_handle(lease.handle());
+        }
+    }
+    Ok(())
 }
 
 fn stream_seek_position(
     values: &BTreeMap<String, Value>,
     args: &[Value],
+    file_length: Option<usize>,
 ) -> Result<i64, PowerShellError> {
     let offset = args.first().and_then(Value::as_i64).unwrap_or_default();
     let origin = args.get(1).map_or(Some(0), |value| {
@@ -112,7 +229,8 @@ fn stream_seek_position(
             .get("Position")
             .and_then(Value::as_i64)
             .unwrap_or_default(),
-        Some(2) => i64::try_from(stream_data(values).len()).unwrap_or(i64::MAX),
+        Some(2) => i64::try_from(file_length.unwrap_or_else(|| stream_data(values).len()))
+            .unwrap_or(i64::MAX),
         _ => return Err(PowerShellError::Evaluation("invalid seek origin".into())),
     };
     base.checked_add(offset)
@@ -126,7 +244,8 @@ impl PowerShellEmulator {
         receiver_expression: &str,
         values: &BTreeMap<String, Value>,
         count: usize,
-    ) -> Value {
+        host: &mut dyn Host,
+    ) -> Result<Value, PowerShellError> {
         let mut stream = values.get("Stream").cloned().unwrap_or(Value::Null);
         let position_value = match &stream {
             Value::Map(properties) => properties.get("Position"),
@@ -142,6 +261,30 @@ impl PowerShellEmulator {
             .and_then(Value::as_i64)
             .and_then(|value| usize::try_from(value).ok())
             .unwrap_or_default();
+        if let Value::Stream(shared) = &stream {
+            if shared.file_is_closed() {
+                return Err(PowerShellError::Evaluation("file stream is closed".into()));
+            }
+            if let Some(lease) = shared.file_lease() {
+                let handle = lease.handle();
+                if !host.seek_virtual_file_write_handle(handle, position) {
+                    return Err(PowerShellError::Evaluation(
+                        "invalid file stream handle".into(),
+                    ));
+                }
+                let bytes = host
+                    .read_virtual_file_write_handle(handle, count)?
+                    .ok_or_else(|| {
+                        PowerShellError::Evaluation("invalid file stream handle".into())
+                    })?;
+                let next = position.saturating_add(bytes.len());
+                shared.update([(
+                    "Position".into(),
+                    Value::Number(i64::try_from(next).unwrap_or(i64::MAX)),
+                )]);
+                return Ok(Value::Bytes(bytes));
+            }
+        }
         let data = stream_data(values);
         let start = position.min(data.len());
         let end = start.saturating_add(count).min(data.len());
@@ -155,7 +298,7 @@ impl PowerShellEmulator {
             }
             _ => self.update_dotnet_properties(receiver_expression, [("Position".into(), next)]),
         }
-        Value::Bytes(data[start..end].to_vec())
+        Ok(Value::Bytes(data[start..end].to_vec()))
     }
 
     fn update_stream_properties(
@@ -185,6 +328,11 @@ impl PowerShellEmulator {
             _ => None,
         };
         let effective = snapshot.as_ref().unwrap_or(receiver);
+        if let Value::Stream(stream) = receiver {
+            if stream.file_is_closed() && !matches!(method, "close" | "dispose") {
+                return Err(PowerShellError::Evaluation("file stream is closed".into()));
+            }
+        }
         let value = match (effective, method) {
             (Value::Map(values), "write" | "writebyte")
                 if map_type(values).is_some_and(|value| {
@@ -194,20 +342,19 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
-                let nested = match values.get("Stream") {
-                    Some(value @ Value::Stream(stream))
-                        if map_type(values)
-                            .is_some_and(|name| name.eq_ignore_ascii_case("BinaryWriter")) =>
-                    {
-                        Some((value, stream.snapshot()))
+                let (target, snapshot) = write_target(receiver, values);
+                let values = snapshot.as_ref().unwrap_or(values);
+                if let Value::Stream(stream) = target {
+                    if stream.file_is_closed() {
+                        return Err(PowerShellError::Evaluation("file stream is closed".into()));
                     }
-                    _ => None,
-                };
-                let values = nested.as_ref().map_or(values, |(_, snapshot)| snapshot);
-                let (data, end) = write_stream_data(values, method, args, host, depth)?;
+                }
+                let lease = file_lease(target);
+                let (data, end) =
+                    write_stream_data(values, method, args, lease.as_ref(), host, depth)?;
                 self.update_stream_properties(
                     receiver_expression,
-                    nested.as_ref().map_or(receiver, |(value, _)| value),
+                    target,
                     [
                         ("Data".into(), Value::Bytes(data)),
                         ("Position".into(), Value::Number(end)),
@@ -224,7 +371,7 @@ impl PowerShellEmulator {
                     .and_then(Value::as_i64)
                     .and_then(|value| usize::try_from(value).ok())
                     .ok_or_else(|| PowerShellError::Evaluation("invalid read count".into()))?;
-                self.binary_reader_read(receiver_expression, values, count)
+                self.binary_reader_read(receiver_expression, values, count, host)?
             }
             (Value::Map(values), "seek")
                 if map_type(values).is_some_and(|value| {
@@ -234,7 +381,8 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
-                let position = stream_seek_position(values, args)?;
+                let file_length = file_length(receiver, host)?;
+                let position = stream_seek_position(values, args, file_length)?;
                 self.update_stream_properties(
                     receiver_expression,
                     receiver,
@@ -250,20 +398,9 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
-                let length = args
-                    .first()
-                    .and_then(Value::as_i64)
-                    .and_then(|value| usize::try_from(value).ok())
-                    .ok_or_else(|| PowerShellError::Evaluation("invalid stream length".into()))?;
-                let mut data = stream_data(values);
-                reserve_stream_length(&mut data, length, host, depth)?;
-                data.resize(length, 0);
-                persist_file_stream(values, &data, host, depth)?;
-                let position = values
-                    .get("Position")
-                    .and_then(Value::as_i64)
-                    .unwrap_or_default()
-                    .min(i64::try_from(length).unwrap_or(i64::MAX));
+                let lease = file_lease(receiver);
+                let (data, position) =
+                    resize_stream_data(values, lease.as_ref(), args, host, depth)?;
                 self.update_stream_properties(
                     receiver_expression,
                     receiver,
@@ -274,7 +411,13 @@ impl PowerShellEmulator {
                 );
                 Value::Null
             }
-            (Value::Map(_), "close" | "dispose" | "flush") => Value::Null,
+            (Value::Map(values), "close" | "dispose") => {
+                if map_type(values).is_some_and(|name| name.eq_ignore_ascii_case("FileStream")) {
+                    close_file_stream(receiver, host)?;
+                }
+                Value::Null
+            }
+            (Value::Map(_), "flush") => Value::Null,
             _ => return Ok(None),
         };
         Ok(Some(value))

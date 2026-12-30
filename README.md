@@ -71,8 +71,11 @@ PowerShell memory-stream aliases and binary readers and writers share stream
 contents and position. The Rust `Value::Stream` variant has shared identity;
 serialization produces a map snapshot and deserialization does not restore
 that identity. Assignments containing shared streams are rejected to prevent
-reference cycles. PowerShell FileStream aliases also share contents and position;
-file operations still use paths rather than stable open handles.
+reference cycles. PowerShell FileStream aliases also share contents and position.
+For existing readable and writable files, FileStream uses stable virtual handles
+for BinaryReader reads, writes and resizing, including after moves or deletion.
+Hosts without handle support and inaccessible or missing files retain path-based fallback.
+The modeled `Data` property is a snapshot refreshed on writes and resizing.
 Nested single-command cmd groups containing batch calls resume without growing
 the native call stack. Groups with simple command preludes followed by a
 batch call also use bounded-stack continuations, including conditional calls and

@@ -2659,6 +2659,45 @@ fn powershell_new_object_stream_preserves_bytes_through_dispatch() {
 }
 
 #[test]
+fn powershell_file_stream_tracks_moved_files_through_dispatch() {
+    let command = r"$s = [IO.FileStream]::new('C:\source'); Move-Item 'C:\source' 'C:\destination'; $s.WriteByte(90); $s.Close()";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\source", b"ABC")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "powershell.exe".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell file stream move test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(runbox.host().virtual_file(r"C:\source"), None);
+        assert_eq!(
+            runbox.host().virtual_file(r"C:\destination"),
+            Some(&b"ZBC"[..])
+        );
+    }
+}
+
+#[test]
 fn powershell_file_stream_read_limit_propagates_through_dispatch() {
     let command = r"$stream = [IO.FileStream]::new('C:\source')";
     for scheduled in [false, true] {

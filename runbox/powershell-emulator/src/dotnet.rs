@@ -68,6 +68,40 @@ pub(crate) fn webclient_upload(
     })
 }
 
+fn construct_file_stream(
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let path = args.first().map_or_else(String::new, Value::as_string);
+    let data = match host.try_read_file(&path, Engine::PowerShell, depth) {
+        Ok(data) => data.unwrap_or_default(),
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+            Vec::new()
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let lease =
+        match host.lease_virtual_file_read_write(&path, false, false, Engine::PowerShell, depth) {
+            Ok(lease) => lease,
+            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => None,
+            Err(error) => return Err(error.into()),
+        };
+    let stream = object(
+        "FileStream",
+        [
+            ("Path".into(), Value::String(path)),
+            ("Data".into(), Value::Bytes(data)),
+            ("Position".into(), Value::Number(0)),
+        ],
+    )
+    .into_shared_stream();
+    if let (Value::Stream(shared), Some(lease)) = (&stream, lease) {
+        shared.set_file_lease(lease);
+    }
+    Ok(stream)
+}
+
 fn construct_object(
     type_name: &str,
     args: &[Value],
@@ -92,25 +126,7 @@ fn construct_object(
             "StreamReader",
             [("Data".into(), args.first().cloned().unwrap_or(Value::Null))],
         ),
-        "io.filestream" => {
-            let path = args.first().map_or_else(String::new, Value::as_string);
-            let data = match host.try_read_file(&path, Engine::PowerShell, depth) {
-                Ok(data) => data.unwrap_or_default(),
-                Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
-                    Vec::new()
-                }
-                Err(error) => return Err(error.into()),
-            };
-            object(
-                "FileStream",
-                [
-                    ("Path".into(), Value::String(path)),
-                    ("Data".into(), Value::Bytes(data)),
-                    ("Position".into(), Value::Number(0)),
-                ],
-            )
-            .into_shared_stream()
-        }
+        "io.filestream" => construct_file_stream(args, host, depth)?,
         "io.binaryreader" => object(
             "BinaryReader",
             [(

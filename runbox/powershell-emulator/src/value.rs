@@ -1,31 +1,45 @@
+use emulator_core::VirtualWriteLease;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+#[derive(Debug)]
+struct SharedStreamState {
+    properties: BTreeMap<String, Value>,
+    file_lease: Option<VirtualWriteLease>,
+    file_closed: bool,
+}
 
 /// Shared identity for an emulated stream.
 ///
 /// Clones refer to the same mutable stream. Serialization through [`Value`]
 /// captures a map snapshot; deserialization does not restore shared identity.
 #[derive(Debug, Clone)]
-pub struct SharedStream(Arc<Mutex<BTreeMap<String, Value>>>);
+pub struct SharedStream(Arc<Mutex<SharedStreamState>>);
 
 impl SharedStream {
     pub(crate) fn new(properties: BTreeMap<String, Value>) -> Self {
-        Self(Arc::new(Mutex::new(properties)))
+        Self(Arc::new(Mutex::new(SharedStreamState {
+            properties,
+            file_lease: None,
+            file_closed: false,
+        })))
     }
 
     pub(crate) fn snapshot(&self) -> BTreeMap<String, Value> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .properties
             .clone()
     }
 
     pub(crate) fn update(&self, updates: impl IntoIterator<Item = (String, Value)>) {
-        let mut properties = self
+        let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let properties = &mut state.properties;
         for (name, value) in updates {
             let existing = properties
                 .keys()
@@ -34,6 +48,37 @@ impl SharedStream {
                 .unwrap_or(name);
             properties.insert(existing, value);
         }
+    }
+
+    pub(crate) fn set_file_lease(&self, lease: VirtualWriteLease) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .file_lease = Some(lease);
+    }
+
+    pub(crate) fn file_lease(&self) -> Option<VirtualWriteLease> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .file_lease
+            .clone()
+    }
+
+    pub(crate) fn close_file(&self) -> Option<VirtualWriteLease> {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.file_closed = true;
+        state.file_lease.take()
+    }
+
+    pub(crate) fn file_is_closed(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .file_closed
     }
 }
 

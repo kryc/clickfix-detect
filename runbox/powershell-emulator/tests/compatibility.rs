@@ -349,6 +349,185 @@ fn file_stream_aliases_and_binary_writer_share_position() {
 }
 
 #[test]
+fn file_stream_follows_file_identity_after_move() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\source')
+            Move-Item 'C:\Temp\source' 'C:\Temp\destination'
+            $stream.WriteByte(90)
+            [Convert]::ToBase64String($stream.Data)
+            $stream.Position = 0
+            $reader = [IO.BinaryReader]::new($stream)
+            [Convert]::ToBase64String($reader.ReadBytes(2))
+            $stream.SetLength(2)
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["WkJD", "WkI="]);
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), None);
+    assert_eq!(host.virtual_file(r"C:\Temp\destination"), Some(&b"ZB"[..]));
+}
+
+#[test]
+fn file_stream_handles_unlinked_writes_and_close_aliases() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\source')
+            $alias = $stream
+            Remove-Item 'C:\Temp\source'
+            $alias.WriteByte(90)
+            $stream.Close()
+            try { $alias.WriteByte(1); 'unexpected' } catch { 'closed' }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["True", "closed"]);
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), None);
+    assert_eq!(host.unlinked_file_writes().len(), 1);
+    assert_eq!(host.unlinked_file_writes()[0].size, 3);
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn file_stream_write_reflects_external_changes_to_the_open_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\Temp\source')",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    host.write_file(r"C:\Temp\source", b"XYZ", false, Engine::PowerShell, 0)
+        .unwrap();
+    let result = emulator
+        .emulate(
+            r"$stream.WriteByte(65); [Convert]::ToBase64String($stream.Data)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("QVla"));
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"AYZ"[..]));
+}
+
+#[test]
+fn file_stream_handle_limits_and_lifetimes() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    let error = emulator
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\Temp\source'); $other = [IO.FileStream]::new('C:\Temp\source')",
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        PowerShellError::Host(HostError::FileHandleLimit)
+    ));
+    assert_eq!(host.open_virtual_file_count(), Some(1));
+    emulator
+        .emulate(
+            r"$stream.Close(); $other = [IO.FileStream]::new('C:\Temp\source'); $other.Close()",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn file_stream_falls_back_when_no_handle_is_available_for_missing_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    PowerShellEmulator::new()
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\Temp\new'); $stream.WriteByte(65)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\Temp\new"), Some(&b"A"[..]));
+}
+
+#[test]
+fn dropped_file_stream_releases_its_handle_for_reuse() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    {
+        let mut emulator = PowerShellEmulator::new();
+        emulator
+            .emulate(
+                r"$stream = [IO.FileStream]::new('C:\Temp\source')",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(host.open_virtual_file_count(), Some(1));
+    }
+    let lease = host
+        .lease_virtual_file_read_write(r"C:\Temp\source", false, false, Engine::PowerShell, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(host.open_virtual_file_count(), Some(1));
+    assert!(host.close_virtual_file_write_handle(lease.handle()));
+}
+
+#[test]
+fn file_stream_handle_cannot_be_used_or_closed_on_another_host() {
+    let mut first = VirtualHost::new(AnalysisLimits::default());
+    let mut second = VirtualHost::new(AnalysisLimits::default());
+    first.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    second.add_virtual_file(r"C:\Temp\source", b"XYZ").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate(
+            r"$stream = [IO.FileStream]::new('C:\Temp\source')",
+            &mut first,
+            0,
+        )
+        .unwrap();
+    let result = emulator
+        .emulate(
+            r"
+            try { $stream.Seek(0, 0); 'unexpected' } catch { 'seek denied' }
+            try { $stream.WriteByte(65); 'unexpected' } catch { 'write denied' }
+            try { $stream.Close(); 'unexpected' } catch { 'close denied' }
+            ",
+            &mut second,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["seek denied", "write denied", "close denied"]
+    );
+    assert_eq!(first.open_virtual_file_count(), Some(1));
+    emulator.emulate(r"$stream.Close()", &mut first, 0).unwrap();
+    assert_eq!(first.open_virtual_file_count(), Some(0));
+    assert_eq!(second.virtual_file(r"C:\Temp\source"), Some(&b"XYZ"[..]));
+}
+
+#[test]
 fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\file", b"ABCD").unwrap();
