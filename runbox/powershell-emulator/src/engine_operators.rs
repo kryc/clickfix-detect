@@ -125,6 +125,20 @@ fn reserve_array_concatenation(
     Ok(reservation)
 }
 
+#[allow(clippy::cast_precision_loss)]
+fn add_integers(left: i64, right: i64, long: bool) -> Value {
+    left.checked_add(right).map_or_else(
+        || Value::Float(left as f64 + right as f64),
+        |sum| {
+            if long {
+                Value::Int64(sum)
+            } else {
+                Value::Number(sum)
+            }
+        },
+    )
+}
+
 impl PowerShellEmulator {
     pub(crate) fn apply_unary(operator: &str, value: Value) -> Value {
         match operator.to_ascii_lowercase().as_str() {
@@ -215,11 +229,11 @@ impl PowerShellEmulator {
                 (Value::Number(left), Value::Number(right))
                     if i32::try_from(left).is_err() || i32::try_from(right).is_err() =>
                 {
-                    Value::Int64(left + right)
+                    add_integers(left, right, true)
                 }
-                (Value::Number(left), Value::Number(right)) => Value::Number(left + right),
+                (Value::Number(left), Value::Number(right)) => add_integers(left, right, false),
                 (Value::Int64(left), Value::Number(right) | Value::Int64(right))
-                | (Value::Number(left), Value::Int64(right)) => Value::Int64(left + right),
+                | (Value::Number(left), Value::Int64(right)) => add_integers(left, right, true),
                 (Value::Float(left), Value::Float(right)) => Value::Float(left + right),
                 (Value::Number(left) | Value::Int64(left), Value::Float(right)) => {
                     Value::Float(left as f64 + right)
@@ -662,6 +676,23 @@ impl PowerShellEmulator {
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn integer_addition_promotes_on_i64_overflow() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let mut emulator = PowerShellEmulator::new();
+        for (left, right, expected) in [
+            (i64::MAX, 1, 9_223_372_036_854_775_808.0),
+            (i64::MIN, -1, -9_223_372_036_854_775_808.0),
+        ] {
+            assert_eq!(
+                emulator
+                    .apply_binary(Value::Int64(left), "+", Value::Number(right), &mut host, 0)
+                    .unwrap(),
+                Value::Float(expected)
+            );
+        }
+    }
 
     #[test]
     fn array_concatenation_respects_the_accounted_memory_limit() {
