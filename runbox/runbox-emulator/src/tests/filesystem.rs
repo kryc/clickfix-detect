@@ -618,6 +618,32 @@ fn posix_redirections_do_not_write_through_missing_parent_components() {
 }
 
 #[test]
+fn posix_touch_does_not_update_metadata_through_missing_parent_components() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/data", b"evidence")
+            .unwrap();
+        let before = runbox.host().virtual_file_timestamps("/tmp/data");
+        let intent = scheduled_bash("touch -t 200001010000 /tmp/missing/../data");
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_ne!(result.exit_code, 0);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("No such file or directory"));
+        assert_eq!(runbox.host().virtual_file_timestamps("/tmp/data"), before);
+    }
+}
+
+#[test]
 fn posix_external_utilities_check_search_before_parent_components() {
     for (mut runbox, programs) in [
         (

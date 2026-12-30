@@ -639,6 +639,63 @@ fn posix_existing_file_operations_do_not_skip_missing_parents() {
 }
 
 #[test]
+fn posix_metadata_updates_do_not_skip_missing_parents() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/data", b"evidence").unwrap();
+        host.add_virtual_directory("/tmp/directory").unwrap();
+        let file_path = "/tmp/missing/../data";
+        let directory_path = "/tmp/missing/../directory";
+        let timestamps = VirtualTimestamps::at(123);
+        let original_file_time = host.virtual_file_timestamps("/tmp/data");
+        let original_directory_time = host.virtual_directory_timestamps("/tmp/directory");
+        assert!(!host
+            .set_virtual_file_timestamps(file_path, timestamps)
+            .unwrap());
+        assert!(!host.set_virtual_file_mode(file_path, 0o600).unwrap());
+        assert!(!host
+            .set_virtual_file_attributes(
+                file_path,
+                VirtualFileAttributes {
+                    hidden: true,
+                    ..VirtualFileAttributes::default()
+                },
+            )
+            .unwrap());
+        assert!(!host
+            .set_virtual_directory_timestamps(directory_path, timestamps)
+            .unwrap());
+        assert!(!host
+            .set_virtual_directory_mode(directory_path, 0o700)
+            .unwrap());
+        assert!(!host
+            .set_virtual_directory_attributes(
+                directory_path,
+                VirtualDirectoryAttributes {
+                    hidden: true,
+                    ..VirtualDirectoryAttributes::default()
+                },
+            )
+            .unwrap());
+        assert_eq!(
+            host.virtual_file_timestamps("/tmp/data"),
+            original_file_time
+        );
+        assert_eq!(
+            host.virtual_directory_timestamps("/tmp/directory"),
+            original_directory_time
+        );
+        assert_eq!(host.virtual_file_mode("/tmp/data"), Some(0o644));
+        assert_eq!(host.virtual_directory_mode("/tmp/directory"), Some(0o755));
+        host.add_virtual_directory("/tmp/present").unwrap();
+        assert!(host
+            .set_virtual_file_timestamps("/tmp/present/../data", timestamps)
+            .unwrap());
+        assert_eq!(host.virtual_file_timestamps("/tmp/data"), Some(timestamps));
+    }
+}
+
+#[test]
 fn posix_directory_attribute_writes_require_parent_search_permission() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

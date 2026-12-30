@@ -11,9 +11,10 @@ The parent ClickFix workspace uses these crates through local path dependencies.
 Drive-absolute Windows virtual paths resolve `.` and `..` components while
 preserving path spelling for display.
 
-POSIX file reads, writes, handles, deletions, moves and hard links require
-directories traversed before `..` to exist and be searchable. Other filesystem
-operations do not yet uniformly enforce missing intermediate directories.
+POSIX file reads, writes, handles, deletions, moves, hard links and metadata
+updates require directories traversed before `..` to exist and be searchable.
+Other filesystem operations do not yet uniformly enforce missing intermediate
+directories.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against

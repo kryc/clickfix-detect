@@ -54,6 +54,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(file) = self.file_at(&normalized) else {
@@ -111,6 +114,9 @@ impl VirtualHost {
         self.check_analysis_limit()?;
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
+        }
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
         }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
@@ -179,6 +185,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(file) = self.file_at(&normalized) else {
@@ -314,6 +323,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
@@ -360,6 +372,9 @@ impl VirtualHost {
         self.check_analysis_limit()?;
         if mode > 0o7777 {
             return Err(HostError::InvalidFileMode);
+        }
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
         }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
@@ -415,6 +430,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
