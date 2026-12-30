@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Read named streams with PowerShell Get-Content -Stream instead of the default file.
+
 - Keep named-stream reads reserved through the Host trait.
 
 - Expose named-stream operations to interpreter hosts through the Host trait.

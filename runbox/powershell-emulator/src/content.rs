@@ -95,8 +95,10 @@ impl PowerShellEmulator {
                 let path = self.eval_content_path(parser, path_expression, host, depth)?;
                 let target = self.resolve_provider_path(&path);
                 let explicit_encoding = named_or_positional(arguments, &["-encoding"], usize::MAX);
-                let bytes =
-                    self.read_content_file("Get-Content", &target.path, arguments, host, depth)?;
+                let content =
+                    self.read_content_input(parser, &target.path, arguments, host, depth)?;
+                let (bytes, _reservation) =
+                    content.map_or((None, None), |(bytes, guard)| (Some(bytes), guard));
                 let value = bytes.map_or(Value::Null, |bytes| {
                     let encoding = explicit_encoding
                         .map(|value| parse_encoding(Some(value), TextEncoding::Utf8));
@@ -185,6 +187,52 @@ impl PowerShellEmulator {
         };
         self.file_operation_error(
             format!("{command}: {reason}: {path}"),
+            arguments,
+            host,
+            depth,
+        )?;
+        Ok(None)
+    }
+
+    fn read_content_input(
+        &mut self,
+        parser: &ParsedSource,
+        path: &str,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<emulator_core::ReservedAlternateStreamRead>, PowerShellError> {
+        if let Some(expression) = named_or_positional(arguments, &["-stream"], usize::MAX) {
+            let name = self.eval_content_path(parser, expression, host, depth)?;
+            self.read_content_stream(path, &name, arguments, host, depth)
+        } else {
+            Ok(self
+                .read_content_file("Get-Content", path, arguments, host, depth)?
+                .map(|bytes| (bytes, None)))
+        }
+    }
+
+    fn read_content_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<emulator_core::ReservedAlternateStreamRead>, PowerShellError> {
+        let reason = match host.read_alternate_stream_reserved(path, name, depth) {
+            Ok(Some(bytes)) => return Ok(Some(bytes)),
+            Ok(None) | Err(HostError::NotFound) => "stream or path not found",
+            Err(HostError::AccessDenied) => "access denied",
+            Err(HostError::NotDirectory) => "path component is not a directory",
+            Err(HostError::InvalidAlternateStreamName) => "invalid stream name",
+            Err(HostError::UnsupportedPlatform | HostError::UnsupportedOperation) => {
+                "named streams unsupported"
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.file_operation_error(
+            format!("Get-Content: {reason}: {path}:{name}"),
             arguments,
             host,
             depth,

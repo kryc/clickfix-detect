@@ -43,6 +43,38 @@ fn host_trait_named_stream_operations_reach_virtual_host() {
         .unwrap());
 }
 
+#[test]
+fn powershell_get_content_reads_named_stream_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"default")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\file", "name", b"stream value", Engine::Runbox, 0)
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Write-Output (Get-Content 'C:\file' -Stream name -Raw)".into(),
+        ))
+        .unwrap();
+    assert!(result.snapshot.trace.iter().any(|event| {
+        event.kind == EventKind::Output
+            && event
+                .data
+                .get("value")
+                .is_some_and(|value| value == "stream value")
+    }));
+    assert!(!result.snapshot.trace.iter().any(|event| {
+        event.kind == EventKind::Output
+            && event
+                .data
+                .get("value")
+                .is_some_and(|value| value == "default")
+    }));
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

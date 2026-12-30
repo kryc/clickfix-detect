@@ -1048,6 +1048,7 @@ fn common_parameter_takes_value(name: &str) -> bool {
         "-outvariable",
         "-outbuffer",
         "-pipelinevariable",
+        "-stream",
     ]
     .iter()
     .any(|parameter| parameter.starts_with(&name.to_ascii_lowercase()))

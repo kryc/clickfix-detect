@@ -7,6 +7,78 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
+fn get_content_reads_named_stream_not_default_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"default").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "Zone.Identifier",
+        b"first\r\nsecond\r\n",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Get-Content -Stream 'zone.identifier' 'C:\file' -Raw"
+        ),
+        Some(Value::String("first\r\nsecond\r\n".into()))
+    );
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"$stream = 'Zone.Identifier'; Get-Content 'C:\file' -Stream $stream -Tail 1"
+        ),
+        Some(Value::Array(vec![Value::String("second".into())]))
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"default"[..]));
+}
+
+#[test]
+fn get_content_missing_named_stream_obeys_error_action() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"default").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"try { Get-Content 'C:\file' -Stream absent -ErrorAction Stop } catch { Write-Output 'caught' }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+}
+
+#[test]
+fn get_content_reports_unsupported_and_invalid_named_streams() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut linux = VirtualHost::linux(AnalysisLimits::default());
+    linux.add_virtual_file("/tmp/file", b"default").unwrap();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut linux,
+            "try { Get-Content '/tmp/file' -Stream name -ErrorAction Stop } catch { Write-Output 'unsupported' }"
+        ),
+        Some(Value::String("unsupported".into()))
+    );
+    let mut windows = VirtualHost::new(AnalysisLimits::default());
+    windows.add_virtual_file(r"C:\file", b"default").unwrap();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut windows,
+            r"try { Get-Content 'C:\file' -Stream 'bad:name' -ErrorAction Stop } catch { Write-Output 'invalid' }"
+        ),
+        Some(Value::String("invalid".into()))
+    );
+}
+
+#[test]
 fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"\\Server\Share\Folder")
