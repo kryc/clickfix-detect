@@ -28,6 +28,15 @@ pub(crate) enum DotNetDispatch {
     Handled(Value),
 }
 
+fn single_case_mapping(character: char, mut mapping: impl Iterator<Item = char>) -> char {
+    let first = mapping.next().unwrap_or(character);
+    if mapping.next().is_some() {
+        character
+    } else {
+        first
+    }
+}
+
 pub(crate) fn transform_string(
     text: &str,
     method: &str,
@@ -35,9 +44,35 @@ pub(crate) fn transform_string(
     depth: usize,
 ) -> Result<Value, PowerShellError> {
     let text = if method == "trim" { text.trim() } else { text };
+    let transformed = || {
+        text.chars().map(|character| match method {
+            "tolower" | "tolowerinvariant" => {
+                single_case_mapping(character, character.to_lowercase())
+            }
+            "toupper" | "toupperinvariant" => {
+                single_case_mapping(character, character.to_uppercase())
+            }
+            _ => character,
+        })
+    };
+    let size = transformed().try_fold(0usize, |size, character| {
+        size.checked_add(character.len_utf8())
+    });
+    let Some(size) =
+        size.filter(|size| *size <= text.len() || *size <= host.limits().max_artifact_bytes)
+    else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string transformation limit reached",
+        );
+        return Err(PowerShellError::Evaluation(
+            "string transformation limit reached".into(),
+        ));
+    };
     let reservation = host
         .memory_budget()
-        .map(|budget| budget.reserve(text.len()))
+        .map(|budget| budget.reserve(size))
         .transpose();
     let Ok(_reservation) = reservation else {
         host.record_resource_limit(
@@ -48,7 +83,7 @@ pub(crate) fn transform_string(
         return Err(HostError::MemoryLimit.into());
     };
     let mut output = String::new();
-    if output.try_reserve_exact(text.len()).is_err() {
+    if output.try_reserve_exact(size).is_err() {
         host.record_resource_limit(
             Engine::PowerShell,
             depth,
@@ -56,15 +91,7 @@ pub(crate) fn transform_string(
         );
         return Err(HostError::MemoryLimit.into());
     }
-    match method {
-        "tolower" | "tolowerinvariant" => {
-            output.extend(text.chars().map(|character| character.to_ascii_lowercase()));
-        }
-        "toupper" | "toupperinvariant" => {
-            output.extend(text.chars().map(|character| character.to_ascii_uppercase()));
-        }
-        _ => output.push_str(text),
-    }
+    output.extend(transformed());
     Ok(Value::String(output))
 }
 

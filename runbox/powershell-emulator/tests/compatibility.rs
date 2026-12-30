@@ -2776,6 +2776,59 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn dotnet_case_conversion_handles_unicode_letters() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let mut failures = Vec::new();
+    for (expression, expected) in [
+        ("'É'.ToLower()", "é"),
+        ("'É'.ToLowerInvariant()", "é"),
+        ("'é'.ToUpper()", "É"),
+        ("'é'.ToUpperInvariant()", "É"),
+        ("'Ⱥ'.ToLowerInvariant()", "ⱥ"),
+    ] {
+        let result = emulator.emulate(expression, &mut host, 0).unwrap();
+        if result.last_value != Some(powershell_emulator::Value::String(expected.into())) {
+            failures.push(expression);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "incorrect case conversions: {failures:?}"
+    );
+
+    for (limit, succeeds) in [(2, false), (3, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate("'Ⱥ'.ToLowerInvariant()", &mut host, 0);
+        if succeeds {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String("ⱥ".into()))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'Ⱥ'.ToLowerInvariant()", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
 fn string_case_and_trim_respect_accounted_memory() {
     let mut failures = Vec::new();
     for (expression, expected) in [
