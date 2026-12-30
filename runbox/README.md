@@ -131,8 +131,8 @@ Runbox child launch-context, byte-stream, and stdin tests are grouped in
 `runbox-emulator/src/tests/process_{context,io,stdin}.rs`.
 Cooperative Bash pipelines ending in `wc -c` count bytes as they pass through
 the bounded pipe rather than retaining the full pipeline output.
-Bash Base64 file encoding uses reserved input reads and fallible, budgeted
-output allocation.
+Bash Base64 file encoding and decoding use reserved input reads and fallible,
+budgeted intermediate-buffer allocations.
 Windows Script text-stream handling is maintained separately from COM dispatch.
 Leased and unleased text reads have separate implementations behind that dispatch.
 Text-write staging is also separated from stream dispatch.

@@ -11,6 +11,8 @@ move the relevant entries into a dated section.
 
 - Enforce the shared memory limit during Bash Base64 file encoding.
 
+- Enforce the shared memory limit during Bash Base64 file decoding.
+
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
 - Group Runbox process context, stream I/O, and stdin integration tests.
