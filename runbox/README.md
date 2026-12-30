@@ -136,6 +136,8 @@ and lossy-decoding buffers using the shared PowerShell decoder. Retained script
 values are not yet comprehensively accounted.
 On hosts without stable file leases, text reads propagate resource errors and
 account for the input and decoded output instead of treating failures as EOF.
+Positioned text writes on those hosts propagate read errors and reserve their
+staging buffers before replacing file contents.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

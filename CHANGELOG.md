@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve existing files when legacy-host positioned text writes cannot read or stage them.
+
 - Preserve legacy-host text read errors and account for their decoding buffers.
 
 - Account for Windows Script `ReadLine` input chunks and line buffers.

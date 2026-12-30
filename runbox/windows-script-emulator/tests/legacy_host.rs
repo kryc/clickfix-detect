@@ -131,6 +131,80 @@ fn legacy_text_reads_account_for_decoding_and_preserve_position_on_failure() {
                 .unwrap();
             assert_eq!(result.stdout, ["A"]);
         }
+
         assert_eq!(host.memory_budget().unwrap().used(), 0);
     }
+}
+
+#[test]
+fn legacy_positioned_write_preserves_file_on_read_failure() {
+    let mut host = LegacyHost(VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(6),
+        ..AnalysisLimits::default()
+    }));
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator.emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var output = f.CreateTextFile("C:\\file.txt"); output.Write("abc");"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    host.0
+        .write_file(r"C:\file.txt", b"ABCDEFG", false, Engine::Runbox, 0)
+        .unwrap();
+    assert!(matches!(
+        emulator.emulate(
+            "output.Write('Z');",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0
+        ),
+        Err(ScriptError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"ABCDEFG"[..]));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    host.0
+        .write_file(r"C:\file.txt", b"Q", false, Engine::Runbox, 0)
+        .unwrap();
+    emulator
+        .emulate(
+            "output.Write('Z');",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"Q\0\0Z"[..]));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn legacy_positioned_write_preserves_file_on_staging_limit() {
+    let mut host = LegacyHost(VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    }));
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator.emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var output = f.CreateTextFile("C:\\file.txt"); output.Write("abc");"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    host.0
+        .write_file(r"C:\file.txt", b"Q", false, Engine::Runbox, 0)
+        .unwrap();
+    assert!(matches!(
+        emulator.emulate(
+            "output.Write('Z');",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0
+        ),
+        Err(ScriptError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"Q"[..]));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
 }

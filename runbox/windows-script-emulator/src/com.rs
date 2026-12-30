@@ -553,9 +553,23 @@ fn call_text_file(
                 host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
                 end
             } else {
-                let mut bytes = host
-                    .read_file(path, runtime.engine(), depth)
-                    .unwrap_or_default();
+                let (mut bytes, mut reservation) =
+                    read_legacy_text_file(host, path, runtime.engine(), depth)?;
+                if end > bytes.capacity() {
+                    if let Some(reservation) = &mut reservation {
+                        reservation
+                            .grow(end - bytes.capacity())
+                            .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
+                    }
+                    bytes
+                        .try_reserve_exact(end - bytes.len())
+                        .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
+                    if let Some(reservation) = &mut reservation {
+                        reservation
+                            .grow(bytes.capacity() - end)
+                            .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
+                    }
+                }
                 bytes.resize(bytes.len().max(end), 0);
                 bytes[position..end].copy_from_slice(text.as_bytes());
                 host.write_file(path, &bytes, false, runtime.engine(), depth)?;
@@ -591,21 +605,7 @@ fn call_text_file(
                 return Ok(value);
             }
             let (bytes, _input_reservation) =
-                match host.try_read_file_reserved(path, runtime.engine(), depth) {
-                    Ok(result) => result.unwrap_or_default(),
-                    Err(emulator_core::HostError::UnsupportedOperation) => {
-                        let bytes = host
-                            .try_read_file(path, runtime.engine(), depth)?
-                            .unwrap_or_default();
-                        let reservation = host
-                            .memory_budget()
-                            .map(|budget| budget.reserve(bytes.capacity()))
-                            .transpose()
-                            .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
-                        (bytes, reservation)
-                    }
-                    Err(error) => return Err(error.into()),
-                };
+                read_legacy_text_file(host, path, runtime.engine(), depth)?;
             let start = position.min(bytes.len());
             let (end, next) = if matches!(member, "readline" | "skipline") {
                 let end = bytes[start..]
@@ -739,6 +739,27 @@ fn text_stream_memory_error(
 ) -> emulator_core::HostError {
     host.record_resource_limit(engine, depth, "text stream memory limit reached");
     emulator_core::HostError::MemoryLimit
+}
+
+fn read_legacy_text_file(
+    host: &mut dyn Host,
+    path: &str,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> Result<emulator_core::ReservedFileHandleRead, ScriptError> {
+    match host.try_read_file_reserved(path, engine, depth) {
+        Ok(result) => Ok(result.unwrap_or_default()),
+        Err(emulator_core::HostError::UnsupportedOperation) => {
+            let bytes = host.try_read_file(path, engine, depth)?.unwrap_or_default();
+            let reservation = host
+                .memory_budget()
+                .map(|budget| budget.reserve(bytes.capacity()))
+                .transpose()
+                .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            Ok((bytes, reservation))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn read_reserved_text_chunk(
