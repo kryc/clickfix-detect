@@ -740,6 +740,7 @@ impl Runbox {
                 HostError::StepLimit
                     | HostError::ExecutionStepLimit
                     | HostError::DepthLimit { .. }
+                    | HostError::CmdNativeCallLimit { .. }
                     | HostError::InputLimit { .. }
                     | HostError::ChildProcessLimit
                     | HostError::ProcessRecordLimit

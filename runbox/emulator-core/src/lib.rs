@@ -564,6 +564,8 @@ pub enum HostError {
     ExecutionStepLimit,
     #[error("analysis depth {depth} exceeds limit {limit}")]
     DepthLimit { depth: usize, limit: usize },
+    #[error("cmd native batch call depth exceeds limit {limit}")]
+    CmdNativeCallLimit { limit: usize },
     #[error("virtual file limit reached")]
     FileLimit,
     #[error("virtual hard-link limit reached")]

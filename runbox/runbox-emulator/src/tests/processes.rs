@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn synchronous_batch_native_call_limit_interrupts_the_process() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(
+            r"C:\test.bat",
+            b"call :first\ngoto :eof\n:first\nfor %%A in (1) do call :second\nexit /b\n:second\necho later\nexit /b\n",
+        )
+        .unwrap();
+    let result = runbox.process_request(ProcessIntent {
+        program: r"C:\test.bat".into(),
+        args: Vec::new(),
+        command_line: r"C:\test.bat".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    });
+    assert!(matches!(
+        result,
+        Err(emulator_core::HostError::CmdNativeCallLimit { limit: 0 })
+    ));
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+    assert!(runbox.host().snapshot().limits_reached > 0);
+}
+
+#[test]
 fn draining_stops_on_resource_failure_without_discarding_queued_processes() {
     let mut runbox = Runbox::default();
     let request = |program: &str, depth| ProcessIntent {

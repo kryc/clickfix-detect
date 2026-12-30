@@ -8,6 +8,8 @@ pub struct AnalysisLimits {
     pub max_steps: usize,
     pub max_execution_steps: Option<usize>,
     pub max_depth: usize,
+    /// Limit recursive fallback calls in cmd batch execution.
+    pub max_cmd_native_call_depth: usize,
     pub max_loop_iterations: usize,
     pub max_decode_passes: usize,
     pub max_child_processes: usize,
@@ -45,6 +47,7 @@ impl Default for AnalysisLimits {
             max_steps: 20_000,
             max_execution_steps: None,
             max_depth: 12,
+            max_cmd_native_call_depth: 8,
             max_loop_iterations: 1_000,
             max_decode_passes: 12,
             max_child_processes: 64,

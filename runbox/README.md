@@ -11,6 +11,10 @@ The parent ClickFix workspace uses these crates through local path dependencies.
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
 listing and rendering are handled separately.
+Some batch calls still use a recursive fallback. `AnalysisLimits` bounds these
+with `max_cmd_native_call_depth` (default 8), independently of stack-safe
+batch continuations. Reaching the limit stops execution and reports a resource
+limit; increasing it can exhaust the native stack.
 Its `copy` and `move` commands recognize destination directories supplied
 by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.

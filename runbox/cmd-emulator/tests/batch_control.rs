@@ -928,6 +928,100 @@ fn many_skipped_call_pipelines_use_bounded_native_stack() {
 }
 
 #[test]
+fn recursive_for_calls_stop_before_exhausting_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_FOR_NATIVE_LIMIT";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("call :level0\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\nfor %%A in (1) do call :level{}\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho reached\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new().emulate_batch(&script, &mut host, 0);
+                assert!(matches!(
+                    result,
+                    Err(CmdError::Host(HostError::CmdNativeCallLimit { limit: 8 }))
+                ));
+                assert!(host.snapshot().limits_reached > 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "recursive_for_calls_stop_before_exhausting_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn native_batch_call_limit_is_configurable_and_restored_after_errors() {
+    let script = "call :first\ngoto :eof\n:first\n\
+                  for %%A in (1) do call :second\nexit /b\n\
+                  :second\nfor %%A in (1) do call :third\nexit /b\n\
+                  :third\necho success\nexit /b\n";
+    let mut emulator = CmdEmulator::new();
+    let mut limited = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 1,
+        ..AnalysisLimits::default()
+    });
+    for _ in 0..2 {
+        assert!(matches!(
+            emulator.emulate_batch(script, &mut limited, 0),
+            Err(CmdError::Host(HostError::CmdNativeCallLimit { limit: 1 }))
+        ));
+    }
+
+    let mut allowed = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 2,
+        ..AnalysisLimits::default()
+    });
+    assert_eq!(
+        emulator
+            .emulate_batch(script, &mut allowed, 0)
+            .unwrap()
+            .stdout,
+        ["success"]
+    );
+    let mut iterative_only = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    assert_eq!(
+        emulator
+            .emulate_batch(
+                "call :label\ngoto :eof\n:label\necho safe\nexit /b\n",
+                &mut iterative_only,
+                0,
+            )
+            .unwrap()
+            .stdout,
+        ["safe"]
+    );
+}
+
+#[test]
 fn deeply_nested_plain_calls_use_bounded_native_stack() {
     const CHILD: &str = "RUNBOX_TEST_DEEP_PLAIN_CALLS";
     if std::env::var_os(CHILD).is_some() {

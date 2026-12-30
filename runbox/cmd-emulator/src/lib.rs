@@ -59,6 +59,7 @@ pub enum CmdError {
 pub struct CmdEmulator {
     runtime: Runtime,
     batch: Option<BatchContext>,
+    native_call_depth: usize,
     loop_variables: BTreeMap<char, String>,
     pipe_input: Option<PipeInput>,
     stdin: Vec<u8>,
@@ -449,7 +450,19 @@ impl CmdEmulator {
                 ..CommandOutput::default()
             }));
         }
-        self.run_batch_frames(host, floor).map(Some)
+        let limit = host.limits().max_cmd_native_call_depth;
+        if self.native_call_depth >= limit {
+            host.record_resource_limit(
+                Engine::Cmd,
+                batch.depth.saturating_add(floor),
+                "cmd native batch call depth limit reached",
+            );
+            return Err(HostError::CmdNativeCallLimit { limit }.into());
+        }
+        self.native_call_depth += 1;
+        let result = self.run_batch_frames(host, floor);
+        self.native_call_depth -= 1;
+        result.map(Some)
     }
 
     pub(crate) fn expand(&mut self, source: &str, host: &dyn Host) -> Result<String, HostError> {
