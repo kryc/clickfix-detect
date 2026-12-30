@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Stream supported Bash pipelines into `cat` with any number of stdin operands.
+
 - Move the Bash execution driver into a dedicated module.
 
 - Resume simple redirected Cmd FOR calls with dotted loop values without native recursion.

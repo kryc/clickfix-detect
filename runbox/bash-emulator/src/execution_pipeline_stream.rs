@@ -15,7 +15,7 @@ impl BashExecution {
     pub(super) fn pipeline_stream_redirections(
         &self,
         pipeline: &Pipeline,
-    ) -> Option<(Vec<Redirection>, &'static str)> {
+    ) -> Option<(Vec<Redirection>, String)> {
         let [producer, Command::Simple(sink)] = pipeline.commands.as_slice() else {
             return None;
         };
@@ -30,34 +30,23 @@ impl BashExecution {
             };
             self.document.source().get(span.start..span.end)
         };
-        let (word, arguments) = match sink.words.as_slice() {
-            [word] => (word, ""),
-            [word, argument] if literal(argument) == Some("-") => (word, "-"),
-            [word, argument] if literal(argument) == Some("--") => (word, "--"),
-            [word, option, argument]
-                if literal(option) == Some("--") && literal(argument) == Some("-") =>
-            {
-                (word, "-- -")
-            }
-            [word, first, second]
-                if literal(first) == Some("-") && literal(second) == Some("-") =>
-            {
-                (word, "- -")
-            }
-            [word, option, first, second]
-                if literal(option) == Some("--")
-                    && literal(first) == Some("-")
-                    && literal(second) == Some("-") =>
-            {
-                (word, "-- - -")
-            }
-            _ => return None,
-        };
+        let (word, operands) = sink.words.split_first()?;
         let [span] = word.fragments.as_slice() else {
             return None;
         };
         if self.document.source().get(span.start..span.end)? != "cat" {
             return None;
+        }
+        let mut arguments = String::new();
+        for (index, operand) in operands.iter().enumerate() {
+            let value = literal(operand)?;
+            if value != "-" && !(index == 0 && value == "--") {
+                return None;
+            }
+            if index != 0 {
+                arguments.push(' ');
+            }
+            arguments.push_str(value);
         }
         if sink.redirections.len() > 2
             || [1, 2].into_iter().any(|fd| {
@@ -234,7 +223,7 @@ impl BashExecution {
     pub(super) fn open_pipeline_stream(
         &mut self,
         redirections: &[Redirection],
-        arguments: &str,
+        arguments: String,
         host: &mut dyn Host,
     ) -> Result<PipelineStream, BashError> {
         if !redirections.is_empty() {
@@ -270,7 +259,7 @@ impl BashExecution {
             let Some(Ok((_, output))) = prepared else {
                 unreachable!("stdout redirection was prepared")
             };
-            Self::emit_stream_cat_command(host, self.depth, arguments);
+            Self::emit_stream_cat_command(host, self.depth, &arguments);
             PipelineSink::Redirected(output)
         } else {
             let reservation = host
@@ -287,13 +276,13 @@ impl BashExecution {
                 let Ok((_, output)) = result else {
                     unreachable!("failed redirection was handled")
                 };
-                Self::emit_stream_cat_command(host, self.depth, arguments);
+                Self::emit_stream_cat_command(host, self.depth, &arguments);
                 output
             });
             PipelineSink::Captured {
                 bytes: Vec::new(),
                 reservation,
-                arguments: arguments.into(),
+                arguments,
                 redirections,
                 buffered: None,
             }

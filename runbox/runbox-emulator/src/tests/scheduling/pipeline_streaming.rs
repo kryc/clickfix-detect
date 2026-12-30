@@ -67,7 +67,7 @@ fn pipeline_cat_streams_with_end_of_options() {
 
 #[test]
 fn pipeline_cat_streams_with_repeated_stdin_operands() {
-    for sink in ["cat - -", "cat -- - -"] {
+    for sink in ["cat - -", "cat -- - -", "cat - - -", "cat -- - - - -"] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {
             max_pipe_buffer_bytes: 1,
             ..AnalysisLimits::default()
@@ -105,7 +105,7 @@ fn pipeline_cat_streams_with_repeated_stdin_operands() {
 
 #[test]
 fn repeated_stdin_cat_stream_preserves_binary_output() {
-    for sink in ["cat - -", "cat -- - -"] {
+    for sink in ["cat - -", "cat -- - -", "cat - - -", "cat -- - - - -"] {
         let script = format!("cat | {sink}");
         let mut intent = scheduled_bash(&script);
         intent.stdin = vec![0, 0xff, b'A', b'\n'];
@@ -126,7 +126,47 @@ fn repeated_stdin_cat_stream_preserves_binary_output() {
         assert_eq!(actual.exit_code, expected.exit_code, "{sink}");
         assert_eq!(actual.stdout, [0, 0xff, b'A', b'\n']);
         assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+        assert!(runbox.host().snapshot().trace.iter().any(|event| {
+            event.message == "emulating Bash command cat"
+                && event.data.get("arguments").map(String::as_str) == Some(&sink[4..])
+        }));
     }
+}
+
+#[test]
+fn cat_pipeline_with_file_operand_stays_buffered() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file("/tmp/input", b"file", false, Engine::Bash, 0)
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf B; } | cat - /tmp/input > /tmp/output",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/output"), None);
+    loop {
+        if runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_some()
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/output"),
+        Some(&b"ABfile"[..])
+    );
 }
 
 #[test]
