@@ -109,6 +109,7 @@ impl VirtualHost {
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         let (_, intent) = self.process_intents.pop_front()?;
+        self.queued_process_ids.remove(&id);
         if let Some(record) = self.process_record_mut(id) {
             record.state = ProcessState::HandedOff;
         }
@@ -131,6 +132,7 @@ impl VirtualHost {
     /// Remove queued intents for external handling and mark them as handed off.
     pub fn take_process_intents(&mut self) -> Vec<ProcessIntent> {
         let intents = self.process_intents.drain(..).collect::<Vec<_>>();
+        self.queued_process_ids.clear();
         for (id, _) in &intents {
             if let Some(record) = self.process_record_mut(*id) {
                 record.state = ProcessState::HandedOff;
@@ -143,6 +145,7 @@ impl VirtualHost {
     /// Remove one queued intent for external handling and mark it as handed off.
     pub fn pop_process_intent(&mut self) -> Option<ProcessIntent> {
         let (id, intent) = self.process_intents.pop_front()?;
+        self.queued_process_ids.remove(&id);
         if let Some(record) = self.process_record_mut(id) {
             record.state = ProcessState::HandedOff;
         }
@@ -158,7 +161,9 @@ impl VirtualHost {
 
     /// Remove a queued intent and its identifier for managed execution.
     pub fn pop_scheduled_process(&mut self) -> Option<(ProcessId, ProcessIntent)> {
-        self.process_intents.pop_front()
+        let process = self.process_intents.pop_front()?;
+        self.queued_process_ids.remove(&process.0);
+        Some(process)
     }
 
     fn process_record_mut(&mut self, id: ProcessId) -> Option<&mut ProcessRecord> {
@@ -176,6 +181,15 @@ impl VirtualHost {
             return false;
         }
         record.state = ProcessState::Running;
+        if self.queued_process_ids.remove(&id) {
+            if let Some(position) = self
+                .process_intents
+                .iter()
+                .position(|(queued, _)| *queued == id)
+            {
+                self.process_intents.remove(position);
+            }
+        }
         self.active_processes.push(id);
         true
     }

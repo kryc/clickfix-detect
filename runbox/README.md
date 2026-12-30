@@ -33,6 +33,7 @@ implementations can use the provided snapshot and swap defaults.
 External schedulers can use `VirtualHost::pop_process_handoff` or
 `take_process_handoffs` to obtain queued intents together with their captured
 launch environments. The older intent-only methods do not include environments.
+Starting a queued process by ID removes it from the pending queue.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.

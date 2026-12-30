@@ -1141,6 +1141,29 @@ fn default_process_requests_remain_deferred() {
 }
 
 #[test]
+fn starting_a_queued_process_removes_only_that_process_from_the_queue() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let intent = |program: &str| ProcessIntent {
+        program: program.into(),
+        args: Vec::new(),
+        command_line: program.into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    };
+    host.process_intent(intent("first")).unwrap();
+    host.process_intent(intent("second")).unwrap();
+    let second = host.processes()[1].id;
+    assert!(host.begin_process(second));
+    assert!(host.finish_process(second, Some(0)));
+    assert_eq!(host.pop_process_handoff().unwrap().intent.program, "first");
+    assert!(host.pop_process_handoff().is_none());
+    assert!(host.pop_process_intent().is_none());
+}
+
+#[test]
 fn environment_snapshots_isolate_writes_and_normalize_cross_platform_swaps() {
     let mut windows = VirtualHost::new(AnalysisLimits::default());
     windows.set_environment("Example", "original");

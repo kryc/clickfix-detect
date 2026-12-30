@@ -1858,6 +1858,7 @@ impl Host for VirtualHost {
     fn process_intent(&mut self, intent: ProcessIntent) -> Result<(), HostError> {
         let id = self.register_process_request(&intent)?;
         self.process_intents.push_back((id, intent));
+        self.queued_process_ids.insert(id);
         Ok(())
     }
 

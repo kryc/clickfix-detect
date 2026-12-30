@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Remove manually started processes from the pending process queue.
 - Share copy-on-write environment snapshots across Bash execution slices.
 - Expose queued process handoffs with their captured launch environments.
 - Capture one launch environment for all cooperative Bash pipeline stages.
