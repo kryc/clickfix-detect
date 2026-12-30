@@ -1008,7 +1008,7 @@ fn call_stream(
         }
         "loadfromfile" => {
             bytes = host
-                .read_file(&argument(arguments, 0).string(), runtime.engine(), depth)
+                .try_read_file(&argument(arguments, 0).string(), runtime.engine(), depth)?
                 .unwrap_or_default();
             Value::Undefined
         }

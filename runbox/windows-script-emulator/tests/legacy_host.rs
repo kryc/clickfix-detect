@@ -312,3 +312,67 @@ fn legacy_copy_succeeds_at_source_buffer_limit() {
     assert_eq!(host.0.virtual_file(r"C:\dest.txt"), Some(&b"ABC"[..]));
     assert_eq!(host.memory_budget().unwrap().used(), 0);
 }
+
+#[test]
+fn legacy_stream_load_failure_preserves_existing_content() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
+    host.0.add_virtual_file(r"C:\source.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"var s = new ActiveXObject("ADODB.Stream"); s.WriteText("old");"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(matches!(
+        emulator.emulate(
+            r#"s.LoadFromFile("C:\\source.txt");"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        ),
+        Err(ScriptError::Host(HostError::MemoryLimit))
+    ));
+    let output = emulator
+        .emulate(
+            "WScript.Echo(s.ReadText());",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.stdout, ["old"]);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn legacy_stream_load_replaces_content_on_success() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(3),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
+    host.0.add_virtual_file(r"C:\source.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    let output = emulator.emulate(
+        r#"var s = new ActiveXObject("ADODB.Stream"); s.WriteText("old"); s.LoadFromFile("C:\\source.txt"); WScript.Echo(s.ReadText());"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    assert_eq!(output.stdout, ["ABC"]);
+}

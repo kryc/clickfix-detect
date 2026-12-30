@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve Windows Script ADODB stream content when a file load fails.
+
 - Propagate Windows Script file-copy read failures and account for source buffers.
 
 - Preserve existing files when a legacy host cannot check their existence for text-stream opens.
