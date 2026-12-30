@@ -396,6 +396,8 @@ PowerShell static `File.ReadAllText` and `File.ReadAllBytes` propagate resource
 errors from virtual-file reads.
 PowerShell ADODB streams also propagate read resource errors, while COM
 `FileExists` uses available file metadata without reading contents.
+Bash file tests and listings propagate read resource errors when a custom host
+does not provide file-size metadata.
 PowerShell script invocation and `switch -File` also propagate virtual-file
 read resource errors.
 Invoked virtual scripts and `Invoke-Expression` emit their output once,

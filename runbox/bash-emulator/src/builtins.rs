@@ -51,7 +51,7 @@ pub(crate) fn execute(
             };
             emulator.execute_file(path, &arguments[1..], host, depth + 1)?
         }
-        "test" => test(emulator, arguments, host, depth),
+        "test" => test(emulator, arguments, host, depth)?,
         "[" | "[[" => {
             let closing = if name == "[[" { "]]" } else { "]" };
             let arguments = if arguments.last().is_some_and(|argument| argument == closing) {
@@ -59,7 +59,7 @@ pub(crate) fn execute(
             } else {
                 arguments
             };
-            test(emulator, arguments, host, depth)
+            test(emulator, arguments, host, depth)?
         }
         "read" => read(emulator, arguments, host),
         "mkdir" => mkdir(emulator, arguments, host, depth)?,
@@ -473,12 +473,12 @@ fn test(
     arguments: &[String],
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, BashError> {
     if arguments.first().is_some_and(|argument| argument == "!") {
         let rest = &arguments[1..];
-        let mut result = test(emulator, rest, host, depth);
+        let mut result = test(emulator, rest, host, depth)?;
         result.code = i32::from(result.code == 0);
-        return result;
+        return Ok(result);
     }
     let result = match arguments {
         [value] => !value.is_empty(),
@@ -491,7 +491,7 @@ fn test(
         }
         [operator, value] if matches!(operator.as_str(), "-e" | "-f" | "-d" | "-x" | "-s") => {
             let path = emulator.runtime.resolve_access_path(value);
-            path_test(operator, &path, host, depth)
+            path_test(operator, &path, host, depth)?
         }
         [left, operator, right] => match operator.as_str() {
             "=" | "==" => left == right,
@@ -506,28 +506,41 @@ fn test(
         },
         _ => false,
     };
-    status(i32::from(!result))
+    Ok(status(i32::from(!result)))
 }
 
-pub(crate) fn path_test(operator: &str, path: &str, host: &mut dyn Host, depth: usize) -> bool {
+pub(crate) fn path_test(
+    operator: &str,
+    path: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<bool, BashError> {
     if !host.can_search_path(path) {
-        return false;
+        return Ok(false);
     }
-    match operator {
-        "-e" => host.directory_exists(path) || virtual_file_size(host, path, depth).is_some(),
-        "-f" => virtual_file_size(host, path, depth).is_some(),
+    Ok(match operator {
+        "-e" => host.directory_exists(path) || virtual_file_size(host, path, depth)?.is_some(),
+        "-f" => virtual_file_size(host, path, depth)?.is_some(),
         "-d" => host.directory_exists(path),
         "-x" => host.can_execute_path(path),
-        "-s" => virtual_file_size(host, path, depth).is_some_and(|size| size > 0),
+        "-s" => virtual_file_size(host, path, depth)?.is_some_and(|size| size > 0),
         _ => false,
-    }
+    })
 }
 
-pub(crate) fn virtual_file_size(host: &mut dyn Host, path: &str, depth: usize) -> Option<usize> {
-    host.virtual_file_size(path).or_else(|| {
-        host.read_file(path, Engine::Bash, depth)
-            .map(|bytes| bytes.len())
-    })
+pub(crate) fn virtual_file_size(
+    host: &mut dyn Host,
+    path: &str,
+    depth: usize,
+) -> Result<Option<usize>, BashError> {
+    if let Some(size) = host.virtual_file_size(path) {
+        return Ok(Some(size));
+    }
+    match host.try_read_file(path, Engine::Bash, depth) {
+        Ok(bytes) => Ok(bytes.map(|bytes| bytes.len())),
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn numeric(value: &str) -> i64 {

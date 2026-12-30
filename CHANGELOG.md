@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate Bash metadata fallback read limits from custom hosts.
 - Preserve invoked command results when target or argument evaluation writes output.
 - Propagate source read resource errors from modeled copy utilities.
 - Propagate Bash output process-substitution read resource errors.

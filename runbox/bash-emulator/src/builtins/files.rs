@@ -855,10 +855,10 @@ pub(super) fn ls(
             }
             output
                 .stdout
-                .extend(list_directory(&path, &options, host, depth));
+                .extend(list_directory(&path, &options, host, depth)?);
             continue;
         }
-        if let Some(size) = virtual_file_size(host, &path, depth) {
+        if let Some(size) = virtual_file_size(host, &path, depth)? {
             output.stdout.push(format_ls_entry(
                 target,
                 &LsEntry::File { path, size },
@@ -880,7 +880,7 @@ fn list_directory(
     options: &LsOptions,
     host: &mut dyn Host,
     depth: usize,
-) -> Vec<String> {
+) -> Result<Vec<String>, BashError> {
     let mut entries = BTreeMap::new();
     for directory in host.list_directories(path, Engine::Bash, depth) {
         if let Some(name) = direct_child_name(path, &directory) {
@@ -889,7 +889,7 @@ fn list_directory(
     }
     for file in host.list_files(path, Engine::Bash, depth) {
         if let Some(name) = direct_child_name(path, &file) {
-            let size = virtual_file_size(host, &file, depth).unwrap_or_default();
+            let size = virtual_file_size(host, &file, depth)?.unwrap_or_default();
             entries.insert(name.to_owned(), LsEntry::File { path: file, size });
         }
     }
@@ -916,7 +916,7 @@ fn list_directory(
             .filter(|(name, _)| options.all || options.almost_all || !name.starts_with('.'))
             .map(|(name, entry)| format_ls_entry(&name, &entry, options.long, host)),
     );
-    output
+    Ok(output)
 }
 
 fn direct_child_name<'a>(parent: &str, candidate: &'a str) -> Option<&'a str> {

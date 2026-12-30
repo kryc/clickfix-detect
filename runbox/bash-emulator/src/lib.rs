@@ -845,7 +845,7 @@ impl BashEmulator {
                         &self.runtime.resolve_access_path(value),
                         host,
                         depth,
-                    ),
+                    )?,
                     _ => false,
                 }
             }
