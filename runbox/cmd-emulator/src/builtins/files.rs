@@ -390,12 +390,10 @@ pub(super) fn mklink(
     let directory_link = words
         .first()
         .is_some_and(|word| word.eq_ignore_ascii_case("/d"));
-    if !junction && !hard_link && !directory_link {
-        host.unsupported(Engine::Cmd, depth, "symbolic links are not modeled");
-        return Ok(failure("The requested link type is not modeled."));
-    }
-    let [_, link, target] = words.as_slice() else {
-        return Ok(failure("The syntax of the command is incorrect."));
+    let (link, target) = match words.as_slice() {
+        [_, link, target] if junction || hard_link || directory_link => (link, target),
+        [link, target] if !link.starts_with('/') => (link, target),
+        _ => return Ok(failure("The syntax of the command is incorrect.")),
     };
     if link.is_empty() || target.is_empty() {
         return Ok(failure("The syntax of the command is incorrect."));
@@ -404,7 +402,7 @@ pub(super) fn mklink(
         return Ok(failure("The directory name is invalid."));
     }
     let link = emulator.runtime.resolve_path(link);
-    let target = if directory_link {
+    let target = if !junction && !hard_link {
         target.to_owned()
     } else {
         emulator.runtime.resolve_path(target)
@@ -413,14 +411,16 @@ pub(super) fn mklink(
         host.create_junction(&target, &link, Engine::Cmd, depth)
     } else if directory_link {
         host.create_directory_symbolic_link(&target, &link, Engine::Cmd, depth)
-    } else {
+    } else if hard_link {
         host.create_hard_link(&target, &link, Engine::Cmd, depth)
+    } else {
+        host.create_file_symbolic_link(&target, &link, Engine::Cmd, depth)
     };
     match result {
         Ok(true) if junction => Ok(output(format!(
             "Junction created for {link} <<===>> {target}"
         ))),
-        Ok(true) if directory_link => Ok(output(format!(
+        Ok(true) if !hard_link => Ok(output(format!(
             "symbolic link created for {link} <<===>> {target}"
         ))),
         Ok(true) => Ok(output(format!(

@@ -1081,7 +1081,8 @@ fn windows_directory_symbolic_links_are_distinct_and_can_dangle() {
 fn windows_directory_link_type_storage_respects_memory_limits() {
     let path = r"c:\users\analysis\link";
     let index = crate::links::SYMBOLIC_LINK_INDEX_BYTES;
-    let size = "missing".len() + 2 * (path.len() + index);
+    let typed = crate::links::TYPED_LINK_ENTRY_BYTES;
+    let size = "missing".len() + 2 * path.len() + index + typed;
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(size - 1),
         ..AnalysisLimits::default()
@@ -1126,7 +1127,7 @@ fn windows_directory_link_type_storage_respects_memory_limits() {
         .unwrap());
     assert_eq!(
         host.memory_budget.used(),
-        "missing".len() + 2 * (destination.len() + index)
+        "missing".len() + 2 * destination.len() + index + typed
     );
     assert!(host
         .try_delete_directory(destination, false, Engine::Runbox, 0)
@@ -1149,6 +1150,90 @@ fn windows_directory_link_to_file_cannot_be_read_as_a_file() {
         .try_delete_directory(r"C:\Temp\link", false, Engine::Runbox, 0)
         .unwrap());
     assert_eq!(host.virtual_file(r"C:\Temp\file"), Some(&b"value"[..]));
+}
+
+#[test]
+fn windows_file_links_enforce_target_type_and_keep_relative_targets_when_moved() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\real", b"first").unwrap();
+    host.add_virtual_file(r"C:\Temp\other\real", b"second")
+        .unwrap();
+    host.add_virtual_directory(r"C:\Temp\directory").unwrap();
+    assert!(host
+        .create_file_symbolic_link("real", r"C:\Temp\link")
+        .unwrap());
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\link", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"first".to_vec())
+    );
+    assert!(host
+        .move_file(r"C:\Temp\link", r"C:\Temp\other\link", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\other\link", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"second".to_vec())
+    );
+    assert!(matches!(
+        host.try_delete_directory(r"C:\Temp\other\link", false, Engine::Runbox, 0),
+        Err(HostError::NotDirectory)
+    ));
+    assert!(host
+        .try_delete_file(r"C:\Temp\other\link", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\other\real"),
+        Some(&b"second"[..])
+    );
+
+    assert!(host
+        .create_file_symbolic_link("directory", r"C:\Temp\bad")
+        .unwrap());
+    assert!(matches!(
+        host.try_read_file(r"C:\Temp\bad", Engine::Runbox, 0),
+        Err(HostError::IsDirectory)
+    ));
+    assert!(matches!(
+        host.try_read_file(r"C:\Temp\bad\child", Engine::Runbox, 0),
+        Err(HostError::IsDirectory)
+    ));
+    assert!(host
+        .try_delete_file(r"C:\Temp\bad", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host
+        .create_file_symbolic_link("missing", r"C:\Temp\dangling")
+        .unwrap());
+    assert!(host
+        .try_delete_file(r"C:\Temp\dangling", Engine::Runbox, 0)
+        .unwrap());
+}
+
+#[test]
+fn windows_file_link_type_storage_is_accounted_and_released() {
+    let path = r"c:\users\analysis\link";
+    let index = crate::links::SYMBOLIC_LINK_INDEX_BYTES;
+    let typed = crate::links::TYPED_LINK_ENTRY_BYTES;
+    let size = "missing".len() + 2 * path.len() + index + typed;
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(size - 1),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.create_file_symbolic_link("missing", path),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(!host.is_symbolic_link(path));
+    assert_eq!(host.memory_budget.used(), 0);
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(size),
+        ..AnalysisLimits::default()
+    });
+    assert!(host.create_file_symbolic_link("missing", path).unwrap());
+    assert_eq!(host.memory_budget.used(), size);
+    assert!(host.try_delete_file(path, Engine::Runbox, 0).unwrap());
+    assert_eq!(host.memory_budget.used(), 0);
 }
 
 #[test]

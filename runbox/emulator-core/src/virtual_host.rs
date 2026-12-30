@@ -759,6 +759,16 @@ impl Host for VirtualHost {
         self.create_directory_symbolic_link_from(target, link_path, engine, depth)
     }
 
+    fn create_file_symbolic_link(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.create_file_symbolic_link_from(target, link_path, engine, depth)
+    }
+
     fn is_symbolic_link(&self, path: &str) -> bool {
         self.resolve_symbolic_link_path(path, false)
             .is_ok_and(|path| {
@@ -1179,7 +1189,8 @@ impl Host for VirtualHost {
         }
         let normalized = self.normalize_path(path);
         if self.junctions.contains(&normalized)
-            || self.directory_symbolic_links.contains(&normalized)
+            || self.windows_symbolic_link_types.get(&normalized)
+                == Some(&crate::links::WindowsSymbolicLinkKind::Directory)
         {
             return self.delete_file_internal(path, engine, depth, false);
         }

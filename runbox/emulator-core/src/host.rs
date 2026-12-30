@@ -457,6 +457,22 @@ pub trait Host {
         Ok(false)
     }
 
+    /// Create a Windows file symbolic link, which may have a dangling target.
+    ///
+    /// # Errors
+    ///
+    /// Returns path, access, or host resource errors.
+    fn create_file_symbolic_link(
+        &mut self,
+        _target: &str,
+        _link_path: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        Ok(false)
+    }
+
     /// Create a Windows directory junction.
     ///
     /// Junction targets are resolved as absolute or relative directory paths.

@@ -510,15 +510,28 @@ fn mklink_d_allows_dangling_directory_links() {
 }
 
 #[test]
-fn mklink_does_not_fake_unmodeled_symbolic_links() {
+fn mklink_creates_file_symbolic_links_without_deleting_targets() {
     let mut host = host();
     host.add_virtual_file(r"C:\Temp\source", b"data").unwrap();
-    let result = CmdEmulator::new()
-        .emulate(r"mklink C:\Temp\alias C:\Temp\source", &mut host, 0)
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate(
+            r"mklink C:\Temp\alias source & type C:\Temp\alias",
+            &mut host,
+            0,
+        )
         .unwrap();
-    assert_ne!(result.exit_code, 0);
-    assert!(host.virtual_file(r"C:\Temp\alias").is_none());
-    assert!(host.snapshot().unsupported_operations > 0);
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    assert!(result.stdout.iter().any(|line| line == "data"));
+    assert!(Host::is_symbolic_link(&host, r"C:\Temp\alias"));
+    assert_eq!(
+        emulator
+            .emulate(r"del C:\Temp\alias", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"data"[..]));
 }
 
 #[test]

@@ -8,6 +8,14 @@ use std::hash::BuildHasher;
 const MAX_SYMBOLIC_LINKS_FOLLOWED: usize = 40;
 pub(super) const SYMBOLIC_LINK_INDEX_BYTES: usize = std::mem::size_of::<(u64, usize)>();
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowsSymbolicLinkKind {
+    File,
+    Directory,
+}
+pub(super) const TYPED_LINK_ENTRY_BYTES: usize =
+    std::mem::size_of::<(String, WindowsSymbolicLinkKind)>();
+
 /// Path hashes of the live links. Each link costs one fixed-size entry however
 /// deep its path is, so the index is bounded by the virtual entry limit.
 #[derive(Debug, Clone, Default)]
@@ -211,6 +219,7 @@ impl VirtualHost {
         enum PathPart {
             Component(String),
             DirectoryBoundary,
+            FileBoundary,
         }
 
         if self.symbolic_links.is_empty() {
@@ -228,6 +237,12 @@ impl VirtualHost {
 
         while let Some(part) = pending.pop_front() {
             let current_key = self.normalize_path(&current);
+            if matches!(part, PathPart::FileBoundary) {
+                if self.directories.contains_key(&current_key) {
+                    return Err(HostError::IsDirectory);
+                }
+                continue;
+            }
             if self.is_file_path(&current_key) {
                 return Err(HostError::NotDirectory);
             }
@@ -237,7 +252,7 @@ impl VirtualHost {
             match component.as_str() {
                 "" | "." => {}
                 ".." => {
-                    if root_len > 0 && current.len() == root_len {
+                    if (root_len > 0 && current.len() == root_len) || current == "\\" {
                         continue;
                     }
                     if followed > 0
@@ -246,9 +261,6 @@ impl VirtualHost {
                         && !self.directories.contains_key(&current_key)
                     {
                         return Err(HostError::NotFound);
-                    }
-                    if current == "\\" {
-                        continue;
                     }
                     if let Some((parent, _)) = current.rsplit_once('\\') {
                         if parent.ends_with(':') {
@@ -281,7 +293,10 @@ impl VirtualHost {
                                 .into_iter()
                                 .map(PathPart::Component)
                                 .collect::<VecDeque<_>>();
-                            if self.directory_symbolic_links.contains(&candidate)
+                            let kind = self.windows_symbolic_link_types.get(&candidate);
+                            if kind == Some(&WindowsSymbolicLinkKind::File) {
+                                replacement.push_back(PathPart::FileBoundary);
+                            } else if kind == Some(&WindowsSymbolicLinkKind::Directory)
                                 || self.junctions.contains(&candidate)
                             {
                                 replacement.push_back(PathPart::DirectoryBoundary);
@@ -456,6 +471,19 @@ impl VirtualHost {
         self.create_directory_symbolic_link_from(target, link_path, Engine::Runbox, 0)
     }
 
+    /// Creates a Windows file symbolic link, including a dangling one.
+    ///
+    /// # Errors
+    ///
+    /// Returns path, access, or resource errors.
+    pub fn create_file_symbolic_link(
+        &mut self,
+        target: &str,
+        link_path: &str,
+    ) -> Result<bool, HostError> {
+        self.create_file_symbolic_link_from(target, link_path, Engine::Runbox, 0)
+    }
+
     /// Creates a Windows directory junction.
     ///
     /// # Errors
@@ -486,8 +514,9 @@ impl VirtualHost {
     pub fn is_directory_symbolic_link(&self, path: &str) -> bool {
         self.resolve_symbolic_link_path(path, false)
             .is_ok_and(|path| {
-                self.directory_symbolic_links
-                    .contains(&self.normalize_path(&path))
+                self.windows_symbolic_link_types
+                    .get(&self.normalize_path(&path))
+                    == Some(&WindowsSymbolicLinkKind::Directory)
             })
     }
 
@@ -577,7 +606,7 @@ impl VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
-        self.create_link_from(target, link_path, engine, depth, None, false)
+        self.create_link_from(target, link_path, engine, depth, None, None)
     }
 
     pub(crate) fn create_directory_symbolic_link_from(
@@ -591,7 +620,35 @@ impl VirtualHost {
         if self.platform != HostPlatform::Windows {
             return Ok(false);
         }
-        self.create_link_from(target, link_path, engine, depth, None, true)
+        self.create_link_from(
+            target,
+            link_path,
+            engine,
+            depth,
+            None,
+            Some(WindowsSymbolicLinkKind::Directory),
+        )
+    }
+
+    pub(crate) fn create_file_symbolic_link_from(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if self.platform != HostPlatform::Windows {
+            return Ok(false);
+        }
+        self.create_link_from(
+            target,
+            link_path,
+            engine,
+            depth,
+            None,
+            Some(WindowsSymbolicLinkKind::File),
+        )
     }
 
     pub(crate) fn create_junction_from(
@@ -633,7 +690,7 @@ impl VirtualHost {
             engine,
             depth,
             Some(target),
-            false,
+            None,
         )
     }
 
@@ -644,7 +701,7 @@ impl VirtualHost {
         engine: Engine,
         depth: usize,
         requested_junction_target: Option<&str>,
-        directory_symbolic_link: bool,
+        link_kind: Option<WindowsSymbolicLinkKind>,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
         if self.platform == HostPlatform::Windows {
@@ -705,8 +762,8 @@ impl VirtualHost {
         let volume_used = self.volume_after_write(0, target_len, engine, depth)?;
         let (stored_path, stored_target, reservation) =
             self.allocate_symbolic_link(target, &link_path, engine, depth)?;
-        let directory_entry = if directory_symbolic_link {
-            Some(self.allocate_directory_link_entry(&link_path, engine, depth)?)
+        let typed_entry = if link_kind.is_some() {
+            Some(self.allocate_typed_link_entry(&link_path, engine, depth)?)
         } else {
             None
         };
@@ -715,8 +772,8 @@ impl VirtualHost {
         if requested_junction_target.is_some() {
             self.junctions.insert(link_path.clone());
         }
-        if let Some((path, reservation)) = directory_entry {
-            self.directory_symbolic_links.insert(path);
+        if let (Some((path, reservation)), Some(kind)) = (typed_entry, link_kind) {
+            self.windows_symbolic_link_types.insert(path, kind);
             self.memory_budget.retain(reservation);
         }
         self.memory_budget.retain(reservation);
@@ -727,14 +784,14 @@ impl VirtualHost {
             &link_path,
             target,
             requested_junction_target,
-            directory_symbolic_link,
+            link_kind,
             engine,
             depth,
         );
         Ok(true)
     }
 
-    fn allocate_directory_link_entry(
+    fn allocate_typed_link_entry(
         &mut self,
         path: &str,
         engine: Engine,
@@ -742,26 +799,18 @@ impl VirtualHost {
     ) -> Result<(String, crate::memory::MemoryReservation), HostError> {
         let size = path
             .len()
-            .checked_add(SYMBOLIC_LINK_INDEX_BYTES)
+            .checked_add(TYPED_LINK_ENTRY_BYTES)
             .ok_or_else(|| {
-                self.record_limit(
-                    engine,
-                    depth,
-                    "directory link exceeds accounted memory limit",
-                );
+                self.record_limit(engine, depth, "typed link exceeds accounted memory limit");
                 HostError::MemoryLimit
             })?;
         let reservation = self.memory_budget.reserve(size).map_err(|_| {
-            self.record_limit(
-                engine,
-                depth,
-                "directory link exceeds accounted memory limit",
-            );
+            self.record_limit(engine, depth, "typed link exceeds accounted memory limit");
             HostError::MemoryLimit
         })?;
         let mut stored_path = String::new();
         stored_path.try_reserve_exact(path.len()).map_err(|_| {
-            self.record_limit(engine, depth, "directory link allocation failed");
+            self.record_limit(engine, depth, "typed link allocation failed");
             HostError::MemoryLimit
         })?;
         stored_path.push_str(path);
@@ -773,7 +822,7 @@ impl VirtualHost {
         link_path: &str,
         target: &str,
         requested_junction_target: Option<&str>,
-        directory_symbolic_link: bool,
+        link_kind: Option<WindowsSymbolicLinkKind>,
         engine: Engine,
         depth: usize,
     ) {
@@ -804,8 +853,14 @@ impl VirtualHost {
         if junction {
             event = event.with_data("absolute_target", target);
         }
-        if directory_symbolic_link {
-            event = event.with_data("link_type", "directory");
+        if let Some(kind) = link_kind {
+            event = event.with_data(
+                "link_type",
+                match kind {
+                    WindowsSymbolicLinkKind::File => "file",
+                    WindowsSymbolicLinkKind::Directory => "directory",
+                },
+            );
         }
         self.emit(event);
     }

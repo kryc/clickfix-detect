@@ -351,8 +351,8 @@ Active link targets, path bytes and an estimated fixed-size index entry count
 against the soft memory budget. Index allocation overhead and snapshot copies
 are not yet comprehensively accounted.
 The host API also models Windows symbolic links and directory junctions,
-including link traversal, directory-link types, junction target anchoring, and
-deletion without deleting the target. File-link type restrictions and junction
-bookkeeping memory are not yet fully modeled. Cmd `mklink /H` creates hard
-links, `/J` creates junctions, and `/D` creates directory symbolic links;
-the default file symbolic-link form is not yet modeled.
+including link traversal, typed file and directory links, junction target
+anchoring, and deletion without deleting the target. Generic symbolic links
+remain untyped for compatibility. Junction bookkeeping memory is not yet fully
+modeled. Cmd `mklink /H` creates hard links, `/J` creates junctions, `/D`
+creates directory symbolic links, and the default form creates file links.

@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Model Windows file symbolic-link types and Cmd's default `mklink` form.
+
 - Keep the Runbox native-call-limit regression on a recursive Cmd fallback.
 
 - Model Windows directory symbolic-link types and Cmd `mklink /D`.

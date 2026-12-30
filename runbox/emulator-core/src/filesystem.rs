@@ -295,9 +295,13 @@ impl VirtualHost {
                 .expect("symbolic link exists");
             self.symbolic_link_index.remove(&normalized);
             self.junctions.remove(&normalized);
-            if self.directory_symbolic_links.remove(&normalized) {
+            if self
+                .windows_symbolic_link_types
+                .remove(&normalized)
+                .is_some()
+            {
                 self.memory_budget
-                    .release_retained(normalized.len() + crate::links::SYMBOLIC_LINK_INDEX_BYTES);
+                    .release_retained(normalized.len() + crate::links::TYPED_LINK_ENTRY_BYTES);
             }
             drop(removed_target);
             self.retained_file_bytes -= target_len;

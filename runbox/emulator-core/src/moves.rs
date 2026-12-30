@@ -85,22 +85,22 @@ impl VirtualHost {
             return Err(HostError::MemoryLimit);
         }
         stored_path.push_str(destination);
-        let directory_entry = if self.directory_symbolic_links.contains(source) {
+        let typed_entry = if let Some(&kind) = self.windows_symbolic_link_types.get(source) {
             let reservation = self.memory_budget.reserve(destination.len()).map_err(|_| {
                 self.record_limit(
                     engine,
                     depth,
-                    "directory link move exceeds accounted memory limit",
+                    "typed link move exceeds accounted memory limit",
                 );
                 HostError::MemoryLimit
             })?;
             let mut path = String::new();
             path.try_reserve_exact(destination.len()).map_err(|_| {
-                self.record_limit(engine, depth, "directory link path allocation failed");
+                self.record_limit(engine, depth, "typed link path allocation failed");
                 HostError::MemoryLimit
             })?;
             path.push_str(destination);
-            Some((path, reservation))
+            Some((path, kind, reservation))
         } else {
             None
         };
@@ -121,9 +121,9 @@ impl VirtualHost {
         if self.junctions.remove(source) {
             self.junctions.insert(destination.to_owned());
         }
-        if let Some((path, reservation)) = directory_entry {
-            self.directory_symbolic_links.remove(source);
-            self.directory_symbolic_links.insert(path);
+        if let Some((path, kind, reservation)) = typed_entry {
+            self.windows_symbolic_link_types.remove(source);
+            self.windows_symbolic_link_types.insert(path, kind);
             self.memory_budget.retain(reservation);
             self.memory_budget.release_retained(source.len());
         }
@@ -177,9 +177,13 @@ impl VirtualHost {
             .expect("destination link exists");
         self.symbolic_link_index.remove(destination);
         self.junctions.remove(destination);
-        if self.directory_symbolic_links.remove(destination) {
+        if self
+            .windows_symbolic_link_types
+            .remove(destination)
+            .is_some()
+        {
             self.memory_budget
-                .release_retained(destination.len() + crate::links::SYMBOLIC_LINK_INDEX_BYTES);
+                .release_retained(destination.len() + crate::links::TYPED_LINK_ENTRY_BYTES);
         }
         self.retained_file_bytes -= removed.len();
         self.volume_used_bytes -= removed.len();
