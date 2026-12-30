@@ -513,6 +513,22 @@ pub(crate) fn split_surrogate_character(
     split_literal_utf16(&units, separator, host, depth)
 }
 
+pub(crate) fn replace_surrogate_character(
+    text: &Value,
+    pattern: u16,
+    replacement: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let (units, _units_reservation) = comparison_units(text, host, depth)?;
+    let (replacement, _replacement_reservation) = comparison_units(replacement, host, depth)?;
+    let matches = units
+        .iter()
+        .enumerate()
+        .filter_map(|(index, unit)| (*unit == pattern).then_some((index, 1)));
+    utf16::replace_utf16_matches(&units, &replacement, matches, host, depth)
+}
+
 pub(crate) fn split_case_insensitive_literal_utf16(
     units: &[u16],
     regex: &regex::Regex,

@@ -25,9 +25,10 @@ pub(crate) use filesystem::temporary_path;
 pub(crate) use strings::{
     join_text_values, join_text_values_with_separator, join_utf8_text_values,
     replace_case_insensitive_literal_utf16, replace_format_value, replace_literal_string,
-    replace_string, require_string_arity, split_case_insensitive_literal_utf16,
-    split_literal_utf16, split_string, split_surrogate_character, string_from_utf16_units,
-    string_parts_to_array, to_char_array, transform_string, trim_string,
+    replace_string, replace_surrogate_character, require_string_arity,
+    split_case_insensitive_literal_utf16, split_literal_utf16, split_string,
+    split_surrogate_character, string_from_utf16_units, string_parts_to_array, to_char_array,
+    transform_string, trim_string,
 };
 
 pub(crate) enum DotNetDispatch {

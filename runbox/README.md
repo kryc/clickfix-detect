@@ -131,7 +131,8 @@ results, including invalid-regex fallback; regex and input-conversion allocation
 are not yet comprehensively accounted. Literal `-creplace` patterns and
 case-folded literal `-replace` patterns preserve isolated UTF-16 string and
 character units when replacements contain no `$`. Other regex replacements
-still use lossy text conversion.
+still use lossy text conversion. Surrogate `Char` patterns match individual
+UTF-16 units when replacements contain no `$`.
 `Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple

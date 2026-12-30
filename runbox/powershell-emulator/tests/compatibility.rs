@@ -4489,6 +4489,29 @@ fn split_operator_matches_surrogate_character_separators() {
 }
 
 #[test]
+fn replace_operator_matches_surrogate_character_patterns() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $s = $h + 'x' + $l; \
+         $r = $s -replace $h, ''; $r -eq ('x' + $l); \
+         $r = '🦀' -creplace $h, ''; ($h + $r) -eq '🦀'; \
+         $r = $s -ireplace $l, ''; $r -eq ($h + 'x'); \
+         $r = $s -replace $h, $l; [int]($r[0])",
+    );
+    assert_eq!(stdout, ["True", "True", "True", "56704"]);
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'🦀' -replace [char]55358, ''", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
 fn format_operator_preserves_isolated_utf16_units() {
     let (stdout, _) = emulate(
         "$h = [char]55358; $l = [char]56704; \

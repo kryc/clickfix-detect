@@ -514,6 +514,17 @@ impl PowerShellEmulator {
                     .get(1)
                     .map_or_else(String::new, Value::as_string);
                 let replacement_value = replacement_parts.get(1).unwrap_or(&Value::Null);
+                if let Some(Value::Char(unit)) = replacement_parts.first() {
+                    if (0xd800..=0xdfff).contains(unit) && !replacement.contains('$') {
+                        return crate::dotnet::replace_surrogate_character(
+                            &left,
+                            *unit,
+                            replacement_value,
+                            host,
+                            depth,
+                        );
+                    }
+                }
                 let has_surrogate = |value: &Value| {
                     matches!(value, Value::Utf16String(_))
                         || matches!(value, Value::Char(unit) if (0xd800..=0xdfff).contains(unit))
