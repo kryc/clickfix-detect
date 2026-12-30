@@ -1822,6 +1822,62 @@ fn linux_find_lists_symbolic_links_without_traversing_them() {
 }
 
 #[test]
+fn linux_find_rejects_trailing_slash_on_non_directories() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"x")
+            .unwrap();
+        runbox
+            .host_mut()
+            .create_symbolic_link("file", "/tmp/file-link")
+            .unwrap();
+        runbox
+            .host_mut()
+            .create_symbolic_link("missing", "/tmp/dangling")
+            .unwrap();
+        for (root, diagnostic) in [
+            ("/tmp/file/", "Not a directory"),
+            ("/tmp/file-link/", "Not a directory"),
+            ("/tmp/dangling/", "No such file or directory"),
+        ] {
+            let intent = ProcessIntent {
+                program: "/usr/bin/find".into(),
+                args: vec![root.into()],
+                command_line: format!("find {root}"),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_ne!(result.exit_code, 0, "{root}");
+            assert!(result.stdout.is_empty(), "{root}");
+            assert!(
+                result
+                    .stderr_lines()
+                    .iter()
+                    .any(|line| line.contains(diagnostic)),
+                "{root}: {:?}",
+                result.stderr_lines()
+            );
+        }
+    }
+}
+
+#[test]
 fn linux_external_find_does_not_traverse_denied_directories() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

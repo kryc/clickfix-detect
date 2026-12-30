@@ -571,7 +571,7 @@ impl Runbox {
             .windows(2)
             .find(|pair| pair[0] == "-name")
             .map(|pair| pair[1].as_str());
-        if !self.linux_search_path(&root, &root, "find", 1, intent.depth)? {
+        if !self.linux_find_valid_root(&root, intent.depth)? {
             return Ok(());
         }
         let is_link = self.host.is_symbolic_link(&root);
@@ -653,6 +653,17 @@ impl Runbox {
         paths.dedup();
         self.emit_linux_output(&paths, &errors, i32::from(!errors.is_empty()), intent.depth);
         Ok(())
+    }
+
+    fn linux_find_valid_root(&mut self, root: &str, depth: usize) -> Result<bool, RunboxError> {
+        if !self.linux_search_path(root, root, "find", 1, depth)? {
+            return Ok(false);
+        }
+        if root.ends_with('/') && self.host.virtual_file_id(root).is_some() {
+            self.emit_linux_output(&[], &[format!("find: {root}: Not a directory")], 1, depth);
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     fn linux_search_path(

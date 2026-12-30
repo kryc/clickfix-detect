@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject trailing slashes on modeled `find` file-link operands.
 - Move PowerShell provider enumeration into a focused module.
 - Support forced Bash hard-link replacement without unlinking the source.
 - Support forced Bash symbolic-link replacement with retained evidence.
