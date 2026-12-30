@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Move PowerShell symbolic-link entries without following directory or dangling targets.
+
 - Move PowerShell directories without requiring the Copy-Item `-Recurse` switch.
 
 - Prevent PowerShell Rename-Item from overwriting existing files or symbolic links.

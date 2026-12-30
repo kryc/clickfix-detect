@@ -61,7 +61,8 @@ impl PowerShellEmulator {
         let separator = if posix { '/' } else { '\\' };
         let move_source = move_item
             && host.can_search_path(&source.path)
-            && host.virtual_file_size(&source.path).is_some();
+            && (host.is_symbolic_link(&source.path)
+                || host.virtual_file_size(&source.path).is_some());
         let bytes = if move_source {
             None
         } else {

@@ -237,6 +237,36 @@ fn move_item_moves_directory_without_recurse_switch() {
 }
 
 #[test]
+fn move_item_moves_directory_and_dangling_links_without_following_them() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\target\file", b"contents")
+        .unwrap();
+    assert!(host
+        .create_directory_symbolic_link(r"C:\target", r"C:\directory-link")
+        .unwrap());
+    assert!(host
+        .create_symbolic_link(r"C:\missing", r"C:\dangling-link")
+        .unwrap());
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Move-Item 'C:\directory-link' 'C:\moved-directory-link'; Move-Item 'C:\dangling-link' 'C:\moved-dangling-link'",
+    );
+    assert_eq!(
+        host.symbolic_link_target(r"C:\moved-directory-link"),
+        Some(r"C:\target")
+    );
+    assert!(host.is_directory_symbolic_link(r"C:\moved-directory-link"));
+    assert_eq!(
+        host.symbolic_link_target(r"C:\moved-dangling-link"),
+        Some(r"C:\missing")
+    );
+    assert!(!host.is_symbolic_link(r"C:\directory-link"));
+    assert!(!host.is_symbolic_link(r"C:\dangling-link"));
+    assert_eq!(host.virtual_file(r"C:\target\file"), Some(&b"contents"[..]));
+}
+
+#[test]
 fn move_item_directory_collision_preserves_both_trees() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
