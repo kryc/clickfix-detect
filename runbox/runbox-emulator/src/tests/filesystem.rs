@@ -26,6 +26,23 @@ fn runbox_host_forwards_reserved_file_handle_reads() {
     drop(bytes);
     drop(reservation);
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+
+    let lease =
+        Host::lease_virtual_file_read_write(&mut runbox, r"C:\a", false, false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    let (bytes, reservation) =
+        Host::read_virtual_file_write_handle_reserved(&mut runbox, lease.handle(), 3)
+            .unwrap()
+            .unwrap();
+    assert_eq!(bytes, b"abc");
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        bytes.capacity()
+    );
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 }
 
 #[test]

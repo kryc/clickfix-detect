@@ -838,6 +838,58 @@ fn reserved_file_handle_reads_hold_memory_until_released() {
 }
 
 #[test]
+fn reserved_read_write_handle_reads_hold_memory_until_released() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abcde").unwrap();
+    let write_only =
+        Host::lease_virtual_file_write(&mut host, r"C:\a", false, false, false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    assert!(matches!(
+        Host::read_virtual_file_write_handle_reserved(&mut host, write_only.handle(), 1),
+        Err(HostError::AccessDenied)
+    ));
+    let first =
+        Host::lease_virtual_file_read_write(&mut host, r"C:\a", false, false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    let second =
+        Host::lease_virtual_file_read_write(&mut host, r"C:\a", false, false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    let (bytes, reservation) =
+        Host::read_virtual_file_write_handle_reserved(&mut host, first.handle(), 3)
+            .unwrap()
+            .unwrap();
+    assert_eq!(bytes, b"abc");
+    assert_eq!(host.memory_budget().unwrap().used(), bytes.capacity());
+    assert!(matches!(
+        Host::read_virtual_file_write_handle_reserved(&mut host, second.handle(), 3),
+        Err(HostError::MemoryLimit)
+    ));
+    drop(bytes);
+    drop(reservation);
+    assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+    let (bytes, reservation) =
+        Host::read_virtual_file_write_handle_reserved(&mut host, second.handle(), 3)
+            .unwrap()
+            .unwrap();
+    assert_eq!(bytes, b"abc");
+    assert_eq!(host.memory_budget().unwrap().used(), bytes.capacity());
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    assert_eq!(
+        Host::read_virtual_file_write_handle(&mut host, second.handle(), 2).unwrap(),
+        Some(b"de".to_vec())
+    );
+}
+
+#[test]
 fn file_handle_reads_account_for_chunk_decompression() {
     for (size, unlinked) in [
         (1024, false),

@@ -246,14 +246,23 @@ impl Host for VirtualHost {
         handle: VirtualWriteHandle,
         length: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
+        Host::read_virtual_file_write_handle_reserved(self, handle, length)
+            .map(|result| result.map(|(bytes, _reservation)| bytes))
+    }
+
+    fn read_virtual_file_write_handle_reserved(
+        &mut self,
+        handle: VirtualWriteHandle,
+        length: usize,
+    ) -> Result<Option<crate::ReservedFileHandleRead>, HostError> {
         let Some(state) = self.open_write_handles.get(&handle).cloned() else {
             return Ok(None);
         };
         if !state.readable {
             return Err(HostError::AccessDenied);
         }
-        let bytes = self
-            .read_file_id_at(state.file_id, state.position, length)
+        let (bytes, reservation) = self
+            .read_file_id_at_reserved(state.file_id, state.position, length)
             .map_err(|error| match error {
                 content::ContentStoreError::MemoryLimit => HostError::MemoryLimit,
                 other => other.into(),
@@ -261,7 +270,7 @@ impl Host for VirtualHost {
         if let Some(state) = self.open_write_handles.get_mut(&handle) {
             state.position = state.position.saturating_add(bytes.len());
         }
-        Ok(Some(bytes))
+        Ok(Some((bytes, Some(reservation))))
     }
 
     fn seek_virtual_file_write_handle(

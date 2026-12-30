@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Expose reserved reads for stable read-write file handles.
+
 - Keep stable file-handle read buffers reserved while Bash materializes redirected input.
 
 - Group core path and directory-listing tests in a dedicated module.

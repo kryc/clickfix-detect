@@ -131,17 +131,7 @@ impl VirtualHost {
         Ok(Some((bytes, reservation)))
     }
 
-    pub(super) fn read_file_id_at(
-        &mut self,
-        file_id: VirtualFileId,
-        position: usize,
-        length: usize,
-    ) -> Result<Vec<u8>, content::ContentStoreError> {
-        self.read_file_id_at_reserved(file_id, position, length)
-            .map(|(bytes, _reservation)| bytes)
-    }
-
-    fn read_file_id_at_reserved(
+    pub(super) fn read_file_id_at_reserved(
         &mut self,
         file_id: VirtualFileId,
         position: usize,

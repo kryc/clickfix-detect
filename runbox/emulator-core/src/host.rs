@@ -413,6 +413,8 @@ pub trait Host: AsDynHost {
 
     /// Read through a read-write handle, advancing its shared position.
     ///
+    /// The returned allocation is not reserved after this call returns.
+    ///
     /// # Errors
     ///
     /// Returns access, resource, or storage errors.
@@ -422,6 +424,22 @@ pub trait Host: AsDynHost {
         _length: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
         Ok(None)
+    }
+
+    /// Read through a read-write handle with a reservation held by the caller.
+    ///
+    /// The reservation must be retained for as long as the bytes are used.
+    /// Hosts without a memory budget may return no reservation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, access, resource, or storage error.
+    fn read_virtual_file_write_handle_reserved(
+        &mut self,
+        _handle: VirtualWriteHandle,
+        _length: usize,
+    ) -> Result<Option<crate::ReservedFileHandleRead>, HostError> {
+        Err(HostError::UnsupportedOperation)
     }
 
     /// Set a write handle's absolute byte position.
