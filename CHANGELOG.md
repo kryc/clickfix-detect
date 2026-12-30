@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report file-valued parents when opening direct virtual-file handles.
 - Report file targets correctly in Bash `cd` and `popd`.
 - Report file-valued parent components during virtual directory-access checks.
 - Report file-valued parent components during fallible virtual-file and directory deletion.

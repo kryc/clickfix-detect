@@ -142,6 +142,7 @@ Bash `rm` refuses directories without the recursive option, including with `-f`.
 Bash `rm` reports operand errors while continuing with later operands.
 Fallible virtual-file and directory deletion report file-valued parent components.
 Directory-access checks also distinguish file-valued parents from denied access.
+Direct virtual-file handle opens likewise report file-valued parent components.
 Bash `mkdir` and `rmdir` reject empty directory operands.
 Bash `chmod` rejects empty operands without changing the current directory.
 Bash `cp` and `mv` accept virtual directories as destinations for files and

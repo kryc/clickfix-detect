@@ -9,12 +9,15 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error if analysis stopped or too many handles are open.
+    /// Returns an access, path-type, or host limit error.
     pub fn open_virtual_file_read(
         &mut self,
         path: &str,
     ) -> Result<Option<VirtualReadHandle>, HostError> {
         self.check_analysis_limit()?;
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.content_read_protected_path(path) {
             return Err(HostError::AccessDenied);
         }
@@ -196,13 +199,16 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns a host limit error if analysis stopped or too many handles are open.
+    /// Returns an access, path-type, or host limit error.
     pub fn open_virtual_file_write(
         &mut self,
         path: &str,
         append: bool,
     ) -> Result<Option<VirtualWriteHandle>, HostError> {
         self.check_analysis_limit()?;
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.content_write_protected_path(path) {
             return Err(HostError::AccessDenied);
         }

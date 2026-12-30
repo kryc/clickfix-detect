@@ -3907,6 +3907,46 @@ fn directory_access_reports_file_parent_components() {
 }
 
 #[test]
+fn direct_file_handles_report_file_parent_components() {
+    for (mut host, parent, target, invalid) in [
+        (
+            VirtualHost::linux(AnalysisLimits {
+                max_open_virtual_files: 1,
+                ..AnalysisLimits::default()
+            }),
+            "/tmp/parent",
+            "/tmp/target",
+            "/tmp/parent/../target",
+        ),
+        (
+            VirtualHost::new(AnalysisLimits {
+                max_open_virtual_files: 1,
+                ..AnalysisLimits::default()
+            }),
+            r"C:\Temp\parent",
+            r"C:\Temp\target",
+            r"C:\Temp\parent\child",
+        ),
+    ] {
+        host.add_virtual_file(parent, b"parent").unwrap();
+        host.add_virtual_file(target, b"target").unwrap();
+        assert!(matches!(
+            host.open_virtual_file_read(invalid),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.open_virtual_file_write(invalid, false),
+            Err(HostError::NotDirectory)
+        ));
+        let handle = host.open_virtual_file_read(target).unwrap().unwrap();
+        assert_eq!(
+            host.read_virtual_file_handle(handle, 6).unwrap(),
+            Some(b"target".to_vec())
+        );
+    }
+}
+
+#[test]
 fn file_timestamps_follow_reads_writes_and_moves() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/clock", b"first").unwrap();
