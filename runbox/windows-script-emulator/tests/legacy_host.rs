@@ -419,3 +419,35 @@ fn legacy_end_of_stream_propagates_read_error() {
         .unwrap();
     assert_eq!(output.stdout, ["false", "true"]);
 }
+
+#[test]
+fn legacy_file_exists_propagates_read_errors() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        true,
+    );
+    host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    assert!(matches!(
+        emulator.emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); WScript.Echo(f.FileExists("C:\\file.txt"));"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        ),
+        Err(ScriptError::Host(HostError::MemoryLimit))
+    ));
+    host.0
+        .write_file(r"C:\file.txt", b"A", false, Engine::Runbox, 0)
+        .unwrap();
+    let output = emulator.emulate(
+        r#"WScript.Echo(f.FileExists("C:\\file.txt")); WScript.Echo(f.FileExists("C:\\missing.txt"));"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    assert_eq!(output.stdout, ["true", "false"]);
+}

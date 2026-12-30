@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate Windows Script FileExists read errors instead of reporting missing files.
+
 - Propagate Windows Script end-of-stream read errors on legacy hosts.
 
 - Preserve Windows Script ADODB stream content when a file load fails.

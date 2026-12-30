@@ -142,6 +142,7 @@ When a host does not provide file sizes, text-stream opens propagate existence
 read errors instead of treating an unreadable file as missing.
 The `AtEndOfStream` property likewise propagates failed size-fallback reads
 instead of reporting a false end of stream.
+`FileExists` propagates host read errors rather than reporting false absence.
 Windows Script file copies propagate source-read failures and retain the
 source buffer's reservation while writing the destination.
 ADODB stream file loads propagate host read errors without clearing the stream;
