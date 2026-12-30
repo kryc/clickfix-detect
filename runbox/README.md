@@ -123,6 +123,8 @@ Core process, network and path regressions are grouped under
 `emulator-core/src/tests/`.
 Runbox named-stream integration tests are grouped under
 `runbox-emulator/src/tests/named_streams.rs`.
+Runbox PowerShell Unicode and value-memory tests are grouped under
+`runbox-emulator/src/tests/powershell_values.rs`.
 Windows Script text-stream handling is maintained separately from COM dispatch.
 Leased and unleased text reads have separate implementations behind that dispatch.
 Text-write staging is also separated from stream dispatch.

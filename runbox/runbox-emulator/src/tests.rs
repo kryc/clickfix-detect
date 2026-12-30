@@ -12,6 +12,7 @@ use std::io::Write;
 use crate::{Runbox, RunboxError, RunboxInput, RunboxProfile};
 
 mod named_streams;
+mod powershell_values;
 mod profiles;
 
 fn minimal_elf64() -> Vec<u8> {
