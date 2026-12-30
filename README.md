@@ -713,7 +713,8 @@ recursive operation. Each output stream is bounded by
 `max_total_artifact_bytes` and fails rather than truncating. Symlink-specific
 options are not modeled. Hex input must contain complete byte pairs.
 Attribute-name staging for modeled listing and clearing counts against the
-shared memory budget.
+shared memory budget. Recursive traversal avoids staging descendant lists and
+accounts for pending paths.
 `VirtualHost` also offers bounded read and write handles with independent
 positions that survive moves and deletion. Append handles write at the current
 end; sparse writes fill gaps with zero bytes. Open files replaced by a move are

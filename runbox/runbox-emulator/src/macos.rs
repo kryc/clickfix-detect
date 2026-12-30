@@ -468,12 +468,7 @@ impl Runbox {
         }
         let root = emulator_core::normalize_posix_path(&root);
         let mut pending = Vec::new();
-        self.queue_xattr_node(
-            &mut pending,
-            root.clone(),
-            !execution.recursive,
-            execution.depth,
-        )?;
+        self.queue_xattr_node(&mut pending, &root, !execution.recursive, execution.depth)?;
         while let Some(node) = pending.pop() {
             self.host
                 .consume_step(Engine::Runbox, execution.depth, "traversing xattr paths")?;
@@ -641,36 +636,65 @@ impl Runbox {
         errors: &mut XattrOutput,
         depth: usize,
     ) -> Result<(), RunboxError> {
-        let prefix = format!("{}/", directory.trim_end_matches('/'));
-        let mut children = Vec::new();
-        match self.host.access_directory_for_read(directory, true) {
-            Ok(true) => {
-                children.extend(self.host.list_directories(directory, Engine::Runbox, depth));
-                children.extend(self.host.list_files(directory, Engine::Runbox, depth));
-                children.retain(|child| {
-                    child
-                        .strip_prefix(&prefix)
-                        .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains('/'))
-                });
-                children.sort();
-                children.dedup();
-            }
-            Ok(false) => self.append_xattr_error(
-                errors,
-                format_args!("xattr: {directory}: directory not found"),
-                depth,
-            )?,
+        let accessible = match self.host.access_directory_for_read(directory, true) {
+            Ok(true) => true,
+            Ok(false) => self
+                .append_xattr_error(
+                    errors,
+                    format_args!("xattr: {directory}: directory not found"),
+                    depth,
+                )
+                .map(|()| false)?,
             Err(error) => {
                 self.append_xattr_error(
                     errors,
                     format_args!("xattr: {directory}: {error}"),
                     depth,
                 )?;
+                false
             }
-        }
-        self.queue_xattr_node(pending, directory.to_owned(), true, depth)?;
-        for child in children.into_iter().rev() {
-            self.queue_xattr_node(pending, child, false, depth)?;
+        };
+        self.queue_xattr_node(pending, directory, true, depth)?;
+        if accessible {
+            let first_child = pending.len();
+            let mut directory_count = 0;
+            let mut file_count = 0;
+            let result = (|| {
+                let budget = self
+                    .host
+                    .memory_budget()
+                    .expect("virtual hosts provide a memory budget");
+                for child in self.host.direct_virtual_directory_paths(directory) {
+                    Self::queue_xattr_node_with_budget(pending, child, false, budget)?;
+                    directory_count += 1;
+                }
+                for child in self.host.direct_virtual_file_paths(directory) {
+                    Self::queue_xattr_node_with_budget(pending, child, false, budget)?;
+                    file_count += 1;
+                }
+                Ok::<(), ()>(())
+            })();
+            result.map_err(|()| self.xattr_memory_error(depth))?;
+            pending[first_child..].sort_unstable_by(|a, b| b.path.cmp(&a.path));
+            self.host.emit(
+                TraceEvent::new(
+                    depth,
+                    Engine::Runbox,
+                    EventKind::FileRead,
+                    format!("listed virtual directories under {directory}"),
+                )
+                .with_data("count", directory_count.to_string())
+                .with_data("entry_type", "directory"),
+            );
+            self.host.emit(
+                TraceEvent::new(
+                    depth,
+                    Engine::Runbox,
+                    EventKind::FileRead,
+                    format!("listed virtual files under {directory}"),
+                )
+                .with_data("count", file_count.to_string()),
+            );
         }
         Ok(())
     }
@@ -678,20 +702,38 @@ impl Runbox {
     fn queue_xattr_node(
         &mut self,
         pending: &mut Vec<XattrNode>,
-        path: String,
+        path: &str,
         visited: bool,
         depth: usize,
     ) -> Result<(), RunboxError> {
+        let result = Self::queue_xattr_node_with_budget(
+            pending,
+            path,
+            visited,
+            self.host
+                .memory_budget()
+                .expect("virtual hosts provide a memory budget"),
+        );
+        result.map_err(|()| self.xattr_memory_error(depth))
+    }
+
+    fn queue_xattr_node_with_budget(
+        pending: &mut Vec<XattrNode>,
+        path: &str,
+        visited: bool,
+        budget: &emulator_core::memory::MemoryBudget,
+    ) -> Result<(), ()> {
         let bytes = path
             .len()
             .checked_add(std::mem::size_of::<XattrNode>())
-            .ok_or_else(|| self.xattr_memory_error(depth))?;
-        let reservation = self.reserve_xattr_memory(bytes, depth)?;
-        pending
-            .try_reserve(1)
-            .map_err(|_| self.xattr_memory_error(depth))?;
+            .ok_or(())?;
+        let reservation = budget.reserve(bytes).map_err(|_| ())?;
+        pending.try_reserve(1).map_err(|_| ())?;
+        let mut owned_path = String::new();
+        owned_path.try_reserve_exact(path.len()).map_err(|_| ())?;
+        owned_path.push_str(path);
         pending.push(XattrNode {
-            path,
+            path: owned_path,
             visited,
             _reservation: reservation,
         });

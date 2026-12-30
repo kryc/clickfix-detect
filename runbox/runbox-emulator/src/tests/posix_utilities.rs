@@ -113,6 +113,41 @@ fn macos_xattr_recursive_writes_stay_inside_the_requested_tree() {
 }
 
 #[test]
+fn macos_xattr_recursive_enumeration_counts_only_immediate_children() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+    for path in ["/tmp/tree/a", "/tmp/tree/child/b", "/tmp/tree-sibling/c"] {
+        runbox.host_mut().add_virtual_file(path, b"").unwrap();
+    }
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["-r".into(), "/tmp/tree".into()],
+            command_line: "xattr -r /tmp/tree".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    let snapshot = runbox.host().snapshot();
+    let files = snapshot
+        .trace
+        .iter()
+        .find(|event| event.message == "listed virtual files under /tmp/tree")
+        .unwrap();
+    assert_eq!(files.data.get("count").map(String::as_str), Some("1"));
+    let directories = snapshot
+        .trace
+        .iter()
+        .find(|event| event.message == "listed virtual directories under /tmp/tree")
+        .unwrap();
+    assert_eq!(directories.data.get("count").map(String::as_str), Some("1"));
+}
+
+#[test]
 fn macos_xattr_recursive_write_respects_directory_access() {
     let mut runbox = Runbox::new_macos(AnalysisLimits::default());
     runbox

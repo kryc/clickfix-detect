@@ -598,6 +598,64 @@ fn posix_relative_paths_round_trip_through_create_list_and_remove() {
 }
 
 #[test]
+fn direct_virtual_paths_exclude_descendants_and_sibling_prefixes() {
+    for (platform, tree, direct, nested, sibling, child) in [
+        (
+            HostPlatform::Linux,
+            "/tmp/tree",
+            "/tmp/tree/a",
+            "/tmp/tree/child/b",
+            "/tmp/tree-sibling/c",
+            "/tmp/tree/child",
+        ),
+        (
+            HostPlatform::MacOs,
+            "/tmp/tree",
+            "/tmp/tree/a",
+            "/tmp/tree/child/b",
+            "/tmp/tree-sibling/c",
+            "/tmp/tree/child",
+        ),
+        (
+            HostPlatform::Windows,
+            r"C:\tree",
+            r"C:\tree\a",
+            r"C:\tree\child\b",
+            r"C:\tree-sibling\c",
+            r"c:\tree\child",
+        ),
+    ] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        for path in [direct, nested, sibling] {
+            host.add_virtual_file(path, b"").unwrap();
+        }
+        let direct = host.normalize_path(direct);
+        assert_eq!(
+            host.direct_virtual_file_paths(tree).collect::<Vec<_>>(),
+            [direct.as_str()]
+        );
+        assert_eq!(
+            host.direct_virtual_directory_paths(tree)
+                .collect::<Vec<_>>(),
+            [child]
+        );
+    }
+
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    for path in ["a", "child/b", "../sibling", "/absolute"] {
+        host.add_virtual_file(path, b"").unwrap();
+    }
+    assert_eq!(
+        host.direct_virtual_file_paths(".").collect::<Vec<_>>(),
+        ["a"]
+    );
+    assert_eq!(
+        host.direct_virtual_directory_paths(".").collect::<Vec<_>>(),
+        ["child"]
+    );
+}
+
+#[test]
 fn listings_preserve_raw_prefix_matches_and_order() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     for path in ["/tmp/tree/a/file", "/tmp/tree/ab/file", "/tmp/tree/b/file"] {

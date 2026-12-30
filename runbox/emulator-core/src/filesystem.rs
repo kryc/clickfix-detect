@@ -1,10 +1,59 @@
 use super::{
     content, display_path_for, virtual_host, DeletedFile, Engine, EventKind, Host, HostError,
-    Observable, ObservableKind, OrphanedFile, TraceEvent, VirtualFile, VirtualHost,
+    HostPlatform, Observable, ObservableKind, OrphanedFile, TraceEvent, VirtualFile, VirtualHost,
     WriteInspection,
 };
+use std::collections::BTreeMap;
+
+fn direct_paths<T>(
+    entries: &BTreeMap<String, T>,
+    prefix: String,
+    separator: char,
+) -> impl Iterator<Item = &str> {
+    let range_prefix = prefix.clone();
+    entries
+        .range(prefix.clone()..)
+        .take_while(move |(path, _)| path.starts_with(&range_prefix))
+        .filter(move |(path, _)| {
+            path.strip_prefix(&prefix).is_some_and(|name| {
+                !name.is_empty() && name != "." && name != ".." && !name.contains(separator)
+            })
+        })
+        .map(|(path, _)| path.as_str())
+}
 
 impl VirtualHost {
+    fn child_path_prefix(&self, directory: &str) -> (String, char) {
+        let separator = if self.platform == HostPlatform::Windows {
+            '\\'
+        } else {
+            '/'
+        };
+        let mut prefix = self.normalize_path(directory);
+        if self.platform != HostPlatform::Windows && prefix == "." {
+            prefix.clear();
+        } else if !prefix.ends_with(separator) {
+            prefix.push(separator);
+        }
+        (prefix, separator)
+    }
+
+    /// Iterate over normalized paths of immediate file children without cloning them.
+    ///
+    /// The caller is responsible for checking directory access.
+    pub fn direct_virtual_file_paths(&self, directory: &str) -> impl Iterator<Item = &str> {
+        let (prefix, separator) = self.child_path_prefix(directory);
+        direct_paths(&self.file_ids_by_path, prefix, separator)
+    }
+
+    /// Iterate over normalized paths of immediate directory children without cloning them.
+    ///
+    /// The caller is responsible for checking directory access.
+    pub fn direct_virtual_directory_paths(&self, directory: &str) -> impl Iterator<Item = &str> {
+        let (prefix, separator) = self.child_path_prefix(directory);
+        direct_paths(&self.directories, prefix, separator)
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(super) fn write_file_internal(
         &mut self,

@@ -19,6 +19,8 @@ unsupported. Each output stream is bounded by `max_total_artifact_bytes` and
 reports a limit error instead of truncating.
 Modeled listing and clearing account for staged attribute names against the
 shared memory budget.
+Recursive traversal iterates immediate children without staging descendant
+lists; pending paths are accounted against the same budget.
 Recursive traversal accounts its pending stack, but directory-enumeration
 temporary allocations are not yet accounted.
 
