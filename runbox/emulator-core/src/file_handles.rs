@@ -4,6 +4,9 @@ use crate::{
     WriteHandleState,
 };
 
+/// File-handle bytes and the reservation held while they are in use.
+pub type ReservedFileHandleRead = (Vec<u8>, Option<crate::memory::MemoryReservation>);
+
 impl VirtualHost {
     /// Opens a read-only handle with its own position.
     ///
@@ -89,6 +92,7 @@ impl VirtualHost {
     }
 
     /// Reads from an open handle and advances it by the number of bytes read.
+    /// The returned allocation is not reserved after this call returns.
     ///
     /// # Errors
     ///
@@ -98,14 +102,33 @@ impl VirtualHost {
         handle: VirtualReadHandle,
         length: usize,
     ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        Ok(self
+            .read_virtual_file_handle_reserved(handle, length)?
+            .map(|(bytes, _reservation)| bytes))
+    }
+
+    /// Reads from an open handle, retaining the returned buffer's reservation.
+    ///
+    /// The caller must keep the reservation alive while the buffer is in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns a memory-limit, allocation, or invalid-chunk error.
+    pub fn read_virtual_file_handle_reserved(
+        &mut self,
+        handle: VirtualReadHandle,
+        length: usize,
+    ) -> Result<Option<(Vec<u8>, crate::memory::MemoryReservation)>, content::ContentStoreError>
+    {
         let Some(state) = self.open_read_handles.get(&handle).cloned() else {
             return Ok(None);
         };
-        let bytes = self.read_file_id_at(state.file_id, state.position, length)?;
+        let (bytes, reservation) =
+            self.read_file_id_at_reserved(state.file_id, state.position, length)?;
         if let Some(state) = self.open_read_handles.get_mut(&handle) {
             state.position = state.position.saturating_add(bytes.len());
         }
-        Ok(Some(bytes))
+        Ok(Some((bytes, reservation)))
     }
 
     pub(super) fn read_file_id_at(
@@ -114,6 +137,16 @@ impl VirtualHost {
         position: usize,
         length: usize,
     ) -> Result<Vec<u8>, content::ContentStoreError> {
+        self.read_file_id_at_reserved(file_id, position, length)
+            .map(|(bytes, _reservation)| bytes)
+    }
+
+    fn read_file_id_at_reserved(
+        &mut self,
+        file_id: VirtualFileId,
+        position: usize,
+        length: usize,
+    ) -> Result<(Vec<u8>, crate::memory::MemoryReservation), content::ContentStoreError> {
         let size = if let Some(path) = self.file_paths_by_id.get(&file_id) {
             self.files
                 .get(path)
@@ -126,7 +159,7 @@ impl VirtualHost {
             return Err(content::ContentStoreError::InvalidChunk);
         };
         let read_len = length.min(size.saturating_sub(position));
-        let Ok(_reservation) = self.memory_budget.reserve(read_len) else {
+        let Ok(mut reservation) = self.memory_budget.reserve(read_len) else {
             self.record_limit(
                 Engine::Runbox,
                 0,
@@ -158,6 +191,17 @@ impl VirtualHost {
             }
             other => other?,
         };
+        if reservation
+            .grow(bytes.capacity().saturating_sub(read_len))
+            .is_err()
+        {
+            self.record_limit(
+                Engine::Runbox,
+                0,
+                "file handle read exceeds accounted memory limit",
+            );
+            return Err(content::ContentStoreError::MemoryLimit);
+        }
         if !bytes.is_empty() {
             let now = self.virtual_time().unix_millis;
             if let Some(path) = self.file_paths_by_id.get(&file_id) {
@@ -166,7 +210,7 @@ impl VirtualHost {
                 }
             }
         }
-        Ok(bytes)
+        Ok((bytes, reservation))
     }
 
     /// Moves an open handle's position to an absolute byte offset.

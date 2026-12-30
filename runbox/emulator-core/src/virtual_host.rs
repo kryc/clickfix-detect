@@ -357,6 +357,19 @@ impl Host for VirtualHost {
         })
     }
 
+    fn read_virtual_file_handle_reserved(
+        &mut self,
+        handle: VirtualReadHandle,
+        length: usize,
+    ) -> Result<Option<crate::ReservedFileHandleRead>, HostError> {
+        VirtualHost::read_virtual_file_handle_reserved(self, handle, length)
+            .map(|result| result.map(|(bytes, reservation)| (bytes, Some(reservation))))
+            .map_err(|error| match error {
+                content::ContentStoreError::MemoryLimit => HostError::MemoryLimit,
+                other => other.into(),
+            })
+    }
+
     fn seek_virtual_file_handle(&mut self, handle: VirtualReadHandle, offset: usize) -> bool {
         VirtualHost::seek_virtual_file_handle(self, handle, offset)
     }

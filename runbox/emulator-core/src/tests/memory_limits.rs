@@ -798,6 +798,46 @@ fn file_handle_read_buffers_respect_shared_memory_budget() {
 }
 
 #[test]
+fn reserved_file_handle_reads_hold_memory_until_released() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        max_trace_events: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abcde").unwrap();
+    let first = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let second = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let (bytes, reservation) = Host::read_virtual_file_handle_reserved(&mut host, first, 3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bytes, b"abc");
+    assert_eq!(host.memory_budget().unwrap().used(), bytes.capacity());
+    assert!(matches!(
+        Host::read_virtual_file_handle_reserved(&mut host, second, 3),
+        Err(HostError::MemoryLimit)
+    ));
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+    let (bytes, reservation) = Host::read_virtual_file_handle_reserved(&mut host, second, 3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bytes, b"abc");
+    assert_eq!(host.memory_budget().unwrap().used(), bytes.capacity());
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    assert!(host.seek_virtual_file_handle(second, 5));
+    let (bytes, reservation) = Host::read_virtual_file_handle_reserved(&mut host, second, 3)
+        .unwrap()
+        .unwrap();
+    assert!(bytes.is_empty());
+    drop(reservation);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn file_handle_reads_account_for_chunk_decompression() {
     for (size, unlinked) in [
         (1024, false),

@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn runbox_host_forwards_reserved_file_handle_reads() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\a", b"abcde")
+        .unwrap();
+    let handle = runbox
+        .host_mut()
+        .open_virtual_file_read(r"C:\a")
+        .unwrap()
+        .unwrap();
+    let (bytes, reservation) = Host::read_virtual_file_handle_reserved(&mut runbox, handle, 3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bytes, b"abc");
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        bytes.capacity()
+    );
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn powershell_file_paths_preserve_unc_share_identity() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new(AnalysisLimits::default());

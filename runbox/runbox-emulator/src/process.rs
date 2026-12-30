@@ -313,6 +313,14 @@ impl Host for Runbox {
         Host::read_virtual_file_handle(&mut self.host, handle, length)
     }
 
+    fn read_virtual_file_handle_reserved(
+        &mut self,
+        handle: emulator_core::VirtualReadHandle,
+        length: usize,
+    ) -> Result<Option<emulator_core::ReservedFileHandleRead>, HostError> {
+        Host::read_virtual_file_handle_reserved(&mut self.host, handle, length)
+    }
+
     fn seek_virtual_file_handle(&mut self, handle: VirtualReadHandle, offset: usize) -> bool {
         self.host.seek_virtual_file_handle(handle, offset)
     }

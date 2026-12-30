@@ -122,6 +122,10 @@ Directory- and file-move implementations are maintained in separate core modules
 Core process, network and path regressions are grouped under
 `emulator-core/src/tests/`.
 
+Stable file-handle reads can return a reservation that remains held with the
+buffer; Bash redirected input uses this API. The legacy read API returns an
+unaccounted buffer, and custom hosts may fall back to that API.
+
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values
 are retained as artifacts and count against

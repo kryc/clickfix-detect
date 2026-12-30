@@ -170,35 +170,53 @@ impl BashEmulator {
                             .transpose()
                             .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
                         loop {
-                            let chunk = host
-                                .read_virtual_file_handle(lease.handle(), 64 * 1024)?
-                                .ok_or(BashError::ClosedRedirectionHandle)?;
+                            let (chunk, chunk_reservation) = match host
+                                .read_virtual_file_handle_reserved(lease.handle(), 64 * 1024)
+                            {
+                                Ok(result) => result.ok_or(BashError::ClosedRedirectionHandle)?,
+                                Err(HostError::UnsupportedOperation) => {
+                                    let chunk = host
+                                        .read_virtual_file_handle(lease.handle(), 64 * 1024)?
+                                        .ok_or(BashError::ClosedRedirectionHandle)?;
+                                    let reservation = host
+                                        .memory_budget()
+                                        .map(|budget| budget.reserve(chunk.capacity()))
+                                        .transpose()
+                                        .map_err(|_| {
+                                            Self::redirect_input_memory_error(host, depth)
+                                        })?;
+                                    (chunk, reservation)
+                                }
+                                Err(error) => return Err(error.into()),
+                            };
                             if chunk.is_empty() {
                                 break;
                             }
                             if bytes.is_empty() {
-                                if let Some(reservation) = &mut reservation {
-                                    reservation.grow(chunk.len()).map_err(|_| {
-                                        Self::redirect_input_memory_error(host, depth)
-                                    })?;
-                                }
+                                reservation = chunk_reservation;
                                 bytes = chunk;
                                 continue;
                             }
-                            let chunk_reservation = host
-                                .memory_budget()
-                                .map(|budget| budget.reserve(chunk.len()))
-                                .transpose()
-                                .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                            let capacity = bytes.capacity();
+                            let growth = bytes
+                                .len()
+                                .saturating_add(chunk.len())
+                                .saturating_sub(capacity);
                             if let Some(reservation) = &mut reservation {
                                 reservation
-                                    .grow(chunk.len())
+                                    .grow(growth)
                                     .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
                             }
                             bytes
                                 .try_reserve_exact(chunk.len())
                                 .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                            if let Some(reservation) = &mut reservation {
+                                reservation
+                                    .grow(bytes.capacity().saturating_sub(capacity + growth))
+                                    .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                            }
                             bytes.extend_from_slice(&chunk);
+                            drop(chunk);
                             drop(chunk_reservation);
                         }
                         Ok(reservation)
