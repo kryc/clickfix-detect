@@ -1385,6 +1385,9 @@ unavailable from this wrapper, so analysis remains local to the page.
 
 ## Development
 
+Human-readable detector report rendering lives in
+`clickfix-detect/src/human_report.rs`.
+
 The documented MSRV is Rust 1.85. PowerShell input is tokenized once into a
 validated, span-preserving source document and parsed into a typed AST.
 Statements, expressions, command arguments, functions, pipelines, redirection,
