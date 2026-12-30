@@ -206,6 +206,39 @@ fn redirected_group_with_cat_restores_input_and_handles_errors() {
 }
 
 #[test]
+fn redirected_group_streams_across_conditional_status_commands() {
+    for (script, expected, status) in [
+        (
+            r#"{ printf A; false || printf "$(cat /tmp/out)"; true && printf B; } > /tmp/out"#,
+            &b"AAB"[..],
+            0,
+        ),
+        (
+            "{ printf A; :; false && printf skipped; false; } > /tmp/out",
+            &b"A"[..],
+            1,
+        ),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, status);
+            assert_eq!(runbox.host().virtual_file("/tmp/out"), Some(expected));
+        }
+    }
+}
+
+#[test]
 fn redirected_empty_bash_group_preserves_file_write_trace() {
     let script = "{ printf ''; printf ''; } > /tmp/empty";
     let mut direct = Runbox::new_linux(AnalysisLimits::default());
