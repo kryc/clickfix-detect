@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 
 mod alternate_streams;
 pub mod content;
+mod directory_moves;
 mod environment;
 mod error;
 pub mod event_log;

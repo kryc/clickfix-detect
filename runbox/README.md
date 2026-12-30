@@ -91,6 +91,7 @@ quotas; inspections include the destination path.
 Native tree moves record destination paths without reporting file-content writes.
 Case-only Windows directory renames update spelling in place.
 `Host::move_directory` returns an unsupported-operation error for other shapes.
+Directory- and file-move implementations are maintained in separate core modules.
 Its default implementation reports evidence exhaustion before unsupported operations.
 Directory moves
 include their contents without requiring `-Recurse` and reject an existing

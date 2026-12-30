@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Separate virtual directory-move implementation from file-move handling.
+
 - Stage uncached inspections before moving supported virtual directory trees.
 
 - Reuse cached inspections when moving supported virtual directory trees.
