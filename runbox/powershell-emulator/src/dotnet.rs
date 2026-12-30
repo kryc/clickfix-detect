@@ -74,19 +74,52 @@ pub(crate) fn construct_file_stream(
     depth: usize,
 ) -> Result<Value, PowerShellError> {
     let path = args.first().map_or_else(String::new, Value::as_string);
-    let data = match host.try_read_file(&path, Engine::PowerShell, depth) {
-        Ok(data) => data.unwrap_or_default(),
-        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
-            Vec::new()
+    let mode = args.get(1).map(|value| {
+        let text = value.as_string().to_ascii_lowercase();
+        text.rsplit("::").next().unwrap_or(&text).to_owned()
+    });
+    let create = matches!(mode.as_deref(), Some("create" | "2"));
+    let open = matches!(mode.as_deref(), Some("open" | "3"));
+    let data = if create {
+        Vec::new()
+    } else {
+        match host.try_read_file(&path, Engine::PowerShell, depth) {
+            Ok(Some(data)) => data,
+            Ok(None) if open => {
+                return Err(PowerShellError::Evaluation("file stream not found".into()));
+            }
+            Ok(None) => Vec::new(),
+            Err(
+                error
+                @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
+            ) if open => {
+                return Err(error.into());
+            }
+            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+                Vec::new()
+            }
+            Err(error) => return Err(error.into()),
         }
+    };
+    let lease = match host.lease_virtual_file_read_write(
+        &path,
+        create,
+        create,
+        Engine::PowerShell,
+        depth,
+    ) {
+        Ok(lease) => lease,
+        Err(
+            error @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
+        ) if create || open => {
+            return Err(error.into());
+        }
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => None,
         Err(error) => return Err(error.into()),
     };
-    let lease =
-        match host.lease_virtual_file_read_write(&path, false, false, Engine::PowerShell, depth) {
-            Ok(lease) => lease,
-            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => None,
-            Err(error) => return Err(error.into()),
-        };
+    if create && lease.is_none() {
+        host.write_file(&path, &[], false, Engine::PowerShell, depth)?;
+    }
     let stream = object(
         "FileStream",
         [

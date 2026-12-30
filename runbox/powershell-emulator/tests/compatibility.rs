@@ -416,6 +416,56 @@ fn new_object_file_stream_propagates_read_resource_errors() {
 }
 
 #[test]
+fn file_stream_create_truncates_and_open_requires_existing_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\source', [IO.FileMode]::Create)
+            $stream.WriteByte(90)
+            $stream.Close()
+            $stream = [IO.FileStream]::new('C:\Temp\source', 3)
+            $stream.ReadByte()
+            $stream.Close()
+            $new = [IO.FileStream]::new('C:\Temp\new', 2)
+            $new.WriteByte(65)
+            $new.Close()
+            try { [IO.FileStream]::new('C:\Temp\missing', [IO.FileMode]::Open); 'unexpected' }
+            catch { 'missing' }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["90", "missing"]);
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"Z"[..]));
+    assert_eq!(host.virtual_file(r"C:\Temp\new"), Some(&b"A"[..]));
+    assert_eq!(host.virtual_file(r"C:\Temp\missing"), None);
+}
+
+#[test]
+fn file_stream_create_does_not_truncate_when_handle_limit_is_reached() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let error = PowerShellEmulator::new()
+        .emulate(
+            r"[IO.FileStream]::new('C:\Temp\source', [IO.FileMode]::Create)",
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        PowerShellError::Host(HostError::FileHandleLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"ABC"[..]));
+}
+
+#[test]
 fn byte_array_cast_preserves_single_numeric_element() {
     let (stdout, _) = emulate(
         r"

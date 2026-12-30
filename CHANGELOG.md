@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Honor `Create` and `Open` modes in PowerShell's static FileStream constructor.
 - Model `New-Object IO.FileStream` using the shared FileStream implementation.
 - Preserve single numeric elements in PowerShell byte-array casts.
 - Support position-aware `ReadByte` on PowerShell memory and file streams.

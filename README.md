@@ -77,6 +77,7 @@ For existing readable and writable files, FileStream uses stable virtual handles
 for BinaryReader and `ReadByte` reads, writes and resizing, including after moves
 or deletion. Static and `New-Object` FileStream constructors share this behavior.
 MemoryStream also supports `ReadByte`, returning -1 at end of stream.
+The static FileStream constructor models the `Create` and `Open` file modes.
 Hosts without handle support and inaccessible or missing files retain path-based fallback.
 The modeled `Data` property is a snapshot refreshed on writes and resizing.
 Nested single-command cmd groups containing batch calls resume without growing
