@@ -689,7 +689,9 @@ impl CmdEmulator {
                 } else {
                     self.runtime.directories.contains(&normalized)
                         || host.directory_exists(&resolved)
-                        || host.read_file(&resolved, Engine::Cmd, depth).is_some()
+                        || (host.can_search_path(&resolved)
+                            && (host.virtual_file_size(&resolved).is_some()
+                                || read_cmd_file(host, &resolved, depth)?.is_some()))
                 }
             }
 

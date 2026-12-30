@@ -330,6 +330,8 @@ unchanged. Cmd, like Bash, does not preserve interleaving between independently
 collected stdout and stderr.
 Cmd `type`, `copy`, and `FOR /F` file reads propagate resource-limit errors
 instead of reporting their sources as missing.
+Cmd `IF EXIST` uses available file metadata rather than reading file contents,
+while checking parent-directory search access.
 Many text-oriented process models reconstruct their output bytes from lines;
 Bash and POSIX Base64 preserve exact modeled binary output. PowerShell's
 modeled text output uses UTF-8 and LF for output items with a newline.

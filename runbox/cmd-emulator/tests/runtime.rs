@@ -159,6 +159,25 @@ fn file_read_resource_errors_are_not_reported_as_missing() {
 }
 
 #[test]
+fn if_exist_checks_file_metadata_without_reading_content() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source", b"data").unwrap();
+    host.add_virtual_file(r"C:\empty", b"").unwrap();
+    let result = CmdEmulator::new()
+        .emulate(
+            r"if exist C:\source echo source & if exist C:\empty echo empty & if exist C:\missing echo missing",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["source", "empty"]);
+    assert_eq!(host.snapshot().limits_reached, 0);
+}
+
+#[test]
 fn environment_expansion_is_case_insensitive_and_deterministic() {
     let mut host = host();
     host.set_environment("Greeting", "hello");

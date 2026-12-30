@@ -2476,6 +2476,44 @@ fn cmd_file_read_budget_errors_propagate_through_dispatch() {
 }
 
 #[test]
+fn cmd_if_exist_uses_metadata_through_dispatch() {
+    let command = r"if exist C:\source echo found";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(command.len()),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\source", b"data")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), command.into()],
+            command_line: "cmd metadata test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"found\r\n");
+        assert_eq!(runbox.host().snapshot().limits_reached, 0);
+    }
+}
+
+#[test]
 fn powershell_child_stdout_preserves_no_newline() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,
