@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for live Bash file-redirection input buffers and chunk staging.
 - Cooperatively schedule Bash loops and `if`/`case` statements with input redirection.
 - Cooperatively schedule Bash brace and subshell groups with input redirection.
 - Cooperatively schedule Bash functions with input redirection.

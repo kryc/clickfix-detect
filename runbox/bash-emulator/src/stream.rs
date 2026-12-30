@@ -1,18 +1,37 @@
+use emulator_core::memory::MemoryReservation;
+use std::sync::Arc;
+
 /// Standard input for a command: the exact bytes plus a read cursor shared by
 /// every command that reads from the same redirection or pipe.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct InputStream {
-    bytes: Vec<u8>,
+    data: Arc<InputData>,
     cursor: usize,
+}
+
+#[derive(Debug, Default)]
+struct InputData {
+    bytes: Vec<u8>,
+    _reservation: Option<MemoryReservation>,
 }
 
 impl InputStream {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
-        Self { bytes, cursor: 0 }
+        Self::with_reservation(bytes, None)
+    }
+
+    pub(crate) fn with_reservation(bytes: Vec<u8>, reservation: Option<MemoryReservation>) -> Self {
+        Self {
+            data: Arc::new(InputData {
+                bytes,
+                _reservation: reservation,
+            }),
+            cursor: 0,
+        }
     }
 
     pub(crate) fn remaining(&self) -> &[u8] {
-        &self.bytes[self.cursor..]
+        &self.data.bytes[self.cursor..]
     }
 
     /// Lines of the unread input, for text-oriented commands.
@@ -30,16 +49,16 @@ impl InputStream {
         let newline = remaining.iter().position(|byte| *byte == b'\n');
         let line = &remaining[..newline.unwrap_or(remaining.len())];
         let line = String::from_utf8_lossy(line).into_owned();
-        self.cursor = newline.map_or(self.bytes.len(), |end| self.cursor + end + 1);
+        self.cursor = newline.map_or(self.data.bytes.len(), |end| self.cursor + end + 1);
         Some((line, newline.is_some()))
     }
 
     pub(crate) fn consume_all(&mut self) {
-        self.cursor = self.bytes.len();
+        self.cursor = self.data.bytes.len();
     }
 
     pub(crate) fn consume(&mut self, count: usize) {
-        self.cursor = self.cursor.saturating_add(count).min(self.bytes.len());
+        self.cursor = self.cursor.saturating_add(count).min(self.data.bytes.len());
     }
 }
 

@@ -124,36 +124,76 @@ impl BashEmulator {
         let result = match input {
             None => Ok(None),
             Some(RedirectInput::Bytes(bytes)) => Ok(Some(bytes.clone())),
-            Some(RedirectInput::FallbackFile(path)) => host
-                .try_read_file(path, Engine::Bash, depth)
-                .map_err(BashError::from)
-                .and_then(|bytes| {
-                    bytes
-                        .map(InputStream::new)
-                        .map(Some)
-                        .ok_or(BashError::ClosedRedirectionHandle)
-                }),
+            Some(RedirectInput::FallbackFile(path)) => {
+                let bytes = host
+                    .try_read_file(path, Engine::Bash, depth)?
+                    .ok_or(BashError::ClosedRedirectionHandle)?;
+                let reservation = host
+                    .memory_budget()
+                    .map(|budget| budget.reserve(bytes.len()))
+                    .transpose()
+                    .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                Ok(Some(InputStream::with_reservation(bytes, reservation)))
+            }
             Some(RedirectInput::File(lease)) => {
                 let mut bytes = Vec::new();
-                let result = (|| -> Result<(), BashError> {
-                    loop {
-                        let chunk = host
-                            .read_virtual_file_handle(lease.handle(), 64 * 1024)?
-                            .ok_or(BashError::ClosedRedirectionHandle)?;
-                        if chunk.is_empty() {
-                            break;
+                let result =
+                    (|| -> Result<Option<emulator_core::memory::MemoryReservation>, BashError> {
+                        let mut reservation = host
+                            .memory_budget()
+                            .map(|budget| budget.reserve(0))
+                            .transpose()
+                            .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                        loop {
+                            let chunk = host
+                                .read_virtual_file_handle(lease.handle(), 64 * 1024)?
+                                .ok_or(BashError::ClosedRedirectionHandle)?;
+                            if chunk.is_empty() {
+                                break;
+                            }
+                            if bytes.is_empty() {
+                                if let Some(reservation) = &mut reservation {
+                                    reservation.grow(chunk.len()).map_err(|_| {
+                                        Self::redirect_input_memory_error(host, depth)
+                                    })?;
+                                }
+                                bytes = chunk;
+                                continue;
+                            }
+                            let chunk_reservation = host
+                                .memory_budget()
+                                .map(|budget| budget.reserve(chunk.len()))
+                                .transpose()
+                                .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                            if let Some(reservation) = &mut reservation {
+                                reservation
+                                    .grow(chunk.len())
+                                    .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                            }
+                            bytes
+                                .try_reserve_exact(chunk.len())
+                                .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                            bytes.extend_from_slice(&chunk);
+                            drop(chunk_reservation);
                         }
-                        bytes.extend_from_slice(&chunk);
-                    }
-                    Ok(())
-                })();
-                result.map(|()| Some(InputStream::new(bytes)))
+                        Ok(reservation)
+                    })();
+                result.map(|reservation| Some(InputStream::with_reservation(bytes, reservation)))
             }
         };
         if let Some(input) = input {
             input.close(host);
         }
         result
+    }
+
+    fn redirect_input_memory_error(host: &mut dyn Host, depth: usize) -> BashError {
+        host.record_resource_limit(
+            Engine::Bash,
+            depth,
+            "Bash redirected input memory limit reached",
+        );
+        HostError::MemoryLimit.into()
     }
 
     fn open_input_redirection(

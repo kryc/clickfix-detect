@@ -4,6 +4,82 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn suspended_bash_file_redirection_keeps_its_memory_reservation() {
+    for (open, close) in [("{", "}"), ("(", ")")] {
+        for cancel in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(5),
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file("/tmp/input", b"data\n").unwrap();
+            host.begin_execution();
+            let mut execution = BashEmulator::new()
+                .start_execution(
+                    &format!("{open} read -r value; echo \"$value\"; {close} < /tmp/input"),
+                    "bash",
+                    &[] as &[&str],
+                    &mut host,
+                    0,
+                )
+                .unwrap();
+            execution.enable_cooperative_background();
+            assert!(execution.step(&mut host).unwrap().is_none());
+            assert_eq!(host.memory_budget().unwrap().used(), 5);
+            assert!(host.memory_budget().unwrap().reserve(1).is_err());
+            if cancel {
+                execution.cancel(&mut host);
+            } else {
+                assert_eq!(execution.step(&mut host).unwrap().unwrap().stdout, ["data"]);
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+            host.end_execution();
+        }
+    }
+}
+
+#[test]
+fn bash_redirected_file_chunks_share_the_memory_budget() {
+    let size = 65_537;
+    let mut state = 0x1234_5678_u32;
+    let bytes: Vec<u8> = (0..size)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state.to_le_bytes()[0]
+        })
+        .collect();
+    for extra in [0, 1] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(size + extra),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/large-input", &bytes).unwrap();
+        host.begin_execution();
+        let mut execution = BashEmulator::new()
+            .start_execution(
+                "{ true; true; } < /tmp/large-input",
+                "bash",
+                &[] as &[&str],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        execution.enable_cooperative_background();
+        if extra == 0 {
+            assert!(execution.step(&mut host).is_err());
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        } else {
+            assert!(execution.step(&mut host).unwrap().is_none());
+            assert_eq!(host.memory_budget().unwrap().used(), size);
+            assert!(execution.step(&mut host).unwrap().is_some());
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+        host.end_execution();
+    }
+}
+
+#[test]
 fn cooperative_input_redirected_groups_match_direct_execution() {
     for source in [
         "{ read -r value; echo \"$value\"; } <<< 'hello world'; read -r value; echo \"$value\"",

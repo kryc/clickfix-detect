@@ -32,6 +32,7 @@ impl Host for HostWithoutMetadata {
     }
 
     forward_ref! {
+        fn memory_budget(&self,) -> Option<&emulator_core::memory::MemoryBudget>;
         fn directory_exists(&self, path: &str) -> bool;
         fn can_search_path(&self, path: &str) -> bool;
         fn is_executable(&self, path: &str) -> bool;
@@ -66,6 +67,31 @@ impl Host for HostWithoutMetadata {
         fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str);
         fn warning(&mut self, warning: String);
     }
+}
+
+#[test]
+fn fallback_file_redirection_keeps_its_memory_reservation() {
+    let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    }));
+    host.0.add_virtual_file("/tmp/input", b"data\n").unwrap();
+    host.0.begin_execution();
+    let mut execution = BashEmulator::new()
+        .start_execution(
+            "{ read -r value; echo \"$value\"; } < /tmp/input",
+            "bash",
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    execution.enable_cooperative_background();
+    assert!(execution.step(&mut host).unwrap().is_none());
+    assert_eq!(host.memory_budget().unwrap().used(), 5);
+    assert_eq!(execution.step(&mut host).unwrap().unwrap().stdout, ["data"]);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    host.0.end_execution();
 }
 
 #[test]
