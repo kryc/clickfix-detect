@@ -8,6 +8,7 @@ mod execution_function;
 mod execution_group;
 mod execution_if;
 mod execution_pipeline;
+mod execution_pipeline_stream;
 mod execution_wait;
 mod execution_while;
 mod expansion;

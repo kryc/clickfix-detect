@@ -165,6 +165,8 @@ File-handle and memory-budget regressions are grouped alongside them.
 Metadata, permission, and timestamp regressions also have focused modules.
 Runbox POSIX stream and utility integration tests are organized separately.
 Scheduler regression tests are grouped by control flow, redirection, and jobs.
+Bounded Bash pipeline streaming has a separate implementation module and
+focused scheduler test modules.
 PowerShell FileStream construction lives in its own .NET handler module.
 `CreateNew` checks parent search access and available file metadata before
 attempting to read contents; custom hosts without metadata use the read fallback.

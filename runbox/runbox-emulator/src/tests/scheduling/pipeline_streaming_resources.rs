@@ -1,0 +1,254 @@
+use super::*;
+
+#[test]
+fn streamed_pipeline_preserves_binary_bytes_and_appends() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/binary", b"a\0bcdef")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/streamed", b"prefix")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "{ cat /tmp/binary; printf Z; } | cat >> /tmp/streamed",
+        ))
+        .unwrap();
+    let mut slices = 0;
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        slices += 1;
+        if let Some(result) = slice.result {
+            assert_eq!(result.exit_code, 0);
+            assert!(result.stdout.is_empty());
+            break;
+        }
+    }
+    assert!(slices > 4);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"prefixa\0bcdefZ"[..])
+    );
+    assert!(runbox.host().snapshot().causal_edges.iter().any(|edge| {
+        edge.from
+            == emulator_core::CausalEntity::VirtualFile {
+                path: "/tmp/binary".into(),
+            }
+            && edge.to
+                == emulator_core::CausalEntity::VirtualFile {
+                    path: "/tmp/streamed".into(),
+                }
+            && edge.relation == emulator_core::CausalRelation::Copied
+    }));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn streamed_pipeline_observes_prior_output_within_the_producer() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            r#"{ printf A; printf "$(cat /tmp/streamed)"; } | cat > /tmp/streamed"#,
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AA"[..])
+    );
+}
+
+#[test]
+fn streamed_pipeline_preserves_causes_for_enclosing_pipelines() {
+    let script = "{ { cat /tmp/input; } | cat > /tmp/streamed; printf Z; } | cat > /tmp/final";
+    let has_cause = |runbox: &Runbox| {
+        runbox.host().snapshot().causal_edges.iter().any(|edge| {
+            edge.from
+                == emulator_core::CausalEntity::VirtualFile {
+                    path: "/tmp/input".into(),
+                }
+                && edge.to
+                    == emulator_core::CausalEntity::VirtualFile {
+                        path: "/tmp/final".into(),
+                    }
+        })
+    };
+    let mut direct = Runbox::new_linux(AnalysisLimits::default());
+    direct
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"ABC")
+        .unwrap();
+    direct.process_request(scheduled_bash(script)).unwrap();
+    assert!(has_cause(&direct));
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"ABC")
+        .unwrap();
+    runbox.process_intent(scheduled_bash(script)).unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert!(has_cause(&runbox));
+}
+
+#[test]
+fn streamed_pipeline_keeps_producer_errors_and_last_stage_status() {
+    for (script, exit_code, stderr) in [
+        (
+            "{ cat /tmp/missing; } | cat > /tmp/streamed",
+            0,
+            "No such file",
+        ),
+        ("! { printf A; } | cat > /tmp/streamed", 1, ""),
+        ("{ printf A; } | cat > /tmp", 1, "Is a directory"),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox.process_intent(scheduled_bash(script)).unwrap();
+        let result = loop {
+            if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                break result;
+            }
+        };
+        assert_eq!(result.exit_code, exit_code, "{script}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(stderr),
+            "{script}: {:?}",
+            result.stderr
+        );
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    }
+}
+
+#[test]
+fn interrupting_streamed_pipeline_closes_pipe_and_file() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        max_accounted_memory_bytes: Some(100),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf ABCDE; printf Z; } | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
+    assert!(runbox.interrupt_suspended_process(first.id).unwrap());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn streamed_pipeline_adapts_pipe_size_to_a_small_memory_budget() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(100),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf B; } | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn streamed_pipeline_releases_resources_on_limit_errors() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_steps: 1,
+        max_pipe_buffer_bytes: 2,
+        max_accounted_memory_bytes: Some(100),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf B; } | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::Host(emulator_core::HostError::StepLimit))
+    ));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn rejected_stream_pipe_does_not_truncate_destination() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 0,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/streamed", b"existing")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("{ printf A; } | cat > /tmp/streamed"))
+        .unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::Host(emulator_core::HostError::PipeLimit))
+    ));
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"existing"[..])
+    );
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn unsupported_pipeline_shapes_keep_the_buffered_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/static", b"fixed")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf B; } | cat /tmp/static > /tmp/streamed",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), None);
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"fixed"[..])
+    );
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "cat() { printf shadowed; }; { printf A; } | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"shadowed"[..])
+    );
+}
