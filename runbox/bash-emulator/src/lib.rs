@@ -321,13 +321,13 @@ struct OutputRedirections {
 #[derive(Debug)]
 enum RedirectInput {
     Bytes(InputStream),
-    File(VirtualReadLease),
+    File(VirtualReadLease, String),
     FallbackFile(String),
 }
 
 impl RedirectInput {
     fn close(&self, host: &mut dyn Host) {
-        if let Self::File(lease) = self {
+        if let Self::File(lease, _) = self {
             host.close_virtual_file_handle(lease.handle());
         }
     }

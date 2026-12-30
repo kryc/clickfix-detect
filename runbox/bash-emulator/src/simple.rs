@@ -36,12 +36,17 @@ impl BashEmulator {
             }
         }
         let arguments = words.as_slice();
-        let input_causes = std::mem::take(&mut self.pipe_causes);
+        let pipeline_causes = std::mem::take(&mut self.pipe_causes);
         let (redirected, output_redirections) =
             match self.prepare_redirections(document, &command.redirections, host, depth)? {
                 Ok(redirections) => redirections,
                 Err(output) => return Ok(output),
             };
+        let input_causes = redirected
+            .as_ref()
+            .or(self.stdin.as_ref())
+            .and_then(InputStream::causes)
+            .map_or(pipeline_causes, <[_]>::to_vec);
         let previous_input = redirected.map(|input| self.stdin.replace(input));
         let stdin_snapshot = self.stdin.clone();
         let raw_input = stdin_snapshot.as_ref().map(InputStream::remaining);

@@ -82,9 +82,10 @@ impl BashEmulator {
                             .try_reserve_exact(1)
                             .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
                         bytes.push(b'\n');
-                        Some(RedirectInput::Bytes(InputStream::with_reservation(
+                        Some(RedirectInput::Bytes(InputStream::with_causes(
                             bytes,
                             reservation,
+                            Vec::new(),
                         )))
                     }
                     RedirectKind::HereDoc => {
@@ -100,9 +101,10 @@ impl BashEmulator {
                             body = expanded;
                             reservation = expanded_reservation;
                         }
-                        Some(RedirectInput::Bytes(InputStream::with_reservation(
+                        Some(RedirectInput::Bytes(InputStream::with_causes(
                             body.into_bytes(),
                             reservation,
+                            Vec::new(),
                         )))
                     }
                     _ => None,
@@ -152,9 +154,13 @@ impl BashEmulator {
                     .map(|budget| budget.reserve(bytes.len()))
                     .transpose()
                     .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
-                Ok(Some(InputStream::with_reservation(bytes, reservation)))
+                Ok(Some(InputStream::with_causes(
+                    bytes,
+                    reservation,
+                    vec![CausalEntity::VirtualFile { path: path.clone() }],
+                )))
             }
-            Some(RedirectInput::File(lease)) => {
+            Some(RedirectInput::File(lease, path)) => {
                 let mut bytes = Vec::new();
                 let result =
                     (|| -> Result<Option<emulator_core::memory::MemoryReservation>, BashError> {
@@ -197,7 +203,13 @@ impl BashEmulator {
                         }
                         Ok(reservation)
                     })();
-                result.map(|reservation| Some(InputStream::with_reservation(bytes, reservation)))
+                result.map(|reservation| {
+                    Some(InputStream::with_causes(
+                        bytes,
+                        reservation,
+                        vec![CausalEntity::VirtualFile { path: path.clone() }],
+                    ))
+                })
             }
         };
         if let Some(input) = input {
@@ -245,7 +257,7 @@ impl BashEmulator {
                         .with_data("found", "true"),
                     );
                 }
-                return Ok(Ok(RedirectInput::File(lease)));
+                return Ok(Ok(RedirectInput::File(lease, path.into())));
             }
             Ok(None) => match host.try_read_file(path, Engine::Bash, depth) {
                 Ok(Some(_)) => return Ok(Ok(RedirectInput::FallbackFile(path.into()))),

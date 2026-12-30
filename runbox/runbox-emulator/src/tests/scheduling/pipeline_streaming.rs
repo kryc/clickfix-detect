@@ -191,6 +191,44 @@ fn pipeline_producer_assignments_stream_and_stay_isolated() {
 }
 
 #[test]
+fn input_redirected_compound_producer_streams_and_restores_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"A\nB\n")
+        .unwrap();
+    let mut intent = scheduled_bash(
+        "{ read x; printf \"$x\"; printf Z > /tmp/progress; read x; printf \"$x\"; } < /tmp/input | cat > /tmp/streamed; read y; printf \"$y\"",
+    );
+    intent.stdin = b"parent\n".to_vec();
+    runbox.process_intent(intent).unwrap();
+    let mut observed = false;
+    let result = loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        if let Some(result) = slice.result {
+            break result;
+        }
+        if runbox.host().virtual_file("/tmp/streamed") == Some(&b"A"[..])
+            && runbox.host().virtual_file("/tmp/progress").is_none()
+        {
+            observed = true;
+        }
+    };
+    assert!(observed);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    assert_eq!(result.stdout, b"parent");
+    assert_eq!(result.stdin_consumed, Some(7));
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn for_loop_pipeline_producers_stream_before_completion() {
     for (script, expected) in [
         (

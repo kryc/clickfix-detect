@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream supported input-redirected Bash compound pipeline producers.
 - Stream supported Bash pipeline producers containing variable assignments.
 - Stream supported Bash file-utility pipeline producers into `cat` sinks.
 - Stream supported Bash pipeline producers with arithmetic and conditional expressions.
@@ -752,6 +753,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Preserve redirected Bash input-file provenance and clear overridden sources.
 - Report partial analysis when recursive PowerShell file traversal is limited.
 - Bound PowerShell directory traversal by the loop limit, not the file-count limit.
 - Preserve virtual-file attributes in PowerShell copies.

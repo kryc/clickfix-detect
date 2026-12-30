@@ -206,6 +206,138 @@ fn interrupting_streamed_pipeline_closes_pipe_and_file() {
 }
 
 #[test]
+fn input_redirected_streamed_producer_preserves_causes_and_cleans_up() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"ABC")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "{ cat; printf Z; } < /tmp/input | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        assert!(slice.result.is_none());
+        if runbox.host().virtual_file("/tmp/streamed") == Some(&b"A"[..]) {
+            assert!(runbox.interrupt_suspended_process(slice.id).unwrap());
+            break;
+        }
+    }
+    assert!(runbox.host().snapshot().causal_edges.iter().any(|edge| {
+        edge.from
+            == emulator_core::CausalEntity::VirtualFile {
+                path: "/tmp/input".into(),
+            }
+            && edge.to
+                == emulator_core::CausalEntity::VirtualFile {
+                    path: "/tmp/streamed".into(),
+                }
+    }));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn redirected_file_input_preserves_provenance() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/input", b"ABC")
+            .unwrap();
+        let intent = scheduled_bash("cat < /tmp/input > /tmp/output");
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            while runbox.run_next_process_slice().unwrap().is_some() {}
+        } else {
+            runbox.process_request(intent).unwrap();
+        }
+        assert!(
+            runbox.host().snapshot().causal_edges.iter().any(|edge| {
+                edge.from
+                    == emulator_core::CausalEntity::VirtualFile {
+                        path: "/tmp/input".into(),
+                    }
+                    && edge.to
+                        == emulator_core::CausalEntity::VirtualFile {
+                            path: "/tmp/output".into(),
+                        }
+            }),
+            "scheduled={scheduled}"
+        );
+    }
+}
+
+#[test]
+fn last_input_redirection_controls_provenance() {
+    for (script, expected, source) in [
+        (
+            "cat < /tmp/a < /tmp/b > /tmp/output",
+            &b"B"[..],
+            Some("/tmp/b"),
+        ),
+        (
+            "{ cat <<< literal; } < /tmp/a | cat > /tmp/output",
+            &b"literal\n"[..],
+            None,
+        ),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox.host_mut().add_virtual_file("/tmp/a", b"A").unwrap();
+            runbox.host_mut().add_virtual_file("/tmp/b", b"B").unwrap();
+            let intent = scheduled_bash(script);
+            if scheduled {
+                runbox.process_intent(intent).unwrap();
+                while runbox.run_next_process_slice().unwrap().is_some() {}
+            } else {
+                runbox.process_request(intent).unwrap();
+            }
+            assert_eq!(runbox.host().virtual_file("/tmp/output"), Some(expected));
+            let edges = runbox.host().snapshot().causal_edges;
+            for path in ["/tmp/a", "/tmp/b"] {
+                let present = edges.iter().any(|edge| {
+                    edge.from == emulator_core::CausalEntity::VirtualFile { path: path.into() }
+                        && edge.to
+                            == emulator_core::CausalEntity::VirtualFile {
+                                path: "/tmp/output".into(),
+                            }
+                });
+                assert_eq!(
+                    present,
+                    source == Some(path),
+                    "{script}, scheduled={scheduled}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn input_redirected_streamed_producer_reports_missing_input() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf wrong; } < /tmp/missing | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 0);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("No such file"));
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b""[..]));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn streamed_loop_pipeline_preserves_all_input_causes() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 1,

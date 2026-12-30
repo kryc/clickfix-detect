@@ -1,4 +1,5 @@
 use emulator_core::memory::MemoryReservation;
+use emulator_core::CausalEntity;
 use std::sync::Arc;
 
 /// Standard input for a command: the exact bytes plus a read cursor shared by
@@ -13,6 +14,7 @@ pub(crate) struct InputStream {
 struct InputData {
     bytes: Vec<u8>,
     _reservation: Option<MemoryReservation>,
+    causes: Option<Vec<CausalEntity>>,
 }
 
 impl InputStream {
@@ -25,9 +27,29 @@ impl InputStream {
             data: Arc::new(InputData {
                 bytes,
                 _reservation: reservation,
+                causes: None,
             }),
             cursor: 0,
         }
+    }
+
+    pub(crate) fn with_causes(
+        bytes: Vec<u8>,
+        reservation: Option<MemoryReservation>,
+        causes: Vec<CausalEntity>,
+    ) -> Self {
+        Self {
+            data: Arc::new(InputData {
+                bytes,
+                _reservation: reservation,
+                causes: Some(causes),
+            }),
+            cursor: 0,
+        }
+    }
+
+    pub(crate) fn causes(&self) -> Option<&[CausalEntity]> {
+        self.data.causes.as_deref()
     }
 
     pub(crate) fn remaining(&self) -> &[u8] {

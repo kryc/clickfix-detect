@@ -123,6 +123,27 @@ impl BashExecution {
                         }
                     }
                 }
+                Command::Redirected {
+                    command,
+                    redirections,
+                } if matches!(
+                    command.as_ref(),
+                    Command::Group { .. }
+                        | Command::For { .. }
+                        | Command::ForArithmetic { .. }
+                        | Command::While { .. }
+                        | Command::If { .. }
+                        | Command::Case { .. }
+                ) && redirections.iter().all(|redirection| {
+                    redirection.fd == 0
+                        && matches!(
+                            redirection.kind,
+                            RedirectKind::Input | RedirectKind::HereDoc | RedirectKind::HereString
+                        )
+                }) =>
+                {
+                    pending.push((command, in_loop));
+                }
                 Command::Arithmetic { .. } | Command::Conditional { .. } => {}
                 _ => return false,
             }
