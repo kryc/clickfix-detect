@@ -456,7 +456,13 @@ impl Runbox {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = emulator.stdin_consumed();
         }
-        self.record_process_result(&result.stdout, &result.stderr, result.exit_code);
+        self.record_process_result_with_stream_bytes(
+            &result.stdout,
+            Some(&result.stdout_bytes),
+            &result.stderr,
+            Some(&result.stderr_bytes),
+            result.exit_code,
+        );
         Ok(())
     }
 }

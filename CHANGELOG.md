@@ -9,6 +9,9 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve cmd child and file output bytes through pipelines, redirection and
+  process results; expose byte streams alongside line views and write them from
+  the cmd CLI. Cmd-generated output uses CRLF.
 - Propagate source-read resource errors from Shell.Application archive extraction.
 - Account for PowerShell ZIP creation with a fallible output writer.
 - Account for Runbox TAR creation buffers with fallible staging.

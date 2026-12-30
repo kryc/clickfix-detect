@@ -2293,6 +2293,143 @@ fn powershell_launch_errors_fail_without_depending_on_trace() {
 }
 
 #[test]
+fn cmd_preserves_child_and_file_stream_bytes() {
+    let data = b"a\xff\r\nb\nlast";
+    for scheduled in [false, true] {
+        for (command, expected) in [
+            (
+                "powershell -Command Write-Host -NoNewline hello",
+                b"hello".as_slice(),
+            ),
+            (r"type C:\source", data.as_slice()),
+            (r"type C:\source | bash -c cat", data.as_slice()),
+            (r"type C:\source > C:\destination", b"".as_slice()),
+        ] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_trace_events: 0,
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\source", data)
+                .unwrap();
+            let intent = ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), command.into()],
+                command_line: "cmd stream test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, 0, "{command}");
+            assert_eq!(result.stdout, expected, "{command}");
+            if command.contains("destination") {
+                assert_eq!(
+                    runbox.host().virtual_file(r"C:\destination"),
+                    Some(data.as_slice())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cmd_preserves_binary_stderr_and_batch_pipe_bytes() {
+    let data = b"a\xff\r\nb\nlast";
+    for trace_limit in [0, 1] {
+        for scheduled in [false, true] {
+            for (program, args, expected_stdout, expected_stderr) in [
+                (
+                    "cmd.exe",
+                    vec!["/c", r#"type C:\source | bash -c "cat 1>&2""#],
+                    b"".as_slice(),
+                    data.as_slice(),
+                ),
+                (
+                    "cmd.exe",
+                    vec!["/c", r#"type C:\source | bash -c "cat 1>&2" 2>&1"#],
+                    data.as_slice(),
+                    b"".as_slice(),
+                ),
+                (
+                    "cmd.exe",
+                    vec!["/c", r#"type C:\source | bash -c "cat 1>&2" 2>C:\error"#],
+                    b"".as_slice(),
+                    b"".as_slice(),
+                ),
+                (r"C:\test.bat", vec![], data.as_slice(), b"".as_slice()),
+            ] {
+                let mut runbox = Runbox::new(AnalysisLimits {
+                    max_trace_events: trace_limit,
+                    ..AnalysisLimits::default()
+                });
+                runbox
+                    .host_mut()
+                    .add_virtual_file(r"C:\source", data)
+                    .unwrap();
+                runbox
+                    .host_mut()
+                    .add_virtual_file(
+                        r"C:\test.bat",
+                        b"@echo off\r\ncall :sub | bash -c cat\r\ngoto :eof\r\n:sub\r\ntype C:\\source\r\nexit /b\r\n",
+                    )
+                    .unwrap();
+                let redirected = args.last().is_some_and(|arg| arg.contains(r"2>C:\error"));
+                let intent = ProcessIntent {
+                    program: program.into(),
+                    args: args.into_iter().map(str::to_owned).collect(),
+                    command_line: "cmd byte stream test".into(),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: Vec::new(),
+                    current_directory: r"C:\".into(),
+                    causes: Vec::new(),
+                };
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .unwrap()
+                        .unwrap()
+                        .result
+                        .unwrap()
+                } else {
+                    runbox.process_request(intent).unwrap().unwrap()
+                };
+                assert_eq!(
+                    result.stdout, expected_stdout,
+                    "{program}, {scheduled}, {trace_limit}"
+                );
+                assert_eq!(
+                    result.stderr, expected_stderr,
+                    "{program}, {scheduled}, {trace_limit}"
+                );
+                assert_eq!(result.exit_code, 0);
+                if redirected {
+                    assert_eq!(
+                        runbox.host().virtual_file(r"C:\error"),
+                        Some(data.as_slice())
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn powershell_child_stdout_preserves_no_newline() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,
@@ -3565,7 +3702,7 @@ fn cmd_child_reports_unconsumed_stdin() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, b"ok\nretained\n");
+    assert_eq!(result.stdout, b"ok\r\nretained\n");
 }
 
 #[test]
@@ -3996,7 +4133,7 @@ fn cmd_command_and_stdin_share_memory_budget() {
                     .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
             };
             if enough {
-                assert_eq!(result.unwrap().stdout, b"test\n");
+                assert_eq!(result.unwrap().stdout, b"test\r\n");
             } else {
                 assert!(matches!(result, Err(true)));
             }
@@ -4053,7 +4190,7 @@ fn cmd_console_input_staging_respects_memory_budget() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, b"test\n");
+    assert_eq!(result.stdout, b"test\r\n");
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 }
 
@@ -4146,7 +4283,7 @@ fn associated_batch_input_staging_respects_memory_budget() {
         })
         .unwrap()
         .unwrap();
-    assert_eq!(result.stdout, b"test\n");
+    assert_eq!(result.stdout, b"test\r\n");
     assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 }
 
@@ -4426,10 +4563,14 @@ fn bash_script_file_and_stdin_share_memory_budget() {
 
 #[test]
 fn associated_script_text_shares_the_input_memory_budget() {
-    for (path, script) in [
-        ("/test.sh", b"echo ok\n".as_slice()),
-        ("/test.ps1", b"Write-Output ok\n".as_slice()),
-        ("/test.bat", b"echo ok\n".as_slice()),
+    for (path, script, expected) in [
+        ("/test.sh", b"echo ok\n".as_slice(), b"ok\n".as_slice()),
+        (
+            "/test.ps1",
+            b"Write-Output ok\n".as_slice(),
+            b"ok\n".as_slice(),
+        ),
+        ("/test.bat", b"echo ok\n".as_slice(), b"ok\r\n".as_slice()),
     ] {
         let input = b"input";
         for scheduled in [false, true] {
@@ -4473,7 +4614,7 @@ fn associated_script_text_shares_the_input_memory_budget() {
                         .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
                 };
                 if enough {
-                    assert_eq!(result.unwrap().stdout, b"ok\n", "{path}");
+                    assert_eq!(result.unwrap().stdout, expected, "{path}");
                 } else {
                     assert!(matches!(result, Err(true)), "{path}");
                 }

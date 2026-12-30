@@ -93,6 +93,28 @@ fn explicitly_set_starting_directory_is_used_for_paths_and_cd() {
 }
 
 #[test]
+fn file_stream_chunks_are_joined_before_decoding_lines() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\one", b"first").unwrap();
+    host.add_virtual_file(r"C:\two", b"second\nlast").unwrap();
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate(r"type C:\one C:\two", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout_bytes, b"firstsecond\nlast");
+    assert_eq!(result.stdout, ["firstsecond", "last"]);
+
+    let result = emulator
+        .emulate(
+            r#"for /f "delims=" %i in ('type C:\one C:\two') do echo %i"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout_bytes, b"firstsecond\r\nlast\r\n");
+}
+
+#[test]
 fn environment_expansion_is_case_insensitive_and_deterministic() {
     let mut host = host();
     host.set_environment("Greeting", "hello");

@@ -738,8 +738,8 @@ impl CmdEmulator {
             return Ok(());
         }
         let group_output = CommandOutput {
-            stdout: output.stdout[group.stdout_start..].to_vec(),
-            stderr: output.stderr[group.stderr_start..].to_vec(),
+            stdout: output.stdout[group.stdout_start..].to_vec().into(),
+            stderr: output.stderr[group.stderr_start..].to_vec().into(),
             code: output.code,
             exited: output.exited,
         };

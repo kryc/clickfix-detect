@@ -1,7 +1,7 @@
 use crate::batch::BatchAction;
 use crate::syntax::split_words;
 use crate::wildcard_match;
-use crate::{CmdEmulator, CmdError, CommandOutput};
+use crate::{CmdEmulator, CmdError, CommandOutput, OutputStream};
 use emulator_core::{Engine, EventKind, Host, HostError, ProcessIntent, TraceEvent};
 
 pub(crate) fn execute_parts(
@@ -48,14 +48,14 @@ fn success() -> CommandOutput {
 
 fn output(line: impl Into<String>) -> CommandOutput {
     CommandOutput {
-        stdout: vec![line.into()],
+        stdout: vec![line.into()].into(),
         ..CommandOutput::default()
     }
 }
 
 fn failure(line: impl Into<String>) -> CommandOutput {
     CommandOutput {
-        stderr: vec![line.into()],
+        stderr: vec![line.into()].into(),
         code: 1,
         ..CommandOutput::default()
     }
@@ -111,13 +111,13 @@ fn unescape_carets(value: &str) -> String {
 fn set(rest: &str, host: &mut dyn Host, depth: usize) -> CommandOutput {
     let trimmed = rest.trim();
     if trimmed.is_empty() {
-        let lines = host
+        let lines: Vec<String> = host
             .environment_entries()
             .into_iter()
             .map(|(name, value)| format!("{name}={value}"))
             .collect();
         return CommandOutput {
-            stdout: lines,
+            stdout: lines.into(),
             ..CommandOutput::default()
         };
     }
@@ -164,7 +164,7 @@ fn set(rest: &str, host: &mut dyn Host, depth: usize) -> CommandOutput {
             failure(format!("Environment variable {assignment} not defined"))
         } else {
             CommandOutput {
-                stdout: lines,
+                stdout: lines.into(),
                 ..CommandOutput::default()
             }
         }
@@ -477,7 +477,7 @@ fn dir(emulator: &CmdEmulator, rest: &str, host: &mut dyn Host, depth: usize) ->
         "{directory_count:>16} Dir(s)  {grouped_free_bytes} bytes free"
     ));
     CommandOutput {
-        stdout,
+        stdout: stdout.into(),
         code: 0,
         ..CommandOutput::default()
     }
@@ -511,15 +511,12 @@ fn type_files(
     if words.is_empty() {
         return failure("The syntax of the command is incorrect.");
     }
-    let mut stdout = Vec::new();
+    let mut stdout = OutputStream::default();
     let mut stderr = Vec::new();
     for word in words {
         let path = emulator.runtime.resolve_path(&word);
         if let Some(bytes) = host.read_file(&path, Engine::Cmd, depth) {
-            let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
-            if !text.is_empty() {
-                stdout.extend(text.trim_end_matches('\n').split('\n').map(str::to_string));
-            }
+            stdout.extend(OutputStream::from_bytes(&bytes));
         } else {
             stderr.push(format!("The system cannot find the file specified: {word}"));
         }
@@ -527,7 +524,7 @@ fn type_files(
     CommandOutput {
         stdout,
         code: i32::from(!stderr.is_empty()),
-        stderr,
+        stderr: stderr.into(),
         ..CommandOutput::default()
     }
 }
@@ -902,13 +899,13 @@ fn external(
         || CommandOutput {
             stderr: vec![format!(
                 "'{command}' is not recognized as an internal or external command,\noperable program or batch file."
-            )],
+            )].into(),
             code: 9009,
             ..CommandOutput::default()
         },
         |result| CommandOutput {
-            stdout: result.stdout_lines(),
-            stderr: result.stderr_lines(),
+            stdout: OutputStream::from_bytes(&result.stdout),
+            stderr: OutputStream::from_bytes(&result.stderr),
             code: result.exit_code,
             ..CommandOutput::default()
         },

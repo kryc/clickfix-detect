@@ -2,7 +2,7 @@ use clap::Parser;
 use cli_support::EnvironmentOverride;
 use cmd_emulator::CmdEmulator;
 use emulator_core::{AnalysisLimits, Host, HostSnapshot, VirtualHost};
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -82,7 +82,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         emulator.emulate(&input, &mut host, 0)?
     };
-    print_result(&result);
+    print_result(&result)?;
     if arguments.trace {
         print_trace(&host.snapshot(), 0);
     }
@@ -133,7 +133,11 @@ fn evaluate_interactive(
     trace_index: &mut usize,
 ) {
     match emulator.emulate(command, host, 0) {
-        Ok(result) => print_result(&result),
+        Ok(result) => {
+            if let Err(error) = print_result(&result) {
+                eprintln!("cmd-emulator: {error}");
+            }
+        }
         Err(error) => eprintln!("cmd-emulator: {error}"),
     }
     let snapshot = host.snapshot();
@@ -143,13 +147,11 @@ fn evaluate_interactive(
     *trace_index = snapshot.trace.len();
 }
 
-fn print_result(result: &cmd_emulator::CmdResult) {
-    for line in &result.stdout {
-        println!("{line}");
-    }
-    for line in &result.stderr {
-        eprintln!("{line}");
-    }
+fn print_result(result: &cmd_emulator::CmdResult) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&result.stdout_bytes)?;
+    stdout.flush()?;
+    io::stderr().lock().write_all(&result.stderr_bytes)
 }
 
 fn print_trace(snapshot: &HostSnapshot, start: usize) {

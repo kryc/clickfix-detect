@@ -63,7 +63,7 @@ pub(crate) fn text_values(
     {
         let result = emulator.execute_chain(command, host, depth + 1)?;
         prelude.stderr.extend(result.stderr);
-        result.stdout
+        result.stdout.into_lines()
     } else if let Some(literal) = trimmed
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))

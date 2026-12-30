@@ -323,6 +323,11 @@ Bash `uniq` reports a denied output file as a command failure.
 `ProcessResult::stdout` and `stderr` are byte streams, with lossy
 `stdout_lines()` and `stderr_lines()` helpers for text consumers.
 `BashResult` exposes `stdout_bytes` and `stderr_bytes` when available.
+`CmdResult` exposes byte streams alongside its lossy line views. Cmd built-in
+output uses CRLF, while child and `type` output retain their original bytes
+through pipelines and redirections. The standalone cmd CLI writes these bytes
+unchanged. Cmd, like Bash, does not preserve interleaving between independently
+collected stdout and stderr.
 Many text-oriented process models reconstruct their output bytes from lines;
 Bash and POSIX Base64 preserve exact modeled binary output. PowerShell's
 modeled text output uses UTF-8 and LF for output items with a newline.

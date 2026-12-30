@@ -12,7 +12,7 @@ fn command_flag_and_environment_override_print_output() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "hello tester\n");
+    assert_eq!(output.stdout, b"hello tester\r\n");
 }
 
 #[test]
@@ -22,7 +22,7 @@ fn environment_override_trims_name_and_preserves_equals_in_value() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "one=two\n");
+    assert_eq!(output.stdout, b"one=two\r\n");
     let invalid = command()
         .args(["--env", " =x", "-c", "echo no"])
         .output()
@@ -45,7 +45,7 @@ fn standard_input_is_treated_as_batch_text() {
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "stdin\n");
+    assert_eq!(output.stdout, b"stdin\r\n");
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn piped_interactive_mode_preserves_state() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "42\nC:\\Users\\analysis\\demo\n"
+        "42\r\nC:\\Users\\analysis\\demo\r\n"
     );
 }
 

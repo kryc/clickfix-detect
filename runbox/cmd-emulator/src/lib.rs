@@ -6,6 +6,7 @@ mod control;
 mod expansion;
 mod parser;
 mod runtime;
+mod stream;
 mod syntax;
 
 pub mod tokenizer;
@@ -17,6 +18,7 @@ use parser::ParsedDocument;
 use runtime::Runtime;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+use stream::OutputStream;
 use syntax::{unquote_and_unescape, ChainOperator, Stream};
 use thiserror::Error;
 
@@ -24,6 +26,10 @@ use thiserror::Error;
 pub struct CmdResult {
     pub stdout: Vec<String>,
     pub stderr: Vec<String>,
+    #[serde(default)]
+    pub stdout_bytes: Vec<u8>,
+    #[serde(default)]
+    pub stderr_bytes: Vec<u8>,
     pub exit_code: i32,
     pub exited: bool,
 }
@@ -65,21 +71,17 @@ struct PipeInput {
     position: usize,
 }
 
-impl From<Vec<String>> for PipeInput {
-    fn from(lines: Vec<String>) -> Self {
-        let bytes = if lines.is_empty() {
-            Vec::new()
-        } else {
-            format!("{}\r\n", lines.join("\r\n")).into_bytes()
-        };
+impl From<OutputStream> for PipeInput {
+    fn from(output: OutputStream) -> Self {
+        let (_, bytes) = output.into_parts();
         Self { bytes, position: 0 }
     }
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CommandOutput {
-    pub stdout: Vec<String>,
-    pub stderr: Vec<String>,
+    pub stdout: OutputStream,
+    pub stderr: OutputStream,
     pub code: i32,
     pub exited: bool,
 }
@@ -289,9 +291,13 @@ impl CmdEmulator {
             );
         }
         let output = self.execute_program(&document, document.program(), host, depth)?;
+        let (stdout, stdout_bytes) = output.stdout.into_parts();
+        let (stderr, stderr_bytes) = output.stderr.into_parts();
         Ok(CmdResult {
-            stdout: output.stdout,
-            stderr: output.stderr,
+            stdout,
+            stderr,
+            stdout_bytes,
+            stderr_bytes,
             exit_code: output.code,
             exited: output.exited,
         })
@@ -350,11 +356,17 @@ impl CmdEmulator {
         let result = self.run_batch_frames(host, 0);
         self.pipe_input = previous_pipe;
         self.batch = None;
-        result.map(|output| CmdResult {
-            stdout: output.stdout,
-            stderr: output.stderr,
-            exit_code: output.code,
-            exited: output.exited,
+        result.map(|output| {
+            let (stdout, stdout_bytes) = output.stdout.into_parts();
+            let (stderr, stderr_bytes) = output.stderr.into_parts();
+            CmdResult {
+                stdout,
+                stderr,
+                stdout_bytes,
+                stderr_bytes,
+                exit_code: output.code,
+                exited: output.exited,
+            }
         })
     }
 
@@ -379,7 +391,8 @@ impl CmdEmulator {
             return Ok(Some(CommandOutput {
                 stderr: vec![format!(
                     "The system cannot find the batch label specified - {label}"
-                )],
+                )]
+                .into(),
                 code: 1,
                 ..CommandOutput::default()
             }));
@@ -598,7 +611,7 @@ impl CmdEmulator {
                 | Err(HostError::AccessDenied | HostError::NotDirectory | HostError::IsDirectory) =>
                 {
                     return Ok(InputRedirect::Failed(CommandOutput {
-                        stderr: vec![format!("Cannot open input file: {target}")],
+                        stderr: vec![format!("Cannot open input file: {target}")].into(),
                         code: 1,
                         ..CommandOutput::default()
                     }));
@@ -859,14 +872,11 @@ impl CmdEmulator {
 
         let stdout = std::mem::take(&mut output.stdout);
         let stderr = std::mem::take(&mut output.stderr);
-        let mut files = BTreeMap::<String, (bool, Vec<String>)>::new();
+        let mut files = BTreeMap::<String, (bool, OutputStream)>::new();
         route_output(stdout, stdout_sink, output, &mut files);
         route_output(stderr, stderr_sink, output, &mut files);
         for (path, (append, lines)) in files {
-            let mut bytes = lines.join("\r\n").into_bytes();
-            if !bytes.is_empty() {
-                bytes.extend_from_slice(b"\r\n");
-            }
+            let (_, bytes) = lines.into_parts();
             host.write_file(&path, &bytes, append, Engine::Cmd, depth)?;
         }
         Ok(())
@@ -874,16 +884,18 @@ impl CmdEmulator {
 }
 
 fn route_output(
-    lines: Vec<String>,
+    lines: OutputStream,
     sink: OutputSink,
     output: &mut CommandOutput,
-    files: &mut BTreeMap<String, (bool, Vec<String>)>,
+    files: &mut BTreeMap<String, (bool, OutputStream)>,
 ) {
     match sink {
         OutputSink::Stdout => output.stdout.extend(lines),
         OutputSink::Stderr => output.stderr.extend(lines),
         OutputSink::File { path, append } => {
-            let entry = files.entry(path).or_insert_with(|| (append, Vec::new()));
+            let entry = files
+                .entry(path)
+                .or_insert_with(|| (append, OutputStream::default()));
             entry.1.extend(lines);
         }
     }
