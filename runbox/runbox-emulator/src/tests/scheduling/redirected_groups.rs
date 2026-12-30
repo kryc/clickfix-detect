@@ -339,6 +339,39 @@ fn interrupted_redirected_bash_group_keeps_written_bytes_and_releases_handle() {
 }
 
 #[test]
+fn externally_finished_suspended_bash_releases_redirect_handle() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("{ printf A; printf B; } > /tmp/redirect"))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
+    assert!(runbox.host_mut().resume_process(first.id));
+    assert!(runbox.host_mut().finish_process(first.id, Some(0)));
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::SchedulerState)
+    ));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().virtual_file("/tmp/redirect"), Some(&b"A"[..]));
+    runbox.process_intent(scheduled_bash("printf ok")).unwrap();
+    assert_eq!(
+        runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .unwrap()
+            .stdout,
+        b"ok"
+    );
+}
+
+#[test]
 fn redirected_bash_group_stops_and_closes_handle_on_write_failure() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Release redirected Bash handles if a suspended process was externally finished.
 - Separate PowerShell archive builtins from the extended command dispatcher.
 - Separate PowerShell session builtins from the extended command dispatcher.
 - Avoid recursive traversal overhead for single-path verbose xattr reads.

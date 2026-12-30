@@ -60,6 +60,8 @@ External schedulers can use `VirtualHost::pop_process_handoff` or
 `take_process_handoffs` to obtain queued intents together with their captured
 launch environments. The older intent-only methods do not include environments.
 Starting a queued process by ID removes it from the pending queue.
+If a suspended process is externally finished, the scheduler releases its
+redirection handles when a resume detects the invalid state.
 Windows Script reclaims unreachable cyclic text streams at safe statement and
 loop boundaries when open-file capacity is exhausted. It preserves unvisited
 collection values; nested function/eval execution remains conservative.

@@ -151,6 +151,7 @@ impl Runbox {
                 return Err(RunboxError::SchedulerBusy);
             }
             if !self.host.resume_process(id) {
+                execution.cancel(&mut self.host);
                 self.host.end_execution();
                 return Err(RunboxError::SchedulerState);
             }
