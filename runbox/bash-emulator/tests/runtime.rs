@@ -316,9 +316,10 @@ fn abandoning_a_pipeline_preserves_caller_state_and_consumed_stdin() {
 
 #[test]
 fn bash_pipeline_buffers_respect_the_memory_budget() {
+    let wc_output = std::mem::size_of::<String>() + 1;
     for (script, size) in [
-        ("printf hello | wc -c", 10),
-        ("echo hi | wc -c", 6),
+        ("printf hello | wc -c", 10 + wc_output),
+        ("echo hi | wc -c", 6 + wc_output),
         (
             "printf hello | cat | wc -c",
             3 * 5 + std::mem::size_of::<String>(),
@@ -360,7 +361,11 @@ fn bash_pipeline_buffers_respect_the_memory_budget() {
 fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
     let source = "{ printf hello | wc -c; } < /tmp/input";
     for scheduled in [false, true] {
-        let threshold = if scheduled { 11 } else { 15 };
+        let threshold = if scheduled {
+            11
+        } else {
+            15 + std::mem::size_of::<String>() + 1
+        };
         for limit in [threshold - 1, threshold] {
             let mut host = VirtualHost::linux(AnalysisLimits {
                 max_accounted_memory_bytes: Some(limit),
@@ -4941,6 +4946,35 @@ fn wc_lossy_word_count_respects_the_shared_memory_budget() {
     host.add_virtual_file(path, &contents).unwrap();
     assert!(matches!(
         BashEmulator::new().emulate("wc -w /tmp/wc-invalid", &mut host, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}
+
+#[test]
+fn wc_output_respects_the_shared_memory_budget() {
+    let path = "/tmp/wc-output-input";
+    let contents = b"a";
+    let mut probe = VirtualHost::linux(AnalysisLimits::default());
+    probe.add_virtual_file(path, contents).unwrap();
+    let retained = probe.memory_budget().unwrap().used();
+    let (_, reservation) = probe
+        .try_read_file_reserved(path, emulator_core::Engine::Bash, 0)
+        .unwrap()
+        .unwrap();
+    let input_read = probe.memory_budget().unwrap().used() - retained;
+    drop(reservation);
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + input_read),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(path, contents).unwrap();
+    assert!(matches!(
+        BashEmulator::new().emulate("wc -c /tmp/wc-output-input", &mut host, 0),
         Err(bash_emulator::BashError::Host(
             emulator_core::HostError::MemoryLimit
         ))

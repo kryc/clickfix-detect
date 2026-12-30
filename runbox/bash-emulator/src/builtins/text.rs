@@ -464,20 +464,7 @@ fn wc(
         .find(|flag| arguments.iter().any(|argument| argument == flag));
     let named = sources.iter().any(|source| source.name != "-");
     let mut totals = [0_usize; 3];
-    let format = |counts: [usize; 3], name: &str| {
-        let value = match selected {
-            Some("-l") => counts[0].to_string(),
-            Some("-w") => counts[1].to_string(),
-            Some(_) => counts[2].to_string(),
-            None => format!("{} {} {}", counts[0], counts[1], counts[2]),
-        };
-        if named {
-            format!("{value} {name}")
-        } else {
-            value
-        }
-    };
-    let mut stdout = Vec::new();
+    let mut output_reservation = None;
     for source in sources {
         let words = if let Ok(text) = std::str::from_utf8(&source.bytes) {
             text.split_whitespace().count()
@@ -501,11 +488,98 @@ fn wc(
         for (total, count) in totals.iter_mut().zip(counts) {
             *total += count;
         }
-        stdout.push(format(counts, &source.name));
+        append_wc_line(
+            &mut output.stdout,
+            &mut output_reservation,
+            counts,
+            named.then_some(source.name.as_str()),
+            selected,
+            host,
+            depth,
+        )?;
     }
     if sources.len() > 1 {
-        stdout.push(format(totals, "total"));
+        append_wc_line(
+            &mut output.stdout,
+            &mut output_reservation,
+            totals,
+            named.then_some("total"),
+            selected,
+            host,
+            depth,
+        )?;
     }
-    output.stdout = stdout;
     Ok(())
+}
+
+fn append_wc_line(
+    output: &mut Vec<String>,
+    reservation: &mut Option<MemoryReservation>,
+    counts: [usize; 3],
+    name: Option<&str>,
+    selected: Option<&str>,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), BashError> {
+    let values = counts.map(decimal);
+    let mut parts = [""; 7];
+    let mut length = 0;
+    if let Some(selected) = selected {
+        let index = match selected {
+            "-l" => 0,
+            "-w" => 1,
+            _ => 2,
+        };
+        parts[length] = values[index].as_str();
+        length += 1;
+    } else {
+        for (index, value) in values.iter().enumerate() {
+            if index > 0 {
+                parts[length] = " ";
+                length += 1;
+            }
+            parts[length] = value.as_str();
+            length += 1;
+        }
+    }
+    if let Some(name) = name {
+        parts[length] = " ";
+        length += 1;
+        parts[length] = name;
+        length += 1;
+    }
+    append_output_line_parts(
+        output,
+        &parts[..length],
+        reservation,
+        host,
+        depth,
+        "wc output memory limit reached",
+    )
+}
+
+struct Decimal {
+    bytes: [u8; 20],
+    start: usize,
+}
+
+impl Decimal {
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[self.start..]).expect("decimal digits are valid UTF-8")
+    }
+}
+
+fn decimal(mut value: usize) -> Decimal {
+    let mut bytes = [0; 20];
+    let mut start = bytes.len();
+    loop {
+        start -= 1;
+        bytes[start] =
+            b'0' + u8::try_from(value % 10).expect("remainder of division by ten fits in a digit");
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    Decimal { bytes, start }
 }
