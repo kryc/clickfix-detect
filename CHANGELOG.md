@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Forward inherited stdin through Bash `env` commands.
 - Account Bash external-command stdin copies against the shared memory budget.
 - Remove redundant Bash stdin line conversion for text and gzip utilities.
 - Avoid copying and decoding Bash stdin for commands that do not need it.

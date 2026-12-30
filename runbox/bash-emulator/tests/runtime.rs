@@ -2938,6 +2938,15 @@ fn external_command_stdin_copy_respects_shared_memory_budget() {
 }
 
 #[test]
+fn env_passes_inherited_stdin_to_nested_commands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut shell = BashEmulator::new();
+    shell.set_stdin(b"abc".to_vec());
+    let result = shell.emulate("env cat; cat", &mut host, 0).unwrap();
+    assert_eq!(result.stdout_bytes.as_deref(), Some(&b"abc"[..]));
+}
+
+#[test]
 fn ln_creates_shared_hard_links_without_copying_content() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_virtual_files: 1,

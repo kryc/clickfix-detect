@@ -18,6 +18,7 @@ The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
 Copies passed as stdin to external Bash commands are fallibly allocated and
 accounted against the shared memory budget while the child request runs.
+The Bash `env` builtin forwards inherited stdin to its nested command.
 
 `VirtualHost::create_hard_link` creates a second path for the same virtual
 file without copying data or charging file/byte quotas twice. Linked paths

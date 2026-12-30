@@ -90,7 +90,7 @@ pub(crate) fn execute(
             text_tool(emulator, name, arguments, &stdin, host, depth)?
         }
         "tee" => tee(emulator, arguments, raw_input, input_causes, host, depth)?,
-        "env" => env(emulator, arguments, host, depth)?,
+        "env" => env(emulator, arguments, raw_input, input_causes, host, depth)?,
         "local" | "declare" | "typeset" | "readonly" => {
             assign_shell_variables(emulator, arguments, host, depth)
         }
@@ -739,6 +739,8 @@ fn tee(
 fn env(
     emulator: &mut BashEmulator,
     arguments: &[String],
+    raw_input: Option<&[u8]>,
+    input_causes: &[CausalEntity],
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
@@ -751,10 +753,25 @@ fn env(
         index += 1;
     }
     if let Some((command, rest)) = arguments[index..].split_first() {
-        if let Some(output) = execute(emulator, command, rest, None, &[], host, depth)? {
+        if let Some(output) = execute(
+            emulator,
+            command,
+            rest,
+            raw_input,
+            input_causes,
+            host,
+            depth,
+        )? {
             return Ok(output);
         }
-        return emulator.execute_external(command, rest, &[], Vec::new(), host, depth);
+        return emulator.execute_external(
+            command,
+            rest,
+            raw_input.unwrap_or_default(),
+            input_causes.to_vec(),
+            host,
+            depth,
+        );
     }
     let mut entries = host.environment_entries();
     entries.sort();

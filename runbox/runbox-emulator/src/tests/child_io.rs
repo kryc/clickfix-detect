@@ -1699,6 +1699,32 @@ fn bash_external_stdin_copy_shares_memory_budget() {
 }
 
 #[test]
+fn bash_env_forwards_stdin_to_builtin_and_external_commands() {
+    for (script, expected) in [
+        ("env cat", &b"abc"[..]),
+        ("env /usr/bin/base64", &b"YWJj\n"[..]),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let mut intent = scheduled_bash(script);
+            intent.stdin = b"abc".to_vec();
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected);
+            assert_eq!(result.stdin_consumed, Some(3));
+        }
+    }
+}
+
+#[test]
 fn bash_script_file_and_stdin_share_memory_budget() {
     let script = b"echo first; echo second\n";
     let input = b"input";
