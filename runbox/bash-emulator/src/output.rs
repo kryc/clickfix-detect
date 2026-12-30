@@ -20,6 +20,26 @@ fn append_stream(
     if !had_raw || !*normalized {
         *lines = bytes_to_lines(&bytes);
     }
+    let appended = other_raw
+        .take()
+        .unwrap_or_else(|| lines_to_bytes(other_lines));
+    other_lines.clear();
+    if bytes.last().is_some_and(|byte| *byte != b'\n') && appended.is_ascii() {
+        let line = lines.last_mut().expect("nonempty unterminated line");
+        if let Some(newline) = appended.iter().position(|byte| *byte == b'\n') {
+            line.push_str(std::str::from_utf8(&appended[..newline]).expect("ASCII bytes"));
+            if line.ends_with('\r') {
+                line.pop();
+            }
+            lines.extend(bytes_to_lines(&appended[newline + 1..]));
+        } else {
+            line.push_str(std::str::from_utf8(&appended).expect("ASCII bytes"));
+        }
+        bytes.extend_from_slice(&appended);
+        *raw = Some(bytes);
+        *normalized = true;
+        return;
+    }
     let start = bytes
         .iter()
         .rposition(|byte| *byte == b'\n')
@@ -27,10 +47,6 @@ fn append_stream(
     if start < bytes.len() {
         lines.pop();
     }
-    let appended = other_raw
-        .take()
-        .unwrap_or_else(|| lines_to_bytes(other_lines));
-    other_lines.clear();
     bytes.extend_from_slice(&appended);
     lines.extend(bytes_to_lines(&bytes[start..]));
     *raw = Some(bytes);
@@ -136,8 +152,12 @@ mod tests {
             (&[], Some(b"")),
             (&["incorrect"], Some(b"a\r")),
             (&[], Some(b"\n")),
+            (&[], Some(b"\r")),
+            (&[], Some(b"tail\r\nnext")),
+            (&[], Some(b"\n\n")),
             (&[], Some(b"\xf0\x9f")),
             (&[], Some(b"\x98\x80\n")),
+            (&[], Some(b"\xc2")),
             (&[], Some(b"a\nb\xff")),
             (&[], Some(b"\x80\r\n")),
         ];
