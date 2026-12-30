@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Align cooperative scheduling documentation with supported Bash group commands.
 - Restore Bash `env` assignments after command execution or errors.
 - Forward inherited stdin through Bash `env` commands.
 - Account Bash external-command stdin copies against the shared memory budget.
