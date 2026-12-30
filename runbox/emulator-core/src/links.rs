@@ -28,6 +28,9 @@ impl VirtualHost {
         if self.parent_is_file(source) || self.parent_is_file(destination) {
             return Err(HostError::NotDirectory);
         }
+        if self.parent_search_denied(source) {
+            return Err(HostError::AccessDenied);
+        }
         let source_key = self.normalize_path(source);
         let destination_key = self.normalize_path(destination);
         let Some(source_file) = self.file_at(&source_key) else {
@@ -35,16 +38,16 @@ impl VirtualHost {
         };
         let file_id = source_file.id;
         let source_baseline = source_file.baseline;
+        if self.parent_search_denied(destination) {
+            return Err(HostError::AccessDenied);
+        }
         if self.directories.contains_key(&destination_key) {
             return Err(HostError::IsDirectory);
         }
         if self.is_file_path(&destination_key) {
             return Err(HostError::AlreadyExists);
         }
-        if self.parent_search_denied(source)
-            || self.parent_search_denied(destination)
-            || self.parent_write_denied(destination)
-        {
+        if self.parent_write_denied(destination) {
             return Err(HostError::AccessDenied);
         }
         if let Some(parent) = self.parent_directory_key(&destination_key) {

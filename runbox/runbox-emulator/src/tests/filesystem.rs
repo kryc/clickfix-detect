@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn host_hard_links_obey_posix_parent_search_permission() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/source", b"x")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/private/existing", b"x")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/private", 0o600)
+            .unwrap();
+        for (source, destination) in [
+            ("/tmp/private/missing", "/tmp/link"),
+            ("/tmp/source", "/tmp/private/existing"),
+        ] {
+            assert!(matches!(
+                runbox.create_hard_link(source, destination, Engine::Runbox, 0),
+                Err(emulator_core::HostError::AccessDenied)
+            ));
+        }
+    }
+}
+
+#[test]
 fn host_directory_attribute_updates_obey_posix_parent_search_permission() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),

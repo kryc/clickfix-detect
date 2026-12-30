@@ -1652,6 +1652,38 @@ fn windows_hard_links_share_identity_metadata_and_storage_accounting() {
 }
 
 #[test]
+fn hard_links_require_search_access_before_resolving_paths() {
+    for mut host in [
+        VirtualHost::linux(AnalysisLimits::default()),
+        VirtualHost::macos(AnalysisLimits::default()),
+    ] {
+        host.add_virtual_file("/tmp/source", b"source").unwrap();
+        host.add_virtual_file("/tmp/private/existing", b"existing")
+            .unwrap();
+        host.set_virtual_directory_mode("/tmp/private", 0o600)
+            .unwrap();
+
+        for source in ["/tmp/private/existing", "/tmp/private/missing"] {
+            assert!(matches!(
+                host.create_hard_link(source, "/tmp/link"),
+                Err(HostError::AccessDenied)
+            ));
+        }
+        for destination in ["/tmp/private/existing", "/tmp/private/missing"] {
+            assert!(matches!(
+                host.create_hard_link("/tmp/source", destination),
+                Err(HostError::AccessDenied)
+            ));
+        }
+        assert!(host.virtual_file("/tmp/link").is_none());
+        assert_eq!(
+            host.virtual_file("/tmp/private/existing"),
+            Some(b"existing".as_slice())
+        );
+    }
+}
+
+#[test]
 fn linux_hard_links_preserve_open_handles_until_the_last_unlink() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/source", b"data").unwrap();
