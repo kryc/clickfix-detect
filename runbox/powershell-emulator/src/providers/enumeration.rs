@@ -242,11 +242,11 @@ impl PowerShellEmulator {
             }
             let size = if directory {
                 0
+            } else if let Some(size) = host.virtual_file_size(&path) {
+                size
             } else {
-                host.virtual_file_size(&path).unwrap_or_else(|| {
-                    host.read_file(&path, Engine::PowerShell, depth)
-                        .map_or(0, |bytes| bytes.len())
-                })
+                host.try_read_file(&path, Engine::PowerShell, depth)?
+                    .map_or(0, |bytes| bytes.len())
             };
             values.push(Self::file_item(&path, size, directory));
         }

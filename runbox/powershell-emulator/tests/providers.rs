@@ -2,6 +2,10 @@ use base64::Engine as _;
 use emulator_core::{AnalysisLimits, EventKind, Host, VirtualHost};
 use powershell_emulator::{PowerShellEmulator, Value};
 
+mod support;
+
+use support::HostWithoutFileSize;
+
 fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) -> Option<Value> {
     emulator.emulate(script, host, 0).unwrap().last_value
 }
@@ -2651,6 +2655,22 @@ fn get_childitem_reports_file_parent_and_honors_error_action() {
         )
         .unwrap();
     assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
+fn get_childitem_propagates_size_fallback_read_errors() {
+    let mut inner = VirtualHost::new(AnalysisLimits::default());
+    inner
+        .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
+        .unwrap();
+    let mut host = HostWithoutFileSize(inner);
+    let error = PowerShellEmulator::new()
+        .emulate(r"Get-ChildItem C:\Temp", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Host(emulator_core::HostError::MemoryLimit)
+    ));
 }
 
 #[test]
