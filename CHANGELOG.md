@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 units when case-sensitive splitting uses ASCII letter literals.
+
 - Preserve isolated UTF-16 units when splitting on multi-character ASCII non-letter literals.
 
 - Account scalar and object transform-reversal results against the shared memory budget.

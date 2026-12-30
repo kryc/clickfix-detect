@@ -545,11 +545,13 @@ impl PowerShellEmulator {
                     }
                     _ => None,
                 };
+                let literal_separator = |separator: u8| {
+                    separator.is_ascii()
+                        && (normalized == "-csplit" || !separator.is_ascii_alphabetic())
+                        && !b".^$|?*+()[]{}\\".contains(&separator)
+                };
                 if let (Some(units), [separator]) = (units, pattern.as_bytes()) {
-                    if separator.is_ascii()
-                        && !separator.is_ascii_alphabetic()
-                        && !b".^$|?*+()[]{}\\".contains(separator)
-                    {
+                    if literal_separator(*separator) {
                         return crate::dotnet::split_literal_utf16(
                             units,
                             &Value::Char(u16::from(*separator)),
@@ -559,13 +561,7 @@ impl PowerShellEmulator {
                     }
                 }
                 if let (Some(units), Value::String(_)) = (units, &right) {
-                    if pattern.len() > 1
-                        && pattern.bytes().all(|separator| {
-                            separator.is_ascii()
-                                && !separator.is_ascii_alphabetic()
-                                && !b".^$|?*+()[]{}\\".contains(&separator)
-                        })
-                    {
+                    if pattern.len() > 1 && pattern.bytes().all(literal_separator) {
                         return crate::dotnet::split_literal_utf16(units, &right, host, depth);
                     }
                 }
