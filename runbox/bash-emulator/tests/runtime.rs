@@ -319,7 +319,10 @@ fn bash_pipeline_buffers_respect_the_memory_budget() {
     for (script, size) in [
         ("printf hello | wc -c", 5),
         ("echo hi | wc -c", 3),
-        ("printf hello | cat | wc -c", 39),
+        (
+            "printf hello | cat | wc -c",
+            3 * 5 + std::mem::size_of::<String>(),
+        ),
     ] {
         for enough in [false, true] {
             let mut host = VirtualHost::linux(AnalysisLimits {
@@ -3453,7 +3456,8 @@ fn output_process_substitution_consumes_virtual_output() {
 
 #[test]
 fn output_process_substitution_propagates_read_limits() {
-    for (limit, succeeds) in [(3, false), (31, true)] {
+    let minimum = 4 + std::mem::size_of::<String>() + 3;
+    for (limit, succeeds) in [(3, false), (minimum, true)] {
         let mut host = VirtualHost::linux(AnalysisLimits {
             max_accounted_memory_bytes: Some(limit),
             ..AnalysisLimits::default()
@@ -4730,7 +4734,7 @@ fn base64_decoded_text_respects_the_shared_memory_budget() {
 }
 
 #[test]
-fn cat_file_reads_respect_the_shared_memory_budget() {
+fn cat_file_output_respects_the_shared_memory_budget() {
     let path = "/tmp/cat-input";
     let mut probe = VirtualHost::linux(AnalysisLimits::default());
     probe.add_virtual_file(path, b"data").unwrap();
