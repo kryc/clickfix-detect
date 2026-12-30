@@ -8182,6 +8182,63 @@ fn cooperative_slices_yield_inside_bash_brace_groups() {
 }
 
 #[test]
+fn cooperative_bash_function_body_yields_between_pipelines() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "f() { printf A >> /tmp/function-order; printf B >> /tmp/function-order; }; f; echo done",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    let function = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(function.id, first.id);
+    assert!(function.result.is_none());
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/function-order", Engine::Runbox, 0),
+        Some(b"A".to_vec())
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"done\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/function-order"),
+        Some(&b"AB"[..])
+    );
+}
+
+#[test]
+fn cooperative_bash_function_waits_for_its_background_job() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "f() { false & wait \"$!\"; echo \"function:$1:$?\"; }; f argument; echo done",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    for _ in 0..32 {
+        let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+            break;
+        };
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"function:argument:1\ndone\n");
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .any(|process| process.parent == Some(parent)));
+}
+
+#[test]
 fn cooperative_bash_if_conditions_yield_between_pipelines() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

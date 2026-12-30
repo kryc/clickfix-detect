@@ -106,7 +106,7 @@ impl BashEmulator {
         Ok(output)
     }
 
-    fn emit_command_output(output: &CommandOutput, host: &mut dyn Host, depth: usize) {
+    pub(super) fn emit_command_output(output: &CommandOutput, host: &mut dyn Host, depth: usize) {
         for line in &output.stdout {
             host.emit(
                 TraceEvent::new(depth, Engine::Bash, EventKind::Output, line.clone())

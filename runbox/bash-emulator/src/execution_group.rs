@@ -1,7 +1,7 @@
 use super::{
     ast::{CaseArm, IfBranch, Word},
-    ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
-    FlowControl, Host, ListItem, Program, Repetition,
+    ActiveGroup, BashEmulator, BashError, BashExecution, BashFunction, Command, CommandOutput,
+    Engine, FlowControl, Host, ListItem, Program, Repetition, SimpleCommand,
 };
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ pub(super) enum CooperativeControl {
     Arithmetic(String, String, String, Arc<Program>, bool),
     Case(Word, Vec<CaseArm>, bool),
     If(Vec<IfBranch>, Option<Arc<Program>>, bool),
+    Function(SimpleCommand, BashFunction, bool),
 }
 
 impl BashExecution {
@@ -39,9 +40,12 @@ impl BashExecution {
         if let Some((word, arms, negated)) = self.cooperative_case(item) {
             return Some(CooperativeControl::Case(word, arms, negated));
         }
-        self.cooperative_if(item)
-            .map(|(branches, else_body, negated)| {
-                CooperativeControl::If(branches, else_body, negated)
+        if let Some((branches, else_body, negated)) = self.cooperative_if(item) {
+            return Some(CooperativeControl::If(branches, else_body, negated));
+        }
+        self.cooperative_function(item)
+            .map(|(command, function, negated)| {
+                CooperativeControl::Function(command, function, negated)
             })
     }
 
@@ -69,6 +73,9 @@ impl BashExecution {
             }
             CooperativeControl::If(branches, else_body, negated) => {
                 self.start_if(branches, else_body, negated, host)
+            }
+            CooperativeControl::Function(command, function, negated) => {
+                self.start_function(&command, &function, negated, host)
             }
         }
     }
@@ -177,6 +184,7 @@ impl BashExecution {
                 return self.finish_arithmetic_iteration(active, host);
             }
             Some(Repetition::If(_)) => return Ok(self.finish_if_phase(active)),
+            Some(Repetition::Function(_)) => return self.finish_function(active, host),
             None => {}
         }
         self.finish_group(active);

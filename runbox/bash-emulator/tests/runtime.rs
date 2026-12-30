@@ -4,6 +4,46 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn cooperative_functions_match_direct_execution_and_keep_defining_source() {
+    let definition = "inner() { echo \"inner:$1\"; return 3; }; \
+        outer() { echo \"before:$1\"; inner nested; echo \"after:$1:$?\"; return 7; }";
+    for source in [
+        "outer argument; echo \"caller:$1:$?\"",
+        "! outer argument; echo \"status:$?\"",
+        "outer argument > /tmp/function-output; cat /tmp/function-output",
+        "f() { echo first; exit 4; echo wrong; }; f; echo wrong",
+    ] {
+        let mut direct_host = VirtualHost::linux(AnalysisLimits::default());
+        let mut direct = BashEmulator::new();
+        direct.emulate(definition, &mut direct_host, 0).unwrap();
+        let expected = direct
+            .emulate_with_args(source, "bash", &["original"], &mut direct_host, 0)
+            .unwrap();
+
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        let mut emulator = BashEmulator::new();
+        emulator.emulate(definition, &mut host, 0).unwrap();
+        host.begin_execution();
+        let mut execution = emulator
+            .start_execution(source, "bash", &["original"], &mut host, 0)
+            .unwrap();
+        execution.enable_cooperative_background();
+        let actual = loop {
+            if let Some(result) = execution.step(&mut host).unwrap() {
+                break result;
+            }
+        };
+        host.end_execution();
+        assert_eq!(actual, expected, "{source}");
+        assert_eq!(
+            host.virtual_file("/tmp/function-output"),
+            direct_host.virtual_file("/tmp/function-output"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn abandoning_a_suspended_group_keeps_the_current_shell_state() {
     for (script, expected) in [
         ("{ value=one; value=two; }", "one"),

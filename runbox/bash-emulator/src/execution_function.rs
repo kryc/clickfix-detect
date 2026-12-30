@@ -1,0 +1,174 @@
+use super::{
+    ActiveGroup, BashEmulator, BashError, BashExecution, BashFunction, Command, Engine, EventKind,
+    FlowControl, FunctionContinuation, Host, ListItem, Repetition, SimpleCommand, TraceEvent,
+};
+
+impl BashExecution {
+    pub(super) fn cooperative_function(
+        &self,
+        item: &ListItem,
+    ) -> Option<(SimpleCommand, BashFunction, bool)> {
+        if !self.cooperative_background || item.background {
+            return None;
+        }
+
+        let [Command::Simple(command)] = item.pipeline.commands.as_slice() else {
+            return None;
+        };
+        if !command.redirections.is_empty() {
+            return None;
+        }
+        let [span] = command.words.first()?.fragments.as_slice() else {
+            return None;
+        };
+        let name = self.document.source().get(span.start..span.end)?;
+        let function = self.emulator.runtime.functions.get(name)?;
+        if !matches!(
+            function.body,
+            Command::Group {
+                subshell: false,
+                ..
+            }
+        ) {
+            return None;
+        }
+        Some((command.clone(), function.clone(), item.pipeline.negated))
+    }
+
+    pub(super) fn start_function(
+        &mut self,
+        command: &SimpleCommand,
+        function: &BashFunction,
+        negated: bool,
+        host: &mut dyn Host,
+    ) -> Result<(), BashError> {
+        let result = (|| {
+            host.consume_step(Engine::Bash, self.depth, "executing Bash command")?;
+            let mut arguments = Vec::new();
+            for word in &command.words[1..] {
+                arguments.extend(self.emulator.expand_word_values(
+                    &self.document,
+                    word,
+                    host,
+                    self.depth,
+                )?);
+            }
+            let name = self
+                .document
+                .source()
+                .get(command.words[0].fragments[0].start..command.words[0].fragments[0].end)
+                .expect("function name span is valid");
+            let pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
+            host.emit(
+                TraceEvent::new(
+                    self.depth,
+                    Engine::Bash,
+                    EventKind::Command,
+                    format!("emulating Bash command {name}"),
+                )
+                .with_data("arguments", arguments.join(" ")),
+            );
+            if let Err(error) = host.consume_step(
+                Engine::Bash,
+                self.depth.saturating_add(1),
+                "executing Bash command",
+            ) {
+                self.emulator.pipe_causes = pipe_causes;
+                return Err(error.into());
+            }
+            let Command::Group { body, .. } = &function.body else {
+                unreachable!("cooperative functions have group bodies");
+            };
+            let positional = std::mem::replace(&mut self.emulator.runtime.positional, arguments);
+            let flow = std::mem::take(&mut self.emulator.runtime.flow);
+            let emulator = std::mem::take(&mut self.emulator);
+            let mut execution = self.group_execution(emulator, body.clone());
+            execution.document = function.document.with_shared_program(body.clone());
+            execution.depth = self.depth.saturating_add(2);
+            self.group = Some(ActiveGroup {
+                execution: Box::new(execution),
+                negated,
+                subshell: false,
+                repetition: Some(Repetition::Function(FunctionContinuation {
+                    positional,
+                    flow,
+                    pipe_causes,
+                })),
+            });
+            Ok(())
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
+    pub(super) fn finish_function(
+        &mut self,
+        mut active: ActiveGroup,
+        host: &mut dyn Host,
+    ) -> Result<bool, BashError> {
+        let Some(Repetition::Function(function)) = active.repetition.take() else {
+            unreachable!("function is active");
+        };
+        let mut execution = *active.execution;
+        match execution.emulator.runtime.flow {
+            FlowControl::Return(code) => {
+                execution.aggregate.code = code;
+                execution.emulator.runtime.flow = function.flow;
+            }
+            FlowControl::None => execution.emulator.runtime.flow = function.flow,
+            FlowControl::Break | FlowControl::Continue | FlowControl::Exit(_) => {}
+        }
+        execution.emulator.runtime.positional = function.positional;
+        execution.emulator.pipe_causes = function.pipe_causes;
+        let result = (|| {
+            host.check_analysis_limit()?;
+            execution.emulator.flush_output_process_substitutions(
+                &mut execution.aggregate,
+                host,
+                self.depth,
+            )?;
+            BashEmulator::emit_command_output(&execution.aggregate, host, self.depth);
+            Ok(())
+        })();
+        active.execution = Box::new(execution);
+        self.finish_group(active);
+        if result.is_err() {
+            self.failed = true;
+        }
+        result.map(|()| true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn failed_function_restores_callers_positional_arguments() {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_execution_steps: Some(5),
+            ..AnalysisLimits::default()
+        });
+        host.begin_execution();
+        let mut execution = BashEmulator::new()
+            .start_execution(
+                "f() { echo one; echo two; }; f inner",
+                "bash",
+                &["outer"],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        execution.enable_cooperative_background();
+        assert!(execution.step(&mut host).unwrap().is_none());
+        assert!(execution.step(&mut host).unwrap().is_none());
+        assert!(execution.step(&mut host).is_err());
+        let emulator = execution.into_emulator();
+        assert_eq!(emulator.runtime.positional, ["outer"]);
+        assert_eq!(emulator.runtime.flow, FlowControl::None);
+        host.end_execution();
+    }
+}

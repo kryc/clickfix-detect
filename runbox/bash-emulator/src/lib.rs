@@ -4,6 +4,7 @@ mod compound;
 mod execution_arithmetic;
 mod execution_case;
 mod execution_for;
+mod execution_function;
 mod execution_group;
 mod execution_if;
 mod execution_wait;
@@ -119,6 +120,7 @@ enum Repetition {
     While(WhileRepetition),
     Arithmetic(ArithmeticRepetition),
     If(IfContinuation),
+    Function(FunctionContinuation),
 }
 
 #[derive(Debug)]
@@ -156,6 +158,13 @@ struct IfContinuation {
     branch: usize,
     in_condition: bool,
     output: CommandOutput,
+}
+
+#[derive(Debug)]
+struct FunctionContinuation {
+    positional: Vec<String>,
+    flow: FlowControl,
+    pipe_causes: Vec<CausalEntity>,
 }
 
 #[derive(Debug)]
@@ -341,9 +350,9 @@ impl BashExecution {
     /// Run at most one pipeline, returning a result when complete.
     ///
     /// With cooperative background enabled, unredirected standalone brace
-    /// groups, subshell groups, loops, and `if`/`case` statements can yield
-    /// within their bodies. Other compound commands and individual pipeline
-    /// stages still run to completion.
+    /// groups, subshell groups, loops, `if`/`case` statements, and literal
+    /// unredirected function calls can yield within their bodies. Other
+    /// compound commands and individual pipeline stages still run to completion.
     ///
     /// # Errors
     ///
@@ -560,7 +569,12 @@ impl BashExecution {
     #[must_use]
     pub fn into_emulator(mut self) -> BashEmulator {
         if let Some(group) = self.group.take() {
-            let child = group.execution.into_emulator();
+            let mut child = group.execution.into_emulator();
+            if let Some(Repetition::Function(function)) = group.repetition {
+                child.runtime.positional = function.positional;
+                child.runtime.flow = function.flow;
+                child.pipe_causes = function.pipe_causes;
+            }
             if group.subshell {
                 self.emulator.stdin = child.stdin;
             } else {
