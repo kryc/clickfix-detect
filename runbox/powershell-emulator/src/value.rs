@@ -1,4 +1,4 @@
-use emulator_core::VirtualWriteLease;
+use emulator_core::{VirtualReadLease, VirtualWriteLease};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -7,8 +7,11 @@ use std::sync::{Arc, Mutex};
 struct SharedStreamState {
     properties: BTreeMap<String, Value>,
     file_lease: Option<VirtualWriteLease>,
+    read_lease: Option<VirtualReadLease>,
     file_closed: bool,
     append_start: Option<usize>,
+    readable: bool,
+    writable: bool,
 }
 
 /// Shared identity for an emulated stream.
@@ -23,8 +26,11 @@ impl SharedStream {
         Self(Arc::new(Mutex::new(SharedStreamState {
             properties,
             file_lease: None,
+            read_lease: None,
             file_closed: false,
             append_start: None,
+            readable: true,
+            writable: true,
         })))
     }
 
@@ -67,13 +73,28 @@ impl SharedStream {
             .clone()
     }
 
-    pub(crate) fn close_file(&self) -> Option<VirtualWriteLease> {
+    pub(crate) fn set_read_lease(&self, lease: VirtualReadLease) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read_lease = Some(lease);
+    }
+
+    pub(crate) fn read_lease(&self) -> Option<VirtualReadLease> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read_lease
+            .clone()
+    }
+
+    pub(crate) fn close_file(&self) -> (Option<VirtualWriteLease>, Option<VirtualReadLease>) {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.file_closed = true;
-        state.file_lease.take()
+        (state.file_lease.take(), state.read_lease.take())
     }
 
     pub(crate) fn file_is_closed(&self) -> bool {
@@ -95,6 +116,23 @@ impl SharedStream {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .append_start
+    }
+
+    pub(crate) fn set_access(&self, readable: bool, writable: bool) {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.readable = readable;
+        state.writable = writable;
+    }
+
+    pub(crate) fn access(&self) -> (bool, bool) {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (state.readable, state.writable)
     }
 }
 

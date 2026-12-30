@@ -89,13 +89,13 @@ fn read_handle_data(
 fn stage_stream_data(
     values: &BTreeMap<String, Value>,
     lease: Option<&VirtualWriteLease>,
-    append: bool,
+    write_only: bool,
     host: &mut dyn Host,
 ) -> Result<Option<Vec<u8>>, PowerShellError> {
-    if append && matches!(values.get("Data"), Some(Value::Null)) {
+    if write_only && matches!(values.get("Data"), Some(Value::Null)) {
         return Ok(None);
     }
-    if append {
+    if write_only {
         return Ok(Some(stream_data(values)));
     }
     match lease {
@@ -109,12 +109,12 @@ fn write_stream_data(
     method: &str,
     args: &[Value],
     lease: Option<&VirtualWriteLease>,
-    append: bool,
+    write_only: bool,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<(Value, i64), PowerShellError> {
     let bytes = stream_write_bytes(method, args)?;
-    let mut data = stage_stream_data(values, lease, append, host)?;
+    let mut data = stage_stream_data(values, lease, write_only, host)?;
     let position = values
         .get("Position")
         .and_then(Value::as_i64)
@@ -153,7 +153,7 @@ fn write_stream_data(
 fn resize_stream_data(
     values: &BTreeMap<String, Value>,
     lease: Option<&VirtualWriteLease>,
-    append: bool,
+    write_only: bool,
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,
@@ -163,7 +163,7 @@ fn resize_stream_data(
         .and_then(Value::as_i64)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or_else(|| PowerShellError::Evaluation("invalid stream length".into()))?;
-    let mut data = stage_stream_data(values, lease, append, host)?;
+    let mut data = stage_stream_data(values, lease, write_only, host)?;
     if let Some(data) = &mut data {
         reserve_stream_length(data, length, host, depth)?;
         data.resize(length, 0);
@@ -200,13 +200,22 @@ fn file_lease(value: &Value) -> Option<VirtualWriteLease> {
     }
 }
 
-fn is_append_stream(value: &Value) -> bool {
-    matches!(value, Value::Stream(stream) if stream.append_start().is_some())
+fn is_write_only_stream(value: &Value) -> bool {
+    matches!(value, Value::Stream(stream) if !stream.access().0)
 }
 
 fn check_stream_open(value: &Value) -> Result<(), PowerShellError> {
     if matches!(value, Value::Stream(stream) if stream.file_is_closed()) {
         return Err(PowerShellError::Evaluation("file stream is closed".into()));
+    }
+    Ok(())
+}
+
+fn check_stream_writable(value: &Value) -> Result<(), PowerShellError> {
+    if matches!(value, Value::Stream(stream) if !stream.access().1) {
+        return Err(PowerShellError::Evaluation(
+            "file stream is not writable".into(),
+        ));
     }
     Ok(())
 }
@@ -249,13 +258,14 @@ fn write_instance_stream<'a>(
     let (target, snapshot) = write_target(receiver, values);
     let values = snapshot.as_ref().unwrap_or(values);
     check_stream_open(target)?;
+    check_stream_writable(target)?;
     let lease = file_lease(target);
     let (data, end) = write_stream_data(
         values,
         method,
         args,
         lease.as_ref(),
-        is_append_stream(target),
+        is_write_only_stream(target),
         host,
         depth,
     )?;
@@ -263,6 +273,14 @@ fn write_instance_stream<'a>(
 }
 
 fn file_length(receiver: &Value, host: &dyn Host) -> Result<Option<usize>, PowerShellError> {
+    if let Value::Stream(stream) = receiver {
+        if let Some(lease) = stream.read_lease() {
+            return host
+                .virtual_read_handle_size(lease.handle())
+                .map(Some)
+                .ok_or_else(|| PowerShellError::Evaluation("invalid file stream handle".into()));
+        }
+    }
     file_lease(receiver)
         .map(|lease| {
             host.virtual_write_handle_size(lease.handle())
@@ -273,15 +291,13 @@ fn file_length(receiver: &Value, host: &dyn Host) -> Result<Option<usize>, Power
 
 fn close_file_stream(receiver: &Value, host: &mut dyn Host) -> Result<(), PowerShellError> {
     if let Value::Stream(stream) = receiver {
-        if let Some(lease) = stream.file_lease() {
-            if host.virtual_write_handle_size(lease.handle()).is_none() {
-                return Err(PowerShellError::Evaluation(
-                    "invalid file stream handle".into(),
-                ));
-            }
-        }
-        if let Some(lease) = stream.close_file() {
+        file_length(receiver, host)?;
+        let (write_lease, read_lease) = stream.close_file();
+        if let Some(lease) = write_lease {
             host.close_virtual_file_write_handle(lease.handle());
+        }
+        if let Some(lease) = read_lease {
+            host.close_virtual_file_handle(lease.handle());
         }
     }
     Ok(())
@@ -373,10 +389,29 @@ impl PowerShellEmulator {
             if shared.file_is_closed() {
                 return Err(PowerShellError::Evaluation("file stream is closed".into()));
             }
-            if shared.append_start().is_some() {
+            if !shared.access().0 {
                 return Err(PowerShellError::Evaluation(
                     "file stream is not readable".into(),
                 ));
+            }
+            if let Some(lease) = shared.read_lease() {
+                let handle = lease.handle();
+                if !host.seek_virtual_file_handle(handle, position) {
+                    return Err(PowerShellError::Evaluation(
+                        "invalid file stream handle".into(),
+                    ));
+                }
+                let bytes = host
+                    .read_virtual_file_handle(handle, count)?
+                    .ok_or_else(|| {
+                        PowerShellError::Evaluation("invalid file stream handle".into())
+                    })?;
+                let next = position.saturating_add(bytes.len());
+                shared.update([(
+                    "Position".into(),
+                    Value::Number(i64::try_from(next).unwrap_or(i64::MAX)),
+                )]);
+                return Ok(Value::Bytes(bytes));
             }
             if let Some(lease) = shared.file_lease() {
                 let handle = lease.handle();
@@ -501,6 +536,7 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
+                check_stream_writable(receiver)?;
                 if let Some(length) = args.first().and_then(Value::as_i64) {
                     check_append_position(receiver, length)?;
                 }
@@ -508,7 +544,7 @@ impl PowerShellEmulator {
                 let (data, position) = resize_stream_data(
                     values,
                     lease.as_ref(),
-                    is_append_stream(receiver),
+                    is_write_only_stream(receiver),
                     args,
                     host,
                     depth,

@@ -632,6 +632,121 @@ fn file_stream_append_accepts_write_only_virtual_files() {
 }
 
 #[test]
+fn file_stream_honors_explicit_read_and_write_access() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $read = [IO.FileStream]::new('C:\Temp\source', [IO.FileMode]::Open, [IO.FileAccess]::Read)
+            $read.ReadByte()
+            try { $read.WriteByte(90); 'unexpected' } catch { 'write denied' }
+            $writer = [IO.BinaryWriter]::new($read)
+            try { $writer.WriteByte(90); 'unexpected' } catch { 'writer denied' }
+            try { $read.SetLength(1); 'unexpected' } catch { 'resize denied' }
+            $read.Close()
+            $write = [IO.FileStream]::new('C:\Temp\source', [IO.FileMode]::Open, [IO.FileAccess]::Write)
+            try { $write.ReadByte(); 'unexpected' } catch { 'read denied' }
+            $write.WriteByte(90)
+            $write.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "65",
+            "write denied",
+            "writer denied",
+            "resize denied",
+            "read denied"
+        ]
+    );
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"ZBC"[..]));
+}
+
+#[test]
+fn file_stream_access_respects_virtual_file_permissions() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/read", b"ABC").unwrap();
+    host.add_virtual_file("/tmp/write", b"XYZ").unwrap();
+    host.set_virtual_file_mode("/tmp/read", 0o400).unwrap();
+    host.set_virtual_file_mode("/tmp/write", 0o200).unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $read = [IO.FileStream]::new('/tmp/read', 3, 1)
+            $read.ReadByte()
+            $read.Close()
+            $write = [IO.FileStream]::new('/tmp/write', 3, 2)
+            $write.WriteByte(65)
+            $write.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["65"]);
+    assert_eq!(host.virtual_file("/tmp/read"), Some(&b"ABC"[..]));
+    assert_eq!(host.virtual_file("/tmp/write"), Some(&b"AYZ"[..]));
+}
+
+#[test]
+fn read_only_file_stream_tracks_moves_and_isolated_hosts() {
+    let mut first = VirtualHost::new(AnalysisLimits::default());
+    let mut second = VirtualHost::new(AnalysisLimits::default());
+    first.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    second.add_virtual_file(r"C:\Temp\source", b"XYZ").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate(
+            r"$s = [IO.FileStream]::new('C:\Temp\source', 3, 1); Move-Item 'C:\Temp\source' 'C:\Temp\destination'",
+            &mut first,
+            0,
+        )
+        .unwrap();
+    let denied = emulator
+        .emulate(
+            r"try { $s.ReadByte(); 'unexpected' } catch { 'read denied' }; try { $s.Close(); 'unexpected' } catch { 'close denied' }",
+            &mut second,
+            0,
+        )
+        .unwrap();
+    assert_eq!(denied.stdout, ["read denied", "close denied"]);
+    assert_eq!(first.open_virtual_file_count(), Some(1));
+    let result = emulator
+        .emulate(r"$s.ReadByte(); $s.Close()", &mut first, 0)
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("65"));
+    assert_eq!(first.open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn file_stream_rejects_incompatible_mode_and_access_without_mutation() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            try { [IO.FileStream]::new('C:\Temp\source', 2, 1); 'unexpected' } catch { 'create denied' }
+            try { [IO.FileStream]::new('C:\Temp\source', 6, 3); 'unexpected' } catch { 'append denied' }
+            try { [IO.FileStream]::new('C:\Temp\source', 3, 7); 'unexpected' } catch { 'access denied' }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["create denied", "append denied", "access denied"]
+    );
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), Some(&b"ABC"[..]));
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn byte_array_cast_preserves_single_numeric_element() {
     let (stdout, _) = emulate(
         r"

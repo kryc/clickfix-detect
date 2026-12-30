@@ -14,7 +14,7 @@ use crate::transforms::{
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{
     ArtifactKind, Engine, Host, HostError, NetworkIntent, NetworkRequest, NetworkResponse,
-    VirtualWriteLease,
+    VirtualReadLease, VirtualWriteLease,
 };
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -69,26 +69,25 @@ pub(crate) fn webclient_upload(
     })
 }
 
+enum FileLease {
+    Read(VirtualReadLease),
+    Write(VirtualWriteLease),
+    Unavailable,
+}
+
 fn file_stream_value(
     path: String,
-    data: Vec<u8>,
+    data: Option<Vec<u8>>,
     position: usize,
-    lease: Option<VirtualWriteLease>,
+    lease: FileLease,
     append: bool,
-    content_unavailable: bool,
+    access: (bool, bool),
 ) -> Value {
     let stream = object(
         "FileStream",
         [
             ("Path".into(), Value::String(path)),
-            (
-                "Data".into(),
-                if content_unavailable {
-                    Value::Null
-                } else {
-                    Value::Bytes(data)
-                },
-            ),
+            ("Data".into(), data.map_or(Value::Null, Value::Bytes)),
             (
                 "Position".into(),
                 Value::Number(i64::try_from(position).unwrap_or(i64::MAX)),
@@ -97,14 +96,68 @@ fn file_stream_value(
     )
     .into_shared_stream();
     if let Value::Stream(shared) = &stream {
-        if let Some(lease) = lease {
-            shared.set_file_lease(lease);
+        match lease {
+            FileLease::Read(lease) => shared.set_read_lease(lease),
+            FileLease::Write(lease) => shared.set_file_lease(lease),
+            FileLease::Unavailable => {}
         }
+        shared.set_access(access.0, access.1);
         if append {
             shared.set_append_start(position);
         }
     }
     stream
+}
+
+fn file_stream_access(
+    value: Option<&Value>,
+    append: bool,
+) -> Result<(bool, bool), PowerShellError> {
+    match value {
+        None if append => Ok((false, true)),
+        None => Ok((true, true)),
+        Some(value) => {
+            let text = value.as_string().to_ascii_lowercase();
+            match text.rsplit("::").next().unwrap_or(&text) {
+                "read" | "1" => Ok((true, false)),
+                "write" | "2" => Ok((false, true)),
+                "readwrite" | "3" => Ok((true, true)),
+                _ => Err(PowerShellError::Evaluation("invalid file access".into())),
+            }
+        }
+    }
+}
+
+fn open_file_stream_lease(
+    host: &mut dyn Host,
+    path: &str,
+    access: (bool, bool),
+    truncate: bool,
+    create: bool,
+    explicit: bool,
+    depth: usize,
+) -> Result<FileLease, PowerShellError> {
+    let opened: Result<FileLease, HostError> = match access {
+        (true, false) => host
+            .lease_virtual_file_read(path, create, Engine::PowerShell, depth)
+            .map(|lease| lease.map_or(FileLease::Unavailable, FileLease::Read)),
+        (false, true) => host
+            .lease_virtual_file_write(path, false, truncate, create, Engine::PowerShell, depth)
+            .map(|lease| lease.map_or(FileLease::Unavailable, FileLease::Write)),
+        _ => host
+            .lease_virtual_file_read_write(path, truncate, create, Engine::PowerShell, depth)
+            .map(|lease| lease.map_or(FileLease::Unavailable, FileLease::Write)),
+    };
+    match opened {
+        Ok(lease) => Ok(lease),
+        Err(
+            error @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
+        ) if explicit => Err(error.into()),
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+            Ok(FileLease::Unavailable)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(crate) fn construct_file_stream(
@@ -123,6 +176,12 @@ pub(crate) fn construct_file_stream(
     let open_or_create = matches!(mode.as_deref(), Some("openorcreate" | "4"));
     let truncate = matches!(mode.as_deref(), Some("truncate" | "5"));
     let append = matches!(mode.as_deref(), Some("append" | "6"));
+    let access = file_stream_access(args.get(2), append)?;
+    if (append && access != (false, true)) || ((create_new || create || truncate) && !access.1) {
+        return Err(PowerShellError::Evaluation(
+            "file mode and access are incompatible".into(),
+        ));
+    }
     let explicit = create_new || create || open || open_or_create || truncate || append;
     let may_create = create_new || create || open_or_create || append;
     let must_truncate = create || truncate;
@@ -140,7 +199,16 @@ pub(crate) fn construct_file_stream(
                 return Err(PowerShellError::Evaluation("file stream not found".into()));
             }
             Ok(data) => data,
-            Err(HostError::AccessDenied) if append && host.virtual_file_size(&path).is_some() => {
+            Err(HostError::AccessDenied)
+                if create_new && host.virtual_file_size(&path).is_some() =>
+            {
+                return Err(PowerShellError::Evaluation(
+                    "file stream already exists".into(),
+                ));
+            }
+            Err(HostError::AccessDenied)
+                if !access.0 && host.virtual_file_size(&path).is_some() =>
+            {
                 content_unavailable = true;
                 Some(Vec::new())
             }
@@ -165,37 +233,25 @@ pub(crate) fn construct_file_stream(
     } else {
         0
     };
-    let open = if append {
-        host.lease_virtual_file_write(&path, false, false, true, Engine::PowerShell, depth)
-    } else {
-        host.lease_virtual_file_read_write(
-            &path,
-            must_truncate,
-            may_create,
-            Engine::PowerShell,
-            depth,
-        )
-    };
-    let lease = match open {
-        Ok(lease) => lease,
-        Err(
-            error @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
-        ) if explicit => {
-            return Err(error.into());
-        }
-        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => None,
-        Err(error) => return Err(error.into()),
-    };
-    if lease.is_none() && (must_truncate || (may_create && missing)) {
+    let lease = open_file_stream_lease(
+        host,
+        &path,
+        access,
+        must_truncate,
+        may_create,
+        explicit,
+        depth,
+    )?;
+    if matches!(lease, FileLease::Unavailable) && (must_truncate || (may_create && missing)) {
         host.write_file(&path, &[], false, Engine::PowerShell, depth)?;
     }
     Ok(file_stream_value(
         path,
-        data,
+        (!content_unavailable).then_some(data),
         initial_position,
         lease,
         append,
-        content_unavailable,
+        access,
     ))
 }
 
