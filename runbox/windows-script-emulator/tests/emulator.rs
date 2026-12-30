@@ -8,6 +8,47 @@ fn host() -> VirtualHost {
 }
 
 #[test]
+fn filesystem_object_copyfile_preserves_named_streams() {
+    for (language, script) in [
+        (
+            ScriptLanguage::JScript,
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); f.CopyFile("C:\\source", "C:\\dest");"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+f.CopyFile "C:\source", "C:\dest""#,
+        ),
+    ] {
+        let mut host = host();
+        host.add_virtual_file(r"C:\source", b"base").unwrap();
+        host.set_alternate_stream(
+            r"C:\source",
+            "named",
+            b"stream",
+            emulator_core::Engine::Runbox,
+            0,
+        )
+        .unwrap();
+        WindowsScriptEmulator::new()
+            .emulate(
+                script,
+                language,
+                ScriptHost::CScript,
+                &[] as &[&str],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(host.virtual_file(r"C:\dest"), Some(&b"base"[..]));
+        assert_eq!(
+            host.read_alternate_stream(r"C:\dest", "named").unwrap(),
+            Some(b"stream".to_vec())
+        );
+    }
+}
+
+#[test]
 fn custom_hosts_can_allocate_independent_virtual_file_leases() {
     let mut host = host();
     host.add_virtual_file(r"C:\file.txt", b"data").unwrap();

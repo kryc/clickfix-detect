@@ -939,6 +939,13 @@ fn copy_virtual(
 ) -> Result<(), ScriptError> {
     if let Some(bytes) = host.read_file(source, runtime.engine(), depth) {
         host.write_file(destination, &bytes, false, runtime.engine(), depth)?;
+        emulator_core::copy_file_alternate_streams(
+            host,
+            source,
+            destination,
+            runtime.engine(),
+            depth,
+        )?;
     }
     Ok(())
 }
