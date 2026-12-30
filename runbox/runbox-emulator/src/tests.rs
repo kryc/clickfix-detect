@@ -10173,23 +10173,31 @@ fn expanded_batch_calls_before_pipelines_preserve_native_child_output() {
 
 #[test]
 fn expanded_grouped_calls_before_pipelines_preserve_native_child_output() {
-    let script = "set TARGET=body\ncall :outer needle\ngoto :eof\n:outer\n((call :%TARGET% %1)) & echo needle | findstr needle && echo matched\nexit /b\n:body\necho %1\nexit /b\n";
-    let fallback = script.replace("%1))", "%1%UNSET%))");
-    for trace_limit in [0, 1000] {
-        let mut results = Vec::new();
-        for source in [script, fallback.as_str()] {
-            let mut runbox = Runbox::new(AnalysisLimits {
-                max_trace_events: trace_limit,
-                ..AnalysisLimits::default()
-            });
-            results.push(
-                cmd_emulator::CmdEmulator::new()
-                    .emulate_batch(source, &mut runbox, 0)
-                    .unwrap(),
-            );
+    for (group, expected) in [
+        ("((call :%TARGET% %1))", vec!["needle", "needle", "matched"]),
+        (
+            "(echo before & call :%TARGET% %1 & echo inside)",
+            vec!["before", "needle", "inside", "needle", "matched"],
+        ),
+    ] {
+        let script = format!("set TARGET=body\ncall :outer needle\ngoto :eof\n:outer\n{group} & echo needle | findstr needle && echo matched\nexit /b\n:body\necho %1\nexit /b\n");
+        let fallback = script.replace(":%TARGET% %1", ":%TARGET% %1%UNSET%");
+        for trace_limit in [0, 1000] {
+            let mut results = Vec::new();
+            for source in [script.as_str(), fallback.as_str()] {
+                let mut runbox = Runbox::new(AnalysisLimits {
+                    max_trace_events: trace_limit,
+                    ..AnalysisLimits::default()
+                });
+                results.push(
+                    cmd_emulator::CmdEmulator::new()
+                        .emulate_batch(source, &mut runbox, 0)
+                        .unwrap(),
+                );
+            }
+            assert_eq!(results[0], results[1]);
+            assert_eq!(results[0].stdout, expected);
         }
-        assert_eq!(results[0], results[1]);
-        assert_eq!(results[0].stdout, ["needle", "needle", "matched"]);
     }
 }
 

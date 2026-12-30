@@ -94,7 +94,7 @@ impl CmdEmulator {
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
-        if let Some(call) = Self::single_grouped_call(document, &parts[0].command) {
+        if let Some(call) = Self::expanded_group_call(document, &parts[0].command) {
             let group = render_core(document, &parts[0].command);
             let call_text = render_core(document, call);
             if group.matches(['%', '!']).count() == call_text.matches(['%', '!']).count()
@@ -150,7 +150,7 @@ impl CmdEmulator {
         Ok(BatchCallStart::NotHandled)
     }
 
-    fn single_grouped_call<'a>(
+    fn expanded_group_call<'a>(
         document: &ParsedDocument,
         command: &'a Command,
     ) -> Option<&'a Command> {
@@ -160,8 +160,32 @@ impl CmdEmulator {
             if !current.redirections.is_empty() {
                 return None;
             }
-            let [part] = group.parts.as_slice() else {
-                return None;
+            let part = match group.parts.as_slice() {
+                [part] => part,
+                parts => {
+                    let index = parts.iter().position(|part| {
+                        matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                            if unquote_and_unescape(document.text(*command))
+                                .eq_ignore_ascii_case("call"))
+                            && part.command.group.is_none()
+                    })?;
+                    if parts[..index].iter().any(|part| {
+                        part.operator == ChainOperator::Pipe
+                            || part.command.group.is_some()
+                            || !matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                                if unquote_and_unescape(document.text(*command))
+                                    .eq_ignore_ascii_case("echo"))
+                    }) || parts[index + 1..].iter().any(|part| {
+                        part.operator == ChainOperator::Pipe
+                            || part.command.group.is_some()
+                            || !matches!(&part.command.kind, CommandKind::Simple { command, .. }
+                                if unquote_and_unescape(document.text(*command))
+                                    .eq_ignore_ascii_case("echo"))
+                    }) {
+                        return None;
+                    }
+                    &parts[index]
+                }
             };
             if part.operator != ChainOperator::Always {
                 return None;

@@ -765,7 +765,13 @@ fn expanded_calls_before_pipelines_match_fallback() {
 
 #[test]
 fn expanded_grouped_calls_before_pipelines_match_fallback() {
-    for call in ["(call :inner %1)", "((call :%TARGET% %1))"] {
+    for call in [
+        "(call :inner %1)",
+        "((call :%TARGET% %1))",
+        "(echo before & call :inner %1 & echo inside)",
+        "(echo before & call :%TARGET% %1 && echo inside)",
+        "(echo %RECEIVED% & call :inner %1 & echo %RECEIVED%)",
+    ] {
         for argument in ["alpha123", "dash-value"] {
             for trace_limit in [0, 1000] {
                 for exit_code in [0, 1] {
@@ -982,7 +988,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..20 {
+    for mode in 0..22 {
         let mut script = String::from(if mode >= 12 {
             "call :level0 argument\ngoto :eof\n"
         } else {
@@ -1021,8 +1027,16 @@ fn check_deep_piped_calls() {
                     index + 1
                 ),
                 18 => format!("(call :level{} %1) & echo piped | echo final", index + 1),
-                _ => format!(
+                19 => format!(
                     "set TARGET=level{}\n((call :%TARGET% %1)) & echo piped | echo final",
+                    index + 1
+                ),
+                20 => format!(
+                    "(echo before & call :level{} %1 & echo inside) & echo piped | echo final",
+                    index + 1
+                ),
+                _ => format!(
+                    "set TARGET=level{}\n(echo before & call :%TARGET% %1 & echo inside) & echo piped | echo final",
                     index + 1
                 ),
             };
@@ -1051,7 +1065,7 @@ fn check_deep_piped_calls() {
                 assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
                 assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
             }
-            11 => {
+            11 | 20 | 21 => {
                 assert_eq!(result.stdout.len(), 1601);
                 assert_eq!(result.stdout.first().map(String::as_str), Some("before"));
                 assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));
