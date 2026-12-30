@@ -998,7 +998,7 @@ fn many_skipped_call_pipelines_use_bounded_native_stack() {
 }
 
 #[test]
-fn recursive_for_calls_stop_before_exhausting_native_stack() {
+fn deeply_nested_for_calls_use_bounded_native_stack() {
     const CHILD: &str = "RUNBOX_TEST_FOR_NATIVE_LIMIT";
     if std::env::var_os(CHILD).is_some() {
         std::thread::Builder::new()
@@ -1017,12 +1017,10 @@ fn recursive_for_calls_stop_before_exhausting_native_stack() {
                     max_trace_events: 0,
                     ..AnalysisLimits::default()
                 });
-                let result = CmdEmulator::new().emulate_batch(&script, &mut host, 0);
-                assert!(matches!(
-                    result,
-                    Err(CmdError::Host(HostError::CmdNativeCallLimit { limit: 8 }))
-                ));
-                assert!(host.snapshot().limits_reached > 0);
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout, ["reached"]);
             })
             .unwrap()
             .join()
@@ -1048,8 +1046,8 @@ fn recursive_for_calls_stop_before_exhausting_native_stack() {
 #[test]
 fn native_batch_call_limit_is_configurable_and_restored_after_errors() {
     let script = "call :first\ngoto :eof\n:first\n\
-                  for %%A in (1) do call :second\nexit /b\n\
-                  :second\nfor %%A in (1) do call :third\nexit /b\n\
+                  cmd /c call :second\nexit /b\n\
+                  :second\ncmd /c call :third\nexit /b\n\
                   :third\necho success\nexit /b\n";
     let mut emulator = CmdEmulator::new();
     let mut limited = VirtualHost::new(AnalysisLimits {
@@ -1681,6 +1679,217 @@ fn recursive_batch_calls_stop_at_depth_limit() {
         error,
         CmdError::Host(HostError::DepthLimit { .. })
     ));
+}
+
+#[test]
+fn for_batch_call_goto_eof_stops_remaining_loop() {
+    let script = r"for %%A in (outer) do for %%A in (inner) do call :body
+echo unreachable
+goto :eof
+:body
+    goto :eof
+";
+    let mut actual_host = host();
+    let actual = CmdEmulator::new()
+        .emulate_batch(script, &mut actual_host, 0)
+        .unwrap();
+    assert_eq!(actual.stdout, ["unreachable"]);
+    assert_eq!(actual.exit_code, 0);
+}
+
+#[test]
+fn for_batch_call_chained_body_matches_fallback() {
+    let script = r"for %%A in (one two) do call :body %%A & echo chain-%%A-%ERRORLEVEL%
+echo done-%ERRORLEVEL%
+goto :eof
+:body
+echo body-%1
+exit /b
+";
+    let fallback = script.replace("call :body %%A", "call :body %%A%UNSET%");
+    let mut actual_host = host();
+    let actual = CmdEmulator::new()
+        .emulate_batch(script, &mut actual_host, 0)
+        .unwrap();
+    let mut fallback_host = host();
+    let expected = CmdEmulator::new()
+        .emulate_batch(&fallback, &mut fallback_host, 0)
+        .unwrap();
+    assert_eq!(actual.stdout, expected.stdout);
+    assert_eq!(actual.exit_code, expected.exit_code);
+}
+
+#[test]
+fn for_batch_call_trace_matches_fallback() {
+    let script = r"for %%A in (one two) do call :body %%A
+echo done
+goto :eof
+:body
+echo body-%1
+exit /b
+";
+    let fallback = script.replace("call :body %%A", "call :body %%A%UNSET%");
+    let mut actual_host = host();
+    let actual = CmdEmulator::new()
+        .emulate_batch(script, &mut actual_host, 0)
+        .unwrap();
+    let mut fallback_host = host();
+    let expected = CmdEmulator::new()
+        .emulate_batch(&fallback, &mut fallback_host, 0)
+        .unwrap();
+    assert_eq!(actual.stdout, expected.stdout);
+    let actual_trace = actual_host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    let expected_trace = fallback_host
+        .snapshot()
+        .trace
+        .into_iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output)
+        .map(|event| (event.depth, event.message))
+        .collect::<Vec<_>>();
+    assert_eq!(actual_trace, expected_trace);
+}
+
+#[test]
+fn for_batch_calls_preserve_status_and_expansion() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            r"set SUFFIX=env
+for %%A in (one two) do call :body %%A
+echo done-%ERRORLEVEL%
+goto :eof
+:body
+echo body-%1-%SUFFIX%
+exit /b 7
+",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["body-one-env", "body-two-env", "done-7"]);
+}
+
+#[test]
+fn nested_for_batch_calls_restore_loop_variables_after_return() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            r"for %%A in (outer1 outer2) do for %%A in (inner1 inner2) do call :body %%A
+echo done
+goto :eof
+:body
+echo body-%1
+exit /b 7
+",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "body-inner1",
+            "body-inner2",
+            "body-inner1",
+            "body-inner2",
+            "done"
+        ]
+    );
+}
+
+#[test]
+fn for_batch_call_loop_limit_remains_a_resource_failure() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_loop_iterations: 2,
+        ..AnalysisLimits::default()
+    });
+    let error = CmdEmulator::new()
+        .emulate_batch(
+            r"for %%A in (one two three) do call :body
+goto :eof
+:body
+echo %A
+exit /b
+",
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(matches!(error, CmdError::LoopLimit { limit: 2 }));
+}
+
+#[test]
+fn failed_for_batch_calls_restore_loop_variables() {
+    let scripts = [
+        "for %%A in (outer) do call :body\ngoto :eof\n:body\necho work\nexit /b\n",
+        "for %%A in (outer) do for %%A in (inner) do call :body\ngoto :eof\n:body\necho work\nexit /b\n",
+    ];
+    for script in scripts {
+        let mut errors = 0;
+        for max_steps in 1..30 {
+            let mut emulator = CmdEmulator::new();
+            let mut limited = VirtualHost::new(AnalysisLimits {
+                max_steps,
+                ..AnalysisLimits::default()
+            });
+            if let Err(error) = emulator.emulate_batch(script, &mut limited, 0) {
+                assert!(matches!(error, CmdError::Host(HostError::StepLimit)));
+                errors += 1;
+                let mut after_host = host();
+                let actual = emulator.emulate("echo %A", &mut after_host, 0).unwrap();
+                let mut fresh_host = host();
+                let expected = CmdEmulator::new()
+                    .emulate("echo %A", &mut fresh_host, 0)
+                    .unwrap();
+                assert_eq!(actual.stdout, expected.stdout, "step limit {max_steps}");
+            }
+        }
+        assert!(errors > 0);
+    }
+}
+
+#[test]
+fn linear_for_batch_calls_bound_materialization() {
+    for range in ["1,1,9223372036854775807", "1,0,2"] {
+        let script = format!("for /L %%A in ({range}) do call :body\ngoto :eof\n:body\nexit /b\n");
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_loop_iterations: 2,
+            ..AnalysisLimits::default()
+        });
+        let error = CmdEmulator::new()
+            .emulate_batch(&script, &mut host, 0)
+            .unwrap_err();
+        assert!(matches!(error, CmdError::LoopLimit { limit: 2 }), "{range}");
+    }
+}
+
+#[test]
+fn linear_for_batch_calls_stay_lazy_with_early_exit() {
+    for (range, stop, expected) in [
+        ("1,1,9223372036854775807", 2, vec!["1", "2"]),
+        ("1,0,2", 1, vec!["1"]),
+    ] {
+        let script = format!(
+            "for /L %%A in ({range}) do call :body\necho unreachable\ngoto :eof\n:body\necho %A\nif %A=={stop} exit 9\nexit /b\n"
+        );
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_loop_iterations: usize::MAX,
+            max_cmd_native_call_depth: 0,
+            ..AnalysisLimits::default()
+        });
+        let result = CmdEmulator::new()
+            .emulate_batch(&script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, expected, "{range}");
+        assert_eq!(result.exit_code, 9);
+        assert!(result.exited);
+    }
 }
 
 #[test]

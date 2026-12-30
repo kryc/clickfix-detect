@@ -154,8 +154,18 @@ struct BatchContinuation {
     depth: usize,
 }
 
+pub(crate) struct BatchForContinuation {
+    document: ParsedDocument,
+    statement: ast::ForCommand,
+    values: Box<dyn Iterator<Item = Vec<String>>>,
+    next_index: usize,
+    depth: usize,
+    previous: Vec<(char, Option<String>)>,
+}
+
 enum BatchResume {
     Program(BatchContinuation),
+    For(BatchForContinuation),
     GroupTraces(Vec<(usize, usize, usize)>),
     Pipe(BatchContinuation, usize),
     RestorePipe(Option<PipeInput>),

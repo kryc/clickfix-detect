@@ -1,9 +1,9 @@
 use super::{
     ast, batch_call_candidate, emit_group_command, plain_batch_call, render_core, syntax,
     unquote_and_unescape, BatchAction, BatchCallCandidate, BatchCallStart, BatchContinuation,
-    BatchResume, ChainOperator, CmdEmulator, CmdError, Command, CommandKind, CommandOutput, Engine,
-    EventKind, GroupTrace, Host, ParsedDocument, PendingBatchCall, PipeInput, Program,
-    SecondBatchExpansion, TraceEvent, VecDeque,
+    BatchForContinuation, BatchResume, ChainOperator, CmdEmulator, CmdError, Command, CommandKind,
+    CommandOutput, Engine, EventKind, GroupTrace, Host, ParsedDocument, PendingBatchCall,
+    PipeInput, Program, SecondBatchExpansion, TraceEvent, VecDeque,
 };
 
 mod pipeline;
@@ -20,6 +20,19 @@ struct ExpandedIfCall<'a> {
 impl CmdEmulator {
     /// Executes batch lines until the call stack drops below `floor`.
     pub(super) fn run_batch_frames(
+        &mut self,
+        host: &mut dyn Host,
+        floor: usize,
+    ) -> Result<CommandOutput, CmdError> {
+        let previous_loop_variables = self.loop_variables.clone();
+        let output = self.run_batch_frames_inner(host, floor);
+        if output.is_err() {
+            self.loop_variables = previous_loop_variables;
+        }
+        output
+    }
+
+    fn run_batch_frames_inner(
         &mut self,
         host: &mut dyn Host,
         floor: usize,
@@ -324,7 +337,233 @@ impl CmdEmulator {
         if !matches!(prefix, BatchCallStart::NotHandled) {
             return Ok(prefix);
         }
+        let for_loop =
+            self.start_for_batch_call(document, program, depth, result, pending, host)?;
+        if !matches!(for_loop, BatchCallStart::NotHandled) {
+            return Ok(for_loop);
+        }
         self.start_chained_batch_call(document, program, depth, result, pending, host)
+    }
+
+    fn start_for_batch_call(
+        &mut self,
+        document: &ParsedDocument,
+        program: &Program,
+        depth: usize,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        let [part] = program.parts.as_slice() else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        if part.command.group.is_some() || !part.command.redirections.is_empty() {
+            return Ok(BatchCallStart::NotHandled);
+        }
+        let CommandKind::For(statement) = &part.command.kind else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        if !Self::program_contains_batch_call(document, &statement.body) {
+            return Ok(BatchCallStart::NotHandled);
+        }
+
+        host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
+        host.emit(
+            TraceEvent::new(
+                depth,
+                Engine::Cmd,
+                EventKind::Command,
+                "emulated cmd command",
+            )
+            .with_data("command", render_core(document, &part.command)),
+        );
+        let set = document.text(statement.set);
+        let mut prelude = CommandOutput {
+            code: self.runtime.error_level,
+            ..CommandOutput::default()
+        };
+        let values: Box<dyn Iterator<Item = Vec<String>>> = match &statement.mode {
+            ast::ForMode::Simple => Box::new(
+                syntax::split_words(set)
+                    .into_iter()
+                    .map(|value| vec![value]),
+            ),
+            ast::ForMode::Linear => Box::new(super::control::linear_values(set)),
+            ast::ForMode::Recursive { root } => Box::new(
+                super::control::recursive_values(
+                    self,
+                    root.map(|root| document.text(root).trim_matches('"'))
+                        .unwrap_or_default(),
+                    set,
+                    host,
+                    depth,
+                )
+                .into_iter(),
+            ),
+            ast::ForMode::Text { options } => Box::new(
+                super::control::text_values(self, set, options, host, depth, &mut prelude)?
+                    .into_iter(),
+            ),
+        };
+
+        result.code = prelude.code;
+        result.stdout.extend(prelude.stdout);
+        result.stderr.extend(prelude.stderr);
+
+        let started = self.resume_for_batch_loop(
+            BatchForContinuation {
+                document: document.clone(),
+                statement: statement.clone(),
+                values,
+                next_index: 0,
+                depth,
+                previous: Vec::new(),
+            },
+            result,
+            pending,
+            host,
+        )?;
+        if started {
+            Ok(BatchCallStart::Started)
+        } else {
+            Ok(BatchCallStart::Completed(CommandOutput {
+                code: result.code,
+                exited: result.exited,
+                ..CommandOutput::default()
+            }))
+        }
+    }
+
+    fn resume_for_batch_loop(
+        &mut self,
+        mut continuation: BatchForContinuation,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<bool, CmdError> {
+        Self::restore_loop_variables(
+            &mut self.loop_variables,
+            std::mem::take(&mut continuation.previous),
+        );
+
+        let limit = host.limits().max_loop_iterations;
+        while let Some(value) = continuation.values.next() {
+            let index = continuation.next_index;
+            let depth = continuation.depth;
+            if index >= limit {
+                host.emit(
+                    TraceEvent::new(
+                        depth,
+                        Engine::Cmd,
+                        EventKind::LimitReached,
+                        "cmd FOR iteration limit reached",
+                    )
+                    .with_data("limit", limit.to_string()),
+                );
+                return Err(CmdError::LoopLimit { limit });
+            }
+            host.consume_step(Engine::Cmd, depth, "executing cmd FOR iteration")?;
+            continuation.next_index = index + 1;
+            let assignments =
+                super::control::assignments_for(continuation.statement.variable, value);
+            let previous = assignments
+                .iter()
+                .map(|(name, _)| (*name, self.loop_variables.get(name).cloned()))
+                .collect::<Vec<_>>();
+            self.loop_variables.extend(assignments);
+
+            let started = self.start_continuable_batch_call(
+                &continuation.document,
+                &continuation.statement.body,
+                depth.saturating_add(1),
+                result,
+                pending,
+                host,
+            );
+            let started = match started {
+                Ok(started) => started,
+                Err(error) => {
+                    Self::restore_loop_variables(&mut self.loop_variables, previous);
+                    return Err(error);
+                }
+            };
+            match started {
+                BatchCallStart::Started => {
+                    let pending = pending.last_mut().expect("pending call exists");
+                    continuation.previous = previous;
+                    pending
+                        .continuations
+                        .push_back(BatchResume::For(continuation));
+                    return Ok(true);
+                }
+                BatchCallStart::Completed(output) => {
+                    result.stdout.extend(output.stdout);
+                    result.stderr.extend(output.stderr);
+                    result.code = output.code;
+                    result.exited = output.exited;
+                    self.runtime.error_level = output.code;
+                    Self::restore_loop_variables(&mut self.loop_variables, previous);
+                }
+                BatchCallStart::NotHandled => {
+                    let output = self.execute_program(
+                        &continuation.document,
+                        &continuation.statement.body,
+                        host,
+                        depth.saturating_add(1),
+                    );
+                    Self::restore_loop_variables(&mut self.loop_variables, previous);
+                    let output = output?;
+                    result.stdout.extend(output.stdout);
+                    result.stderr.extend(output.stderr);
+                    result.code = output.code;
+                    result.exited = output.exited;
+                    self.runtime.error_level = output.code;
+                }
+            }
+            if result.exited || self.has_batch_action() {
+                break;
+            }
+        }
+        Ok(false)
+    }
+
+    fn program_contains_batch_call(document: &ParsedDocument, program: &Program) -> bool {
+        let mut programs = vec![program];
+        while let Some(program) = programs.pop() {
+            for part in &program.parts {
+                let command = &part.command;
+                if batch_call_candidate(document, command).is_some() {
+                    return true;
+                }
+                if let Some(group) = &command.group {
+                    programs.push(group);
+                }
+                match &command.kind {
+                    CommandKind::If(statement) => {
+                        programs.push(&statement.then_program);
+                        if let Some(branch) = &statement.else_program {
+                            programs.push(branch);
+                        }
+                    }
+                    CommandKind::For(statement) => programs.push(&statement.body),
+                    CommandKind::Simple { .. } => {}
+                }
+            }
+        }
+        false
+    }
+
+    fn restore_loop_variables(
+        loop_variables: &mut std::collections::BTreeMap<char, String>,
+        previous: Vec<(char, Option<String>)>,
+    ) {
+        for (name, value) in previous {
+            if let Some(value) = value {
+                loop_variables.insert(name, value);
+            } else {
+                loop_variables.remove(&name);
+            }
+        }
     }
 
     fn start_chained_batch_call(
@@ -798,46 +1037,41 @@ impl CmdEmulator {
         while let Some(frame) = continuations.pop_front() {
             match frame {
                 BatchResume::GroupTraces(traces) => Self::emit_batch_traces(traces, result, host)?,
+                BatchResume::For(continuation) => {
+                    resumed = true;
+                    if result.exited || self.has_batch_action() {
+                        Self::restore_loop_variables(
+                            &mut self.loop_variables,
+                            continuation.previous,
+                        );
+                        continue;
+                    }
+                    let started =
+                        self.resume_for_batch_loop(continuation, result, pending, host)?;
+                    if started {
+                        pending
+                            .last_mut()
+                            .expect("pending call exists")
+                            .continuations
+                            .append(&mut continuations);
+                        return Ok(true);
+                    }
+                }
                 BatchResume::RestorePipe(previous) => self.pipe_input = previous,
                 BatchResume::Program(_) | BatchResume::Pipe(_, _)
                     if result.exited || self.has_batch_action() => {}
                 BatchResume::Pipe(continuation, stdout_start) => {
                     resumed = true;
-                    let input = result.stdout.split_off(stdout_start);
-                    let input = PipeInput::from_output(input, host, continuation.depth)?;
-                    let previous = self.pipe_input.replace(input);
-                    let mut program = continuation.program.clone();
-                    if let Some(first) = program.parts.first_mut() {
-                        first.operator = ChainOperator::Always;
-                    }
-                    let started = self.start_continuable_batch_call(
-                        &continuation.document,
-                        &program,
-                        continuation.depth,
+                    if self.resume_batch_pipe(
+                        &continuation,
+                        stdout_start,
+                        &mut continuations,
                         result,
                         pending,
                         host,
-                    );
-                    if matches!(started, Ok(BatchCallStart::Started)) {
-                        let call = pending.last_mut().expect("pending call exists");
-                        call.continuations
-                            .push_back(BatchResume::RestorePipe(previous));
-                        call.continuations.append(&mut continuations);
+                    )? {
                         return Ok(true);
                     }
-                    let output = match started {
-                        Ok(BatchCallStart::Completed(output)) => Ok(output),
-                        Ok(BatchCallStart::NotHandled) => self.execute_program(
-                            &continuation.document,
-                            &continuation.program,
-                            host,
-                            continuation.depth,
-                        ),
-                        Ok(BatchCallStart::Started) => unreachable!("started call returned"),
-                        Err(error) => Err(error),
-                    };
-                    self.pipe_input = previous;
-                    Self::append_command_output(result, output?);
                 }
                 BatchResume::Program(continuation) => {
                     resumed = true;
@@ -880,6 +1114,53 @@ impl CmdEmulator {
                 .take();
             self.apply_batch_action(action, result);
         }
+        Ok(false)
+    }
+
+    fn resume_batch_pipe(
+        &mut self,
+        continuation: &BatchContinuation,
+        stdout_start: usize,
+        continuations: &mut VecDeque<BatchResume>,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<bool, CmdError> {
+        let input = result.stdout.split_off(stdout_start);
+        let input = PipeInput::from_output(input, host, continuation.depth)?;
+        let previous = self.pipe_input.replace(input);
+        let mut program = continuation.program.clone();
+        if let Some(first) = program.parts.first_mut() {
+            first.operator = ChainOperator::Always;
+        }
+        let started = self.start_continuable_batch_call(
+            &continuation.document,
+            &program,
+            continuation.depth,
+            result,
+            pending,
+            host,
+        );
+        if matches!(started, Ok(BatchCallStart::Started)) {
+            let call = pending.last_mut().expect("pending call exists");
+            call.continuations
+                .push_back(BatchResume::RestorePipe(previous));
+            call.continuations.append(continuations);
+            return Ok(true);
+        }
+        let output = match started {
+            Ok(BatchCallStart::Completed(output)) => Ok(output),
+            Ok(BatchCallStart::NotHandled) => self.execute_program(
+                &continuation.document,
+                &continuation.program,
+                host,
+                continuation.depth,
+            ),
+            Ok(BatchCallStart::Started) => unreachable!("started call returned"),
+            Err(error) => Err(error),
+        };
+        self.pipe_input = previous;
+        Self::append_command_output(result, output?);
         Ok(false)
     }
 

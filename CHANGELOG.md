@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Resume supported Cmd batch `FOR` calls without recursive native frames.
+
 - Support Cmd `mklink /J` using virtual directory junctions.
 
 - Restore string methods, repetition and array concatenation for isolated surrogates.
