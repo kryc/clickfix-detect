@@ -2035,6 +2035,38 @@ fn gzip_pipeline_executes_decompressed_shell_stdin() {
 }
 
 #[test]
+fn bash_rm_without_recursive_option_preserves_directories() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox.host_mut().add_virtual_directory("/tmp/dir").unwrap();
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "rm -f /tmp/dir".into()],
+            command_line: "bash -c 'rm -f /tmp/dir'".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_ne!(result.exit_code, 0, "scheduled={scheduled}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("is a directory"));
+        assert!(runbox.host().directory_exists("/tmp/dir"));
+    }
+}
+
+#[test]
 fn linux_systemd_unit_and_enable_are_modeled_as_persistence() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let result = runbox

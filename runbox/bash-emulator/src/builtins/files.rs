@@ -146,6 +146,9 @@ pub(super) fn rm(
         }
         let path = emulator.runtime.resolve_access_path(path);
         if host.directory_exists(&path) {
+            if !recursive {
+                return Ok(failure(format!("rm: {path}: is a directory")));
+            }
             let removed = match host.try_delete_directory(&path, recursive, Engine::Bash, depth) {
                 Ok(removed) => removed,
                 Err(HostError::AccessDenied) => {

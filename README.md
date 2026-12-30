@@ -138,6 +138,7 @@ ordinary names ending in dots.
 Bash `ls` rejects an explicitly empty operand instead of listing the current directory.
 Bash `rm` never interprets an empty operand as the current directory.
 Bash `rm` recognizes force and recursive flags only in the option portion.
+Bash `rm` refuses directories without the recursive option, including with `-f`.
 Bash `mkdir` and `rmdir` reject empty directory operands.
 Bash `chmod` rejects empty operands without changing the current directory.
 Bash `cp` and `mv` accept virtual directories as destinations for files and

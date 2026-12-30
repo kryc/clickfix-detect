@@ -900,6 +900,37 @@ fn rm_does_not_remove_working_directory_for_empty_operand() {
 }
 
 #[test]
+fn rm_requires_recursive_option_for_directories_even_with_force() {
+    for command in ["rm /tmp/dir", "rm -f /tmp/dir"] {
+        for populated in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits::default());
+            host.add_virtual_directory("/tmp/dir").unwrap();
+            if populated {
+                host.add_virtual_file("/tmp/dir/file", b"data").unwrap();
+            }
+            let result = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+            assert_ne!(result.exit_code, 0, "{command}, populated={populated}");
+            assert!(result
+                .stderr
+                .iter()
+                .any(|line| line.contains("is a directory")));
+            assert!(host.directory_exists("/tmp/dir"));
+            if populated {
+                assert_eq!(host.virtual_file("/tmp/dir/file"), Some(&b"data"[..]));
+            }
+        }
+    }
+
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/dir/file", b"data").unwrap();
+    let result = BashEmulator::new()
+        .emulate("rm -rf /tmp/dir", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(!host.directory_exists("/tmp/dir"));
+}
+
+#[test]
 fn rm_does_not_treat_f_in_a_filename_as_force() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let result = BashEmulator::new()

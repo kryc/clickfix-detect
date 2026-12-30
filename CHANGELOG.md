@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Prevent nonrecursive Bash `rm` from removing directories, including with `-f`.
 - Preserve PowerShell stream positions when `ReadToEnd` conversion runs out of memory.
 - Resume supported cmd pipeline calls when positional or environment expansions are empty.
 - Resume cmd call groups with safe `echo` argument expansions while retaining group-wide snapshots.
