@@ -198,14 +198,13 @@ impl PowerShellEmulator {
                     Value::Number(!number)
                 }
             }),
-            "-" => match value {
-                Value::Number(value) => Value::Number(-value),
-                Value::Int64(value) => Value::Int64(-value),
-                Value::Float(value) => Value::Float(-value),
-                other => other
-                    .as_f64()
-                    .map_or(Value::Null, |value| Value::Float(-value)),
-            },
+            "-" => integer_arithmetic(&Value::Number(0), &value, |left, right| left - right)
+                .unwrap_or_else(|| match value {
+                    Value::Float(value) => Value::Float(-value),
+                    other => other
+                        .as_f64()
+                        .map_or(Value::Null, |value| Value::Float(-value)),
+                }),
             "+" => value,
             _ => Value::Null,
         }
@@ -728,6 +727,18 @@ impl PowerShellEmulator {
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn unary_negation_promotes_signed_integer_minima() {
+        assert_eq!(
+            PowerShellEmulator::apply_unary("-", Value::Int64(i64::MIN)),
+            Value::Float(9_223_372_036_854_775_808.0)
+        );
+        assert_eq!(
+            PowerShellEmulator::apply_unary("-", Value::Number(i64::from(i32::MIN))),
+            Value::Float(2_147_483_648.0)
+        );
+    }
 
     #[test]
     fn integer_division_preserves_precision_and_promotes_overflow() {

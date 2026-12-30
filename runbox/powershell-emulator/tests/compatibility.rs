@@ -124,6 +124,23 @@ fn integer_remainder_of_minimum_int64_and_negative_one_is_zero() {
 }
 
 #[test]
+fn unary_negation_promotes_signed_integer_minima() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for (script, expected) in [
+        ("-(-2147483647 - 1)", 2_147_483_648.0),
+        ("-(-9223372036854775807 - 1)", 9_223_372_036_854_775_808.0),
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::Float(expected))
+        );
+    }
+}
+
+#[test]
 fn create_new_existing_file_does_not_read_contents() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),

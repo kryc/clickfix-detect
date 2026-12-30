@@ -83,8 +83,8 @@ PowerShell integer addition promotes overflowing 32-bit and 64-bit results to
 floating point. Integer subtraction and multiplication preserve 64-bit
 precision until their result requires floating-point promotion; overflow
 rounds the exact integer result. Exact integer division retains integer
-precision, and the remainder of the minimum signed integer divided by -1 is
-zero.
+precision, negation promotes signed minimum values, and the remainder of the
+minimum signed integer divided by -1 is zero.
 Symbolic `chmod` clauses without a class use the current process umask;
 assignment clears existing permissions before applying the mask. Runbox carries
 the mask in process handoffs and applies it to virtual content and directory

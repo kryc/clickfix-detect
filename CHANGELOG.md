@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Prevent PowerShell unary negation overflow and promote signed minimum values.
 - Preserve precision and overflow promotion for exact PowerShell integer division.
 - Round exact PowerShell integer arithmetic results when promoting overflow to floating point.
 - Prevent a PowerShell remainder overflow panic on the minimum 64-bit integer.
