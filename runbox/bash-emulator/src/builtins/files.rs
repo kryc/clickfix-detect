@@ -684,11 +684,7 @@ pub(super) fn gzip_command(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
-    let decode = arguments
-        .iter()
-        .any(|argument| matches!(argument.as_str(), "-d" | "-dc" | "-cd" | "--decompress"))
-        || name == "gunzip";
-    if !decode {
+    if !gzip_decompression(name, arguments) {
         return Ok(failure(
             "gzip: compression mode is not modeled; use -d for decompression",
         ));
@@ -774,6 +770,13 @@ pub(super) fn gzip_command(
         causes,
         ..CommandOutput::default()
     })
+}
+
+pub(super) fn gzip_decompression(name: &str, arguments: &[String]) -> bool {
+    name == "gunzip"
+        || arguments
+            .iter()
+            .any(|argument| matches!(argument.as_str(), "-d" | "-dc" | "-cd" | "--decompress"))
 }
 
 fn stage_gzip_input(

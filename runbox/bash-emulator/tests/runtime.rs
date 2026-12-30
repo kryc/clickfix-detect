@@ -2831,6 +2831,29 @@ value="one two"; set -- pre${value}" tail"; echo "$#"; echo "$1|$2"
 }
 
 #[test]
+fn unsupported_gzip_compression_does_not_consume_stdin() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(b"remaining\n".to_vec());
+    let result = emulator
+        .emulate("gzip; read value; echo \"$value\"", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["remaining"]);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("not modeled")));
+
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(b"invalid gzip\n".to_vec());
+    let result = emulator
+        .emulate("gzip -d; read value; echo \"$value\"", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, [""]);
+    assert_eq!(result.stdin_consumed, 13);
+}
+
+#[test]
 fn base64_tracks_the_source_actually_read() {
     use emulator_core::{CausalEntity, CausalRelation, Engine};
 

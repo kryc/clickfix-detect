@@ -2028,6 +2028,28 @@ fn bash_external_stdin_copy_shares_memory_budget() {
 }
 
 #[test]
+fn unsupported_bash_gzip_preserves_stdin_in_direct_and_scheduled_execution() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let mut intent = scheduled_bash("gzip; read value; echo \"$value\"");
+        intent.stdin = b"remaining\n".to_vec();
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"remaining\n");
+        assert_eq!(result.stdin_consumed, Some(10));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("not modeled"));
+    }
+}
+
+#[test]
 fn bash_base64_uses_file_provenance_in_direct_and_scheduled_execution() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());
