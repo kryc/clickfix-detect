@@ -2,6 +2,67 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 
+/// Decode UTF-8 lossily with the output allocation reserved until its guard is dropped.
+///
+/// The caller remains responsible for accounting for the input while this runs.
+///
+/// # Errors
+///
+/// Returns an error when the output length overflows, the budget is exhausted,
+/// or allocation fails.
+pub fn decode_utf8_lossy_reserved(
+    bytes: &[u8],
+    budget: Option<&MemoryBudget>,
+) -> Result<(String, Option<MemoryReservation>), MemoryLimitExceeded> {
+    let mut remaining = bytes;
+    let mut length = 0usize;
+    loop {
+        match std::str::from_utf8(remaining) {
+            Ok(valid) => {
+                length = length.checked_add(valid.len()).ok_or(MemoryLimitExceeded)?;
+                break;
+            }
+            Err(error) => {
+                length = length
+                    .checked_add(error.valid_up_to())
+                    .and_then(|length| length.checked_add(3))
+                    .ok_or(MemoryLimitExceeded)?;
+                let invalid = error
+                    .error_len()
+                    .unwrap_or(remaining.len() - error.valid_up_to());
+                remaining = &remaining[error.valid_up_to() + invalid..];
+            }
+        }
+    }
+    let mut reservation = budget.map(|budget| budget.reserve(length)).transpose()?;
+    let mut output = String::new();
+    output
+        .try_reserve_exact(length)
+        .map_err(|_| MemoryLimitExceeded)?;
+    if let Some(reservation) = &mut reservation {
+        reservation.grow(output.capacity().saturating_sub(length))?;
+    }
+    remaining = bytes;
+    loop {
+        match std::str::from_utf8(remaining) {
+            Ok(valid) => {
+                output.push_str(valid);
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                output.push_str(
+                    std::str::from_utf8(&remaining[..valid]).map_err(|_| MemoryLimitExceeded)?,
+                );
+                output.push('\u{fffd}');
+                let invalid = error.error_len().unwrap_or(remaining.len() - valid);
+                remaining = &remaining[valid + invalid..];
+            }
+        }
+    }
+    Ok((output, reservation))
+}
+
 #[derive(Debug, Error)]
 pub enum BoundedReadError {
     #[error(transparent)]
@@ -213,6 +274,30 @@ impl Drop for MemoryReservation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lossy_decode_matches_standard_library_and_respects_budget() {
+        for first in 0..=u8::MAX {
+            for second in 0..=u8::MAX {
+                let bytes = [first, second];
+                let expected = String::from_utf8_lossy(&bytes);
+                let budget = MemoryBudget::new(None);
+                let (actual, reservation) =
+                    decode_utf8_lossy_reserved(&bytes, Some(&budget)).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(budget.used(), actual.capacity());
+                drop(actual);
+                drop(reservation);
+                assert_eq!(budget.used(), 0);
+            }
+        }
+        let budget = MemoryBudget::new(Some(5));
+        let input = budget.reserve(2).unwrap();
+        assert!(decode_utf8_lossy_reserved(b"\xffA", Some(&budget)).is_err());
+        assert_eq!(budget.used(), 2);
+        drop(input);
+        assert_eq!(budget.used(), 0);
+    }
 
     #[test]
     fn bounded_read_releases_reservations_on_io_error() {

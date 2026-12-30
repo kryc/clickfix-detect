@@ -41,40 +41,6 @@ fn accounted_receiver_snapshot(
     }
 }
 
-fn lossy_utf8_length(mut bytes: &[u8]) -> Option<usize> {
-    let mut length: usize = 0;
-    loop {
-        match std::str::from_utf8(bytes) {
-            Ok(valid) => return length.checked_add(valid.len()),
-            Err(error) => {
-                length = length.checked_add(error.valid_up_to())?.checked_add(3)?;
-                let invalid = error
-                    .error_len()
-                    .unwrap_or(bytes.len() - error.valid_up_to());
-                bytes = &bytes[error.valid_up_to() + invalid..];
-            }
-        }
-    }
-}
-
-fn append_lossy_utf8(mut bytes: &[u8], output: &mut String) {
-    loop {
-        match std::str::from_utf8(bytes) {
-            Ok(valid) => {
-                output.push_str(valid);
-                break;
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                output.push_str(std::str::from_utf8(&bytes[..valid]).expect("valid UTF-8 prefix"));
-                output.push('\u{fffd}');
-                let invalid = error.error_len().unwrap_or(bytes.len() - valid);
-                bytes = &bytes[valid + invalid..];
-            }
-        }
-    }
-}
-
 fn reserve_stream_length(
     data: &mut Vec<u8>,
     length: usize,
@@ -563,28 +529,14 @@ impl PowerShellEmulator {
             };
             (bytes, reservation)
         };
-        let text = (|| {
-            Ok(match String::from_utf8(bytes) {
-                Ok(text) => text,
-                Err(error) => {
-                    let bytes = error.into_bytes();
-                    let length = lossy_utf8_length(&bytes)
-                        .ok_or_else(|| stream_memory_error(host, depth))?;
-                    let reservation = host
-                        .memory_budget()
-                        .map(|budget| budget.reserve(length))
-                        .transpose();
-                    let Ok(_reservation) = reservation else {
-                        return Err(stream_memory_error(host, depth));
-                    };
-                    let mut text = String::new();
-                    text.try_reserve_exact(length)
-                        .map_err(|_| stream_memory_error(host, depth))?;
-                    append_lossy_utf8(&bytes, &mut text);
-                    text
-                }
-            })
-        })();
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => Ok((text, None)),
+            Err(error) => {
+                let bytes = error.into_bytes();
+                emulator_core::memory::decode_utf8_lossy_reserved(&bytes, host.memory_budget())
+                    .map_err(|_| stream_memory_error(host, depth))
+            }
+        };
         if text.is_err() {
             shared.update([(
                 "Position".into(),
@@ -596,7 +548,7 @@ impl PowerShellEmulator {
                 host.seek_virtual_file_write_handle(lease.handle(), position);
             }
         }
-        text.map(|text| Some(Value::String(text)))
+        text.map(|(text, _reservation)| Some(Value::String(text)))
     }
 
     fn read_stream_byte(

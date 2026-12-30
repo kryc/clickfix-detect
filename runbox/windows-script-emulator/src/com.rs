@@ -700,18 +700,56 @@ fn read_leased_text_file(
         } else {
             usize::MAX
         };
-        let bytes = host
-            .read_virtual_file_handle(handle, count.saturating_mul(4))?
-            .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
+        let (mut bytes, _input_reservation) = match host
+            .read_virtual_file_handle_reserved(handle, count.saturating_mul(4))
+        {
+            Ok(result) => result
+                .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?,
+            Err(emulator_core::HostError::UnsupportedOperation) => {
+                let bytes = host
+                    .read_virtual_file_handle(handle, count.saturating_mul(4))?
+                    .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
+                let reservation = host
+                    .memory_budget()
+                    .map(|budget| budget.reserve(bytes.capacity()))
+                    .transpose()
+                    .map_err(|_| {
+                        host.record_resource_limit(
+                            engine,
+                            depth,
+                            "text stream memory limit reached",
+                        );
+                        emulator_core::HostError::MemoryLimit
+                    })?;
+                (bytes, reservation)
+            }
+            Err(error) => return Err(error.into()),
+        };
         let end = if member == "read" {
             utf8_prefix_bytes(&bytes, count)
         } else {
             bytes.len()
         };
-        return Ok((
-            Value::String(String::from_utf8_lossy(&bytes[..end]).into_owned()),
-            start + end,
-        ));
+        bytes.truncate(end);
+        let (text, _output_reservation) = match String::from_utf8(bytes) {
+            Ok(text) => (text, None),
+            Err(error) => {
+                let bytes = error.into_bytes();
+                let output =
+                    emulator_core::memory::decode_utf8_lossy_reserved(&bytes, host.memory_budget())
+                        .map_err(|_| {
+                            host.record_resource_limit(
+                                engine,
+                                depth,
+                                "text stream memory limit reached",
+                            );
+                            emulator_core::HostError::MemoryLimit
+                        })?;
+                drop(bytes);
+                output
+            }
+        };
+        return Ok((Value::String(text), start + end));
     }
 
     let mut line = Vec::new();

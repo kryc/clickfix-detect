@@ -150,6 +150,78 @@ fn jscript_readonly_deletion_requires_force() {
 }
 
 #[test]
+fn text_stream_readall_accounts_for_lossy_decoding() {
+    for (language, script, expected, threshold) in [
+        (ScriptLanguage::JScript, r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.ReadAll());"#, "\u{fffd}A", 6),
+        (ScriptLanguage::JScript, r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.Read(1));"#, "\u{fffd}", 5),
+        (ScriptLanguage::VBScript, "Set f = CreateObject(\"Scripting.FileSystemObject\")\nSet input = f.OpenTextFile(\"C:\\file.txt\", 1)\nWScript.Echo input.ReadAll()", "\u{fffd}A", 6),
+    ] {
+        for succeeds in [false, true] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(threshold - usize::from(!succeeds)),
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file(r"C:\file.txt", b"\xffA").unwrap();
+            let result = WindowsScriptEmulator::new().emulate(
+                script, language, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+            );
+            if succeeds {
+                assert_eq!(result.unwrap().stdout, [expected]);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ScriptError::Host(emulator_core::HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
+fn failed_lossy_text_read_preserves_position() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"\xffA").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    emulator
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\file.txt", 1);"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(matches!(
+        emulator.emulate(
+            "input.ReadAll();",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        ),
+        Err(ScriptError::Host(emulator_core::HostError::MemoryLimit))
+    ));
+    let result = emulator
+        .emulate(
+            "WScript.Echo(input.Read(1));",
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["\u{fffd}"]);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn jscript_text_file_streams_preserve_positions() {
     let mut host = host();
     host.add_virtual_file(r"C:\test.txt", b"old").unwrap();

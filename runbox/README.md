@@ -131,6 +131,9 @@ PowerShell read-write file streams retain their staged-data reservation during
 writes and resizing, including any buffer growth.
 Path-based file reads also offer a reserved form, including Windows named
 streams; the legacy path-read API returns an unaccounted buffer.
+Windows Script text-stream `Read` and `ReadAll` account for overlapping input
+and lossy-decoding buffers using the shared PowerShell decoder. `ReadLine` and
+retained script values are not yet comprehensively accounted.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values
