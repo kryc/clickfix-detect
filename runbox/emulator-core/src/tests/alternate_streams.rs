@@ -180,6 +180,112 @@ fn posix_file_deletion_preserves_literal_colon_names() {
 }
 
 #[test]
+fn named_stream_handle_requests_fail_without_mutation_or_panic() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    assert!(matches!(
+        Host::lease_virtual_file_write(
+            &mut host,
+            r"C:\file:name",
+            false,
+            true,
+            true,
+            Engine::Runbox,
+            0
+        ),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(matches!(
+        Host::lease_virtual_file_read(&mut host, r"C:\file:name", true, Engine::Runbox, 0),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(matches!(
+        Host::lease_virtual_file_read_write(
+            &mut host,
+            r"C:\file:name",
+            true,
+            true,
+            Engine::Runbox,
+            0
+        ),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(matches!(
+        host.open_virtual_file_read(r"C:\file:name"),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(matches!(
+        host.open_virtual_file_write(r"C:\file:name", false),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        None
+    );
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn default_stream_handles_open_the_owning_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    let lease =
+        Host::lease_virtual_file_read(&mut host, r"C:\file::$DATA", false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        Host::read_virtual_file_handle(&mut host, lease.handle(), 4).unwrap(),
+        Some(b"base".to_vec())
+    );
+    let write = Host::lease_virtual_file_read_write(
+        &mut host,
+        r"C:\file::$DATA",
+        false,
+        false,
+        Engine::Runbox,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        Host::write_virtual_file_handle(&mut host, write.handle(), b"next", Engine::Runbox, 0)
+            .unwrap()
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"next"[..]));
+    let new = Host::lease_virtual_file_write(
+        &mut host,
+        r"C:\new::$DATA",
+        false,
+        false,
+        true,
+        Engine::Runbox,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        Host::write_virtual_file_handle(&mut host, new.handle(), b"new", Engine::Runbox, 0)
+            .unwrap()
+    );
+    assert_eq!(host.virtual_file(r"C:\new"), Some(&b"new"[..]));
+}
+
+#[test]
+fn posix_handles_preserve_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file:name", b"posix").unwrap();
+    let lease =
+        Host::lease_virtual_file_read(&mut host, "/tmp/file:name", false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        Host::read_virtual_file_handle(&mut host, lease.handle(), 5).unwrap(),
+        Some(b"posix".to_vec())
+    );
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();

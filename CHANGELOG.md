@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Reject unsupported named-stream handles without modifying files or panicking; route default-stream handles to their owners.
+
 - Delete Windows named-stream paths without deleting their owning files.
 
 - Route Windows virtual-file writes and Cmd redirection to named streams.

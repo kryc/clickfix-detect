@@ -75,13 +75,13 @@ stream for content reads, writes and clearing. Appending accounts staged stream
 buffers, but text encoding allocations are not comprehensively accounted. `Remove-Item -Stream`
 removes the named stream without removing its owner; recursive stream removal
 is not modeled. `Clear-Content -Stream` empties an existing stream without
-reading its bytes or changing its owner. Stream path syntax, stream handles and
-other stream commands are not yet modeled. Windows `Host` file reads, writes
+reading its bytes or changing its owner. Windows `Host` file reads, writes
 and size lookups route named and default data-stream paths; Cmd `type` and
 output redirection use those paths. Named-stream writes require an existing
 owner. Named-stream path deletion preserves the owner and evidence; deleting
-the default stream through `::$DATA` is unsupported. Stream handles are not yet
-routed.
+the default stream through `::$DATA` is unsupported. Default-stream handles
+address the owning file; named-stream handles return `UnsupportedOperation`.
+Other stream commands are not yet modeled.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values
