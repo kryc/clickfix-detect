@@ -43,6 +43,19 @@ impl PowerShellEmulator {
             );
             return Ok(Some(Value::Null));
         }
+        if matches!(
+            host.check_path_search(&source.path),
+            Err(HostError::NotFound)
+        ) {
+            let command = if move_item { "Move-Item" } else { "Copy-Item" };
+            self.file_operation_error(
+                format!("{command}: path not found: {}", source.path),
+                arguments,
+                host,
+                depth,
+            )?;
+            return Ok(Some(Value::Null));
+        }
         let posix =
             host.platform() != emulator_core::HostPlatform::Windows && source.path.starts_with('/');
         let separator = if posix { '/' } else { '\\' };
@@ -81,6 +94,19 @@ impl PowerShellEmulator {
             }
         };
         if move_source || bytes.is_some() {
+            if matches!(
+                host.check_path_search(&destination.path),
+                Err(HostError::NotFound)
+            ) {
+                let command = if move_item { "Move-Item" } else { "Copy-Item" };
+                self.file_operation_error(
+                    format!("{command}: path not found: {}", destination.path),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                return Ok(Some(Value::Null));
+            }
             let destination_path =
                 if self.filesystem_directory_exists(&destination.path, host, depth) {
                     format!(
@@ -359,6 +385,15 @@ impl PowerShellEmulator {
             Err(HostError::NotDirectory) => {
                 self.file_operation_error(
                     format!("Copy-Item: path component is not a directory: {path}"),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                Ok(false)
+            }
+            Err(HostError::NotFound) => {
+                self.file_operation_error(
+                    format!("Copy-Item: path not found: {path}"),
                     arguments,
                     host,
                     depth,

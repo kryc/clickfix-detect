@@ -20,7 +20,8 @@ enforce missing intermediate directories. Embedders can check this case with
 same check; `Host::check_path_search` reports missing traversed parents.
 Direct virtual-file evidence inspection remains available.
 PowerShell content writes report missing traversed parents through their normal
-error-action handling.
+error-action handling; copy and move check source and destination parents
+before normalizing paths.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against

@@ -82,6 +82,47 @@ fn powershell_file_paths_resolve_windows_dot_components() {
 }
 
 #[test]
+fn powershell_recursive_copy_rejects_missing_parent_through_dispatch() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/file", b"before")
+            .unwrap();
+        let command =
+            "Copy-Item '/tmp/missing/../tree' '/tmp/copied' -Recurse; Write-Output 'continued'";
+        let intent = ProcessIntent {
+            program: "powershell".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell Copy-Item test".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert!(String::from_utf8_lossy(&result.stderr).contains("not found"));
+        assert!(String::from_utf8_lossy(&result.stdout).contains("continued"));
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/tree/file"),
+            Some(&b"before"[..])
+        );
+        assert!(runbox.host().virtual_file("/tmp/copied/file").is_none());
+    }
+}
+
+#[test]
 fn powershell_content_missing_parent_is_nonterminating_through_dispatch() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

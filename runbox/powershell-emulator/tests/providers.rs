@@ -111,6 +111,45 @@ fn temporary_file_collisions_consume_the_execution_budget() {
 }
 
 #[test]
+fn recursive_copy_and_move_do_not_skip_missing_posix_parents() {
+    for command in ["Copy-Item", "Move-Item"] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/tree/file", b"evidence")
+            .unwrap();
+        let mut emulator = PowerShellEmulator::new();
+        let script =
+            format!("{command} '/tmp/missing/../tree' '/tmp/copied' -Recurse; 'continued'");
+        assert_eq!(
+            run(&mut emulator, &mut host, &script),
+            Some(Value::String("continued".into()))
+        );
+        assert!(emulator.drain_stderr()[0].contains("not found"));
+        assert_eq!(host.virtual_file("/tmp/tree/file"), Some(&b"evidence"[..]));
+        assert!(host.virtual_file("/tmp/copied/file").is_none());
+        let script = format!(
+            "try {{ {command} '/tmp/missing/../tree' '/tmp/copied' -Recurse -ErrorAction Stop }} catch {{ 'caught' }}"
+        );
+        assert_eq!(
+            run(&mut emulator, &mut host, &script),
+            Some(Value::String("caught".into()))
+        );
+    }
+    for command in ["Copy-Item", "Move-Item"] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/source", b"evidence").unwrap();
+        let mut emulator = PowerShellEmulator::new();
+        let script = format!("{command} '/tmp/source' '/tmp/missing/../copied'; 'continued'");
+        assert_eq!(
+            run(&mut emulator, &mut host, &script),
+            Some(Value::String("continued".into()))
+        );
+        assert!(emulator.drain_stderr()[0].contains("not found"));
+        assert_eq!(host.virtual_file("/tmp/source"), Some(&b"evidence"[..]));
+        assert!(host.virtual_file("/tmp/copied").is_none());
+    }
+}
+
+#[test]
 fn content_writes_report_missing_traversed_parent_without_stopping_the_script() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/data", b"before").unwrap();
