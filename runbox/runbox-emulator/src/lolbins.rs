@@ -540,8 +540,7 @@ impl Runbox {
         };
         let source = resolve_process_path(&intent.current_directory, source);
         let destination = resolve_process_path(&intent.current_directory, destination);
-        let copied = if let Some(bytes) = self.host.read_file(&source, Engine::Runbox, intent.depth)
-        {
+        let copied = if let Some(bytes) = self.read_copy_source(&source, intent.depth)? {
             let target = if destination.ends_with('\\') {
                 format!(
                     "{}{}",
@@ -602,7 +601,7 @@ impl Runbox {
             if !recursive && relative.contains(separator) {
                 continue;
             }
-            if let Some(bytes) = self.host.read_file(&file, Engine::Runbox, intent.depth) {
+            if let Some(bytes) = self.read_copy_source(&file, intent.depth)? {
                 self.host.write_file(
                     &format!(
                         "{}\\{}",
@@ -618,6 +617,20 @@ impl Runbox {
             }
         }
         Ok(copied)
+    }
+
+    fn read_copy_source(
+        &mut self,
+        path: &str,
+        depth: usize,
+    ) -> Result<Option<Vec<u8>>, RunboxError> {
+        match self.host.try_read_file(path, Engine::Runbox, depth) {
+            Ok(bytes) => Ok(bytes),
+            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(crate) fn emulate_attrib(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {

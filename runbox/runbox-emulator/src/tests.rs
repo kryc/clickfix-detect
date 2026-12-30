@@ -1018,6 +1018,72 @@ fn cmd_uses_external_exit_codes_for_conditional_chaining() {
 }
 
 #[test]
+fn copy_utility_propagates_source_read_limits() {
+    for (program, source) in [
+        ("xcopy", r"C:\Src"),
+        ("xcopy", r"C:\Src\input"),
+        ("robocopy", r"C:\Src"),
+        ("robocopy", r"C:\Src\input"),
+    ] {
+        for scheduled in [false, true] {
+            for spare in [3, 4] {
+                let mut runbox = Runbox::new(AnalysisLimits {
+                    max_accounted_memory_bytes: Some(spare),
+                    ..AnalysisLimits::default()
+                });
+                runbox
+                    .host_mut()
+                    .add_virtual_file(r"C:\Src\input", b"data")
+                    .unwrap();
+                let intent = ProcessIntent {
+                    program: program.into(),
+                    args: vec![source.into(), r"C:\out".into()],
+                    command_line: "xcopy test".into(),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: Vec::new(),
+                    current_directory: r"C:\".into(),
+                    causes: Vec::new(),
+                };
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .map(|slice| slice.unwrap().result.unwrap())
+                        .map_err(|error| {
+                            matches!(
+                                error,
+                                RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                            )
+                        })
+                } else {
+                    runbox
+                        .process_request(intent)
+                        .map(|result| result.unwrap())
+                        .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+                };
+                if spare == 3 {
+                    assert!(result.unwrap_err(), "{source} scheduled={scheduled}");
+                    assert!(runbox.host().virtual_file(r"C:\out").is_none());
+                } else {
+                    assert_eq!(result.unwrap().exit_code, i32::from(program == "robocopy"));
+                    let destination = if source.ends_with("input") {
+                        r"C:\out"
+                    } else {
+                        r"C:\out\input"
+                    };
+                    assert_eq!(
+                        runbox.host().virtual_file(destination),
+                        Some(b"data".as_slice())
+                    );
+                }
+                assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn runbox_models_xcopy_as_an_external_utility() {
     let mut runbox = Runbox::default();
     runbox

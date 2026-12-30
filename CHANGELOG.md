@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate source read resource errors from modeled copy utilities.
 - Propagate Bash output process-substitution read resource errors.
 - Avoid full PowerShell byte-stream snapshots when reading shared streams.
 - Avoid duplicating output from PowerShell `Invoke-Expression`.
