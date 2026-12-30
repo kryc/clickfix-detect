@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support PowerShell Trim character sets and arrays.
 - Honor a single-character PowerShell Trim argument.
 - Separate PowerShell .NET string helpers from the main dispatcher.
 - Preserve the `char[]` type returned by PowerShell ToCharArray.

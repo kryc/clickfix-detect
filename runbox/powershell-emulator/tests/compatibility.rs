@@ -2776,6 +2776,39 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn dotnet_trim_methods_accept_character_sets() {
+    let mut failures = Vec::new();
+    for (expression, expected) in [
+        ("'xyHelloyx'.Trim('x', 'y')", "Hello"),
+        ("'xyHelloyx'.Trim('xy')", "Hello"),
+        ("'xyHelloyx'.Trim([char[]]'xy')", "Hello"),
+        ("'xyHelloyx'.TrimStart('x', 'y')", "Helloyx"),
+        ("'xyHelloyx'.TrimStart('xy')", "Helloyx"),
+        ("'xyHelloyx'.TrimEnd([char[]]'xy')", "xyHello"),
+        ("' Hello '.Trim([char[]]@())", "Hello"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        if result.last_value != Some(powershell_emulator::Value::String(expected.into())) {
+            failures.push(expression);
+        }
+    }
+    assert!(failures.is_empty(), "incorrect trim results: {failures:?}");
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'xyHelloyx'.Trim('x', 'y')", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn dotnet_trim_honors_character_argument() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     for (expression, expected) in [

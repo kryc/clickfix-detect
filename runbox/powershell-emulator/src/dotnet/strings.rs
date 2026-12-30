@@ -72,14 +72,57 @@ pub(crate) fn transform_string(
 pub(crate) fn trim_string(
     text: &str,
     args: &[Value],
+    method: &str,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    let trimmed = match args.first() {
-        Some(Value::String(pattern)) if pattern.chars().count() == 1 => {
-            text.trim_matches(pattern.chars().next().expect("single character"))
+    fn character(value: &Value) -> Option<char> {
+        match value {
+            Value::String(text) if text.encode_utf16().count() == 1 => text.chars().next(),
+            Value::Number(number) | Value::Int64(number) => u16::try_from(*number)
+                .ok()
+                .and_then(|number| char::from_u32(u32::from(number))),
+            _ => None,
         }
-        _ => text.trim(),
+    }
+
+    fn is_valid(value: &Value) -> bool {
+        match value {
+            Value::String(_) => true,
+            Value::Array(values) | Value::TypedArray { values, .. } => {
+                values.iter().all(|value| character(value).is_some())
+            }
+            _ => character(value).is_some(),
+        }
+    }
+
+    if args.iter().any(|value| !is_valid(value)) {
+        return Err(PowerShellError::Evaluation(
+            "unsupported trim character argument".into(),
+        ));
+    }
+    let has_characters = args.iter().any(|value| match value {
+        Value::String(text) => !text.is_empty(),
+        Value::Array(values) | Value::TypedArray { values, .. } => !values.is_empty(),
+        _ => true,
+    });
+    let matches = |candidate: char| {
+        if has_characters {
+            args.iter().any(|value| match value {
+                Value::String(text) => text.contains(candidate),
+                Value::Array(values) | Value::TypedArray { values, .. } => values
+                    .iter()
+                    .any(|value| character(value) == Some(candidate)),
+                _ => character(value) == Some(candidate),
+            })
+        } else {
+            candidate.is_whitespace()
+        }
+    };
+    let trimmed = match method {
+        "trimstart" => text.trim_start_matches(matches),
+        "trimend" => text.trim_end_matches(matches),
+        _ => text.trim_matches(matches),
     };
     transform_string(trimmed, "", host, depth)
 }
