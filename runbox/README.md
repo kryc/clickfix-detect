@@ -13,4 +13,7 @@ file without copying data or charging file/byte quotas twice. Linked paths
 share file identity and metadata on Windows, Linux, and macOS. Linking a
 baseline file promotes its shared identity once under the normal retained-file
 quotas so its paths are reportable; unlinking one path preserves the remaining
-links and open-handle semantics.
+links and open-handle semantics. `AnalysisLimits::max_virtual_hard_links`
+limits additional link paths beyond each file's first path (default 4,096)
+without counting duplicate file content or volume usage; unlinking or replacing
+a link frees a slot.

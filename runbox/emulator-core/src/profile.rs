@@ -20,6 +20,8 @@ pub struct AnalysisLimits {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_accounted_memory_bytes: Option<usize>,
     pub max_virtual_files: usize,
+    /// Maximum additional hard-link paths beyond each file's first path.
+    pub max_virtual_hard_links: usize,
     pub max_open_virtual_files: usize,
     pub max_total_virtual_file_bytes: usize,
     pub max_virtual_volume_bytes: u64,
@@ -53,6 +55,7 @@ impl Default for AnalysisLimits {
             max_total_evidence_bytes: 16 * 1024 * 1024,
             max_accounted_memory_bytes: None,
             max_virtual_files: 1_024,
+            max_virtual_hard_links: 4_096,
             max_open_virtual_files: 1_024,
             max_total_virtual_file_bytes: 16 * 1024 * 1024,
             max_virtual_volume_bytes: u64::MAX,

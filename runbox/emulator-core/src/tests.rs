@@ -1612,6 +1612,70 @@ fn hard_linking_a_baseline_file_obeys_file_promotion_limits() {
 }
 
 #[test]
+fn hard_link_entry_limit_is_bounded_and_unlink_frees_a_slot() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_hard_links: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    let volume_before = host.virtual_volume();
+
+    assert!(host
+        .create_hard_link("/tmp/source", "/tmp/first-link")
+        .unwrap());
+    assert!(matches!(
+        host.create_hard_link("/tmp/source", "/tmp/over-limit"),
+        Err(HostError::HardLinkLimit)
+    ));
+    assert_eq!(host.virtual_file_id("/tmp/over-limit"), None);
+    assert_eq!(host.virtual_volume(), volume_before);
+    assert_eq!(host.retained_file_count, 1);
+
+    assert!(host.remove_virtual_file("/tmp/first-link"));
+    assert!(host
+        .create_hard_link("/tmp/source", "/tmp/next-link")
+        .unwrap());
+}
+
+#[test]
+fn replacing_a_hard_link_with_a_move_frees_an_entry_slot() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_hard_links: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/target", b"old").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/target", "/tmp/target-link")
+        .unwrap());
+    host.add_virtual_file("/tmp/source", b"new").unwrap();
+
+    assert!(host
+        .move_file("/tmp/source", "/tmp/target-link", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.file_ids_by_path.len() - host.file_links_by_id.len(), 0);
+    assert!(host
+        .create_hard_link("/tmp/target", "/tmp/replacement-link")
+        .unwrap());
+}
+
+#[test]
+fn hard_link_entry_limit_does_not_promote_baseline_content() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_hard_links: 0,
+        ..AnalysisLimits::default()
+    });
+
+    assert!(matches!(
+        host.create_hard_link("/etc/os-release", "/tmp/os-release-link"),
+        Err(HostError::HardLinkLimit)
+    ));
+    assert_eq!(host.virtual_file_id("/tmp/os-release-link"), None);
+    assert_eq!(host.retained_file_count, 0);
+    assert_eq!(host.retained_file_bytes, 0);
+    assert!(host.snapshot().virtual_files.is_empty());
+}
+
+#[test]
 fn moves_update_only_the_renamed_hard_link_and_replace_one_target_link() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/source", b"src").unwrap();

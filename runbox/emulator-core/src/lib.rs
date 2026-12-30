@@ -561,6 +561,8 @@ pub enum HostError {
     DepthLimit { depth: usize, limit: usize },
     #[error("virtual file limit reached")]
     FileLimit,
+    #[error("virtual hard-link limit reached")]
+    HardLinkLimit,
     #[error("invalid POSIX file mode")]
     InvalidFileMode,
     #[error("input exceeds the configured {limit}-byte limit")]
@@ -1252,6 +1254,14 @@ impl VirtualHost {
             if !self.directories.contains_key(&parent) {
                 return Ok(false);
             }
+        }
+        let hard_link_count = self
+            .file_ids_by_path
+            .len()
+            .saturating_sub(self.file_links_by_id.len());
+        if hard_link_count >= self.limits.max_virtual_hard_links {
+            self.record_limit(engine, depth, "virtual hard-link limit reached");
+            return Err(HostError::HardLinkLimit);
         }
         let promoted_len = if source_baseline {
             if self.retained_file_count >= self.limits.max_virtual_files {

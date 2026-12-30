@@ -599,8 +599,11 @@ path for the same file on Windows, Linux, and macOS. Hard links share content,
 metadata, and identity; linked paths to an already-retained file do not consume
 additional file or byte quota. Linking a baseline file promotes its shared
 identity once under the normal retained-file quotas so its paths appear in
-snapshots. Unlinking one path leaves the other links and open handles attached
-to the same file, while removing its final path preserves open-handle behavior.
+snapshots. `AnalysisLimits::max_virtual_hard_links` bounds the total number of
+additional link paths beyond each file's first path (default 4,096), independent
+of content and volume accounting. Unlinking or replacing a link frees a slot.
+Unlinking one path leaves the other links and open handles attached to the same
+file, while removing its final path preserves open-handle behavior.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
 archive attributes on files and directories; file attributes follow identity
 across moves and are retained in deleted and displaced file metadata.

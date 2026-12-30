@@ -32,7 +32,6 @@ impl VirtualHost {
         destination_display: &str,
         engine: Engine,
         depth: usize,
-        inspect_destination: bool,
         emit_file_write: bool,
     ) -> Result<bool, HostError> {
         let source_id = *self.file_ids_by_path.get(source).expect("source exists");
@@ -83,7 +82,7 @@ impl VirtualHost {
             self.record_limit(engine, depth, "file move exceeds virtual file budget");
             return Err(HostError::DiskFull);
         }
-        let needs_inspection = inspect_destination
+        let needs_inspection = emit_file_write
             && (probe_format(&source_file.prefix).is_some()
                 || destination
                     .rsplit_once('.')
@@ -240,7 +239,7 @@ impl VirtualHost {
         if prune_overwritten {
             self.live_chunks.prune();
         }
-        if inspect_destination {
+        if emit_file_write {
             let final_sha256 = self
                 .file_at(destination)
                 .expect("moved file exists")
@@ -905,7 +904,6 @@ impl Host for VirtualHost {
                 engine,
                 depth,
                 true,
-                true,
             );
         }
         let target_len = target_file.map_or(0, |file| file.content.len());
@@ -1163,7 +1161,6 @@ impl Host for VirtualHost {
                     &destination_display,
                     engine,
                     depth,
-                    false,
                     false,
                 )
                 .unwrap_or(false);
