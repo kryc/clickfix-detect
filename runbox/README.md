@@ -208,8 +208,10 @@ collection values; nested function/eval execution remains conservative.
 Windows Script collection-loop staging uses fallible allocation and shares the
 accounted-memory budget while the loop runs. Other allocations, including
 expression parsing and collection construction, are not fully accounted.
-Bounded stream reads account for allocated buffer capacity while reading;
-ownership of the returned bytes is not retained by that temporary reservation.
+Bounded stream reads account for allocated buffer capacity while reading.
+`read_bounded_reserved` can transfer the reservation with the returned bytes;
+Bash gzip holds it through artifact recording. Other returned buffers and
+longer-lived output values are not yet uniformly accounted.
 Windows Script restores shadowed function arguments on success and errors.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.

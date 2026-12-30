@@ -21,10 +21,27 @@ pub enum BoundedReadError {
 ///
 /// Returns an error if reading fails, either limit is exceeded, or allocation fails.
 pub fn read_bounded(
-    mut reader: impl std::io::Read,
+    reader: impl std::io::Read,
     limit: usize,
     budget: Option<&MemoryBudget>,
 ) -> Result<Vec<u8>, BoundedReadError> {
+    let (bytes, _reservation) = read_bounded_reserved(reader, limit, budget)?;
+    Ok(bytes)
+}
+
+/// Read a bounded stream and return its memory reservation with the bytes.
+///
+/// The caller must retain the reservation while the returned allocation is
+/// live and accounted. Without a budget, the reservation is `None`.
+///
+/// # Errors
+///
+/// Returns an error if reading fails, either limit is exceeded, or allocation fails.
+pub fn read_bounded_reserved(
+    mut reader: impl std::io::Read,
+    limit: usize,
+    budget: Option<&MemoryBudget>,
+) -> Result<(Vec<u8>, Option<MemoryReservation>), BoundedReadError> {
     let mut output = Vec::new();
     let mut buffer = [0; 8192];
     let mut reservation = budget
@@ -48,7 +65,7 @@ pub fn read_bounded(
         }
         output.extend_from_slice(&buffer[..count]);
     }
-    Ok(output)
+    Ok((output, reservation))
 }
 
 fn reserve_read_buffer(
@@ -294,6 +311,20 @@ mod tests {
             Err(BoundedReadError::MemoryLimit)
         ));
         assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn bounded_read_can_return_a_live_reservation() {
+        let budget = MemoryBudget::new(Some(4));
+        let (bytes, reservation) = read_bounded_reserved(&b"data"[..], 4, Some(&budget)).unwrap();
+        assert_eq!(bytes, b"data");
+        assert!(budget.used() >= bytes.capacity());
+        assert!(budget.reserve(1).is_err());
+        drop(bytes);
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
+        let (_, reservation) = read_bounded_reserved(&b"x"[..], 1, None).unwrap();
+        assert!(reservation.is_none());
     }
 
     #[test]

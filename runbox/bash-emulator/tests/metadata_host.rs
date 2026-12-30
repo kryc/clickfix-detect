@@ -7,6 +7,10 @@ use emulator_core::{
 
 struct HostWithoutMetadata(VirtualHost);
 
+thread_local! {
+    static ARTIFACT_MEMORY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 macro_rules! forward_mut {
     ($(fn $name:ident(&mut self, $($arg:ident: $arg_type:ty),*) $(-> $ret:ty)?;)*) => {
         $(fn $name(&mut self, $($arg: $arg_type),*) $(-> $ret)? {
@@ -45,7 +49,6 @@ impl Host for HostWithoutMetadata {
         fn consume_step(&mut self, engine: Engine, depth: usize, operation: &str) -> Result<(), HostError>;
         fn emit(&mut self, event: TraceEvent);
         fn add_observable(&mut self, observable: Observable);
-        fn add_artifact(&mut self, kind: ArtifactKind, name: &str, media_type: &str, bytes: &[u8], depth: usize) -> usize;
         fn write_file(&mut self, path: &str, bytes: &[u8], append: bool, engine: Engine, depth: usize) -> Result<(), HostError>;
         fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>>;
         fn try_read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Result<Option<Vec<u8>>, HostError>;
@@ -68,6 +71,39 @@ impl Host for HostWithoutMetadata {
         fn unsupported(&mut self, engine: Engine, depth: usize, operation: &str);
         fn warning(&mut self, warning: String);
     }
+
+    fn add_artifact(
+        &mut self,
+        kind: ArtifactKind,
+        name: &str,
+        media_type: &str,
+        bytes: &[u8],
+        depth: usize,
+    ) -> usize {
+        ARTIFACT_MEMORY.with(|used| used.set(self.0.memory_budget().unwrap().used()));
+        self.0.add_artifact(kind, name, media_type, bytes, depth)
+    }
+}
+
+#[test]
+fn gzip_output_stays_accounted_while_its_artifact_is_recorded() {
+    use flate2::{write::GzEncoder, Compression};
+    use std::io::Write;
+
+    let data = vec![b'a'; 128];
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&data).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(data.len() + compressed.len()),
+        ..AnalysisLimits::default()
+    }));
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(compressed.clone());
+    let result = emulator.emulate("gzip -dc", &mut host, 0).unwrap();
+    assert_eq!(result.stdout_bytes.as_deref(), Some(data.as_slice()));
+    ARTIFACT_MEMORY.with(|used| assert!(used.get() >= data.len() + compressed.len()));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
 }
 
 #[test]

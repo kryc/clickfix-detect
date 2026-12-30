@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Keep decompressed Bash output accounted while recording its artifact.
 - Account allocated capacity during bounded stream reads.
 - Reject trailing slashes on modeled `find` file-link operands.
 - Move PowerShell provider enumeration into a focused module.

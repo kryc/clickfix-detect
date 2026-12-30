@@ -1,7 +1,7 @@
 use super::{failure, line, success};
 use crate::{BashEmulator, BashError, CommandOutput};
 use base64::Engine as _;
-use emulator_core::memory::{read_bounded, BoundedReadError};
+use emulator_core::memory::{read_bounded_reserved, BoundedReadError};
 use emulator_core::{
     ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError,
     TraceEvent,
@@ -558,7 +558,7 @@ pub(super) fn gzip_command(
         return Err(BashError::Host(HostError::MemoryLimit));
     };
     let limit = host.limits().max_artifact_bytes;
-    let decoded = match read_bounded(
+    let (decoded, _decoded_reservation) = match read_bounded_reserved(
         GzDecoder::new(compressed.as_slice()),
         limit,
         host.memory_budget(),
