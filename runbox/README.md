@@ -306,7 +306,8 @@ replacement of existing entries is not yet modeled. Bash `ls -d` and
 `ls -L`/`-F` and `ln -f` are not yet modeled.
 Bash `mv` reports unsupported occupied link destinations as command failures
 rather than interrupting the shell.
-Active link targets count against the soft memory budget; path strings, index
-entries and snapshot copies are not yet comprehensively accounted.
+Active link targets, path bytes and an estimated fixed-size index entry count
+against the soft memory budget. Index allocation overhead and snapshot copies
+are not yet comprehensively accounted.
 Cmd `mklink /H` creates hard links; Windows symbolic links and junctions are not
 modeled.

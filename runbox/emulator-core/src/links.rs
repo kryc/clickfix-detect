@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::hash::BuildHasher;
 
 const MAX_SYMBOLIC_LINKS_FOLLOWED: usize = 40;
+pub(super) const SYMBOLIC_LINK_INDEX_BYTES: usize = std::mem::size_of::<(u64, usize)>();
 
 /// Path hashes of the live links. Each link costs one fixed-size entry however
 /// deep its path is, so the index is bounded by the virtual entry limit.
@@ -134,6 +135,46 @@ impl Resolution {
 }
 
 impl VirtualHost {
+    fn allocate_symbolic_link(
+        &mut self,
+        target: &str,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(String, String, crate::memory::MemoryReservation), HostError> {
+        let accounted_bytes = target
+            .len()
+            .checked_add(path.len())
+            .and_then(|bytes| bytes.checked_add(SYMBOLIC_LINK_INDEX_BYTES))
+            .ok_or_else(|| {
+                self.record_limit(
+                    engine,
+                    depth,
+                    "symbolic link exceeds accounted memory limit",
+                );
+                HostError::MemoryLimit
+            })?;
+        let reservation = self.memory_budget.reserve(accounted_bytes).map_err(|_| {
+            self.record_limit(
+                engine,
+                depth,
+                "symbolic link exceeds accounted memory limit",
+            );
+            HostError::MemoryLimit
+        })?;
+        let mut stored_target = String::new();
+        let mut stored_path = String::new();
+        if stored_target.try_reserve_exact(target.len()).is_err()
+            || stored_path.try_reserve_exact(path.len()).is_err()
+        {
+            self.record_limit(engine, depth, "symbolic link allocation failed");
+            return Err(HostError::MemoryLimit);
+        }
+        stored_target.push_str(target);
+        stored_path.push_str(path);
+        Ok((stored_path, stored_target, reservation))
+    }
+
     pub(crate) fn reject_unlink_directory_syntax(&self, path: &str) -> Result<(), HostError> {
         if self.platform == HostPlatform::Windows {
             return Ok(());
@@ -375,21 +416,9 @@ impl VirtualHost {
             return Err(HostError::DiskFull);
         };
         let volume_used = self.volume_after_write(0, target_len, engine, depth)?;
-        let reservation = self.memory_budget.reserve(target_len).map_err(|_| {
-            self.record_limit(
-                engine,
-                depth,
-                "symbolic link target exceeds accounted memory limit",
-            );
-            HostError::MemoryLimit
-        })?;
-        let mut stored_target = String::new();
-        if stored_target.try_reserve_exact(target_len).is_err() {
-            self.record_limit(engine, depth, "symbolic link target allocation failed");
-            return Err(HostError::MemoryLimit);
-        }
-        stored_target.push_str(target);
-        self.symbolic_links.insert(link_path.clone(), stored_target);
+        let (stored_path, stored_target, reservation) =
+            self.allocate_symbolic_link(target, &link_path, engine, depth)?;
+        self.symbolic_links.insert(stored_path, stored_target);
         self.symbolic_link_index.insert(&link_path);
         self.memory_budget.retain(reservation);
         self.retained_file_bytes = retained_bytes;

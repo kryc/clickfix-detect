@@ -3920,7 +3920,9 @@ fn readlink_requires_search_permission_on_the_link_parent() {
 #[test]
 fn readlink_stages_target_output_within_the_memory_limit() {
     let mut host = VirtualHost::linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(30),
+        max_accounted_memory_bytes: Some(
+            30 + "/tmp/link".len() + std::mem::size_of::<(u64, usize)>(),
+        ),
         ..AnalysisLimits::default()
     });
     host.create_symbolic_link("missing", "/tmp/link").unwrap();

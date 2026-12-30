@@ -74,13 +74,29 @@ impl VirtualHost {
         {
             return Ok(false);
         }
+        let reservation = self.memory_budget.reserve(destination.len()).map_err(|_| {
+            self.record_limit(
+                engine,
+                depth,
+                "symbolic link move exceeds accounted memory limit",
+            );
+            HostError::MemoryLimit
+        })?;
+        let mut stored_path = String::new();
+        if stored_path.try_reserve_exact(destination.len()).is_err() {
+            self.record_limit(engine, depth, "symbolic link path allocation failed");
+            return Err(HostError::MemoryLimit);
+        }
+        stored_path.push_str(destination);
         let target = self
             .symbolic_links
             .remove(source)
             .expect("source link exists");
         self.symbolic_link_index.remove(source);
-        self.symbolic_links.insert(destination.to_owned(), target);
+        self.symbolic_links.insert(stored_path, target);
         self.symbolic_link_index.insert(destination);
+        self.memory_budget.retain(reservation);
+        self.memory_budget.release_retained(source.len());
         self.mark_parent_directory_modified(source);
         self.mark_parent_directory_modified(destination);
         self.emit(

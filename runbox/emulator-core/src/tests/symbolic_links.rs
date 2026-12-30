@@ -159,32 +159,98 @@ fn symbolic_link_target_allocation_checks_accounted_memory_limit() {
 }
 
 #[test]
-fn symbolic_link_target_memory_is_retained_and_cloned_per_host() {
+fn symbolic_link_path_and_index_consume_accounted_memory() {
+    let path = "/tmp/link";
     let mut host = VirtualHost::linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(7),
+        max_accounted_memory_bytes: Some(path.len()),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.create_symbolic_link("x", path),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host.symbolic_link_target(path).is_none());
+    assert_eq!(host.memory_budget.used(), 0);
+
+    let exact = path.len() + 1 + std::mem::size_of::<(u64, usize)>();
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(exact),
+        ..AnalysisLimits::default()
+    });
+    assert!(host.create_symbolic_link("x", path).unwrap());
+    assert_eq!(host.memory_budget.used(), exact);
+    assert!(host.try_delete_file(path, Engine::Runbox, 0).unwrap());
+    assert_eq!(host.memory_budget.used(), 0);
+}
+
+#[test]
+fn symbolic_link_move_checks_path_growth_against_memory_budget() {
+    let source = "/tmp/a";
+    let destination = "/tmp/a-longer-name";
+    let initial = source.len() + 1 + std::mem::size_of::<(u64, usize)>();
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(initial),
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("x", source).unwrap();
+    assert!(matches!(
+        host.move_file(source, destination, Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.symbolic_link_target(source), Some("x"));
+    assert!(host.symbolic_link_target(destination).is_none());
+    assert_eq!(host.memory_budget.used(), initial);
+    assert!(matches!(
+        host.move_file(source, "/tmp/b", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.symbolic_link_target(source), Some("x"));
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(initial + "/tmp/b".len()),
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("x", source).unwrap();
+    assert!(host.move_file(source, "/tmp", Engine::Runbox, 0).is_err());
+    assert!(host.move_file(source, "/tmp/b", Engine::Runbox, 0).unwrap());
+    assert!(host.move_file("/tmp/b", "/a", Engine::Runbox, 0).unwrap());
+    assert_eq!(
+        host.memory_budget.used(),
+        "/a".len() + 1 + std::mem::size_of::<(u64, usize)>()
+    );
+    assert!(host.try_delete_file("/a", Engine::Runbox, 0).unwrap());
+    assert_eq!(host.memory_budget.used(), 0);
+}
+
+#[test]
+fn symbolic_link_target_memory_is_retained_and_cloned_per_host() {
+    let first_bytes = 4 + "/tmp/first".len() + std::mem::size_of::<(u64, usize)>();
+    let second_bytes = 4 + "/tmp/second".len() + std::mem::size_of::<(u64, usize)>();
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(second_bytes),
         ..AnalysisLimits::default()
     });
     host.create_symbolic_link("four", "/tmp/first").unwrap();
-    assert_eq!(host.memory_budget.used(), 4);
+    assert_eq!(host.memory_budget.used(), first_bytes);
     assert!(matches!(
         host.create_symbolic_link("more", "/tmp/second"),
         Err(HostError::MemoryLimit)
     ));
 
     let mut cloned = host.clone();
-    assert_eq!(cloned.memory_budget.used(), 4);
+    assert_eq!(cloned.memory_budget.used(), first_bytes);
     assert!(host
         .try_delete_file("/tmp/first", Engine::Runbox, 0)
         .unwrap());
     assert_eq!(host.memory_budget.used(), 0);
-    assert_eq!(cloned.memory_budget.used(), 4);
+    assert_eq!(cloned.memory_budget.used(), first_bytes);
     assert_eq!(cloned.symbolic_link_target("/tmp/first"), Some("four"));
     assert!(cloned
         .try_delete_file("/tmp/first", Engine::Runbox, 0)
         .unwrap());
     assert_eq!(cloned.memory_budget.used(), 0);
     cloned.create_symbolic_link("more", "/tmp/second").unwrap();
-    assert_eq!(cloned.memory_budget.used(), 4);
+    assert_eq!(cloned.memory_budget.used(), second_bytes);
     assert_eq!(host.memory_budget.used(), 0);
 }
 
@@ -309,7 +375,10 @@ fn move_symbolic_link_preserves_target_and_resource_accounting() {
     assert!(host.symbolic_link_target("/tmp/from/link").is_none());
     assert_eq!(host.retained_file_bytes, bytes);
     assert_eq!(host.volume_used_bytes, volume);
-    assert_eq!(host.memory_budget.used(), memory);
+    assert_eq!(
+        host.memory_budget.used(),
+        memory - "/tmp/from/link".len() + "/tmp/to/new".len()
+    );
     assert!(host.deleted_symbolic_links().is_empty());
 }
 
@@ -552,14 +621,15 @@ fn moves_resolve_intermediate_links_without_creating_shadow_entries() {
 
 #[test]
 fn deep_link_index_stays_bounded_across_create_delete_and_reuse() {
-    let mut host = VirtualHost::linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
-        ..AnalysisLimits::default()
-    });
     let parent = format!("/tmp{}", "/d".repeat(64));
-    host.add_virtual_directory(&parent).unwrap();
     let first = format!("{parent}/first");
     let second = format!("{parent}/second");
+    let index_bytes = std::mem::size_of::<(u64, usize)>();
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(6 + first.len() + second.len() + 2 * index_bytes),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_directory(&parent).unwrap();
 
     for _ in 0..3 {
         for path in [&first, &second] {

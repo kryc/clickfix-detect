@@ -286,7 +286,9 @@ impl VirtualHost {
             drop(removed_target);
             self.retained_file_bytes -= target_len;
             self.volume_used_bytes -= target_len;
-            self.memory_budget.release_retained(target_len);
+            self.memory_budget.release_retained(
+                target_len + normalized.len() + crate::links::SYMBOLIC_LINK_INDEX_BYTES,
+            );
             self.deleted_symbolic_links.push(DeletedSymbolicLink {
                 id: self.deleted_symbolic_links.len() + 1,
                 path: normalized.clone(),
