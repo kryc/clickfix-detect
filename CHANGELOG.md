@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move virtual file move implementation into a focused core module.
 - Prevent PowerShell copy and move from skipping missing POSIX parents.
 - Honor PowerShell error actions for content writes through missing POSIX parents.
 - Check missing POSIX parents before shell and utility path normalization.

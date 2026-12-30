@@ -7,6 +7,7 @@ independent of the ClickFix workspace.
 From this directory, run `cargo test --locked --workspace --all-targets` to
 test Runbox, or `cargo run -p runbox-emulator` to start its interactive shell.
 The parent ClickFix workspace uses these crates through local path dependencies.
+Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 
 Drive-absolute Windows virtual paths resolve `.` and `..` components while
 preserving path spelling for display.

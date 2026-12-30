@@ -1,0 +1,705 @@
+use crate::virtual_host::read_file_staging;
+use crate::{
+    content, display_path_for, memory, probe_format, script_extension_supported, DisplacedFile,
+    Engine, EventKind, Host, HostError, Observable, ObservableKind, OrphanedFile, TraceEvent,
+    VirtualHost,
+};
+
+impl VirtualHost {
+    #[allow(clippy::too_many_lines)]
+    fn move_linked_entry(
+        &mut self,
+        source: &str,
+        destination: &str,
+        destination_display: &str,
+        engine: Engine,
+        depth: usize,
+        emit_file_write: bool,
+    ) -> Result<bool, HostError> {
+        let source_id = *self.file_ids_by_path.get(source).expect("source exists");
+        let source_canonical = self.file_paths_by_id[&source_id].clone();
+        let source_file = self
+            .files
+            .get(&source_canonical)
+            .expect("source data exists");
+        let source_len = source_file.content.len();
+        let source_baseline = source_file.baseline;
+        let target_id = self.file_ids_by_path.get(destination).copied();
+        let destination_file = target_id.map(|id| {
+            let canonical = &self.file_paths_by_id[&id];
+            let file = &self.files[canonical];
+            (
+                id,
+                file.content.len() + file.extended_attribute_bytes(),
+                file.baseline,
+                file.content.has_shared_chunks(),
+            )
+        });
+        if target_id == Some(source_id) {
+            return Ok(true);
+        }
+        let source_last = self.file_links_by_id[&source_id].len() == 1;
+        let destination_last = target_id.is_some_and(|id| self.file_links_by_id[&id].len() == 1);
+        let source_promotion = source_baseline && source_last;
+        let removed_retained_target = destination_file
+            .filter(|(_, _, baseline, _)| destination_last && !baseline)
+            .map_or(0, |(_, len, _, _)| len);
+        let retained_count = self.retained_file_count + usize::from(source_promotion)
+            - usize::from(
+                destination_file
+                    .as_ref()
+                    .is_some_and(|(_, _, baseline, _)| destination_last && !baseline),
+            );
+        let retained_bytes = self
+            .retained_file_bytes
+            .saturating_add(if source_promotion { source_len } else { 0 })
+            .saturating_sub(removed_retained_target);
+        if retained_count > self.limits.max_virtual_files {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        if retained_bytes > self.limits.max_total_virtual_file_bytes
+            || source_len > self.limits.max_artifact_bytes
+        {
+            self.record_limit(engine, depth, "file move exceeds virtual file budget");
+            return Err(HostError::DiskFull);
+        }
+        let needs_inspection = emit_file_write
+            && (probe_format(&source_file.prefix).is_some()
+                || destination
+                    .rsplit_once('.')
+                    .is_some_and(|(_, extension)| script_extension_supported(extension)));
+        let _inspection_reservation = if needs_inspection {
+            let Ok(reservation) = self.memory_budget.reserve(source_len) else {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return Err(HostError::MemoryLimit);
+            };
+            Some(reservation)
+        } else {
+            None
+        };
+        let inspection_bytes = if needs_inspection {
+            match source_file.content.read_range_with_budget(
+                0,
+                usize::MAX,
+                Some(&self.memory_budget),
+            ) {
+                Ok(bytes) => Some(bytes),
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
+        };
+        let target_orphan = if let Some((id, _, _, _)) = destination_file
+            .as_ref()
+            .filter(|(id, _, _, _)| destination_last && self.open_file_counts.contains_key(id))
+        {
+            let canonical = self.file_paths_by_id[id].clone();
+            let file = self.files.get(&canonical).expect("target data exists");
+            let (bytes, _reservation) = match read_file_staging(file, &self.memory_budget) {
+                Ok(staging) => staging,
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let content_id = self
+                .evidence
+                .retain(&bytes)
+                .map_err(|_| HostError::EvidenceLimit)?;
+            if self.evidence.is_exhausted() {
+                let mut displaced = DisplacedFile::new(
+                    self.displaced_files.len() + 1,
+                    destination,
+                    self.file_at(destination).expect("open target exists"),
+                );
+                displaced.move_completed = false;
+                self.displaced_files.push(displaced);
+                self.displaced_file_content.push(content_id);
+                self.record_limit(engine, depth, "file move exhausts evidence budget");
+                return Err(HostError::EvidenceLimit);
+            }
+            Some((*id, content_id, bytes.len()))
+        } else {
+            None
+        };
+        let target_canonical = target_id.map(|id| self.file_paths_by_id[&id].clone());
+        let prune_overwritten =
+            destination_file.is_some_and(|(_, _, _, has_shared_chunks)| has_shared_chunks);
+        self.ensure_parent_directories(destination_display)?;
+        if let Some((id, target_len, target_baseline, _)) = destination_file {
+            let paths = self
+                .file_links_by_id
+                .get_mut(&id)
+                .expect("target has links");
+            paths.remove(destination);
+            if destination_last {
+                self.file_links_by_id.remove(&id);
+                self.file_paths_by_id.remove(&id);
+                self.files
+                    .remove(target_canonical.as_ref().expect("target storage path"))
+                    .expect("target data exists");
+                if let Some((_, content_id, size)) = target_orphan {
+                    self.orphaned_file_content.insert(
+                        id,
+                        OrphanedFile {
+                            content_id,
+                            path: destination.to_owned(),
+                            size,
+                        },
+                    );
+                }
+                self.volume_used_bytes -= target_len;
+                if !target_baseline {
+                    self.retained_file_count -= 1;
+                    self.retained_file_bytes -= target_len;
+                }
+            } else if target_canonical.as_deref() == Some(destination) {
+                let new_canonical = paths.iter().next().expect("remaining target link").clone();
+                let mut data = self.files.remove(destination).expect("target data exists");
+                data.display_path
+                    .clone_from(&self.file_display_paths_by_path[&new_canonical]);
+                self.files.insert(new_canonical.clone(), data);
+                self.file_paths_by_id.insert(id, new_canonical);
+            }
+            self.file_ids_by_path.remove(destination);
+            self.file_display_paths_by_path.remove(destination);
+        }
+        let source_new_canonical = {
+            let source_paths = self
+                .file_links_by_id
+                .get_mut(&source_id)
+                .expect("source has links");
+            source_paths.remove(source);
+            source_paths.insert(destination.to_owned());
+            if source_canonical == source {
+                if source_last {
+                    destination.to_owned()
+                } else {
+                    source_paths
+                        .iter()
+                        .next()
+                        .expect("remaining source link")
+                        .clone()
+                }
+            } else {
+                source_canonical.clone()
+            }
+        };
+        self.file_ids_by_path.remove(source);
+        self.file_display_paths_by_path.remove(source);
+        if source_canonical == source {
+            let mut data = self.files.remove(source).expect("source data exists");
+            if source_last {
+                data.baseline = false;
+                data.binary_inspection_sha256 = None;
+                data.script_signature_sha256 = None;
+                destination_display.clone_into(&mut data.display_path);
+            } else if source_new_canonical == destination {
+                destination_display.clone_into(&mut data.display_path);
+            } else {
+                data.display_path
+                    .clone_from(&self.file_display_paths_by_path[&source_new_canonical]);
+            }
+            self.files.insert(source_new_canonical.clone(), data);
+            self.file_paths_by_id
+                .insert(source_id, source_new_canonical);
+        }
+        self.file_ids_by_path
+            .insert(destination.to_owned(), source_id);
+        self.file_display_paths_by_path
+            .insert(destination.to_owned(), destination_display.to_owned());
+        self.retained_file_count += usize::from(source_promotion);
+        self.retained_file_bytes += if source_promotion { source_len } else { 0 };
+        self.mark_parent_directory_modified(source);
+        self.mark_parent_directory_modified(destination);
+        if prune_overwritten {
+            self.live_chunks.prune();
+        }
+        if emit_file_write {
+            let final_sha256 = self
+                .file_at(destination)
+                .expect("moved file exists")
+                .sha256();
+            let binary_inspection_sha256 = inspection_bytes
+                .as_deref()
+                .and_then(|bytes| self.inspect_binary_bytes(destination, bytes, engine, depth));
+            let script_signature_sha256 = inspection_bytes.as_deref().and_then(|bytes| {
+                self.inspect_script_signature_bytes(destination, bytes, engine, depth)
+            });
+            if let Some(file) = self.file_at_mut(destination) {
+                file.binary_inspection_sha256 =
+                    binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
+                file.script_signature_sha256 =
+                    script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
+            }
+        }
+        if emit_file_write {
+            let final_sha256 = self
+                .file_at(destination)
+                .expect("moved file exists")
+                .sha256();
+            self.add_observable(Observable {
+                kind: ObservableKind::FilePath,
+                value: destination.to_owned(),
+                source: format!("{engine:?} file write"),
+                depth,
+            });
+            self.emit(
+                TraceEvent::new(
+                    depth,
+                    engine,
+                    EventKind::FileWrite,
+                    format!("wrote virtual file {destination}"),
+                )
+                .with_data("path", destination)
+                .with_data("bytes", source_len.to_string())
+                .with_data("append", "false")
+                .with_data("sha256", final_sha256),
+            );
+        }
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileDelete,
+                format!("moved virtual file {source}"),
+            )
+            .with_data("found", "true")
+            .with_data("destination", destination),
+        );
+        Ok(true)
+    }
+
+    fn legacy_move_staging(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Option<(Vec<u8>, memory::MemoryReservation)> {
+        let file = self.file_at(path).expect("destination exists");
+        match read_file_staging(file, &self.memory_budget) {
+            Ok(staging) => Some(staging),
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                None
+            }
+            Err(error) => panic!("virtual file decompression failed: {error}"),
+        }
+    }
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn move_file_impl(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if !self.existing_posix_parents(source)? || !self.existing_posix_parents(destination)? {
+            return Ok(false);
+        }
+        let source_key = self.normalize_path(source);
+        let destination_key = self.normalize_path(destination);
+        if self.parent_is_file(source) || self.parent_is_file(destination) {
+            return Err(HostError::NotDirectory);
+        }
+        if self.move_permission_denied(source, destination) {
+            return Err(HostError::AccessDenied);
+        }
+        let Some(source_file) = self.file_at(&source_key) else {
+            return Ok(false);
+        };
+        let source_len = source_file.content.len();
+        let needs_inspection = probe_format(&source_file.prefix).is_some()
+            || destination_key
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| script_extension_supported(extension));
+        if self.directories.contains_key(&destination_key) {
+            return Err(HostError::IsDirectory);
+        }
+        if source_key == destination_key {
+            return Ok(self.finish_file_move(source, destination, engine, depth));
+        }
+        if self.write_protected_path(destination) {
+            return Err(HostError::AccessDenied);
+        }
+
+        let target_file = self.file_at(&destination_key);
+        if self
+            .file_links_by_id
+            .get(&source_file.id)
+            .is_some_and(|links| links.len() > 1)
+            || target_file.is_some_and(|file| {
+                self.file_links_by_id
+                    .get(&file.id)
+                    .is_some_and(|links| links.len() > 1)
+            })
+        {
+            let display = self.display_path(destination);
+            return self.move_linked_entry(
+                &source_key,
+                &destination_key,
+                &display,
+                engine,
+                depth,
+                true,
+            );
+        }
+        let target_len = target_file.map_or(0, |file| {
+            file.content.len() + file.extended_attribute_bytes()
+        });
+        let source_count = usize::from(!source_file.baseline);
+        let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
+        let count = self.retained_file_count - source_count - target_count + 1;
+        if count > self.limits.max_virtual_files {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        let retained_without_files = self.retained_file_bytes
+            - if source_file.baseline { 0 } else { source_len }
+            - target_file.filter(|file| !file.baseline).map_or(0, |file| {
+                file.content.len() + file.extended_attribute_bytes()
+            });
+        let Some(total_bytes) = retained_without_files
+            .checked_add(source_len)
+            .filter(|total| {
+                source_len <= self.limits.max_artifact_bytes
+                    && *total <= self.limits.max_total_virtual_file_bytes
+            })
+        else {
+            self.record_limit(
+                engine,
+                depth,
+                format!("virtual file {destination_key} exceeds the remaining virtual file budget"),
+            );
+            return Err(HostError::DiskFull);
+        };
+        let open_target = if let Some(file) =
+            target_file.filter(|file| self.open_file_counts.contains_key(&file.id))
+        {
+            let (bytes, reservation) = match read_file_staging(file, &self.memory_budget) {
+                Ok(staging) => staging,
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            Some((file.id, bytes, reservation))
+        } else {
+            None
+        };
+        let _reservation = if needs_inspection {
+            let Ok(reservation) = self.memory_budget.reserve(source_len) else {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return Err(HostError::MemoryLimit);
+            };
+            Some(reservation)
+        } else {
+            None
+        };
+        let bytes = if needs_inspection {
+            match source_file.content.read_range_with_budget(
+                0,
+                usize::MAX,
+                Some(&self.memory_budget),
+            ) {
+                Ok(bytes) => Some(bytes),
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
+        };
+        let orphan_target = if let Some((id, bytes, _reservation)) = open_target {
+            let content_id = self
+                .evidence
+                .retain(&bytes)
+                .map_err(|_| HostError::EvidenceLimit)?;
+            if self.evidence.is_exhausted() {
+                let mut retained = DisplacedFile::new(
+                    self.displaced_files.len() + 1,
+                    &destination_key,
+                    self.files
+                        .get(&destination_key)
+                        .expect("open target exists"),
+                );
+                retained.move_completed = false;
+                self.displaced_files.push(retained);
+                self.displaced_file_content.push(content_id);
+                self.record_evidence_limit(depth);
+                return Err(HostError::EvidenceLimit);
+            }
+            Some((id, content_id))
+        } else {
+            None
+        };
+        let display = display_path_for(self.platform, destination);
+        self.ensure_parent_directories(&display)?;
+        let display = self.display_path(&display);
+        let mut file = self.files.remove(&source_key).expect("source exists");
+        let overwritten = self.files.remove(&destination_key);
+        self.file_links_by_id
+            .get_mut(&file.id)
+            .expect("source has links")
+            .remove(&source_key);
+        self.file_links_by_id
+            .entry(file.id)
+            .or_default()
+            .insert(destination_key.clone());
+        if let Some(overwritten) = &overwritten {
+            self.file_links_by_id.remove(&overwritten.id);
+        }
+        self.file_paths_by_id.remove(&file.id);
+        if let Some(overwritten) = &overwritten {
+            self.file_paths_by_id.remove(&overwritten.id);
+        }
+        self.file_ids_by_path.remove(&source_key);
+        self.file_display_paths_by_path.remove(&source_key);
+        self.file_ids_by_path.remove(&destination_key);
+        self.file_display_paths_by_path.remove(&destination_key);
+        if let Some((id, content_id)) = orphan_target {
+            let displaced = DisplacedFile::new(
+                self.displaced_files.len() + 1,
+                &destination_key,
+                overwritten.as_ref().expect("displaced file exists"),
+            );
+            self.displaced_files.push(displaced);
+            self.displaced_file_content.push(content_id);
+            self.orphaned_file_content.insert(
+                id,
+                OrphanedFile {
+                    content_id,
+                    path: destination_key.clone(),
+                    size: overwritten
+                        .as_ref()
+                        .expect("displaced file exists")
+                        .content
+                        .len(),
+                },
+            );
+        }
+        let prune_overwritten = overwritten
+            .as_ref()
+            .is_some_and(|file| file.content.has_shared_chunks());
+        drop(overwritten);
+        file.baseline = false;
+        file.display_path.clone_from(&display);
+        file.binary_inspection_sha256 = None;
+        file.script_signature_sha256 = None;
+        let final_sha256 = file.sha256();
+        self.file_paths_by_id
+            .insert(file.id, destination_key.clone());
+        self.file_ids_by_path
+            .insert(destination_key.clone(), file.id);
+        self.file_display_paths_by_path
+            .insert(destination_key.clone(), display);
+        self.files.insert(destination_key.clone(), file);
+        self.mark_parent_directory_modified(&source_key);
+        self.mark_parent_directory_modified(&destination_key);
+        self.retained_file_count = count;
+        self.retained_file_bytes = total_bytes;
+        self.volume_used_bytes -= target_len;
+        if prune_overwritten {
+            self.live_chunks.prune();
+        }
+        let binary_inspection_sha256 = bytes
+            .as_deref()
+            .and_then(|bytes| self.inspect_binary_bytes(&destination_key, bytes, engine, depth));
+        let script_signature_sha256 = bytes.as_deref().and_then(|bytes| {
+            self.inspect_script_signature_bytes(&destination_key, bytes, engine, depth)
+        });
+        if let Some(file) = self.files.get_mut(&destination_key) {
+            file.binary_inspection_sha256 =
+                binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
+            file.script_signature_sha256 =
+                script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
+        }
+        self.add_observable(Observable {
+            kind: ObservableKind::FilePath,
+            value: destination_key.clone(),
+            source: format!("{engine:?} file write"),
+            depth,
+        });
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                format!("wrote virtual file {destination_key}"),
+            )
+            .with_data("path", &destination_key)
+            .with_data("bytes", source_len.to_string())
+            .with_data("append", "false")
+            .with_data("sha256", final_sha256),
+        );
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileDelete,
+                format!("moved virtual file {source_key}"),
+            )
+            .with_data("found", "true")
+            .with_data("destination", destination_key),
+        );
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn finish_file_move_impl(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> bool {
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return false;
+        }
+        if self.move_permission_denied(source, destination) {
+            return false;
+        }
+        let destination_display = self.display_path(destination);
+        let source = self.normalize_path(source);
+        let destination = self.normalize_path(destination);
+        let same_bytes = match self.files_have_equal_content(&source, &destination) {
+            Ok(same_bytes) => same_bytes,
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return false;
+            }
+            Err(error) => panic!("virtual file decompression failed: {error}"),
+        };
+        if !same_bytes || (source != destination && self.write_protected_path(&destination)) {
+            return false;
+        }
+        if source == destination {
+            if self.is_file_path(&source) {
+                self.file_display_paths_by_path
+                    .insert(source, destination_display);
+            }
+            return true;
+        }
+        let destination_file = self.file_at(&destination).expect("destination exists");
+        if self
+            .file_links_by_id
+            .get(&self.file_ids_by_path[&source])
+            .is_some_and(|links| links.len() > 1)
+            || self
+                .file_links_by_id
+                .get(&destination_file.id)
+                .is_some_and(|links| links.len() > 1)
+        {
+            return self
+                .move_linked_entry(
+                    &source,
+                    &destination,
+                    &destination_display,
+                    engine,
+                    depth,
+                    false,
+                )
+                .unwrap_or(false);
+        }
+        let destination_id = destination_file.id;
+        if self.open_file_counts.contains_key(&destination_id) {
+            let mut displaced = DisplacedFile::new(
+                self.displaced_files.len() + 1,
+                &destination,
+                destination_file,
+            );
+            let Some((bytes, _reservation)) = self.legacy_move_staging(&destination, engine, depth)
+            else {
+                return false;
+            };
+            let Ok(content_id) = self.evidence.retain(&bytes) else {
+                self.record_evidence_limit(depth);
+                return false;
+            };
+            if self.evidence.is_exhausted() {
+                displaced.move_completed = false;
+                self.displaced_files.push(displaced);
+                self.displaced_file_content.push(content_id);
+                self.record_evidence_limit(depth);
+                return false;
+            }
+            self.displaced_files.push(displaced);
+            self.displaced_file_content.push(content_id);
+            self.orphaned_file_content.insert(
+                destination_id,
+                OrphanedFile {
+                    content_id,
+                    path: destination.clone(),
+                    size: bytes.len(),
+                },
+            );
+        }
+        if let Some(mut file) = self.files.remove(&source) {
+            self.file_ids_by_path.remove(&source);
+            self.file_display_paths_by_path.remove(&source);
+            self.file_ids_by_path.remove(&destination);
+            self.file_links_by_id.remove(&file.id);
+            self.file_links_by_id.remove(&destination_id);
+            self.file_paths_by_id.remove(&file.id);
+            self.file_paths_by_id.remove(&destination_id);
+            self.file_paths_by_id.insert(file.id, destination.clone());
+            self.file_links_by_id
+                .entry(file.id)
+                .or_default()
+                .insert(destination.clone());
+            self.file_ids_by_path.insert(destination.clone(), file.id);
+            self.file_display_paths_by_path
+                .insert(destination.clone(), destination_display.clone());
+            if let Some(destination_file) = self.files.get_mut(&destination) {
+                let old_attributes = destination_file.extended_attribute_bytes();
+                self.volume_used_bytes -= old_attributes;
+                if !destination_file.baseline {
+                    self.retained_file_bytes -= old_attributes;
+                }
+                destination_file.id = file.id;
+                destination_file.executable = file.executable;
+                destination_file.attributes = file.attributes;
+                destination_file.extended_attributes =
+                    std::mem::take(&mut file.extended_attributes);
+                destination_file.posix_mode = file.posix_mode;
+                destination_file.timestamps = file.timestamps;
+            }
+            self.volume_used_bytes -= file.content.len();
+            if !file.baseline {
+                self.retained_file_count -= 1;
+                self.retained_file_bytes -= file.content.len();
+            }
+            let prune_removed = file.content.has_shared_chunks();
+            drop(file);
+            if prune_removed {
+                self.live_chunks.prune();
+            }
+            self.mark_parent_directory_modified(&source);
+            self.mark_parent_directory_modified(&destination);
+            self.emit(
+                TraceEvent::new(
+                    depth,
+                    engine,
+                    EventKind::FileDelete,
+                    format!("moved virtual file {source}"),
+                )
+                .with_data("found", "true")
+                .with_data("destination", destination),
+            );
+            true
+        } else {
+            false
+        }
+    }
+}

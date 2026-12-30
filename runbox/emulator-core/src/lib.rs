@@ -28,6 +28,7 @@ mod host;
 mod inspections;
 mod links;
 pub mod memory;
+mod moves;
 mod network;
 mod network_runtime;
 mod paths;
