@@ -278,6 +278,8 @@ targets from their parent directory; cycles stop after 40 traversals. Link
 entries and target bytes count against virtual-file and volume limits.
 Directory creation follows linked parents and refuses to replace a link with
 a directory; dangling linked parents are not implicitly created.
+Directory removal also follows linked parents while treating a bare final link
+as a non-directory entry.
 Snapshots include live links and deleted targets; deleting a link retains the
 complete target under the evidence budget, including the item that triggers
 exhaustion. Hard links through intermediate symbolic links are supported, but

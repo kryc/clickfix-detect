@@ -3727,6 +3727,21 @@ fn mkdir_parents_follows_directory_links_without_shadowing_them() {
 }
 
 #[test]
+fn rmdir_follows_linked_parents_but_rejects_the_link_itself() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real/child").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
+    let mut bash = BashEmulator::new();
+    let result = bash.emulate("rmdir /tmp/link/child", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 0);
+    let result = bash.emulate("rmdir /tmp/link", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result.stderr[0].ends_with("Not a directory"));
+    assert!(host.directory_exists("/tmp/real"));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+}
+
+#[test]
 fn readlink_handles_missing_entries_and_directory_suffixes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.create_symbolic_link("missing", "/tmp/-link").unwrap();

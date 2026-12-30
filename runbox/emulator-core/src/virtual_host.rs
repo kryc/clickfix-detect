@@ -23,6 +23,53 @@ pub(super) fn read_file_staging(
     Ok((bytes, reservation))
 }
 
+impl VirtualHost {
+    fn remove_directory_descendants(
+        &mut self,
+        prefix: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        let files = self
+            .file_ids_by_path
+            .keys()
+            .filter(|candidate| candidate.starts_with(prefix))
+            .cloned()
+            .collect::<Vec<_>>();
+        for file in files {
+            let removed = self.delete_file_internal(&file, engine, depth, false)?;
+            if self.evidence.is_exhausted() || !removed {
+                return Ok(false);
+            }
+        }
+        let symbolic_links = self
+            .symbolic_links
+            .keys()
+            .filter(|candidate| candidate.starts_with(prefix))
+            .cloned()
+            .collect::<Vec<_>>();
+        for link in symbolic_links {
+            let removed = self.delete_file_internal(&link, engine, depth, false)?;
+            if self.evidence.is_exhausted() || !removed {
+                return Ok(false);
+            }
+        }
+        let removed_bytes: usize = self
+            .directories
+            .iter()
+            .filter(|(candidate, _)| candidate.starts_with(prefix))
+            .map(|(_, directory)| directory.extended_attribute_bytes())
+            .sum();
+        self.directories
+            .retain(|candidate, _| !candidate.starts_with(prefix));
+        self.denied_search_directories
+            .retain(|candidate| !candidate.starts_with(prefix));
+        self.retained_file_bytes -= removed_bytes;
+        self.volume_used_bytes -= removed_bytes;
+        Ok(true)
+    }
+}
+
 impl Host for VirtualHost {
     fn creation_umask(&self) -> Option<u16> {
         if self.platform == HostPlatform::Windows {
@@ -1038,6 +1085,12 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        let resolved = match self.resolve_symbolic_link_path(path, false) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let path = resolved.as_str();
         if !self.existing_posix_parents(path)? {
             return Ok(false);
         }
@@ -1052,6 +1105,9 @@ impl Host for VirtualHost {
             return Ok(false);
         }
         let normalized = self.normalize_path(path);
+        if self.symbolic_links.contains_key(&normalized) {
+            return Err(HostError::NotDirectory);
+        }
         let separator = self.path_separator();
         let prefix = format!("{}{separator}", normalized.trim_end_matches(separator));
         let has_children = self
@@ -1069,46 +1125,8 @@ impl Host for VirtualHost {
         if has_children && !recurse {
             return Ok(false);
         }
-        if recurse {
-            let files = self
-                .file_ids_by_path
-                .keys()
-                .filter(|candidate| candidate.starts_with(&prefix))
-                .cloned()
-                .collect::<Vec<_>>();
-            for file in files {
-                let removed = self.delete_file_internal(&file, engine, depth, false)?;
-                if self.evidence.is_exhausted() {
-                    return Ok(false);
-                }
-                if !removed {
-                    return Ok(false);
-                }
-            }
-            let symbolic_links = self
-                .symbolic_links
-                .keys()
-                .filter(|candidate| candidate.starts_with(&prefix))
-                .cloned()
-                .collect::<Vec<_>>();
-            for link in symbolic_links {
-                let removed = self.delete_file_internal(&link, engine, depth, false)?;
-                if self.evidence.is_exhausted() || !removed {
-                    return Ok(false);
-                }
-            }
-            let removed_bytes: usize = self
-                .directories
-                .iter()
-                .filter(|(candidate, _)| candidate.starts_with(&prefix))
-                .map(|(_, directory)| directory.extended_attribute_bytes())
-                .sum();
-            self.directories
-                .retain(|candidate, _| !candidate.starts_with(&prefix));
-            self.denied_search_directories
-                .retain(|candidate| !candidate.starts_with(&prefix));
-            self.retained_file_bytes -= removed_bytes;
-            self.volume_used_bytes -= removed_bytes;
+        if recurse && !self.remove_directory_descendants(&prefix, engine, depth)? {
+            return Ok(false);
         }
         let removed = self.directories.remove(&normalized);
         self.denied_search_directories.remove(&normalized);

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Follow linked parents during virtual directory removal without removing links.
 - Account `Select-Object -ExpandProperty` staging against the memory budget.
 - Show virtual symbolic links and targets in Bash directory listings.
 - Account PowerShell `Chars` member-expression staging against the memory budget.

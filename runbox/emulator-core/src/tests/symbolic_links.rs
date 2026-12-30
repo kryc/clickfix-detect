@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn directory_removal_follows_linked_parents_but_not_final_links() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real/child").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
+    assert!(matches!(
+        host.try_delete_directory("/tmp/link", false, Engine::Bash, 0),
+        Err(HostError::NotDirectory)
+    ));
+    assert!(matches!(
+        host.try_delete_directory("/tmp/link", true, Engine::Bash, 0),
+        Err(HostError::NotDirectory)
+    ));
+    assert!(host
+        .try_delete_directory("/tmp/link/child", false, Engine::Bash, 0)
+        .unwrap());
+    assert!(!host.directory_exists("/tmp/real/child"));
+    assert!(host.directory_exists("/tmp/real"));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+    assert!(host
+        .try_delete_directory("/tmp/link/", false, Engine::Bash, 0)
+        .unwrap());
+    assert!(!host.directory_exists("/tmp/real"));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+}
+
+#[test]
 fn directory_creation_respects_symbolic_link_entries_and_parents() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/real").unwrap();
