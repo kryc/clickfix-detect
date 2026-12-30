@@ -96,6 +96,159 @@ fn macos_xattr_follows_symbolic_links_in_both_execution_modes() {
 }
 
 #[test]
+fn macos_recursive_xattr_applies_to_links_without_descending_through_them() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_directory("/tmp/tree")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/outside/file", b"data")
+            .unwrap();
+        runbox
+            .host_mut()
+            .create_symbolic_link("../outside", "/tmp/tree/link")
+            .unwrap();
+        let args = ["-wr", "user.test", "value", "/tmp/tree"];
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            command_line: format!("xattr {}", args.join(" ")),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "{:?}", result.stderr_lines());
+        for path in ["/tmp/tree", "/tmp/outside"] {
+            assert_eq!(
+                runbox
+                    .host_mut()
+                    .read_extended_attribute(path, "user.test")
+                    .unwrap(),
+                Some(b"value".to_vec()),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            runbox
+                .host_mut()
+                .read_extended_attribute("/tmp/outside/file", "user.test")
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn macos_recursive_xattr_follows_directory_link_roots_only_with_trailing_slash() {
+    for (path, reaches_file) in [("/tmp/link", false), ("/tmp/link/", true)] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/tree/file", b"data")
+                .unwrap();
+            runbox
+                .host_mut()
+                .create_symbolic_link("tree", "/tmp/link")
+                .unwrap();
+            let args = ["-wr", "user.test", "value", path];
+            let intent = ProcessIntent {
+                program: "xattr".into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: format!("xattr {}", args.join(" ")),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, 0, "{path}: {:?}", result.stderr_lines());
+            assert_eq!(
+                runbox
+                    .host_mut()
+                    .read_extended_attribute("/tmp/tree", "user.test")
+                    .unwrap(),
+                Some(b"value".to_vec())
+            );
+            assert_eq!(
+                runbox
+                    .host_mut()
+                    .read_extended_attribute("/tmp/tree/file", "user.test")
+                    .unwrap()
+                    .is_some(),
+                reaches_file,
+                "{path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn macos_recursive_xattr_resolves_intermediate_links_and_preserves_display_paths() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/tree/sub/file", b"data")
+        .unwrap();
+    runbox
+        .host_mut()
+        .create_symbolic_link("tree", "/tmp/link")
+        .unwrap();
+    for path in ["/tmp/tree/sub", "/tmp/tree/sub/file"] {
+        runbox
+            .host_mut()
+            .set_extended_attribute(path, "user.test", b"value", Engine::Runbox, 0)
+            .unwrap();
+    }
+    let args = ["-pr", "user.test", "/tmp/link/sub"];
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "xattr".into(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            command_line: format!("xattr {}", args.join(" ")),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr_lines());
+    assert_eq!(
+        result.stdout_lines(),
+        ["/tmp/link/sub/file: value", "/tmp/link/sub: value"]
+    );
+}
+
+#[test]
 fn macos_recursive_xattr_does_not_skip_missing_parent_components() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());

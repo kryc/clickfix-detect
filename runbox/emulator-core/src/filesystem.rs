@@ -91,6 +91,17 @@ impl VirtualHost {
         direct_paths(&self.directories, prefix, separator)
     }
 
+    /// Iterate over normalized paths of immediate symbolic-link children.
+    ///
+    /// The caller is responsible for checking directory access.
+    pub fn direct_virtual_symbolic_link_paths(
+        &self,
+        directory: &str,
+    ) -> impl Iterator<Item = &str> {
+        let (prefix, separator) = self.child_path_prefix(directory);
+        direct_paths(&self.symbolic_links, prefix, separator)
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(super) fn write_file_internal(
         &mut self,

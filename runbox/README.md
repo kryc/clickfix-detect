@@ -52,7 +52,9 @@ Single-path verbose reads do not allocate a recursive traversal stack.
 Modeled listing and clearing account for staged attribute names against the
 shared memory budget.
 Recursive traversal iterates immediate children without staging descendant
-lists; pending paths are accounted against the same budget. Immediate-child
+lists, including symbolic links without descending through them; a trailing
+slash on a linked root traverses its target. Pending paths are accounted against
+the same budget. Immediate-child
 enumeration skips dense descendant subtrees and falls back to a sequential scan
 for dispersed trees.
 Recursive traversal accounts its pending stack, but directory-enumeration

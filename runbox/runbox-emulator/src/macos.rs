@@ -532,18 +532,16 @@ impl Runbox {
         output: &mut XattrOutput,
         errors: &mut XattrOutput,
     ) -> Result<(), RunboxError> {
-        let root = self.resolve_launch_access_path(execution.current_directory, path);
-        if let Err(error) = self.host.check_path_search(&root) {
-            self.append_xattr_error(
-                errors,
-                format_args!("xattr: {path}: {error}"),
-                execution.depth,
-            )?;
+        let Some((root, root_is_link)) = self.xattr_root(execution, path, errors)? else {
             return Ok(());
-        }
-        let root = emulator_core::normalize_posix_path(&root);
+        };
         let mut pending = Vec::new();
-        self.queue_xattr_node(&mut pending, &root, !execution.recursive, execution.depth)?;
+        self.queue_xattr_node(
+            &mut pending,
+            &root,
+            !execution.recursive || root_is_link,
+            execution.depth,
+        )?;
         while let Some(node) = pending.pop() {
             self.host
                 .consume_step(Engine::Runbox, execution.depth, "traversing xattr paths")?;
@@ -620,6 +618,40 @@ impl Runbox {
             self.host.check_analysis_limit()?;
         }
         Ok(())
+    }
+
+    fn xattr_root(
+        &mut self,
+        execution: &XattrExecution<'_>,
+        path: &str,
+        errors: &mut XattrOutput,
+    ) -> Result<Option<(String, bool)>, RunboxError> {
+        let root = self.resolve_launch_access_path(execution.current_directory, path);
+        if let Err(error) = self.host.check_path_search(&root) {
+            self.append_xattr_error(
+                errors,
+                format_args!("xattr: {path}: {error}"),
+                execution.depth,
+            )?;
+            return Ok(None);
+        }
+        let root_is_link = !path.ends_with('/') && self.host.is_symbolic_link(&root);
+        let root = if root_is_link {
+            emulator_core::normalize_posix_path(&root)
+        } else {
+            match self.host.resolve_symbolic_links(&root) {
+                Ok(root) => emulator_core::normalize_posix_path(&root),
+                Err(error) => {
+                    self.append_xattr_error(
+                        errors,
+                        format_args!("xattr: {path}: {error}"),
+                        execution.depth,
+                    )?;
+                    return Ok(None);
+                }
+            }
+        };
+        Ok(Some((root, root_is_link)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -848,6 +880,9 @@ impl Runbox {
                 for child in self.host.direct_virtual_file_paths(directory) {
                     Self::queue_xattr_node_with_budget(pending, child, false, budget)?;
                     file_count += 1;
+                }
+                for child in self.host.direct_virtual_symbolic_link_paths(directory) {
+                    Self::queue_xattr_node_with_budget(pending, child, true, budget)?;
                 }
                 Ok::<(), ()>(())
             })();
