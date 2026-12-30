@@ -1118,6 +1118,39 @@ fn child_memory_limit_is_not_converted_to_process_failure() {
 }
 
 #[test]
+fn powershell_concatenation_memory_limit_propagates_through_runbox() {
+    let command = "'abc' + 'def'";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(command.len() + 5),
+            ..AnalysisLimits::default()
+        });
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell concatenation memory test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+    }
+}
+
+#[test]
 fn powershell_repetition_memory_limit_propagates_through_runbox() {
     let command = "'abc' * 3";
     for scheduled in [false, true] {

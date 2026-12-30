@@ -106,6 +106,33 @@ impl PowerShellEmulator {
                 (Value::Float(left), Value::Number(right) | Value::Int64(right)) => {
                     Value::Float(left + right as f64)
                 }
+                (Value::String(left), Value::String(right)) => {
+                    let size = left.len().saturating_add(right.len());
+                    let reservation = host
+                        .memory_budget()
+                        .map(|budget| budget.reserve(size))
+                        .transpose();
+                    let Ok(_reservation) = reservation else {
+                        host.record_resource_limit(
+                            Engine::PowerShell,
+                            depth,
+                            "string concatenation exceeds the accounted memory limit",
+                        );
+                        return Err(HostError::MemoryLimit.into());
+                    };
+                    let mut output = String::new();
+                    if output.try_reserve_exact(size).is_err() {
+                        host.record_resource_limit(
+                            Engine::PowerShell,
+                            depth,
+                            "string concatenation could not allocate its result",
+                        );
+                        return Err(HostError::MemoryLimit.into());
+                    }
+                    output.push_str(&left);
+                    output.push_str(&right);
+                    Value::String(output)
+                }
                 (Value::Bytes(mut left), Value::Bytes(right)) => {
                     left.extend(right);
                     Value::Bytes(left)

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account PowerShell string-to-string concatenation against the soft memory budget.
 - Respect PowerShell error actions when Clear-Content cannot write a file.
 - Account PowerShell string-repetition allocations against the soft memory budget.
 - Prevent PowerShell Clear-Content from creating missing virtual files.
