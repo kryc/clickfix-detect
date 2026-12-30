@@ -460,6 +460,8 @@ separate modules. Synchronous pipelines restore inherited causal context even
 when execution fails.
 Nested Bash `command` and `builtin` wrappers dispatch without growing the
 native stack.
+Bash `read` and its field-splitting helpers are organized separately from
+other builtins.
 Output process substitution propagates virtual-file read resource errors.
 Modeled `xcopy` and `robocopy` also propagate source read resource errors.
 Virtual-file Bash script text shares that budget with inherited stdin.
