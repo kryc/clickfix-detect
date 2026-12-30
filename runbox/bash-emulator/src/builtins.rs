@@ -113,7 +113,7 @@ pub(crate) fn execute(
                 .execute_external(
                     nested,
                     arguments,
-                    raw_input.unwrap_or_default().to_vec(),
+                    raw_input.unwrap_or_default(),
                     input_causes.to_vec(),
                     host,
                     depth,
@@ -754,7 +754,7 @@ fn env(
         if let Some(output) = execute(emulator, command, rest, None, &[], host, depth)? {
             return Ok(output);
         }
-        return emulator.execute_external(command, rest, Vec::new(), Vec::new(), host, depth);
+        return emulator.execute_external(command, rest, &[], Vec::new(), host, depth);
     }
     let mut entries = host.environment_entries();
     entries.sort();

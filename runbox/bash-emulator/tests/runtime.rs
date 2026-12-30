@@ -2913,6 +2913,31 @@ fn redirected_group_output_is_visible_to_later_commands() {
 }
 
 #[test]
+fn external_command_stdin_copy_respects_shared_memory_budget() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2),
+        ..AnalysisLimits::default()
+    });
+    let mut shell = BashEmulator::new();
+    shell.set_stdin(b"abc".to_vec());
+    assert!(matches!(
+        shell.emulate("missing-tool; echo after", &mut host, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    });
+    let result = shell.emulate("missing-tool", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 127);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn ln_creates_shared_hard_links_without_copying_content() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_virtual_files: 1,

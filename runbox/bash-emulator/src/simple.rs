@@ -66,7 +66,7 @@ impl BashEmulator {
                     self.execute_external(
                         name,
                         arguments,
-                        raw_input.unwrap_or_default().to_vec(),
+                        raw_input.unwrap_or_default(),
                         input_causes,
                         host,
                         depth,

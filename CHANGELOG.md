@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account Bash external-command stdin copies against the shared memory budget.
 - Remove redundant Bash stdin line conversion for text and gzip utilities.
 - Avoid copying and decoding Bash stdin for commands that do not need it.
 - Stream redirected Bash groups containing simple status commands.

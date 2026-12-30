@@ -16,6 +16,8 @@ by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.
 The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
+Copies passed as stdin to external Bash commands are fallibly allocated and
+accounted against the shared memory budget while the child request runs.
 
 `VirtualHost::create_hard_link` creates a second path for the same virtual
 file without copying data or charging file/byte quotas twice. Linked paths

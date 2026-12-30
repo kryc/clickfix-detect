@@ -1033,7 +1033,7 @@ impl BashEmulator {
         &mut self,
         program: &str,
         arguments: &[String],
-        input: Vec<u8>,
+        input: &[u8],
         causes: Vec<CausalEntity>,
         host: &mut dyn Host,
         depth: usize,
@@ -1043,13 +1043,31 @@ impl BashEmulator {
             .collect::<Vec<_>>()
             .join(" ");
         let input_len = input.len();
+        let memory_error = |host: &mut dyn Host| {
+            host.record_resource_limit(
+                Engine::Bash,
+                depth,
+                "Bash child stdin memory limit reached",
+            );
+            BashError::Host(HostError::MemoryLimit)
+        };
+        let _reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(input_len))
+            .transpose()
+            .map_err(|_| memory_error(host))?;
+        let mut stdin = Vec::new();
+        stdin
+            .try_reserve_exact(input_len)
+            .map_err(|_| memory_error(host))?;
+        stdin.extend_from_slice(input);
         let intent = ProcessIntent {
             program: program.into(),
             args: arguments.to_vec(),
             command_line,
             origin: "Bash external command".into(),
             depth: depth + 1,
-            stdin: input,
+            stdin,
             current_directory: self.runtime.current_directory.clone(),
             causes,
         };

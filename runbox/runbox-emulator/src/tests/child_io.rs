@@ -1654,6 +1654,51 @@ fn bash_command_and_stdin_share_memory_budget() {
 }
 
 #[test]
+fn bash_external_stdin_copy_shares_memory_budget() {
+    let script = "missing-tool; echo after";
+    let input = b"abc";
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(
+                    script.len() + 2 * input.len() - usize::from(!enough),
+                ),
+                ..AnalysisLimits::default()
+            });
+            let mut intent = scheduled_bash(script);
+            intent.stdin = input.to_vec();
+            if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let result = runbox.run_next_process_slice();
+                if enough {
+                    assert!(result.unwrap().unwrap().result.is_none());
+                    let result = runbox
+                        .run_next_process_slice()
+                        .unwrap()
+                        .unwrap()
+                        .result
+                        .unwrap();
+                    assert_eq!(result.stdout, b"after\n");
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                    ));
+                }
+            } else {
+                let result = runbox.process_request(intent);
+                if enough {
+                    assert_eq!(result.unwrap().unwrap().stdout, b"after\n");
+                } else {
+                    assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+                }
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn bash_script_file_and_stdin_share_memory_budget() {
     let script = b"echo first; echo second\n";
     let input = b"input";
