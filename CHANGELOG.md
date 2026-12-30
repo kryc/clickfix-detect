@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Group hard-link core regressions in a focused test module.
 - Support copying symbolic `chmod` permission classes.
 - Support conditional symbolic `chmod` execute permissions.
 - Enforce POSIX parent search permissions when resolving hard-link paths.
