@@ -99,7 +99,8 @@ impl Runbox {
                 .map(|response| response.body)
         } else {
             let path = resolve_process_path(&intent.current_directory, project);
-            self.host.read_file(&path, Engine::Runbox, intent.depth)
+            self.host
+                .try_read_file(&path, Engine::Runbox, intent.depth)?
         };
         let Some(bytes) = bytes else {
             self.emit_utility_result(

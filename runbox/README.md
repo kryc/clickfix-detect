@@ -369,6 +369,8 @@ Runbox tests verify that recursive fallback exhaustion interrupts the process.
 Its `copy` and `move` commands recognize destination directories supplied
 by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.
+Modeled MSBuild propagates project-file read failures instead of reporting them
+as missing files.
 The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
 Its `cat` model reads `-` operands from stdin in operand order. Base64 tracks
