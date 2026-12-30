@@ -389,6 +389,7 @@ impl BashEmulator {
                 lease,
                 bytes: Vec::new(),
                 active: true,
+                wrote: false,
             });
             prepared.set_destination(
                 usize::from(redirection.fd - 1),
@@ -405,6 +406,18 @@ impl BashEmulator {
         output: &mut CommandOutput,
         host: &mut dyn Host,
         depth: usize,
+    ) -> Result<(), BashError> {
+        let result = Self::write_output_redirections(&mut prepared, output, host, depth, true);
+        prepared.close(host);
+        result
+    }
+
+    pub(super) fn write_output_redirections(
+        prepared: &mut OutputRedirections,
+        output: &mut CommandOutput,
+        host: &mut dyn Host,
+        depth: usize,
+        write_empty: bool,
     ) -> Result<(), BashError> {
         if !prepared.redirected {
             return Ok(());
@@ -439,45 +452,43 @@ impl BashEmulator {
             }
         }
 
-        let result = (|| -> Result<(), BashError> {
-            for file in &prepared.files {
-                if !file.active {
-                    continue;
-                }
-                if let Some(lease) = &file.lease {
-                    if !host.write_virtual_file_handle(
-                        lease.handle(),
-                        &file.bytes,
-                        Engine::Bash,
-                        depth,
-                    )? {
-                        return Err(BashError::ClosedRedirectionHandle);
-                    }
-                } else {
-                    host.write_file(&file.path, &file.bytes, true, Engine::Bash, depth)?;
-                }
-                let target = CausalEntity::VirtualFile {
-                    path: file.path.clone(),
-                };
-                for source in &output.causes {
-                    host.add_causal_edge(CausalEdge {
-                        from: source.clone(),
-                        to: target.clone(),
-                        relation: match source {
-                            CausalEntity::NetworkActivity { .. } => CausalRelation::Downloaded,
-                            CausalEntity::Artifact { .. } => CausalRelation::Decoded,
-                            CausalEntity::VirtualFile { .. } => CausalRelation::Copied,
-                            CausalEntity::Process { .. } | CausalEntity::TraceEvent { .. } => {
-                                CausalRelation::Written
-                            }
-                        },
-                        depth,
-                    });
-                }
+        for file in &mut prepared.files {
+            if !file.active || (file.bytes.is_empty() && (!write_empty || file.wrote)) {
+                continue;
             }
-            Ok(())
-        })();
-        prepared.close(host);
-        result
+            if let Some(lease) = &file.lease {
+                if !host.write_virtual_file_handle(
+                    lease.handle(),
+                    &file.bytes,
+                    Engine::Bash,
+                    depth,
+                )? {
+                    return Err(BashError::ClosedRedirectionHandle);
+                }
+            } else {
+                host.write_file(&file.path, &file.bytes, true, Engine::Bash, depth)?;
+            }
+            let target = CausalEntity::VirtualFile {
+                path: file.path.clone(),
+            };
+            for source in &output.causes {
+                host.add_causal_edge(CausalEdge {
+                    from: source.clone(),
+                    to: target.clone(),
+                    relation: match source {
+                        CausalEntity::NetworkActivity { .. } => CausalRelation::Downloaded,
+                        CausalEntity::Artifact { .. } => CausalRelation::Decoded,
+                        CausalEntity::VirtualFile { .. } => CausalRelation::Copied,
+                        CausalEntity::Process { .. } | CausalEntity::TraceEvent { .. } => {
+                            CausalRelation::Written
+                        }
+                    },
+                    depth,
+                });
+            }
+            file.bytes.clear();
+            file.wrote = true;
+        }
+        Ok(())
     }
 }

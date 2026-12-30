@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Cooperatively execute supported output-redirected Bash groups with incremental file writes.
 - Bound additional Runbox hard-link paths with configurable `max_virtual_hard_links` accounting.
 - Preserve destination inspection and failure atomicity when moving hard-linked files, and promote baseline files linked into reportable snapshots under normal quotas.
 - Organize Runbox child I/O integration tests in a dedicated module.

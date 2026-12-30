@@ -1,13 +1,14 @@
 use super::{
     ast::{CaseArm, IfBranch, Word},
     ActiveGroup, BashEmulator, BashError, BashExecution, BashFunction, Command, CommandOutput,
-    Engine, FlowControl, Host, ListItem, ListOperator, Pipeline, Program, Redirection, Repetition,
-    SavedInput, SimpleCommand,
+    Engine, FlowControl, Host, ListItem, ListOperator, OutputGroup, Pipeline, Program, Redirection,
+    Repetition, SavedInput, SimpleCommand,
 };
 use std::sync::Arc;
 
 pub(super) enum CooperativeControl {
     Group(Arc<Program>, bool, bool),
+    OutputGroup(Arc<Program>, bool, bool, Vec<Redirection>),
     InputCompound(Command, bool, Vec<Redirection>),
     For(String, Vec<Word>, Arc<Program>, bool),
     While(Arc<Program>, Arc<Program>, bool, bool),
@@ -19,6 +20,14 @@ pub(super) enum CooperativeControl {
 
 impl BashExecution {
     pub(super) fn cooperative_control(&self, item: &ListItem) -> Option<CooperativeControl> {
+        if let Some((body, negated, subshell, redirections)) = self.cooperative_output_group(item) {
+            return Some(CooperativeControl::OutputGroup(
+                body,
+                negated,
+                subshell,
+                redirections,
+            ));
+        }
         if let Some((command, negated, redirections)) = self.cooperative_input_compound(item) {
             return Some(CooperativeControl::InputCompound(
                 command,
@@ -67,6 +76,9 @@ impl BashExecution {
             CooperativeControl::Group(body, negated, subshell) => {
                 self.start_group(body, negated, subshell, host)
             }
+            CooperativeControl::OutputGroup(body, negated, subshell, redirections) => {
+                self.start_output_group(body, negated, subshell, &redirections, host)
+            }
             CooperativeControl::InputCompound(command, negated, redirections) => {
                 self.start_input_compound(command, negated, &redirections, host)
             }
@@ -90,6 +102,111 @@ impl BashExecution {
                 self.start_function(&command, &function, negated, host)
             }
         }
+    }
+
+    fn cooperative_output_group(
+        &self,
+        item: &ListItem,
+    ) -> Option<(Arc<Program>, bool, bool, Vec<Redirection>)> {
+        if !self.cooperative_background || item.background {
+            return None;
+        }
+        let [Command::Redirected {
+            command,
+            redirections,
+        }] = item.pipeline.commands.as_slice()
+        else {
+            return None;
+        };
+        if !redirections.iter().any(|redirection| redirection.fd != 0) {
+            return None;
+        }
+        let Command::Group { body, subshell } = command.as_ref() else {
+            return None;
+        };
+        if body.items.iter().any(|item| {
+            let [Command::Simple(command)] = item.pipeline.commands.as_slice() else {
+                return true;
+            };
+            let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
+                return true;
+            };
+            let Some(name) = self.document.source().get(span.start..span.end) else {
+                return true;
+            };
+            item.background
+                || !matches!(name, "echo" | "printf")
+                || self.emulator.runtime.functions.contains_key(name)
+        }) {
+            return None;
+        }
+        Some((
+            body.clone(),
+            item.pipeline.negated,
+            *subshell,
+            redirections.clone(),
+        ))
+    }
+
+    fn start_output_group(
+        &mut self,
+        body: Arc<Program>,
+        negated: bool,
+        subshell: bool,
+        redirections: &[Redirection],
+        host: &mut dyn Host,
+    ) -> Result<(), BashError> {
+        let result = (|| {
+            host.consume_step(Engine::Bash, self.depth, "executing Bash command")?;
+            let (redirected, output) = match self.emulator.prepare_redirections(
+                &self.document,
+                redirections,
+                host,
+                self.depth,
+            )? {
+                Ok(prepared) => prepared,
+                Err(mut output) => {
+                    if negated {
+                        output.code = i32::from(output.code == 0);
+                    }
+                    self.accept_output(output);
+                    return Ok(());
+                }
+            };
+            if let Err(error) = host.consume_step(
+                Engine::Bash,
+                self.depth.saturating_add(1),
+                "executing Bash command",
+            ) {
+                output.close(host);
+                return Err(error.into());
+            }
+            let mut emulator = if subshell {
+                self.emulator.clone()
+            } else {
+                std::mem::take(&mut self.emulator)
+            };
+            let input = redirected.map_or(SavedInput::Inherited, |input| {
+                SavedInput::Redirected(emulator.stdin.replace(input))
+            });
+            let mut execution = self.group_execution(emulator, body);
+            execution.depth = self.depth.saturating_add(2);
+            self.group = Some(ActiveGroup {
+                execution: Box::new(execution),
+                negated,
+                subshell,
+                repetition: Some(Repetition::OutputGroup(OutputGroup {
+                    input,
+                    redirections: output,
+                    output: CommandOutput::default(),
+                })),
+            });
+            Ok(())
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
     }
 
     pub(super) fn cooperative_group(&self, item: &ListItem) -> Option<(Arc<Program>, bool, bool)> {
@@ -273,9 +390,45 @@ impl BashExecution {
             Ok(result) => result,
             Err(error) => {
                 self.failed = true;
+                if matches!(group.repetition, Some(Repetition::OutputGroup(_))) {
+                    let mut group = self.group.take().expect("group is active");
+                    if let Some(Repetition::OutputGroup(output)) = group.repetition.take() {
+                        output.redirections.close(host);
+                    }
+                    group.execution.cancel(host);
+                }
                 return Err(error);
             }
         };
+        if let Some(Repetition::OutputGroup(output)) = &mut group.repetition {
+            let aggregate = &mut group.execution.aggregate;
+            let mut chunk = CommandOutput {
+                stdout: std::mem::take(&mut aggregate.stdout),
+                raw_stdout: aggregate.raw_stdout.take(),
+                stderr: std::mem::take(&mut aggregate.stderr),
+                raw_stderr: aggregate.raw_stderr.take(),
+                causes: std::mem::take(&mut aggregate.causes),
+                ..CommandOutput::default()
+            };
+            if let Err(error) = BashEmulator::write_output_redirections(
+                &mut output.redirections,
+                &mut chunk,
+                host,
+                self.depth,
+                false,
+            ) {
+                self.failed = true;
+                let mut group = self.group.take().expect("group is active");
+                if let Some(Repetition::OutputGroup(output)) = group.repetition.take() {
+                    output.redirections.close(host);
+                }
+                group.execution.cancel(host);
+                return Err(error);
+            }
+            output.output.append_stdout(&mut chunk);
+            output.output.append_stderr(&mut chunk);
+            output.output.causes.append(&mut chunk.causes);
+        }
         if result.is_none() || defer_subshell_completion {
             return Ok(false);
         }
@@ -298,8 +451,41 @@ impl BashExecution {
                 self.finish_group(active);
                 return Ok(true);
             }
+            Some(Repetition::OutputGroup(_)) => return self.finish_output_group(active, host),
             None => {}
         }
+        self.finish_group(active);
+        Ok(true)
+    }
+
+    fn finish_output_group(
+        &mut self,
+        mut active: ActiveGroup,
+        host: &mut dyn Host,
+    ) -> Result<bool, BashError> {
+        let Some(Repetition::OutputGroup(mut output)) = active.repetition.take() else {
+            unreachable!("output-redirected group is active");
+        };
+        let mut empty = CommandOutput {
+            causes: output.output.causes.clone(),
+            ..CommandOutput::default()
+        };
+        let result = BashEmulator::write_output_redirections(
+            &mut output.redirections,
+            &mut empty,
+            host,
+            self.depth,
+            true,
+        );
+        output.redirections.close(host);
+        if let Err(error) = result {
+            self.failed = true;
+            active.execution.cancel(host);
+            return Err(error);
+        }
+        output.input.restore(&mut active.execution.emulator);
+        output.output.code = active.execution.aggregate.code;
+        active.execution.aggregate = output.output;
         self.finish_group(active);
         Ok(true)
     }

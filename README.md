@@ -348,8 +348,11 @@ and within supported compound stages; stages run sequentially with buffered
 output and do not yet have separate process records. Functions named like
 declaration builtins retain declaration-style assignment argument expansion,
 and calls can include assignment prefixes and input redirection.
-Subshell groups do not yet receive separate process records. Simple commands
-and output-redirected compound commands remain synchronous.
+Output-redirected groups containing only literal, unshadowed `echo` and
+`printf` commands yield and write incrementally, emitting file-write events
+for their individual writes. Subshell groups do not yet receive separate
+process records. Simple commands and other output-redirected compound
+commands remain synchronous.
 The virtual host can suspend and resume process records while preserving the
 active process context for child launches.
 Its outer execution scopes can also be suspended and resumed without resetting
@@ -1153,8 +1156,10 @@ commands, virtual script files, and stdin scripts between top-level pipelines
 within standalone brace and subshell groups, loops, `if`/`case` statements,
 and literal function calls without output redirection, and between pipeline
 stages, returning completed byte streams and status. Pipeline stages run
-sequentially with buffered output. Other process models, simple Bash commands,
-and output-redirected compound commands remain synchronous.
+sequentially with buffered output. Output-redirected groups containing only
+literal, unshadowed `echo` and `printf` commands also yield and write
+incrementally. Other process models, simple Bash commands, and other
+output-redirected compound commands remain synchronous.
 Each suspended process retains
 its own execution budget and parent context. New submissions through `emulate`
 are rejected while cooperative processes remain suspended; finish them with

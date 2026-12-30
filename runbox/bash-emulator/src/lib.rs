@@ -125,7 +125,15 @@ enum Repetition {
     If(IfContinuation),
     Function(FunctionContinuation),
     InputCompound(SavedInput),
+    OutputGroup(OutputGroup),
     Pipeline(PipelineContinuation),
+}
+
+#[derive(Debug)]
+struct OutputGroup {
+    input: SavedInput,
+    redirections: OutputRedirections,
+    output: CommandOutput,
 }
 
 #[derive(Debug)]
@@ -252,6 +260,7 @@ struct RedirectFile {
     lease: Option<VirtualWriteLease>,
     bytes: Vec<u8>,
     active: bool,
+    wrote: bool,
 }
 
 #[derive(Debug)]
@@ -337,7 +346,9 @@ impl BashExecution {
     ///
     /// With cooperative background enabled, standalone brace and subshell
     /// groups, loops, `if`/`case` statements, and literal function calls
-    /// without output redirection can yield within their bodies. Multi-stage
+    /// without output redirection can yield within their bodies. Output-
+    /// redirected groups containing only literal, unshadowed `echo` and
+    /// `printf` commands also yield and write incrementally. Multi-stage
     /// pipelines execute sequentially with buffered output and can yield
     /// between stages. Simple commands and other compound commands remain
     /// synchronous.
@@ -505,7 +516,10 @@ impl BashExecution {
 
     /// Abandon execution and close any redirections held across a suspension.
     pub fn cancel(mut self, host: &mut dyn Host) {
-        if let Some(group) = self.group.take() {
+        if let Some(mut group) = self.group.take() {
+            if let Some(Repetition::OutputGroup(output)) = group.repetition.take() {
+                output.redirections.close(host);
+            }
             group.execution.cancel(host);
         }
         self.close_wait_redirections(host);
@@ -574,6 +588,7 @@ impl BashExecution {
                     function.previous_input.restore(&mut child);
                 }
                 Some(Repetition::InputCompound(input)) => input.restore(&mut child),
+                Some(Repetition::OutputGroup(output)) => output.input.restore(&mut child),
                 Some(Repetition::Pipeline(pipeline)) => {
                     if pipeline.stage == 0 {
                         self.emulator.stdin = child.stdin;
