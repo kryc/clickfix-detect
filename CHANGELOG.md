@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve inherited Bash pipeline causes when execution is interrupted.
 - Keep single-path xattr writes independent of the verbose-output flag.
 - Avoid staging entire descendant lists during recursive macOS xattr operations.
 - Support verbose filename prefixes in macOS xattr operations.

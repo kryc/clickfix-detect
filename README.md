@@ -455,7 +455,8 @@ accounted.
 Bash pipeline input buffers share the budget with live redirected input and
 other accounted allocations; producer output construction is not fully covered.
 Bash pipeline execution and command-output aggregation are organized in
-separate modules.
+separate modules. Synchronous pipelines restore inherited causal context even
+when execution fails.
 Output process substitution propagates virtual-file read resource errors.
 Modeled `xcopy` and `robocopy` also propagate source read resource errors.
 Virtual-file Bash script text shares that budget with inherited stdin.
