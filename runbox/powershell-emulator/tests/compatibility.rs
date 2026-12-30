@@ -2292,27 +2292,36 @@ fn stream_reader_staging_respects_memory_budget() {
         assert_eq!(host.memory_budget().unwrap().used(), 0);
     }
 
-    for (limit, succeeds) in [(5, false), (6, true)] {
-        let mut host = VirtualHost::new(AnalysisLimits {
-            max_accounted_memory_bytes: Some(limit),
-            ..AnalysisLimits::default()
-        });
-        host.add_virtual_file(r"C:\Temp\reader", b"ABC").unwrap();
-        let result = PowerShellEmulator::new().emulate(
-            r"$s = [IO.FileStream]::new('C:\Temp\reader', 3, 1);
+    for access in [1, 3] {
+        for (bytes, limit, expected) in [
+            (&b"ABC"[..], 2, None),
+            (&b"ABC"[..], 3, Some("ABC")),
+            (&b"\xffA"[..], 5, None),
+            (&b"\xffA"[..], 6, Some("\u{fffd}A")),
+        ] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file(r"C:\Temp\reader", bytes).unwrap();
+            let result = PowerShellEmulator::new().emulate(
+                &format!(
+                    r"$s = [IO.FileStream]::new('C:\Temp\reader', 3, {access});
               $r = [IO.StreamReader]::new($s); $r.ReadToEnd()",
-            &mut host,
-            0,
-        );
-        if succeeds {
-            assert_eq!(result.unwrap().stdout, ["ABC"]);
-        } else {
-            assert!(matches!(
-                result,
-                Err(PowerShellError::Host(HostError::MemoryLimit))
-            ));
+                ),
+                &mut host,
+                0,
+            );
+            if let Some(expected) = expected {
+                assert_eq!(result.unwrap().stdout, [expected]);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
         }
-        assert_eq!(host.memory_budget().unwrap().used(), 0);
     }
 }
 

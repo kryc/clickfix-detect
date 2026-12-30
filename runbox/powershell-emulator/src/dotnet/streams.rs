@@ -154,6 +154,63 @@ fn read_handle_data(
         .ok_or_else(invalid)
 }
 
+fn read_reserved_file_stream(
+    stream: &crate::SharedStream,
+    position: usize,
+    count: usize,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Option<emulator_core::ReservedFileHandleRead>, PowerShellError> {
+    enum Handle {
+        Read(emulator_core::VirtualReadHandle),
+        ReadWrite(emulator_core::VirtualWriteHandle),
+    }
+    let handle = if let Some(lease) = stream.read_lease() {
+        Handle::Read(lease.handle())
+    } else if let Some(lease) = stream.file_lease() {
+        Handle::ReadWrite(lease.handle())
+    } else {
+        return Ok(None);
+    };
+    let seek = |host: &mut dyn Host| match handle {
+        Handle::Read(handle) => host.seek_virtual_file_handle(handle, position),
+        Handle::ReadWrite(handle) => host.seek_virtual_file_write_handle(handle, position),
+    };
+    let invalid = || PowerShellError::Evaluation("invalid file stream handle".into());
+    if !seek(host) {
+        return Err(invalid());
+    }
+    let reserved = match handle {
+        Handle::Read(handle) => host.read_virtual_file_handle_reserved(handle, count),
+        Handle::ReadWrite(handle) => host.read_virtual_file_write_handle_reserved(handle, count),
+    };
+    let (bytes, reservation) = match reserved {
+        Ok(result) => result.ok_or_else(invalid)?,
+        Err(HostError::UnsupportedOperation) => {
+            let bytes = match handle {
+                Handle::Read(handle) => host.read_virtual_file_handle(handle, count),
+                Handle::ReadWrite(handle) => host.read_virtual_file_write_handle(handle, count),
+            }?
+            .ok_or_else(invalid)?;
+            let reservation = host
+                .memory_budget()
+                .map(|budget| budget.reserve(bytes.capacity()))
+                .transpose();
+            let Ok(reservation) = reservation else {
+                seek(host);
+                return Err(stream_memory_error(host, depth));
+            };
+            (bytes, reservation)
+        }
+        Err(error) => return Err(error.into()),
+    };
+    stream.update([(
+        "Position".into(),
+        Value::Number(i64::try_from(position.saturating_add(bytes.len())).unwrap_or(i64::MAX)),
+    )]);
+    Ok(Some((bytes, reservation)))
+}
+
 fn stage_stream_data(
     values: &BTreeMap<String, Value>,
     lease: Option<&VirtualWriteLease>,
@@ -450,55 +507,59 @@ impl PowerShellEmulator {
             ));
         }
         let count = length.saturating_sub(position);
-        let reservation = host
-            .memory_budget()
-            .map(|budget| budget.reserve(count))
-            .transpose();
-        let Ok(_reservation) = reservation else {
-            return Err(stream_memory_error(host, depth));
+        let file_read = read_reserved_file_stream(shared, position, count, host, depth)?;
+        let (bytes, _reservation) = if let Some(read) = file_read {
+            read
+        } else {
+            let reservation = host
+                .memory_budget()
+                .map(|budget| budget.reserve(count))
+                .transpose();
+            let Ok(reservation) = reservation else {
+                return Err(stream_memory_error(host, depth));
+            };
+            let wrapper = [("Stream".into(), stream.clone())].into_iter().collect();
+            let value =
+                self.binary_reader_read(receiver_expression, &wrapper, count, host, depth, true)?;
+            let Value::Bytes(bytes) = value else {
+                return Ok(None);
+            };
+            (bytes, reservation)
         };
-        let wrapper = [("Stream".into(), stream.clone())].into_iter().collect();
-        let bytes =
-            self.binary_reader_read(receiver_expression, &wrapper, count, host, depth, true)?;
-        match bytes {
-            Value::Bytes(bytes) => {
-                let text = (|| {
-                    Ok(match String::from_utf8(bytes) {
-                        Ok(text) => text,
-                        Err(error) => {
-                            let bytes = error.into_bytes();
-                            let length = lossy_utf8_length(&bytes)
-                                .ok_or_else(|| stream_memory_error(host, depth))?;
-                            let reservation = host
-                                .memory_budget()
-                                .map(|budget| budget.reserve(length))
-                                .transpose();
-                            let Ok(_reservation) = reservation else {
-                                return Err(stream_memory_error(host, depth));
-                            };
-                            let mut text = String::new();
-                            text.try_reserve_exact(length)
-                                .map_err(|_| stream_memory_error(host, depth))?;
-                            append_lossy_utf8(&bytes, &mut text);
-                            text
-                        }
-                    })
-                })();
-                if text.is_err() {
-                    shared.update([(
-                        "Position".into(),
-                        Value::Number(i64::try_from(position).unwrap_or(i64::MAX)),
-                    )]);
-                    if let Some(lease) = shared.read_lease() {
-                        host.seek_virtual_file_handle(lease.handle(), position);
-                    } else if let Some(lease) = shared.file_lease() {
-                        host.seek_virtual_file_write_handle(lease.handle(), position);
-                    }
+        let text = (|| {
+            Ok(match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(error) => {
+                    let bytes = error.into_bytes();
+                    let length = lossy_utf8_length(&bytes)
+                        .ok_or_else(|| stream_memory_error(host, depth))?;
+                    let reservation = host
+                        .memory_budget()
+                        .map(|budget| budget.reserve(length))
+                        .transpose();
+                    let Ok(_reservation) = reservation else {
+                        return Err(stream_memory_error(host, depth));
+                    };
+                    let mut text = String::new();
+                    text.try_reserve_exact(length)
+                        .map_err(|_| stream_memory_error(host, depth))?;
+                    append_lossy_utf8(&bytes, &mut text);
+                    text
                 }
-                text.map(|text| Some(Value::String(text)))
+            })
+        })();
+        if text.is_err() {
+            shared.update([(
+                "Position".into(),
+                Value::Number(i64::try_from(position).unwrap_or(i64::MAX)),
+            )]);
+            if let Some(lease) = shared.read_lease() {
+                host.seek_virtual_file_handle(lease.handle(), position);
+            } else if let Some(lease) = shared.file_lease() {
+                host.seek_virtual_file_write_handle(lease.handle(), position);
             }
-            _ => Ok(None),
         }
+        text.map(|text| Some(Value::String(text)))
     }
 
     fn read_stream_byte(

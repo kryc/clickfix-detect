@@ -46,6 +46,45 @@ fn runbox_host_forwards_reserved_file_handle_reads() {
 }
 
 #[test]
+fn powershell_file_stream_reader_runs_in_direct_and_scheduled_dispatch() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(256),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\input", b"ABC")
+            .unwrap();
+        let command = r"$s = [IO.FileStream]::new('C:\input', 3, 1); $r = [IO.StreamReader]::new($s); $r.ReadToEnd()";
+        let intent = ProcessIntent {
+            program: "powershell".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell stream reader".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout_lines(), ["ABC"]);
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn powershell_file_paths_preserve_unc_share_identity() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new(AnalysisLimits::default());

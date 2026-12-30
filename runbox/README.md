@@ -125,6 +125,8 @@ Core process, network and path regressions are grouped under
 Stable read and read-write file-handle reads can return a reservation that
 remains held with the buffer; Bash redirected input uses this API. The legacy
 read APIs return unaccounted buffers, and custom hosts may fall back to them.
+PowerShell `StreamReader.ReadToEnd` uses reserved file-handle reads without
+double-counting the returned buffer; lossy decoding accounts for both buffers.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Avoid double-counting file buffers when PowerShell StreamReader reads to the end.
+
 - Expose reserved reads for stable read-write file handles.
 
 - Keep stable file-handle read buffers reserved while Bash materializes redirected input.
