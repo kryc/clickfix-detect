@@ -1,6 +1,7 @@
 use emulator_core::pipe::{PipeRead, PipeReader, PipeWrite, PipeWriter};
 use emulator_core::{
     AnalysisLimits, Engine, Host, HostError, ProcessId, ProcessIntent, ProcessResult, ProcessState,
+    VirtualWriteLease,
 };
 use runbox_emulator::{CommandHandler, CooperativeTask, Runbox};
 use std::sync::{
@@ -269,7 +270,107 @@ fn failed_task_registration_releases_resources_and_execution_scope() {
     ));
     assert_eq!(reader.try_read(&mut [0; 1]), PipeRead::Eof);
     assert!(runbox.run_next_process_slice().unwrap().is_none());
-    assert_eq!(cancelled.load(Ordering::SeqCst), 0);
+    assert_eq!(cancelled.load(Ordering::SeqCst), 1);
+}
+
+struct TaskWithHandle {
+    lease: VirtualWriteLease,
+    cancellations: Arc<AtomicUsize>,
+}
+
+impl CooperativeTask for TaskWithHandle {
+    fn step(&mut self, _host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        unreachable!("rejected task must not run")
+    }
+
+    fn cancel(&mut self, host: &mut dyn Host) {
+        assert!(host.close_virtual_file_write_handle(self.lease.handle()));
+        self.cancellations.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn task_with_handle(host: &mut dyn Host, cancellations: &Arc<AtomicUsize>) -> TaskWithHandle {
+    TaskWithHandle {
+        lease: host
+            .lease_virtual_file_write("/tmp/task-resource", false, false, true, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap(),
+        cancellations: Arc::clone(cancellations),
+    }
+}
+
+#[test]
+fn rejected_task_closes_its_virtual_handle() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_child_processes: 0,
+        ..AnalysisLimits::default()
+    });
+    let cancellations = Arc::new(AtomicUsize::new(0));
+    let task = task_with_handle(&mut runbox, &cancellations);
+    assert!(matches!(
+        runbox.schedule_task(intent("rejected"), task),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ChildProcessLimit
+        ))
+    ));
+    assert_eq!(cancellations.load(Ordering::SeqCst), 1);
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn unsupported_and_busy_task_launches_close_virtual_handles() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let cancellations = Arc::new(AtomicUsize::new(0));
+    let task = task_with_handle(&mut runbox, &cancellations);
+    assert!(runbox
+        .spawn_task(intent("unsupported"), Box::new(task))
+        .unwrap()
+        .is_none());
+    assert_eq!(cancellations.load(Ordering::SeqCst), 1);
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+
+    let task = task_with_handle(&mut runbox, &cancellations);
+    runbox.host_mut().begin_execution();
+    assert!(matches!(
+        runbox.schedule_task(intent("busy"), task),
+        Err(runbox_emulator::RunboxError::SchedulerBusy)
+    ));
+    runbox.host_mut().end_execution();
+    assert_eq!(cancellations.load(Ordering::SeqCst), 2);
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+struct ParentWithRejectedChild(Arc<AtomicUsize>);
+
+impl CooperativeTask for ParentWithRejectedChild {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        let task = task_with_handle(host, &self.0);
+        host.spawn_task(intent("rejected-child"), Box::new(task))?;
+        unreachable!("child registration should exceed the process limit")
+    }
+}
+
+#[test]
+fn rejected_child_task_closes_its_virtual_handle() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_child_processes: 1,
+        ..AnalysisLimits::default()
+    });
+    let cancellations = Arc::new(AtomicUsize::new(0));
+    runbox
+        .schedule_task(
+            intent("parent"),
+            ParentWithRejectedChild(Arc::clone(&cancellations)),
+        )
+        .unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ChildProcessLimit
+        ))
+    ));
+    assert_eq!(cancellations.load(Ordering::SeqCst), 1);
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
 }
 
 struct CancelEnvironment(Arc<Mutex<String>>);

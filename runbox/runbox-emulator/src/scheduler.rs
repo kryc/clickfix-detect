@@ -79,9 +79,16 @@ impl Runbox {
         mut task: Box<dyn CooperativeTask>,
     ) -> Result<Option<ProcessId>, emulator_core::HostError> {
         let Some(scope) = self.host.fork_execution_scope() else {
+            task.cancel(self);
             return Ok(None);
         };
-        let id = self.host.register_process_request(&intent)?;
+        let id = match self.host.register_process_request(&intent) {
+            Ok(id) => id,
+            Err(error) => {
+                task.cancel(self);
+                return Err(error);
+            }
+        };
         if !self.host.begin_process(id) {
             task.cancel(self);
             return Err(emulator_core::HostError::SchedulerState);
@@ -113,24 +120,38 @@ impl Runbox {
     pub fn schedule_task<T: CooperativeTask + 'static>(
         &mut self,
         intent: ProcessIntent,
-        task: T,
+        mut task: T,
     ) -> Result<ProcessId, RunboxError> {
         if self.host.execution_context_active() {
+            task.cancel(self);
             return Err(RunboxError::SchedulerBusy);
         }
         self.host.begin_execution();
         let id = match self.host.register_process_request(&intent) {
             Ok(id) => id,
             Err(error) => {
+                task.cancel(self);
                 self.host.end_execution();
                 return Err(error.into());
             }
         };
-        if !self.host.begin_process(id) || !self.host.suspend_process(id) {
+        if !self.host.begin_process(id) {
+            task.cancel(self);
+            self.host.end_execution();
+            return Err(RunboxError::SchedulerState);
+        }
+        if !self.host.suspend_process(id) {
+            task.cancel(self);
+            self.host.finish_process(id, None);
             self.host.end_execution();
             return Err(RunboxError::SchedulerState);
         }
         let Some(scope) = self.host.suspend_execution_scope() else {
+            let resumed = self.host.resume_process(id);
+            task.cancel(self);
+            if resumed {
+                self.host.finish_process(id, None);
+            }
             self.host.end_execution();
             return Err(RunboxError::SchedulerState);
         };

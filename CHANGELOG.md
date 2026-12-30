@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Clean up cooperative task resources when Runbox rejects a task launch.
 - Let cooperative tasks spawn streaming child tasks in their process tree.
 - Expose child process identifiers for cooperative launches and waits.
 - Propagate pipe-capacity limits through synchronous process dispatch.

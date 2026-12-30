@@ -751,7 +751,9 @@ pub trait Host {
     /// Spawn a resumable child task in the current execution context.
     ///
     /// Returns `None` without scheduling the task if the host or current
-    /// context does not support cooperative children.
+    /// context does not support cooperative children. The default drops the
+    /// task without calling its cancellation hook; Runbox calls that hook for
+    /// rejected tasks.
     ///
     /// # Errors
     ///
