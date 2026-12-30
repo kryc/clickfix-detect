@@ -4003,6 +4003,51 @@ fn posix_search_checks_directories_before_parent_components() {
 }
 
 #[test]
+fn posix_file_attribute_writes_require_directory_search_permission() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/private/file", b"data").unwrap();
+        host.add_virtual_file("/tmp/outside", b"outside").unwrap();
+        host.set_virtual_directory_mode("/tmp/private", 0o600)
+            .unwrap();
+        let attributes = VirtualFileAttributes {
+            hidden: true,
+            ..VirtualFileAttributes::default()
+        };
+        for path in [
+            "/tmp/private/file",
+            "/tmp/private/missing",
+            "/tmp/private/../outside",
+        ] {
+            assert!(
+                matches!(
+                    host.set_virtual_file_attributes(path, attributes),
+                    Err(HostError::AccessDenied)
+                ),
+                "{platform:?}: {path}"
+            );
+        }
+        assert_eq!(
+            host.virtual_file_attributes("/tmp/private/file"),
+            Some(VirtualFileAttributes::default())
+        );
+        assert_eq!(
+            host.virtual_file_attributes("/tmp/outside"),
+            Some(VirtualFileAttributes::default())
+        );
+        host.set_virtual_directory_mode("/tmp/private", 0o700)
+            .unwrap();
+        assert!(host
+            .set_virtual_file_attributes("/tmp/private/file", attributes)
+            .unwrap());
+        assert_eq!(
+            host.virtual_file_attributes("/tmp/private/file"),
+            Some(attributes)
+        );
+    }
+}
+
+#[test]
 fn posix_directory_search_permission_blocks_new_path_access_not_open_handles() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

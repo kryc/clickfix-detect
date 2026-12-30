@@ -155,8 +155,8 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns an error for a file-valued parent or if the baseline file
-    /// cannot be promoted.
+    /// Returns an access or host limit error, or an error for a file-valued
+    /// parent.
     pub fn set_virtual_file_attributes(
         &mut self,
         path: &str,
@@ -169,8 +169,8 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns an error for a file-valued parent or if the baseline file
-    /// cannot be promoted.
+    /// Returns an access or host limit error, or an error for a file-valued
+    /// parent.
     pub fn set_virtual_file_attributes_from(
         &mut self,
         path: &str,
@@ -179,9 +179,7 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if self.parent_is_file(path) {
-            return Err(HostError::NotDirectory);
-        }
+        self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(file) = self.file_at(&normalized) else {
             return Ok(false);

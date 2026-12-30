@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn host_file_attribute_updates_obey_posix_directory_search_permission() {
+    for mut runbox in [
+        Runbox::new_linux(AnalysisLimits::default()),
+        Runbox::new_macos(AnalysisLimits::default()),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/private/file", b"data")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/private", 0o600)
+            .unwrap();
+        assert!(matches!(
+            runbox.set_file_attributes(
+                "/tmp/private/file",
+                emulator_core::VirtualFileAttributes {
+                    hidden: true,
+                    ..Default::default()
+                },
+                Engine::Runbox,
+                0,
+            ),
+            Err(emulator_core::HostError::AccessDenied)
+        ));
+    }
+}
+
+#[test]
 fn powershell_file_launch_reports_unreadable_script() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

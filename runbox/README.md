@@ -57,6 +57,8 @@ Batch-call integration tests are grouped in `runbox-emulator/src/tests/batch_cal
 Virtual-file write and deletion internals live in
 `emulator-core/src/filesystem.rs`.
 Virtual hard-link implementation lives in `emulator-core/src/links.rs`.
+On POSIX profiles, file-attribute updates require search permission on parent
+directories, as do timestamp and mode updates.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.
 String length and padding widths also count UTF-16 code units.
 When an operation leaves an unpaired surrogate, the UTF-8 string
