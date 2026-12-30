@@ -251,6 +251,86 @@ fn rm_error(output: &mut CommandOutput, path: &str, message: &str) {
     output.code = 1;
 }
 
+pub(super) fn readlink(
+    emulator: &BashEmulator,
+    arguments: &[String],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, BashError> {
+    let mut paths = Vec::new();
+    let mut options = true;
+    for argument in arguments {
+        if options && argument == "--" {
+            options = false;
+        } else if options && argument.starts_with('-') && argument.len() > 1 {
+            return Ok(failure(format!(
+                "readlink: unsupported option '{argument}'"
+            )));
+        } else {
+            paths.push(argument);
+        }
+    }
+    if paths.is_empty() {
+        return Ok(failure("readlink: missing operand"));
+    }
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(0))
+        .transpose();
+    let Ok(mut reservation) = reservation else {
+        host.record_resource_limit(Engine::Bash, depth, "readlink memory limit reached");
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut output = success();
+    let mut output_bytes = 0usize;
+    for path in paths {
+        let directory_suffix = path.ends_with('/')
+            || matches!(path.rsplit('/').next().unwrap_or_default(), "." | "..");
+        let resolved = emulator.runtime.resolve_access_path(path);
+        match host.check_path_search(&resolved) {
+            Ok(()) => {}
+            Err(HostError::NotFound | HostError::NotDirectory | HostError::AccessDenied) => {
+                output.code = 1;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        if directory_suffix {
+            output.code = 1;
+        } else if let Some(target) = host.symbolic_link_target(&resolved) {
+            let size = target.len().saturating_add(1);
+            let Some(total) = output_bytes
+                .checked_add(size)
+                .filter(|total| *total <= host.limits().max_total_artifact_bytes)
+            else {
+                host.record_resource_limit(Engine::Bash, depth, "readlink output limit reached");
+                return Ok(failure("readlink: output exceeded analysis limits"));
+            };
+            let accounted = target.len().saturating_add(std::mem::size_of::<String>());
+            if reservation
+                .as_mut()
+                .is_some_and(|guard| guard.grow(accounted).is_err())
+            {
+                host.record_resource_limit(Engine::Bash, depth, "readlink memory limit reached");
+                return Err(HostError::MemoryLimit.into());
+            }
+            let mut stored = String::new();
+            if stored.try_reserve_exact(target.len()).is_err()
+                || output.stdout.try_reserve(1).is_err()
+            {
+                host.record_resource_limit(Engine::Bash, depth, "readlink memory limit reached");
+                return Err(HostError::MemoryLimit.into());
+            }
+            stored.push_str(target);
+            output.stdout.push(stored);
+            output_bytes = total;
+        } else {
+            output.code = 1;
+        }
+    }
+    Ok(output)
+}
+
 struct TouchOptions<'a> {
     paths: Vec<&'a String>,
     reference: Option<&'a str>,

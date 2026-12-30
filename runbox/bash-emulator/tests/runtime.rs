@@ -3562,6 +3562,80 @@ fn ln_symbolic_links_can_dangle_until_target_is_created() {
 }
 
 #[test]
+fn readlink_prints_the_stored_target_without_following_it() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let result = BashEmulator::new()
+        .emulate(
+            "ln -s ../missing /tmp/link; readlink /tmp/link",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, ["../missing"]);
+}
+
+#[test]
+fn readlink_handles_missing_entries_and_directory_suffixes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.create_symbolic_link("missing", "/tmp/-link").unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "readlink -- /tmp/-link /tmp/-link/ /tmp/missing",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stdout, ["missing"]);
+}
+
+#[test]
+fn readlink_requires_search_permission_on_the_link_parent() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/private").unwrap();
+    host.create_symbolic_link("secret", "/tmp/private/link")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o600)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("readlink /tmp/private/link", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
+fn readlink_stages_target_output_within_the_memory_limit() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(30),
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    let result = BashEmulator::new().emulate("readlink /tmp/link", &mut host, 0);
+    assert!(matches!(
+        result,
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+}
+
+#[test]
+fn readlink_rejects_output_over_the_artifact_limit() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_artifact_bytes: 8,
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    let result = BashEmulator::new()
+        .emulate("readlink /tmp/link /tmp/link", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
 fn ln_symbolic_link_cycles_fail_without_hanging() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let result =

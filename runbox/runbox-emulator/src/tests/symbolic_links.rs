@@ -42,3 +42,36 @@ fn bash_symbolic_links_work_through_runbox_in_direct_and_scheduled_modes() {
         assert!(runbox.host().symbolic_link_target("/tmp/alias").is_none());
     }
 }
+
+#[test]
+fn readlink_works_in_direct_and_scheduled_bash_processes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let script = "ln -s ../missing /tmp/link; readlink /tmp/link";
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), script.into()],
+            command_line: format!("bash -c {script}"),
+            origin: "readlink-test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+                    panic!("scheduled Bash process disappeared before completing");
+                };
+                if let Some(result) = slice.result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "scheduled: {scheduled}");
+        assert_eq!(result.stdout, b"../missing\n", "scheduled: {scheduled}");
+    }
+}

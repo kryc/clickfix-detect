@@ -678,6 +678,10 @@ impl Host for VirtualHost {
             })
     }
 
+    fn symbolic_link_target(&self, path: &str) -> Option<&str> {
+        VirtualHost::symbolic_link_target(self, path)
+    }
+
     fn move_file(
         &mut self,
         source: &str,

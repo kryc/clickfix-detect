@@ -272,8 +272,11 @@ entries and target bytes count against virtual-file and volume limits.
 Snapshots include live links and deleted targets; deleting a link retains the
 complete target under the evidence budget, including the item that triggers
 exhaustion. Hard links through intermediate symbolic links are supported, but
-hard-linking a final symbolic link is not. Symbolic-link moves, link-aware
-listings and `readlink` are not yet modeled; `ln -f` is unsupported.
+hard-linking a final symbolic link is not. Bash `readlink` prints stored link
+targets, including dangling targets; canonicalization and other options are
+not modeled. Its output is bounded by the artifact limit and its staging is
+charged against the soft memory budget. Symbolic-link moves and link-aware
+listings are not yet modeled; `ln -f` is unsupported.
 Active link targets count against the soft memory budget; path strings, index
 entries and snapshot copies are not yet comprehensively accounted.
 Cmd `mklink /H` creates hard links; Windows symbolic links and junctions are not

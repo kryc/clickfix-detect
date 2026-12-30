@@ -439,6 +439,11 @@ pub trait Host {
         false
     }
 
+    /// Returns the uninterpreted target of a symbolic-link entry, if present.
+    fn symbolic_link_target(&self, _path: &str) -> Option<&str> {
+        None
+    }
+
     /// Remove a source after its complete contents have been copied to a
     /// destination as part of a move. Hosts must override this to identify
     /// distinct files safely; the default refuses moves between different paths.

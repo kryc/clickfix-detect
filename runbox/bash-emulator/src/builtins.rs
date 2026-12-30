@@ -6,8 +6,8 @@ use crate::runtime::FlowControl;
 use crate::{BashEmulator, BashError, CommandOutput};
 use emulator_core::{CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, TraceEvent};
 use files::{
-    base64_command, cat, chmod, copy, gzip_command, hard_link, ls, mkdir, move_file, rm, rmdir,
-    touch,
+    base64_command, cat, chmod, copy, gzip_command, hard_link, ls, mkdir, move_file, readlink, rm,
+    rmdir, touch,
 };
 use read::read;
 use text::{text_operands, text_tool, Stdin};
@@ -93,6 +93,7 @@ pub(crate) fn execute(
         "cp" => copy(emulator, arguments, host, depth)?,
         "mv" => move_file(emulator, arguments, host, depth)?,
         "ln" => hard_link(emulator, arguments, host, depth)?,
+        "readlink" => readlink(emulator, arguments, host, depth)?,
         "chmod" => chmod(emulator, arguments, host, depth)?,
         "grep" | "head" | "tail" | "sort" | "uniq" | "wc" => {
             let stdin = Stdin {

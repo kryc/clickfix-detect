@@ -459,6 +459,10 @@ impl Host for Runbox {
         Host::is_symbolic_link(&self.host, path)
     }
 
+    fn symbolic_link_target(&self, path: &str) -> Option<&str> {
+        Host::symbolic_link_target(&self.host, path)
+    }
+
     fn finish_file_move(
         &mut self,
         source: &str,
