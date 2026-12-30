@@ -28,15 +28,9 @@ impl Runbox {
             "extrac32" | "extrac32.exe" => Some(self.emulate_extrac32(intent)),
             "tar" | "tar.exe" => Some(self.emulate_tar(intent)),
             "msbuild" | "msbuild.exe" => Some(self.emulate_msbuild(intent)),
-            "installutil" | "installutil.exe" => {
-                self.emulate_installutil(intent);
-                Some(Ok(()))
-            }
+            "installutil" | "installutil.exe" => Some(self.emulate_installutil(intent)),
             "cmstp" | "cmstp.exe" => Some(self.emulate_cmstp(intent)),
-            "control" | "control.exe" => {
-                self.emulate_control(intent);
-                Some(Ok(()))
-            }
+            "control" | "control.exe" => Some(self.emulate_control(intent)),
             "forfiles" | "forfiles.exe" => Some(self.emulate_forfiles(intent)),
             "conhost" | "conhost.exe" => Some(self.emulate_conhost(intent)),
             _ => None,
@@ -159,7 +153,10 @@ impl Runbox {
         Ok(())
     }
 
-    pub(crate) fn emulate_installutil(&mut self, intent: &ProcessIntent) {
+    pub(crate) fn emulate_installutil(
+        &mut self,
+        intent: &ProcessIntent,
+    ) -> Result<(), RunboxError> {
         let assemblies = intent
             .args
             .iter()
@@ -167,7 +164,7 @@ impl Runbox {
             .collect::<Vec<_>>();
         for assembly in assemblies {
             let path = resolve_process_path(&intent.current_directory, assembly);
-            self.inspect_pe(&path, Engine::Runbox, intent.depth);
+            self.inspect_pe(&path, Engine::Runbox, intent.depth)?;
         }
         self.host.unsupported(
             Engine::Runbox,
@@ -175,6 +172,7 @@ impl Runbox {
             "InstallUtil installer hooks were identified but not executed",
         );
         self.emit_utility_result(&[], &[], 0, intent.depth);
+        Ok(())
     }
 
     pub(crate) fn emulate_cmstp(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
@@ -218,7 +216,7 @@ impl Runbox {
         Ok(())
     }
 
-    pub(crate) fn emulate_control(&mut self, intent: &ProcessIntent) {
+    pub(crate) fn emulate_control(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         let Some(target) = intent
             .args
             .iter()
@@ -229,11 +227,11 @@ impl Runbox {
                 intent.depth,
                 "Control Panel UI is not modeled",
             );
-            return;
+            return Ok(());
         };
         if extension(target) == "cpl" {
             let path = resolve_process_path(&intent.current_directory, target);
-            self.inspect_pe(&path, Engine::Runbox, intent.depth);
+            self.inspect_pe(&path, Engine::Runbox, intent.depth)?;
             self.host.unsupported(
                 Engine::Runbox,
                 intent.depth,
@@ -246,6 +244,7 @@ impl Runbox {
                 &format!("unmodeled control.exe target: {target}"),
             );
         }
+        Ok(())
     }
 
     pub(crate) fn emulate_forfiles(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {

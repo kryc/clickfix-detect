@@ -760,7 +760,7 @@ impl Runbox {
         }
         if let Some(first) = arguments.first() {
             let path = first.split(',').next().unwrap_or(first).trim_matches('"');
-            self.inspect_pe(path, Engine::Rundll32, depth);
+            self.inspect_pe(path, Engine::Rundll32, depth)?;
         }
         self.host.unsupported(
             Engine::Rundll32,
@@ -835,7 +835,7 @@ impl Runbox {
             .find(|argument| !argument.starts_with('/') && !argument.starts_with('-'))
         {
             if !path.to_ascii_lowercase().starts_with("http") && !extension_is(path, "sct") {
-                self.inspect_pe(path.trim_matches('"'), Engine::Regsvr32, depth);
+                self.inspect_pe(path.trim_matches('"'), Engine::Regsvr32, depth)?;
             }
         }
         self.host.unsupported(

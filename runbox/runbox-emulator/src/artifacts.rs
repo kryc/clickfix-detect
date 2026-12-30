@@ -5,7 +5,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 use crate::command_line::trim_url_punctuation;
-use crate::Runbox;
+use crate::{Runbox, RunboxError};
 
 static URL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\bhttps?://[^\s"'<>`]+"#).expect("valid URL regex"));
@@ -71,25 +71,31 @@ impl Runbox {
         )
     }
 
-    pub(crate) fn inspect_pe(&mut self, path: &str, engine: Engine, depth: usize) {
-        let Some(bytes) = self.host.read_file(path, engine, depth) else {
+    pub(crate) fn inspect_pe(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(), RunboxError> {
+        let Some(bytes) = self.host.try_read_file(path, engine, depth)? else {
             self.host.unsupported(
                 engine,
                 depth,
                 &format!("DLL is absent from the virtual filesystem: {path}"),
             );
-            return;
+            return Ok(());
         };
         if !bytes.starts_with(b"MZ") {
             self.host
                 .unsupported(engine, depth, &format!("{path} is not a PE image"));
-            return;
+            return Ok(());
         }
         self.host.inspect_binary_bytes(path, &bytes, engine, depth);
         let strings = ascii_strings(&bytes, 8);
         for value in strings {
             self.record_urls(&value, "static PE string", depth);
         }
+        Ok(())
     }
 
     pub(crate) fn record_urls(&mut self, input: &str, origin: &str, depth: usize) {

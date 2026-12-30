@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate resource and access errors while inspecting PE files.
+
 - Propagate MSIExec package read failures instead of reporting the package unavailable.
 
 - Use virtual file metadata for `forfiles` sizes instead of reading contents.
