@@ -1,10 +1,53 @@
 use super::{map_type, stream_data, Engine, Host, PowerShellEmulator, PowerShellError, Value};
-use emulator_core::VirtualWriteLease;
+use emulator_core::{HostError, VirtualWriteLease};
 use std::collections::BTreeMap;
 
 fn stream_limit_error(host: &mut dyn Host, depth: usize, message: &str) -> PowerShellError {
     host.record_resource_limit(Engine::PowerShell, depth, message);
     PowerShellError::Evaluation(message.into())
+}
+
+fn stream_memory_error(host: &mut dyn Host, depth: usize) -> PowerShellError {
+    host.record_resource_limit(
+        Engine::PowerShell,
+        depth,
+        "stream read memory limit reached",
+    );
+    HostError::MemoryLimit.into()
+}
+
+fn lossy_utf8_length(mut bytes: &[u8]) -> Option<usize> {
+    let mut length: usize = 0;
+    loop {
+        match std::str::from_utf8(bytes) {
+            Ok(valid) => return length.checked_add(valid.len()),
+            Err(error) => {
+                length = length.checked_add(error.valid_up_to())?.checked_add(3)?;
+                let invalid = error
+                    .error_len()
+                    .unwrap_or(bytes.len() - error.valid_up_to());
+                bytes = &bytes[error.valid_up_to() + invalid..];
+            }
+        }
+    }
+}
+
+fn append_lossy_utf8(mut bytes: &[u8], output: &mut String) {
+    loop {
+        match std::str::from_utf8(bytes) {
+            Ok(valid) => {
+                output.push_str(valid);
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                output.push_str(std::str::from_utf8(&bytes[..valid]).expect("valid UTF-8 prefix"));
+                output.push('\u{fffd}');
+                let invalid = error.error_len().unwrap_or(bytes.len() - valid);
+                bytes = &bytes[valid + invalid..];
+            }
+        }
+    }
 }
 
 fn reserve_stream_length(
@@ -341,11 +384,14 @@ impl PowerShellEmulator {
         receiver: &Value,
         method: &str,
         host: &mut dyn Host,
+        depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
-        if let Some(value) = self.read_stream_byte(receiver_expression, receiver, method, host)? {
+        if let Some(value) =
+            self.read_stream_byte(receiver_expression, receiver, method, host, depth)?
+        {
             return Ok(Some(value));
         }
-        self.read_stream_to_end(receiver_expression, receiver, method, host)
+        self.read_stream_to_end(receiver_expression, receiver, method, host, depth)
     }
 
     fn read_stream_to_end(
@@ -354,6 +400,7 @@ impl PowerShellEmulator {
         receiver: &Value,
         method: &str,
         host: &mut dyn Host,
+        depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
         let Value::Map(values) = receiver else {
             return Ok(None);
@@ -373,17 +420,46 @@ impl PowerShellEmulator {
             .and_then(|value| usize::try_from(value).ok())
             .unwrap_or_default();
         let length = file_length(stream, host)?.unwrap_or_else(|| stream_data(&snapshot).len());
+        check_stream_open(stream)?;
+        if !shared.access().0 {
+            return Err(PowerShellError::Evaluation(
+                "file stream is not readable".into(),
+            ));
+        }
+        let count = length.saturating_sub(position);
+        let reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(count))
+            .transpose();
+        let Ok(_reservation) = reservation else {
+            return Err(stream_memory_error(host, depth));
+        };
         let wrapper = [("Stream".into(), stream.clone())].into_iter().collect();
-        let bytes = self.binary_reader_read(
-            receiver_expression,
-            &wrapper,
-            length.saturating_sub(position),
-            host,
-        )?;
+        let bytes = self.binary_reader_read(receiver_expression, &wrapper, count, host, depth)?;
         match bytes {
-            Value::Bytes(bytes) => Ok(Some(Value::String(
-                String::from_utf8_lossy(&bytes).into_owned(),
-            ))),
+            Value::Bytes(bytes) => {
+                let text = match String::from_utf8(bytes) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        let bytes = error.into_bytes();
+                        let length = lossy_utf8_length(&bytes)
+                            .ok_or_else(|| stream_memory_error(host, depth))?;
+                        let reservation = host
+                            .memory_budget()
+                            .map(|budget| budget.reserve(length))
+                            .transpose();
+                        let Ok(_reservation) = reservation else {
+                            return Err(stream_memory_error(host, depth));
+                        };
+                        let mut text = String::new();
+                        text.try_reserve_exact(length)
+                            .map_err(|_| stream_memory_error(host, depth))?;
+                        append_lossy_utf8(&bytes, &mut text);
+                        text
+                    }
+                };
+                Ok(Some(Value::String(text)))
+            }
             _ => Ok(None),
         }
     }
@@ -394,6 +470,7 @@ impl PowerShellEmulator {
         receiver: &Value,
         method: &str,
         host: &mut dyn Host,
+        depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
         let Value::Stream(stream) = receiver else {
             return Ok(None);
@@ -409,7 +486,7 @@ impl PowerShellEmulator {
             return Ok(None);
         }
         let wrapper = [("Stream".into(), receiver.clone())].into_iter().collect();
-        let bytes = self.binary_reader_read(receiver_expression, &wrapper, 1, host)?;
+        let bytes = self.binary_reader_read(receiver_expression, &wrapper, 1, host, depth)?;
         Ok(Some(match bytes {
             Value::Bytes(bytes) => Value::Number(bytes.first().map_or(-1, |byte| i64::from(*byte))),
             _ => Value::Number(-1),
@@ -422,6 +499,7 @@ impl PowerShellEmulator {
         values: &BTreeMap<String, Value>,
         count: usize,
         host: &mut dyn Host,
+        depth: usize,
     ) -> Result<Value, PowerShellError> {
         let mut stream = values.get("Stream").cloned().unwrap_or(Value::Null);
         let position_value = match &stream {
@@ -489,6 +567,11 @@ impl PowerShellEmulator {
         let data = stream_data(values);
         let start = position.min(data.len());
         let end = start.saturating_add(count).min(data.len());
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(end - start)
+            .map_err(|_| stream_memory_error(host, depth))?;
+        bytes.extend_from_slice(&data[start..end]);
         let next = position.saturating_add(end - start);
         let next = Value::Number(i64::try_from(next).unwrap_or(i64::MAX));
         match &mut stream {
@@ -499,7 +582,7 @@ impl PowerShellEmulator {
             }
             _ => self.update_dotnet_properties(receiver_expression, [("Position".into(), next)]),
         }
-        Ok(Value::Bytes(data[start..end].to_vec()))
+        Ok(Value::Bytes(bytes))
     }
 
     fn update_stream_properties(
@@ -533,7 +616,7 @@ impl PowerShellEmulator {
             check_stream_open(receiver)?;
         }
         if let Some(value) =
-            self.read_special_stream(receiver_expression, receiver, method, host)?
+            self.read_special_stream(receiver_expression, receiver, method, host, depth)?
         {
             return Ok(Some(value));
         }
@@ -563,7 +646,7 @@ impl PowerShellEmulator {
                     .is_some_and(|value| value.eq_ignore_ascii_case("BinaryReader")) =>
             {
                 let count = stream_read_count(args)?;
-                self.binary_reader_read(receiver_expression, values, count, host)?
+                self.binary_reader_read(receiver_expression, values, count, host, depth)?
             }
             (Value::Map(values), "seek")
                 if map_type(values).is_some_and(|value| {

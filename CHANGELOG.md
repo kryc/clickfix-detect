@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for PowerShell StreamReader read and lossy UTF-8 staging buffers.
 - Separate cmd batch pipeline continuation handling into a focused module.
 - Reject invalid PowerShell stream position assignments without changing aliases.
 - Make PowerShell StreamReader `ReadToEnd` consume its shared stream position.

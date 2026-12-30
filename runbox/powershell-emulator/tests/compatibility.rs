@@ -1294,6 +1294,61 @@ fn stream_reader_rejects_closed_and_write_only_streams() {
 }
 
 #[test]
+fn stream_reader_staging_respects_memory_budget() {
+    for (bytes, limit, expected) in [
+        ("65, 66, 67", 2, None),
+        ("65, 66, 67", 3, Some("ABC")),
+        ("255, 65", 5, None),
+        ("255, 65", 6, Some("\u{fffd}A")),
+        ("226, 130", 5, Some("\u{fffd}")),
+        ("255, 255", 8, Some("\u{fffd}\u{fffd}")),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let script = format!(
+            "$s = [IO.MemoryStream]::new([byte[]]({bytes})); \
+             $r = [IO.StreamReader]::new($s); $r.ReadToEnd()"
+        );
+        let result = PowerShellEmulator::new().emulate(&script, &mut host, 0);
+        if let Some(expected) = expected {
+            assert_eq!(result.unwrap().stdout, [expected]);
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert_eq!(host.snapshot().limits_reached, 1);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    for (limit, succeeds) in [(5, false), (6, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\Temp\reader", b"ABC").unwrap();
+        let result = PowerShellEmulator::new().emulate(
+            r"$s = [IO.FileStream]::new('C:\Temp\reader', 3, 1);
+              $r = [IO.StreamReader]::new($s); $r.ReadToEnd()",
+            &mut host,
+            0,
+        );
+        if succeeds {
+            assert_eq!(result.unwrap().stdout, ["ABC"]);
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn memory_stream_serializes_as_a_map_snapshot() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

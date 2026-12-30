@@ -384,6 +384,9 @@ native child commands also share that inherited cursor; pipeline objects are
 rendered as UTF-8 lines for native children without consuming inherited stdin.
 PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
+PowerShell StreamReader `ReadToEnd` accounts its read buffer and any additional
+lossy UTF-8 conversion buffer during staging. File-backed reads may also
+reserve host read buffers concurrently; stream snapshots remain unaccounted.
 PowerShell scripts read from stdin also count their decoded text against it.
 PowerShell `-File` script text shares the budget with inherited stdin.
 PowerShell `-Command` text is also accounted alongside inherited stdin.
