@@ -149,7 +149,7 @@ impl VirtualHost {
         Ok(true)
     }
 
-    /// Sets metadata attributes without enforcing access restrictions.
+    /// Sets Windows-style metadata attributes on a live file.
     ///
     /// Returns false if the file does not exist.
     ///

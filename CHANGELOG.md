@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Clarify virtual file-attribute setter documentation.
 - Enforce POSIX parent search permissions for virtual directory-attribute updates.
 - Enforce POSIX directory search permissions for virtual file-attribute updates.
 - Restore Windows Script function arguments after execution errors.
