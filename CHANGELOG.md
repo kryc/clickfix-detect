@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report unsupported Bash `mv` replacements without aborting the shell.
 - Support Bash `ls -d` and `--directory` for virtual entries.
 - Move POSIX symbolic links to unoccupied paths without following their targets.
 - Reject final `.` and `..` operands in Bash `rm`, including with `-f`.

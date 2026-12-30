@@ -3842,6 +3842,28 @@ fn rmdir_reports_regular_files_as_not_directories() {
 }
 
 #[test]
+fn mv_unsupported_link_replacement_does_not_stop_the_shell() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"data").unwrap();
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    let mut bash = BashEmulator::new();
+    let result = bash
+        .emulate("mv /tmp/link /tmp/file; echo continued", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["continued"]);
+    assert_eq!(result.stderr.len(), 1);
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("missing"));
+    assert_eq!(host.virtual_file("/tmp/file"), Some(b"data".as_slice()));
+    let result = bash
+        .emulate("mv /tmp/file /tmp/link; echo continued", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["continued"]);
+    assert_eq!(result.stderr.len(), 1);
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("missing"));
+    assert_eq!(host.virtual_file("/tmp/file"), Some(b"data".as_slice()));
+}
+
+#[test]
 fn recursive_rm_rejects_final_dot_components_even_with_force() {
     for path in [
         "/tmp/real/.",

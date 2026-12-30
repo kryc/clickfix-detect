@@ -1468,6 +1468,11 @@ pub(super) fn move_file(
                 "mv: cannot move {source} to {target}: Is a directory"
             )));
         }
+        Err(HostError::AlreadyExists) => {
+            return Ok(failure(format!(
+                "mv: cannot move {source} to {target}: File exists"
+            )));
+        }
         Err(error) => return Err(error.into()),
     }
     host.add_causal_edge(emulator_core::CausalEdge {
