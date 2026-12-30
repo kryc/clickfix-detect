@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate `certutil` decode-source read failures.
+
 - Propagate resource and access errors while inspecting PE files.
 
 - Propagate MSIExec package read failures instead of reporting the package unavailable.

@@ -381,6 +381,7 @@ Modeled `msiexec` propagates package read failures instead of reporting the
 package unavailable.
 Runbox PE inspection propagates file-read failures instead of reporting DLLs
 as absent.
+Modeled `certutil` propagates read failures for decode-source files.
 The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
 Its `cat` model reads `-` operands from stdin in operand order. Base64 tracks

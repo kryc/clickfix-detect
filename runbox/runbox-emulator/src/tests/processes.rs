@@ -101,6 +101,35 @@ fn rundll32_propagates_pe_file_read_memory_limits() {
 }
 
 #[test]
+fn certutil_propagates_decode_source_read_memory_limits() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\large.b64", &vec![b'x'; 4096])
+        .unwrap();
+
+    let result = runbox.process_request(ProcessIntent {
+        program: "certutil.exe".into(),
+        args: vec![
+            "-decode".into(),
+            r"C:\Temp\large.b64".into(),
+            r"C:\Temp\decoded.bin".into(),
+        ],
+        command_line: r"certutil.exe -decode C:\Temp\large.b64 C:\Temp\decoded.bin".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: r"C:\Temp".into(),
+        causes: Vec::new(),
+    });
+
+    assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+}
+
+#[test]
 fn associated_vbscript_reclaims_cyclic_streams_between_loop_iterations() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_open_virtual_files: 1,

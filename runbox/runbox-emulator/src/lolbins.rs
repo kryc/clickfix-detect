@@ -80,7 +80,7 @@ impl Runbox {
             let Some(destination) = arguments.get(index + 2) else {
                 return Ok(());
             };
-            if let Some(bytes) = self.host.read_file(source, Engine::Cmd, depth) {
+            if let Some(bytes) = self.host.try_read_file(source, Engine::Cmd, depth)? {
                 let text = String::from_utf8_lossy(&bytes);
                 let decoded = if arguments[index].eq_ignore_ascii_case("-decode") {
                     base64::engine::general_purpose::STANDARD
