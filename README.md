@@ -1362,7 +1362,8 @@ checked against the public-address policy, and the resulting socket-address set
 is pinned into the HTTP client's resolver. The connection therefore cannot
 silently use a different DNS answer after validation.
 
-Safe sources are independently configurable:
+Safe sources are independently configurable. Their implementation is in
+`clickfix-detect/src/safe_sources.rs`:
 
 ```rust
 use clickfix_detect::{Detector, SafeSourcePolicy};

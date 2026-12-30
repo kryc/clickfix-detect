@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move the detector's safe-source policy into a focused module.
 - Account PowerShell memory-stream binary read buffers.
 - Avoid copying stream contents for PowerShell value length and type checks.
 - Account PowerShell stream byte-property copies in member expressions.
