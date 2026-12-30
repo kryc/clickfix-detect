@@ -1,9 +1,10 @@
 use super::{
-    AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind,
-    HostError, HostPlatform, NetworkIntent, NetworkRequest, NetworkResponse, Observable, ProcessId,
-    ProcessIntent, ProcessResult, ProcessState, ScriptSignatureInspection, TraceEvent,
-    VirtualDirectoryAttributes, VirtualFileAttributes, VirtualReadHandle, VirtualReadLease,
-    VirtualTime, VirtualTimestamps, VirtualVolume, VirtualWriteHandle, VirtualWriteLease,
+    AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine,
+    EnvironmentSnapshot, EventKind, HostError, HostPlatform, NetworkIntent, NetworkRequest,
+    NetworkResponse, Observable, ProcessId, ProcessIntent, ProcessResult, ProcessState,
+    ScriptSignatureInspection, TraceEvent, VirtualDirectoryAttributes, VirtualFileAttributes,
+    VirtualReadHandle, VirtualReadLease, VirtualTime, VirtualTimestamps, VirtualVolume,
+    VirtualWriteHandle, VirtualWriteLease,
 };
 
 pub trait Host {
@@ -621,6 +622,18 @@ pub trait Host {
     fn environment(&self, name: &str) -> Option<&str>;
     fn environment_entries(&self) -> Vec<(String, String)>;
     fn remove_environment(&mut self, name: &str) -> bool;
+
+    /// Capture the current virtual environment.
+    fn snapshot_environment(&self) -> EnvironmentSnapshot {
+        EnvironmentSnapshot::from_entries(self.environment_entries())
+    }
+
+    /// Exchange the current environment with a captured environment.
+    fn swap_environment(&mut self, snapshot: &mut EnvironmentSnapshot) {
+        let current = self.snapshot_environment();
+        self.replace_environment(&snapshot.entries());
+        *snapshot = current;
+    }
 
     /// Replace the current environment with a previously captured set of entries.
     fn replace_environment(&mut self, entries: &[(String, String)]) {

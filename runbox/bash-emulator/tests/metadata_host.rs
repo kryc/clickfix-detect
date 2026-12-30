@@ -70,6 +70,31 @@ impl Host for HostWithoutMetadata {
 }
 
 #[test]
+fn default_environment_snapshots_preserve_cooperative_isolation() {
+    let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits::default()));
+    host.set_environment("TEST", "outer");
+    let mut execution = BashEmulator::new()
+        .start_execution(
+            "(export TEST=inner; echo \"$TEST\"); echo \"$TEST\"",
+            "bash",
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    execution.enable_cooperative_background();
+    assert!(execution.step(&mut host).unwrap().is_none());
+    host.set_environment("TEST", "changed");
+    let result = loop {
+        if let Some(result) = execution.step(&mut host).unwrap() {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, ["inner", "changed"]);
+    assert_eq!(host.environment("TEST"), Some("changed"));
+}
+
+#[test]
 fn fallback_file_redirection_keeps_its_memory_reservation() {
     let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),

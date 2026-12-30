@@ -1141,6 +1141,31 @@ fn default_process_requests_remain_deferred() {
 }
 
 #[test]
+fn environment_snapshots_isolate_writes_and_normalize_cross_platform_swaps() {
+    let mut windows = VirtualHost::new(AnalysisLimits::default());
+    windows.set_environment("Example", "original");
+    let mut snapshot = windows.snapshot_environment();
+    windows.set_environment("EXAMPLE", "changed");
+    windows.swap_environment(&mut snapshot);
+    assert_eq!(windows.environment("example"), Some("original"));
+    windows.swap_environment(&mut snapshot);
+    assert_eq!(windows.environment("example"), Some("changed"));
+
+    let mut linux = VirtualHost::linux(AnalysisLimits::default());
+    linux.set_environment("MixedCase", "linux");
+    let mut foreign = linux.snapshot_environment();
+    windows.swap_environment(&mut foreign);
+    assert_eq!(windows.environment("mixedcase"), Some("linux"));
+    windows.swap_environment(&mut foreign);
+    assert_eq!(windows.environment("example"), Some("changed"));
+    assert_eq!(windows.environment("mixedcase"), None);
+
+    let mut supplied = EnvironmentSnapshot::from_entries(vec![("Custom".into(), "value".into())]);
+    windows.swap_environment(&mut supplied);
+    assert_eq!(windows.environment("CUSTOM"), Some("value"));
+}
+
+#[test]
 fn process_handoffs_preserve_queued_launch_environments() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.set_environment("TEST", "host");

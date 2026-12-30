@@ -1,13 +1,13 @@
 use super::{
     content, display_path_for, memory, probe_format, script_extension_supported, sha256_hex,
     AnalysisLimits, Arc, Artifact, ArtifactKind, BTreeMap, CausalEdge, CausalEntity,
-    CausalRelation, ClockSource, DisplacedFile, Engine, EventKind, ExecutionCounter, Host,
-    HostError, HostPlatform, NetworkIntent, NetworkRequest, NetworkResponse, Observable,
-    ObservableKind, Ordering, OrphanedFile, ProcessId, ProcessIntent, ProcessState, RandomSource,
-    ReadHandleState, RetentionLimit, ScriptSignatureInspection, TraceEvent, VirtualDirectory,
-    VirtualDirectoryAttributes, VirtualFile, VirtualFileAttributes, VirtualHost, VirtualReadHandle,
-    VirtualReadLease, VirtualTime, VirtualTimestamps, VirtualVolume, VirtualWriteHandle,
-    VirtualWriteLease, WriteHandleState,
+    CausalRelation, ClockSource, DisplacedFile, Engine, EnvironmentSnapshot, EventKind,
+    ExecutionCounter, Host, HostError, HostPlatform, NetworkIntent, NetworkRequest,
+    NetworkResponse, Observable, ObservableKind, Ordering, OrphanedFile, ProcessId, ProcessIntent,
+    ProcessState, RandomSource, ReadHandleState, RetentionLimit, ScriptSignatureInspection,
+    TraceEvent, VirtualDirectory, VirtualDirectoryAttributes, VirtualFile, VirtualFileAttributes,
+    VirtualHost, VirtualReadHandle, VirtualReadLease, VirtualTime, VirtualTimestamps,
+    VirtualVolume, VirtualWriteHandle, VirtualWriteLease, WriteHandleState,
 };
 
 pub(super) fn read_file_staging(
@@ -1713,6 +1713,23 @@ impl Host for VirtualHost {
             .iter()
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect()
+    }
+
+    fn snapshot_environment(&self) -> EnvironmentSnapshot {
+        EnvironmentSnapshot {
+            entries: Arc::clone(self.current_environment()),
+            platform: Some(self.platform),
+        }
+    }
+
+    fn swap_environment(&mut self, snapshot: &mut EnvironmentSnapshot) {
+        if snapshot.platform == Some(self.platform) {
+            std::mem::swap(self.current_environment_handle_mut(), &mut snapshot.entries);
+        } else {
+            let current = self.snapshot_environment();
+            self.replace_environment(&snapshot.entries());
+            *snapshot = current;
+        }
     }
 
     fn remove_environment(&mut self, name: &str) -> bool {

@@ -286,7 +286,7 @@ impl Runbox {
         depth: usize,
     ) -> Result<Outcome, RunboxError> {
         let result = execution.step(self)?;
-        for background in execution.take_background() {
+        for mut background in execution.take_background() {
             let Some(scope) = self.host.fork_execution_scope() else {
                 return Err(RunboxError::SchedulerState);
             };
@@ -300,10 +300,9 @@ impl Runbox {
                 current_directory: background.current_directory,
                 causes: Vec::new(),
             };
-            let parent_environment = self.host.environment_entries();
-            self.host.replace_environment(&background.environment);
+            self.host.swap_environment(&mut background.environment);
             let registered = self.host.register_process_request(&intent);
-            self.host.replace_environment(&parent_environment);
+            self.host.swap_environment(&mut background.environment);
             let id = registered?;
             if !self.host.begin_process(id) || !self.host.suspend_process(id) {
                 return Err(RunboxError::SchedulerState);

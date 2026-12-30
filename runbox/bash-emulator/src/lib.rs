@@ -25,8 +25,9 @@ use ast::{
     Command, ListItem, ListOperator, Pipeline, Program, RedirectKind, Redirection, SimpleCommand,
 };
 use emulator_core::{
-    CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, ProcessId,
-    ProcessIntent, ProcessState, TraceEvent, VirtualReadLease, VirtualWriteLease,
+    CausalEdge, CausalEntity, CausalRelation, Engine, EnvironmentSnapshot, EventKind, Host,
+    HostError, ProcessId, ProcessIntent, ProcessState, TraceEvent, VirtualReadLease,
+    VirtualWriteLease,
 };
 use parser::ParsedDocument;
 use runtime::{BashFunction, FlowControl, Runtime};
@@ -39,9 +40,9 @@ fn with_isolated_environment<T>(
     host: &mut dyn Host,
     operation: impl FnOnce(&mut dyn Host) -> T,
 ) -> T {
-    let before = host.environment_entries();
+    let mut before = host.snapshot_environment();
     let result = operation(host);
-    host.replace_environment(&before);
+    host.swap_environment(&mut before);
     result
 }
 
@@ -103,7 +104,7 @@ pub struct BashEmulator {
 #[derive(Debug)]
 pub struct BashExecution {
     emulator: BashEmulator,
-    environment: Option<Vec<(String, String)>>,
+    environment: Option<EnvironmentSnapshot>,
     document: ParsedDocument,
     next_item: usize,
     aggregate: CommandOutput,
@@ -196,7 +197,7 @@ struct FunctionContinuation {
 struct PipelineContinuation {
     remaining: std::vec::IntoIter<Command>,
     previous_causes: Vec<CausalEntity>,
-    environment: Vec<(String, String)>,
+    environment: EnvironmentSnapshot,
     stderr: CommandOutput,
     stage: usize,
 }
@@ -247,7 +248,7 @@ pub struct BashBackground {
     pub command: String,
     pub current_directory: String,
     /// Environment inherited when the job was launched.
-    pub environment: Vec<(String, String)>,
+    pub environment: EnvironmentSnapshot,
     pub execution: BashExecution,
 }
 
@@ -372,12 +373,11 @@ impl BashExecution {
     ///
     /// Returns an error when a command or configured host limit fails.
     pub fn step(&mut self, host: &mut dyn Host) -> Result<Option<BashResult>, BashError> {
-        if let Some(environment) = self.environment.take() {
-            let parent = host.environment_entries();
-            host.replace_environment(&environment);
+        if let Some(mut environment) = self.environment.take() {
+            host.swap_environment(&mut environment);
             let result = self.step_inner(host);
-            self.environment = Some(host.environment_entries());
-            host.replace_environment(&parent);
+            host.swap_environment(&mut environment);
+            self.environment = Some(environment);
             return result;
         }
         self.step_inner(host)
@@ -535,7 +535,7 @@ impl BashExecution {
         }
         let items = self.document.program().items[self.next_item..=end].to_vec();
         self.next_item = end + 1;
-        self.spawn_background(items, host.environment_entries());
+        self.spawn_background(items, host.snapshot_environment());
         self.aggregate.code = 0;
         self.emulator.runtime.last_status = 0;
         Ok(())
@@ -561,7 +561,7 @@ impl BashExecution {
         }
     }
 
-    fn spawn_background(&mut self, mut items: Vec<ListItem>, environment: Vec<(String, String)>) {
+    fn spawn_background(&mut self, mut items: Vec<ListItem>, environment: EnvironmentSnapshot) {
         let span = items
             .first()
             .and_then(|item| item.pipeline.span)

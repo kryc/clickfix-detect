@@ -28,7 +28,8 @@ host's environment is unchanged when they exit. Bash subshells, pipeline
 stages, and command/process substitutions isolate their environments;
 cooperative stages retain their own values between slices and inherit the
 pipeline's launch environment. Background jobs inherit the environment at
-launch.
+launch. `VirtualHost` uses copy-on-write environment snapshots; other `Host`
+implementations can use the provided snapshot and swap defaults.
 External schedulers can use `VirtualHost::pop_process_handoff` or
 `take_process_handoffs` to obtain queued intents together with their captured
 launch environments. The older intent-only methods do not include environments.

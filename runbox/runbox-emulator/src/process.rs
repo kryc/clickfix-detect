@@ -629,6 +629,14 @@ impl Host for Runbox {
         self.host.environment_entries()
     }
 
+    fn snapshot_environment(&self) -> emulator_core::EnvironmentSnapshot {
+        self.host.snapshot_environment()
+    }
+
+    fn swap_environment(&mut self, snapshot: &mut emulator_core::EnvironmentSnapshot) {
+        self.host.swap_environment(snapshot);
+    }
+
     fn remove_environment(&mut self, name: &str) -> bool {
         self.host.remove_environment(name)
     }

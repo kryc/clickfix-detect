@@ -179,7 +179,7 @@ impl BashExecution {
             let mut execution = self.group_execution(emulator, body);
             execution.depth = self.depth.saturating_add(2);
             if subshell {
-                execution.environment = Some(host.environment_entries());
+                execution.environment = Some(host.snapshot_environment());
             }
             self.group = Some(ActiveGroup {
                 execution: Box::new(execution),
@@ -333,7 +333,7 @@ impl BashExecution {
         };
         let mut execution = self.group_execution(emulator, body);
         if subshell {
-            execution.environment = Some(host.environment_entries());
+            execution.environment = Some(host.snapshot_environment());
         }
         self.group = Some(ActiveGroup {
             execution: Box::new(execution),

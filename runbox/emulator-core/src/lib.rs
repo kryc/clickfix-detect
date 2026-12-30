@@ -16,6 +16,7 @@ fn allocate_virtual_handle_id() -> Result<u64, HostError> {
 }
 
 pub mod content;
+mod environment;
 pub mod event_log;
 mod events;
 pub mod evidence;
@@ -40,6 +41,7 @@ pub use binary_inspector::{
     BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator, BinaryIndicatorKind, BinaryKind,
     BinarySection, InspectionStatus,
 };
+pub use environment::EnvironmentSnapshot;
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use host::{with_execution, Host};
 pub use network::{
@@ -1023,14 +1025,17 @@ impl VirtualHost {
     }
 
     fn current_environment_mut(&mut self) -> &mut BTreeMap<String, String> {
-        let environment = if let Some(id) = self.active_processes.last() {
+        Arc::make_mut(self.current_environment_handle_mut())
+    }
+
+    fn current_environment_handle_mut(&mut self) -> &mut Arc<BTreeMap<String, String>> {
+        if let Some(id) = self.active_processes.last() {
             self.process_environments
                 .get_mut(id)
                 .expect("active process has an environment")
         } else {
             &mut self.environment
-        };
-        Arc::make_mut(environment)
+        }
     }
 
     const fn path_separator(&self) -> char {

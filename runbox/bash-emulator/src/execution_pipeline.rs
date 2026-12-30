@@ -12,7 +12,7 @@ impl BashExecution {
         let first = remaining.next().expect("pipeline has stages");
         let mut emulator = self.emulator.clone();
         emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
-        let environment = host.environment_entries();
+        let environment = host.snapshot_environment();
         let mut execution = self.pipeline_stage(emulator, first);
         execution.environment = Some(environment.clone());
         self.group = Some(ActiveGroup {
