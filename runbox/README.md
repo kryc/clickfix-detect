@@ -7,6 +7,8 @@ independent of the ClickFix workspace.
 From this directory, run `cargo test --locked --workspace --all-targets` to
 test Runbox, or `cargo run -p runbox-emulator` to start its interactive shell.
 Bounded-stack subprocess tests verify that their selected child test actually ran.
+PowerShell repetition and array-concatenation helpers live in
+`powershell-emulator/src/engine_operators/repetition.rs`.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 `Host::move_file` and `Host::finish_file_move` retain replaced file content as
