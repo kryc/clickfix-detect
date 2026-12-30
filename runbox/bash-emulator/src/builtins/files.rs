@@ -1217,20 +1217,25 @@ pub(super) fn chmod(
             continue;
         }
         let path = emulator.runtime.resolve_access_path(path);
-        let update =
-            match emulator_core::permissions::apply_to_path(host, &path, mode, Engine::Bash, depth)
-            {
-                Ok(update) => update,
-                Err(HostError::AccessDenied) => {
-                    errors.push(format!("chmod: {path}: Permission denied"));
-                    continue;
-                }
-                Err(HostError::NotDirectory) => {
-                    errors.push(format!("chmod: {path}: Not a directory"));
-                    continue;
-                }
-                Err(error) => return Err(error.into()),
-            };
+        let update = match emulator_core::permissions::apply_to_path_with_umask(
+            host,
+            &path,
+            mode,
+            0o022,
+            Engine::Bash,
+            depth,
+        ) {
+            Ok(update) => update,
+            Err(HostError::AccessDenied) => {
+                errors.push(format!("chmod: {path}: Permission denied"));
+                continue;
+            }
+            Err(HostError::NotDirectory) => {
+                errors.push(format!("chmod: {path}: Not a directory"));
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
         match update {
             emulator_core::permissions::ModeUpdate::Applied => {}
             emulator_core::permissions::ModeUpdate::Invalid => {

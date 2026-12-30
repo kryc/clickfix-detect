@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn chmod_omitted_classes_obey_default_umask_through_dispatch() {
+    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = if macos {
+            Runbox::new_macos(AnalysisLimits::default())
+        } else {
+            Runbox::new_linux(AnalysisLimits::default())
+        };
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"data")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/file", 0)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "/usr/bin/chmod".into(),
+            args: vec!["+w".into(), "/tmp/file".into()],
+            command_line: "chmod +w /tmp/file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/file"), Some(0o200));
+    }
+}
+
+#[test]
 fn bash_child_inherits_stdin_bytes_and_newline_fidelity() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     for input in [&b"abc"[..], &b"abc\n"[..], &b"\0\xff\n"[..], &b""[..]] {

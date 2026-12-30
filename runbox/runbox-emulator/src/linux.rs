@@ -701,10 +701,11 @@ impl Runbox {
         let mut errors = Vec::new();
         for path in &intent.args[1..] {
             let path = resolve_linux_access_path(&current_directory, path);
-            let update = match emulator_core::permissions::apply_to_path(
+            let update = match emulator_core::permissions::apply_to_path_with_umask(
                 &mut self.host,
                 &path,
                 mode,
+                0o022,
                 Engine::Bash,
                 intent.depth,
             ) {

@@ -777,6 +777,45 @@ fn ls_lists_virtual_files_without_runbox_on_linux() {
 }
 
 #[test]
+fn chmod_omitted_classes_obey_default_umask() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let mut bash = BashEmulator::new();
+    for (command, expected) in [
+        ("chmod 000 /tmp/file; chmod +w /tmp/file", 0o200),
+        ("chmod 777 /tmp/file; chmod -w /tmp/file", 0o577),
+        ("chmod 777 /tmp/file; chmod =rw /tmp/file", 0o666),
+        ("chmod 000 /tmp/file; chmod a+w /tmp/file", 0o222),
+    ] {
+        assert_eq!(bash.emulate(command, &mut host, 0).unwrap().exit_code, 0);
+        assert_eq!(
+            host.virtual_file_mode("/tmp/file"),
+            Some(expected),
+            "{command}"
+        );
+    }
+    assert_eq!(
+        bash.emulate("chmod 000 /tmp/dir; chmod +w /tmp/dir", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o200));
+
+    let mut macos = VirtualHost::macos(AnalysisLimits::default());
+    macos.add_virtual_file("/tmp/file", b"data").unwrap();
+    assert_eq!(
+        BashEmulator::new()
+            .emulate("chmod 777 /tmp/file; chmod =rw /tmp/file", &mut macos, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(macos.virtual_file_mode("/tmp/file"), Some(0o644));
+}
+
+#[test]
 fn chmod_updates_numeric_and_symbolic_file_permissions() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/tool", b"script").unwrap();

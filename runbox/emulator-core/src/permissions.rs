@@ -1,6 +1,6 @@
 //! POSIX file-mode operations shared by shell models.
 
-use crate::{Engine, Host, HostError};
+use crate::{Engine, Host, HostError, HostPlatform};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeUpdate {
@@ -22,9 +22,28 @@ pub fn apply_to_path(
     engine: Engine,
     depth: usize,
 ) -> Result<ModeUpdate, HostError> {
+    apply_to_path_with_umask(host, path, specification, 0, engine, depth)
+}
+
+/// Applies a mode using `umask` for symbolic clauses with no class specified.
+///
+/// # Errors
+///
+/// Returns path traversal or host resource-limit errors.
+pub fn apply_to_path_with_umask(
+    host: &mut dyn Host,
+    path: &str,
+    specification: &str,
+    umask: u16,
+    engine: Engine,
+    depth: usize,
+) -> Result<ModeUpdate, HostError> {
+    if umask > 0o777 {
+        return Ok(ModeUpdate::Invalid);
+    }
     host.check_path_search(path)?;
     if host.file_mode(path).is_some() || !host.directory_exists(path) {
-        return apply_to_file(host, path, specification, engine, depth);
+        return apply_to_file_with_umask(host, path, specification, umask, engine, depth);
     }
     if apply_mode(0, specification).is_none() {
         return Ok(ModeUpdate::Invalid);
@@ -32,7 +51,13 @@ pub fn apply_to_path(
     let Some(current) = host.directory_mode(path) else {
         return Ok(ModeUpdate::Unsupported);
     };
-    let Some(mode) = apply_mode_for_path(current, specification, true) else {
+    let Some(mode) = apply_mode_for_path(
+        current,
+        specification,
+        true,
+        umask,
+        host.platform() == HostPlatform::Linux,
+    ) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_directory_mode(path, mode, engine, depth)? {
@@ -54,6 +79,17 @@ pub fn apply_to_file(
     engine: Engine,
     depth: usize,
 ) -> Result<ModeUpdate, HostError> {
+    apply_to_file_with_umask(host, path, specification, 0, engine, depth)
+}
+
+fn apply_to_file_with_umask(
+    host: &mut dyn Host,
+    path: &str,
+    specification: &str,
+    umask: u16,
+    engine: Engine,
+    depth: usize,
+) -> Result<ModeUpdate, HostError> {
     host.check_path_search(path)?;
     if apply_mode(0, specification).is_none() {
         return Ok(ModeUpdate::Invalid);
@@ -67,7 +103,13 @@ pub fn apply_to_file(
             },
         );
     };
-    let Some(mode) = apply_mode(current, specification) else {
+    let Some(mode) = apply_mode_for_path(
+        current,
+        specification,
+        false,
+        umask,
+        host.platform() == HostPlatform::Linux,
+    ) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_file_mode(path, mode, engine, depth)? {
@@ -82,10 +124,16 @@ pub fn apply_to_file(
 /// An omitted class applies to all classes; an emulated umask is not modeled.
 #[must_use]
 pub fn apply_mode(current: u16, specification: &str) -> Option<u16> {
-    apply_mode_for_path(current, specification, false)
+    apply_mode_for_path(current, specification, false, 0, false)
 }
 
-fn apply_mode_for_path(current: u16, specification: &str, directory: bool) -> Option<u16> {
+fn apply_mode_for_path(
+    current: u16,
+    specification: &str,
+    directory: bool,
+    umask: u16,
+    preserve_masked_on_assignment: bool,
+) -> Option<u16> {
     if specification.is_empty() || current > 0o7777 {
         return None;
     }
@@ -111,7 +159,8 @@ fn apply_mode_for_path(current: u16, specification: &str, directory: bool) -> Op
             classes |= class;
             index += 1;
         }
-        if classes == 0 {
+        let omitted_classes = classes == 0;
+        if omitted_classes {
             classes = 0b111;
         }
         if index == bytes.len() {
@@ -127,10 +176,16 @@ fn apply_mode_for_path(current: u16, specification: &str, directory: bool) -> Op
             while index < bytes.len() && !matches!(bytes[index], b'+' | b'-' | b'=') {
                 index += 1;
             }
-            let bits = symbolic_bits(mode, classes, &bytes[start..index], conditional_execute)?;
-            let mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
+            let mut bits = symbolic_bits(mode, classes, &bytes[start..index], conditional_execute)?;
+            if omitted_classes {
+                bits &= !umask;
+            }
+            let mut mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
                 | (if classes & 0b010 != 0 { 0o2070 } else { 0 })
                 | (if classes & 0b001 != 0 { 0o1007 } else { 0 });
+            if omitted_classes && preserve_masked_on_assignment {
+                mask &= !umask;
+            }
             mode = match operation {
                 b'+' => mode | bits,
                 b'-' => mode & !bits,
@@ -203,8 +258,32 @@ fn symbolic_bits(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_mode, apply_to_path, ModeUpdate};
+    use super::{apply_mode, apply_to_path, apply_to_path_with_umask, ModeUpdate};
     use crate::{AnalysisLimits, Engine, VirtualHost};
+
+    #[test]
+    fn omitted_classes_apply_umask_without_masking_special_bits() {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/file", b"").unwrap();
+        host.set_virtual_file_mode("/tmp/file", 0).unwrap();
+        assert_eq!(
+            apply_to_path_with_umask(&mut host, "/tmp/file", "+wst", 0o077, Engine::Bash, 0)
+                .unwrap(),
+            ModeUpdate::Applied
+        );
+        assert_eq!(host.virtual_file_mode("/tmp/file"), Some(0o7200));
+        assert_eq!(
+            apply_to_path_with_umask(&mut host, "/tmp/file", "a+w", 0o077, Engine::Bash, 0)
+                .unwrap(),
+            ModeUpdate::Applied
+        );
+        assert_eq!(host.virtual_file_mode("/tmp/file"), Some(0o7222));
+        assert_eq!(
+            apply_to_path_with_umask(&mut host, "/tmp/file", "+x", 0o1000, Engine::Bash, 0)
+                .unwrap(),
+            ModeUpdate::Invalid
+        );
+    }
 
     #[test]
     fn conditional_execute_uses_original_mode_and_directory_type() {
