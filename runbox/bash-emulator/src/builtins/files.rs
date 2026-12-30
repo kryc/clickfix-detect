@@ -1,12 +1,13 @@
-use super::{failure, line, success};
+use super::{failure, success};
 use crate::{BashEmulator, BashError, CommandOutput};
 use base64::Engine as _;
-use emulator_core::memory::{read_bounded_reserved, BoundedReadError};
+use emulator_core::memory::{read_bounded_reserved, BoundedReadError, MemoryReservation};
 use emulator_core::{
     ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine, EventKind, Host, HostError,
     TraceEvent,
 };
 use flate2::read::GzDecoder;
+use std::borrow::Cow;
 
 pub(super) fn mkdir(
     emulator: &BashEmulator,
@@ -443,47 +444,135 @@ fn read_utility_file(
     Ok(Err(failure(format!("{command}: {path}: {reason}"))))
 }
 
-pub(super) fn base64_command(
-    emulator: &BashEmulator,
-    arguments: &[String],
-    raw_input: Option<&[u8]>,
-    input_causes: &[CausalEntity],
+type ReservedUtilityFile = (Vec<u8>, Option<MemoryReservation>);
+type UtilityFileResult = Result<ReservedUtilityFile, CommandOutput>;
+
+fn read_utility_file_reserved(
+    host: &mut dyn Host,
+    command: &str,
+    path: &str,
+    missing: &str,
+    depth: usize,
+) -> Result<UtilityFileResult, BashError> {
+    let fallback = match host.try_read_file_reserved(path, Engine::Bash, depth) {
+        Ok(Some(result)) => return Ok(Ok(result)),
+        Ok(None) => return Ok(Err(failure(format!("{command}: {path}: {missing}")))),
+        Err(HostError::UnsupportedOperation) => {
+            match host.try_read_file(path, Engine::Bash, depth) {
+                Ok(bytes) => bytes,
+                Err(HostError::AccessDenied) => {
+                    return Ok(Err(failure(format!(
+                        "{command}: {path}: Permission denied"
+                    ))));
+                }
+                Err(HostError::NotDirectory) => {
+                    return Ok(Err(failure(format!("{command}: {path}: Not a directory"))));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(HostError::AccessDenied) => {
+            return Ok(Err(failure(format!(
+                "{command}: {path}: Permission denied"
+            ))));
+        }
+        Err(HostError::NotDirectory) => {
+            return Ok(Err(failure(format!("{command}: {path}: Not a directory"))));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let Some(bytes) = fallback else {
+        return Ok(Err(failure(format!("{command}: {path}: {missing}"))));
+    };
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes.capacity()))
+        .transpose()
+        .map_err(|_| {
+            host.record_resource_limit(Engine::Bash, depth, "base64 input memory limit reached");
+            HostError::MemoryLimit
+        })?;
+    Ok(Ok((bytes, reservation)))
+}
+
+fn base64_memory_error(host: &mut dyn Host, depth: usize) -> BashError {
+    host.record_resource_limit(Engine::Bash, depth, "base64 output memory limit reached");
+    HostError::MemoryLimit.into()
+}
+
+fn encode_base64_output(
+    bytes: &[u8],
+    causes: Vec<CausalEntity>,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
-    let decode = arguments
-        .iter()
-        .any(|argument| matches!(argument.as_str(), "-d" | "-D" | "--decode"));
-    let file = arguments.iter().find(|argument| !argument.starts_with('-'));
-    let (bytes, causes) = if let Some(path) = file {
-        let path = emulator.runtime.resolve_access_path(path);
-        let bytes =
-            match read_utility_file(host, "base64", &path, "No such file or directory", depth)? {
-                Ok(bytes) => bytes,
-                Err(output) => return Ok(output),
-            };
-        (bytes, vec![CausalEntity::VirtualFile { path }])
-    } else {
-        (
-            raw_input.unwrap_or_default().to_vec(),
-            input_causes.to_vec(),
-        )
-    };
-    if !decode {
-        if bytes.is_empty() {
-            return Ok(success());
-        }
-        let mut output = line(base64::engine::general_purpose::STANDARD.encode(bytes));
-        output.causes = causes;
-        return Ok(output);
+    if bytes.is_empty() {
+        return Ok(success());
     }
-    let encoded = String::from_utf8_lossy(&bytes)
+    let encoded_len = bytes
+        .len()
+        .checked_add(2)
+        .and_then(|length| length.checked_div(3))
+        .and_then(|length| length.checked_mul(4))
+        .ok_or_else(|| base64_memory_error(host, depth))?;
+    let output_budget = encoded_len
+        .checked_add(std::mem::size_of::<String>())
+        .ok_or_else(|| base64_memory_error(host, depth))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(output_budget))
+        .transpose()
+        .map_err(|_| base64_memory_error(host, depth))?;
+    let mut encoded = Vec::new();
+    encoded
+        .try_reserve_exact(encoded_len)
+        .map_err(|_| base64_memory_error(host, depth))?;
+    if let Some(reservation) = &mut reservation {
+        reservation
+            .grow(encoded.capacity().saturating_sub(encoded_len))
+            .map_err(|_| base64_memory_error(host, depth))?;
+    }
+    encoded.resize(encoded_len, 0);
+    let written = match base64::engine::general_purpose::STANDARD.encode_slice(bytes, &mut encoded)
+    {
+        Ok(written) => written,
+        Err(error) => return Ok(failure(format!("base64: {error}"))),
+    };
+    encoded.truncate(written);
+    let encoded = String::from_utf8(encoded).expect("Base64 output is ASCII");
+    let mut stdout = Vec::new();
+    stdout
+        .try_reserve_exact(1)
+        .map_err(|_| base64_memory_error(host, depth))?;
+    if let Some(reservation) = &mut reservation {
+        let allocated = stdout
+            .capacity()
+            .saturating_mul(std::mem::size_of::<String>());
+        reservation
+            .grow(allocated.saturating_sub(std::mem::size_of::<String>()))
+            .map_err(|_| base64_memory_error(host, depth))?;
+    }
+    stdout.push(encoded);
+    Ok(CommandOutput {
+        stdout,
+        causes,
+        ..CommandOutput::default()
+    })
+}
+
+fn decode_base64_input(
+    bytes: &[u8],
+    causes: &[CausalEntity],
+    host: &mut dyn Host,
+    depth: usize,
+) -> CommandOutput {
+    let encoded = String::from_utf8_lossy(bytes)
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .collect::<String>();
     let decoded = match base64::engine::general_purpose::STANDARD.decode(encoded) {
         Ok(decoded) => decoded,
-        Err(error) => return Ok(failure(format!("base64: invalid input: {error}"))),
+        Err(error) => return failure(format!("base64: invalid input: {error}")),
     };
     let artifact_id = host.add_artifact(
         if std::str::from_utf8(&decoded).is_ok() {
@@ -497,7 +586,7 @@ pub(super) fn base64_command(
         depth,
     );
     let artifact = CausalEntity::Artifact { id: artifact_id };
-    for source in &causes {
+    for source in causes {
         host.add_causal_edge(CausalEdge {
             from: source.clone(),
             to: artifact.clone(),
@@ -514,7 +603,7 @@ pub(super) fn base64_command(
         )
         .with_data("decoded_bytes", decoded.len().to_string()),
     );
-    Ok(CommandOutput {
+    CommandOutput {
         stdout: String::from_utf8_lossy(&decoded)
             .lines()
             .map(str::to_owned)
@@ -522,7 +611,49 @@ pub(super) fn base64_command(
         raw_stdout: Some(decoded),
         causes: vec![artifact],
         ..CommandOutput::default()
-    })
+    }
+}
+
+pub(super) fn base64_command(
+    emulator: &BashEmulator,
+    arguments: &[String],
+    raw_input: Option<&[u8]>,
+    input_causes: &[CausalEntity],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, BashError> {
+    let decode = arguments
+        .iter()
+        .any(|argument| matches!(argument.as_str(), "-d" | "-D" | "--decode"));
+    let file = arguments.iter().find(|argument| !argument.starts_with('-'));
+    let (bytes, causes, _input_reservation) = if let Some(path) = file {
+        let path = emulator.runtime.resolve_access_path(path);
+        let (bytes, reservation) = match read_utility_file_reserved(
+            host,
+            "base64",
+            &path,
+            "No such file or directory",
+            depth,
+        )? {
+            Ok((bytes, reservation)) => (bytes, reservation),
+            Err(output) => return Ok(output),
+        };
+        (
+            Cow::Owned(bytes),
+            vec![CausalEntity::VirtualFile { path }],
+            reservation,
+        )
+    } else {
+        (
+            Cow::Borrowed(raw_input.unwrap_or_default()),
+            input_causes.to_vec(),
+            None,
+        )
+    };
+    if !decode {
+        return encode_base64_output(bytes.as_ref(), causes, host, depth);
+    }
+    Ok(decode_base64_input(bytes.as_ref(), &causes, host, depth))
 }
 
 #[allow(clippy::too_many_arguments)]

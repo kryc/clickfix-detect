@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 - Stream cooperative Bash `wc -c` pipelines with bounded memory.
 
+- Enforce the shared memory limit during Bash Base64 file encoding.
+
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
 - Group Runbox PowerShell Unicode and value-memory tests in a dedicated module.

@@ -129,6 +129,8 @@ Runbox Windows and POSIX dispatch integration tests are grouped in
 `runbox-emulator/src/tests/{windows,posix}_dispatch.rs`.
 Cooperative Bash pipelines ending in `wc -c` count bytes as they pass through
 the bounded pipe rather than retaining the full pipeline output.
+Bash Base64 file encoding uses reserved input reads and fallible, budgeted
+output allocation.
 Windows Script text-stream handling is maintained separately from COM dispatch.
 Leased and unleased text reads have separate implementations behind that dispatch.
 Text-write staging is also separated from stream dispatch.
