@@ -634,6 +634,8 @@ pub enum HostError {
     EvidenceLimit,
     #[error("accounted memory limit reached")]
     MemoryLimit,
+    #[error("output byte limit reached")]
+    OutputLimit,
     #[error(transparent)]
     ContentStorage(#[from] content::ContentStoreError),
 }

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support bounded recursive macOS xattr listing and printing.
 - Support recursive macOS xattr deletion and clearing.
 - Support recursive macOS xattr writes with an accounted traversal stack.
 - Support hexadecimal macOS xattr values with bounded conversion.

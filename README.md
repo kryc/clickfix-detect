@@ -708,9 +708,10 @@ Runbox retains named extended attributes on virtual files and directories;
 hard links share them. Their snapshots identify artifacts containing complete
 current values; replaced or removed values remain in the artifact list. Basic macOS
 `xattr` list, print, write, delete and clear operations support a single path
-and `-x` hexadecimal values; `-r` is supported for writes, deletions and
-clears. Recursive listing and printing, and symlink-specific options, are not
-modeled. Hex input must contain complete byte pairs.
+and `-x` hexadecimal values; `-r` supports recursive operation. Recursive
+output is bounded by `max_total_artifact_bytes` and fails rather than
+truncating. Symlink-specific options are not modeled. Hex input must contain
+complete byte pairs.
 `VirtualHost` also offers bounded read and write handles with independent
 positions that survive moves and deletion. Append handles write at the current
 end; sparse writes fill gaps with zero bytes. Open files replaced by a move are

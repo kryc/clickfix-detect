@@ -10,6 +10,11 @@ struct XattrNode {
     _reservation: emulator_core::memory::MemoryReservation,
 }
 
+struct XattrOutput {
+    bytes: Vec<u8>,
+    reservation: emulator_core::memory::MemoryReservation,
+}
+
 static DO_SHELL_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)do\s+shell\s+script\s+["']([^"']+)["']"#)
         .expect("valid AppleScript shell regex")
@@ -132,11 +137,7 @@ impl Runbox {
             return Ok(());
         };
         if recursive {
-            if matches!(operation, "write" | "delete" | "clear") {
-                return self.xattr_recursive_modify(intent, operation, name, value, path, hex);
-            }
-            self.unsupported_executable(intent.depth, "xattr: recursive operation is not modeled");
-            return Ok(());
+            return self.xattr_recursive(intent, operation, name, value, path, hex);
         }
         let resolved = self.resolve_launch_access_path(&intent.current_directory, path);
         let mut stdout = Vec::new();
@@ -293,7 +294,7 @@ impl Runbox {
         Ok(Some((decoded, reservation)))
     }
 
-    fn xattr_recursive_modify(
+    fn xattr_recursive(
         &mut self,
         intent: &ProcessIntent,
         operation: &str,
@@ -330,7 +331,11 @@ impl Runbox {
         }
         let root = emulator_core::normalize_posix_path(&root);
         let mut pending = Vec::new();
-        self.queue_xattr_node(&mut pending, root, false, intent.depth)?;
+        self.queue_xattr_node(&mut pending, root.clone(), false, intent.depth)?;
+        let mut output = XattrOutput {
+            bytes: Vec::new(),
+            reservation: self.reserve_xattr_memory(0, intent.depth)?,
+        };
         while let Some(node) = pending.pop() {
             self.host
                 .consume_step(Engine::Runbox, intent.depth, "traversing recursive xattr")?;
@@ -353,6 +358,27 @@ impl Runbox {
                     intent.depth,
                 ),
                 "clear" => self.clear_xattrs(&node.path, intent.depth),
+                "list" | "print" => {
+                    let display = if node.path == root {
+                        path.to_owned()
+                    } else {
+                        let suffix = node.path.strip_prefix(&root).expect("path is under root");
+                        format!(
+                            "{}/{}",
+                            path.trim_end_matches('/'),
+                            suffix.trim_start_matches('/')
+                        )
+                    };
+                    self.xattr_recursive_read(
+                        operation,
+                        &node.path,
+                        &display,
+                        name,
+                        hex,
+                        &mut output,
+                        intent.depth,
+                    )?
+                }
                 _ => unreachable!("recursive xattr operation was parsed"),
             };
             match result {
@@ -364,7 +390,100 @@ impl Runbox {
             }
             self.host.check_analysis_limit()?;
         }
-        self.finish_xattr(&[], &errors, intent.depth);
+        self.finish_xattr(&output.bytes, &errors, intent.depth);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xattr_recursive_read(
+        &mut self,
+        operation: &str,
+        target: &str,
+        display: &str,
+        name: &str,
+        hex: bool,
+        output: &mut XattrOutput,
+        depth: usize,
+    ) -> Result<Result<bool, HostError>, RunboxError> {
+        if operation == "list" {
+            let names = match self.host.list_extended_attributes(target) {
+                Ok(Some(names)) => names,
+                Ok(None) => return Ok(Ok(false)),
+                Err(error) => return Ok(Err(error)),
+            };
+            for name in names {
+                let length = display
+                    .len()
+                    .checked_add(name.len())
+                    .and_then(|n| n.checked_add(3));
+                self.reserve_xattr_output(output, length, depth)?;
+                output.bytes.extend_from_slice(display.as_bytes());
+                output.bytes.extend_from_slice(b": ");
+                output.bytes.extend_from_slice(name.as_bytes());
+                output.bytes.push(b'\n');
+            }
+            return Ok(Ok(true));
+        }
+        let value = match self.host.read_extended_attribute(target, name) {
+            Ok(Some(value)) => value,
+            Ok(None) => return Ok(Ok(false)),
+            Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
+            Err(error) => return Ok(Err(error)),
+        };
+        let _value_reservation = self.reserve_xattr_memory(value.len(), depth)?;
+        let length = if hex {
+            value
+                .len()
+                .checked_mul(3)
+                .and_then(|n| n.checked_add(value.len().div_ceil(16)))
+        } else {
+            value.len().checked_add(1)
+        }
+        .and_then(|n| n.checked_add(display.len()))
+        .and_then(|n| n.checked_add(if hex { 3 } else { 2 }));
+        self.reserve_xattr_output(output, length, depth)?;
+        output.bytes.extend_from_slice(display.as_bytes());
+        output.bytes.extend_from_slice(b": ");
+        if hex {
+            output.bytes.push(b'\n');
+        }
+        append_xattr_output(&mut output.bytes, &value, hex);
+        Ok(Ok(true))
+    }
+
+    fn reserve_xattr_output(
+        &mut self,
+        output: &mut XattrOutput,
+        additional: Option<usize>,
+        depth: usize,
+    ) -> Result<(), RunboxError> {
+        let Some(additional) = additional else {
+            return Err(self.xattr_memory_error(depth));
+        };
+        if output
+            .bytes
+            .len()
+            .checked_add(additional)
+            .is_none_or(|length| length > self.host.limits().max_total_artifact_bytes)
+        {
+            self.host.record_resource_limit(
+                Engine::Runbox,
+                depth,
+                "xattr output byte limit reached",
+            );
+            return Err(HostError::OutputLimit.into());
+        }
+        let accounted = additional
+            .checked_mul(2)
+            .ok_or_else(|| self.xattr_memory_error(depth))?;
+        output
+            .reservation
+            .grow(accounted)
+            .map_err(|_| self.xattr_memory_error(depth))?;
+        output
+            .bytes
+            .try_reserve_exact(additional)
+            .map_err(|_| self.xattr_memory_error(depth))?;
         Ok(())
     }
 

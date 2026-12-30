@@ -320,6 +320,147 @@ fn macos_xattr_recursive_delete_and_clear_preserve_other_trees() {
 }
 
 #[test]
+fn macos_xattr_recursive_list_and_print_include_each_path() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_extended_attribute("/tmp/tree", "user.x", b"A", Engine::Runbox, 0)
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_extended_attribute("/tmp/tree/file", "user.x", b"\0\xff", Engine::Runbox, 0)
+            .unwrap();
+        for (args, stdout) in [
+            (vec!["-r", "tree"], "tree/file: user.x\ntree: user.x\n"),
+            (
+                vec!["-prx", "user.x", "tree"],
+                "tree/file: \n00 FF \ntree: \n41 \n",
+            ),
+        ] {
+            let intent = ProcessIntent {
+                program: "xattr".into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: format!("xattr {}", args.join(" ")),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"unread".to_vec(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, 0, "{args:?}");
+            assert_eq!(result.stdout, stdout.as_bytes(), "{args:?}");
+            assert_eq!(result.stdin_consumed, Some(0));
+        }
+    }
+}
+
+#[test]
+fn macos_xattr_recursive_print_reports_missing_values_without_losing_output() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/tree/file", b"")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_extended_attribute("/tmp/tree/file", "x", b"\0\xff", Engine::Runbox, 0)
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["-pr".into(), "x".into(), "tree".into()],
+            command_line: "xattr -pr x tree".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stdout, b"tree/file: \0\xff\n");
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("/tmp/tree")));
+}
+
+#[test]
+fn macos_xattr_recursive_output_obeys_byte_limit() {
+    let expected = b"tree/file: x\ntree: x\n";
+    for (limit, succeeds, scheduled) in [
+        (expected.len() - 1, false, false),
+        (expected.len(), true, false),
+        (expected.len() - 1, false, true),
+        (expected.len(), true, true),
+    ] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits {
+            max_total_artifact_bytes: limit,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/file", b"")
+            .unwrap();
+        for path in ["/tmp/tree", "/tmp/tree/file"] {
+            runbox
+                .host_mut()
+                .set_extended_attribute(path, "x", b"v", Engine::Runbox, 0)
+                .unwrap();
+        }
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["-r".into(), "tree".into()],
+            command_line: "xattr -r tree".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            let result = runbox.run_next_process_slice();
+            if succeeds {
+                assert_eq!(result.unwrap().unwrap().result.unwrap().stdout, expected);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(RunboxError::Host(emulator_core::HostError::OutputLimit))
+                ));
+            }
+        } else {
+            let result = runbox.process_request(intent);
+            if succeeds {
+                assert_eq!(result.unwrap().unwrap().stdout, expected);
+            } else {
+                assert!(matches!(result, Err(emulator_core::HostError::OutputLimit)));
+            }
+        }
+        if !succeeds {
+            assert!(runbox.host().snapshot().limits_reached > 0);
+        }
+    }
+}
+
+#[test]
 fn macos_xattr_round_trips_attributes_on_files_and_directories() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());

@@ -12,9 +12,10 @@ Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports
 single-path list, print, write, delete and clear operations, including `-x`
-hexadecimal values, and recursive writes, deletions and clears with `-r`. Hex
-input must contain complete byte pairs; recursive listing and printing, and
-symlink-specific options, remain unsupported.
+hexadecimal values, and recursive operations with `-r`. Hex input must contain
+complete byte pairs; symlink-specific options remain unsupported. Recursive
+output is bounded by `max_total_artifact_bytes` and reports a limit error
+instead of truncating.
 Recursive traversal accounts its pending stack, but directory-enumeration
 temporary allocations are not yet accounted.
 
