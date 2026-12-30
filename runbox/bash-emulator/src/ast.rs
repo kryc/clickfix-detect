@@ -1,4 +1,5 @@
 use crate::tokenizer::Span;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Program {
@@ -64,7 +65,7 @@ pub(crate) enum Command {
         expression: String,
     },
     Group {
-        body: Program,
+        body: Arc<Program>,
         subshell: bool,
     },
     Redirected {

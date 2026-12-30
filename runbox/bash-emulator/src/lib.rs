@@ -1,6 +1,7 @@
 mod ast;
 mod builtins;
 mod compound;
+mod execution_group;
 mod execution_wait;
 mod expansion;
 mod parser;
@@ -78,7 +79,7 @@ pub struct BashEmulator {
     pipe_causes: Vec<CausalEntity>,
 }
 
-/// A Bash submission that can yield between top-level pipelines.
+/// A Bash submission that can yield between pipelines.
 #[derive(Debug)]
 pub struct BashExecution {
     emulator: BashEmulator,
@@ -91,6 +92,7 @@ pub struct BashExecution {
     failed: bool,
     cooperative_background: bool,
     background: Vec<BashBackground>,
+    group: Option<Box<BashExecution>>,
     waiting: Option<WaitRequest>,
     wait_variable: Option<String>,
     wait_input: Option<RedirectInput>,
@@ -269,13 +271,19 @@ impl BashExecution {
 
     /// Record the process identifier assigned to the most recent background job.
     pub fn set_last_background_pid(&mut self, pid: u64) {
+        if let Some(group) = &mut self.group {
+            group.set_last_background_pid(pid);
+            return;
+        }
         self.emulator.runtime.last_background_pid = Some(pid);
         self.emulator.runtime.background_jobs.push(pid);
     }
 
-    /// Run at most one top-level pipeline, returning a result when complete.
+    /// Run at most one pipeline, returning a result when complete.
     ///
-    /// Compound commands and individual pipeline stages still run to completion.
+    /// With cooperative background enabled, unredirected standalone brace
+    /// groups can yield within their bodies. Other compound commands and
+    /// individual pipeline stages still run to completion.
     ///
     /// # Errors
     ///
@@ -286,6 +294,9 @@ impl BashExecution {
         }
         if let Some(result) = &self.result {
             return Ok(Some(result.clone()));
+        }
+        if !self.resume_group(host)? {
+            return Ok(None);
         }
         if self.waiting.is_some() {
             if let Err(error) = host.check_analysis_limit() {
@@ -305,17 +316,7 @@ impl BashExecution {
                 break;
             }
             if let Some(end) = self.background_list_end() {
-                if let Err(error) =
-                    host.consume_step(Engine::Bash, self.depth, "scheduling background pipeline")
-                {
-                    self.failed = true;
-                    return Err(error.into());
-                }
-                let items = self.document.program().items[self.next_item..=end].to_vec();
-                self.next_item = end + 1;
-                self.spawn_background(items);
-                self.aggregate.code = 0;
-                self.emulator.runtime.last_status = 0;
+                self.schedule_background(end, host)?;
                 if self.next_item < self.document.program().items.len() {
                     return Ok(None);
                 }
@@ -336,6 +337,16 @@ impl BashExecution {
             };
             if !should_run {
                 continue;
+            }
+            if let Some(group) = self.cooperative_group(item) {
+                self.start_group(group, host)?;
+                if !self.step_group(host)?
+                    || (self.next_item < self.document.program().items.len()
+                        && matches!(self.emulator.runtime.flow, FlowControl::None))
+                {
+                    return Ok(None);
+                }
+                break;
             }
             if let Some(command) = self.cooperative_wait_command(&item.pipeline) {
                 if let Err(error) = self.start_wait(&command, host) {
@@ -421,8 +432,26 @@ impl BashExecution {
         items[end].background.then_some(end)
     }
 
+    fn schedule_background(&mut self, end: usize, host: &mut dyn Host) -> Result<(), BashError> {
+        if let Err(error) =
+            host.consume_step(Engine::Bash, self.depth, "scheduling background pipeline")
+        {
+            self.failed = true;
+            return Err(error.into());
+        }
+        let items = self.document.program().items[self.next_item..=end].to_vec();
+        self.next_item = end + 1;
+        self.spawn_background(items);
+        self.aggregate.code = 0;
+        self.emulator.runtime.last_status = 0;
+        Ok(())
+    }
+
     /// Abandon execution and close any redirections held across a suspension.
     pub fn cancel(mut self, host: &mut dyn Host) {
+        if let Some(group) = self.group.take() {
+            group.cancel(host);
+        }
         self.close_wait_redirections(host);
     }
 
@@ -467,6 +496,7 @@ impl BashExecution {
                 failed: false,
                 cooperative_background: true,
                 background: Vec::new(),
+                group: None,
                 waiting: None,
                 wait_variable: None,
                 wait_input: None,
@@ -478,7 +508,8 @@ impl BashExecution {
     /// Recover the emulator state, abandoning any remaining commands.
     #[must_use]
     pub fn into_emulator(self) -> BashEmulator {
-        self.emulator
+        self.group
+            .map_or(self.emulator, |group| group.into_emulator())
     }
 }
 
@@ -566,6 +597,7 @@ impl BashEmulator {
             failed: false,
             cooperative_background: false,
             background: Vec::new(),
+            group: None,
             waiting: None,
             wait_variable: None,
             wait_input: None,

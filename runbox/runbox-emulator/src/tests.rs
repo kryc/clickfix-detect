@@ -8142,6 +8142,128 @@ fn cooperative_slices_interleave_preserve_output_and_child_parentage() {
 }
 
 #[test]
+fn cooperative_slices_yield_inside_bash_brace_groups() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A >> /tmp/order; printf C >> /tmp/order; }; echo done",
+        ))
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "printf B >> /tmp/order; printf D >> /tmp/order",
+        ))
+        .unwrap();
+
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/order", Engine::Runbox, 0),
+        Some(b"A".to_vec())
+    );
+    let second = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(second.result.is_none());
+    assert_ne!(first.id, second.id);
+    assert_eq!(
+        runbox.run_next_process_slice().unwrap().unwrap().id,
+        first.id
+    );
+    assert_eq!(
+        runbox.run_next_process_slice().unwrap().unwrap().id,
+        second.id
+    );
+    assert_eq!(
+        runbox.host_mut().read_file("/tmp/order", Engine::Runbox, 0),
+        Some(b"ABCD".to_vec())
+    );
+    let completed = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(completed.id, first.id);
+    assert_eq!(completed.result.unwrap().stdout, b"done\n");
+}
+
+#[test]
+fn cooperative_bash_groups_preserve_shell_state_and_wait_for_children() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ value=outer; { value=inner; echo nested; }; \
+             printf child > /tmp/group-child & wait; echo $?; false; } \
+             || echo recovered; echo \"$value\"; cat /tmp/group-child",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    let result = result.unwrap();
+    assert_eq!(result.stdout, b"nested\n0\nrecovered\ninner\nchild");
+    assert_eq!(result.exit_code, 0);
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .any(|process| process.parent == Some(parent)));
+}
+
+#[test]
+fn cooperative_bash_groups_preserve_status_and_stdin() {
+    for (script, input, expected, consumed) in [
+        (
+            "{ false && echo wrong; }; echo $?",
+            b"".as_slice(),
+            b"1\n".as_slice(),
+            0,
+        ),
+        ("false && { echo wrong; }; echo done", b"", b"done\n", 0),
+        (
+            r#"{ read -r value; printf '<%s>' "$value"; }; printf end"#,
+            b"one\nrest\n",
+            b"<one>end",
+            4,
+        ),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let mut intent = scheduled_bash(script);
+            intent.stdin = input.to_vec();
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected, "{script}, scheduled={scheduled}");
+            assert_eq!(result.stdin_consumed, Some(consumed), "{script}");
+        }
+    }
+}
+
+#[test]
+fn interrupted_bash_group_releases_nested_wait_redirection() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ true && true && true && true & wait > /tmp/group-wait; }",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    runbox.run_next_process_slice().unwrap().unwrap();
+    let waiting = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(waiting.id, parent);
+    assert!(waiting.result.is_none());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
+    assert!(runbox.interrupt_suspended_process(parent).unwrap());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn cooperative_slices_retain_per_process_budgets_and_pending_work() {
     use emulator_core::ProcessState;
 

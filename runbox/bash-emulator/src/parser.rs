@@ -45,8 +45,12 @@ impl ParsedDocument {
     }
 
     pub(crate) fn with_program(&self, program: Program) -> Self {
+        self.with_shared_program(Arc::new(program))
+    }
+
+    pub(crate) fn with_shared_program(&self, program: Arc<Program>) -> Self {
         Self {
-            program: Arc::new(program),
+            program,
             ..self.clone()
         }
     }
@@ -224,7 +228,7 @@ impl<'a> Parser<'a> {
             let body = self.parse_program_until_operator(Operator::RightBrace);
             self.consume_operator(Operator::RightBrace);
             let command = Command::Group {
-                body,
+                body: Arc::new(body),
                 subshell: false,
             };
             return Some(self.with_trailing_redirections(command));
@@ -234,7 +238,7 @@ impl<'a> Parser<'a> {
             let body = self.parse_program_until_operator(Operator::RightParen);
             self.consume_operator(Operator::RightParen);
             let command = Command::Group {
-                body,
+                body: Arc::new(body),
                 subshell: true,
             };
             return Some(self.with_trailing_redirections(command));

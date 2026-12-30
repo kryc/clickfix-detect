@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Cooperatively schedule pipelines inside standalone Bash brace groups.
 - Separate PowerShell control-flow handlers from statement dispatch.
 - Keep assignment-only invoked PowerShell scripts silent.
 - Propagate Bash metadata fallback read limits from custom hosts.
