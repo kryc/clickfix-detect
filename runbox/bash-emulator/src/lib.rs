@@ -391,7 +391,7 @@ impl BashExecution {
     /// without output redirection can yield within their bodies. Output-
     /// redirected groups containing only supported literal, unshadowed
     /// builtins also yield and write incrementally. A supported simple
-    /// producer group piped to a literal `cat > path` or `cat >> path`
+    /// producer group piped to `cat [-] > path` or `cat [-] >> path`
     /// streams through a bounded pipe within this execution. Other pipelines
     /// execute sequentially with buffered output. Individual simple commands
     /// and other compound commands remain synchronous.

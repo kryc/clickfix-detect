@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream redirected Bash `cat -` pipeline sinks.
 - Stream supported Bash producer groups into redirected `cat` through bounded pipes.
 - Preserve execution step budgets for queued child processes.
 - Clean up cooperative task resources when Runbox rejects a task launch.

@@ -14,13 +14,15 @@ impl BashExecution {
         host: &mut dyn Host,
     ) -> Result<(), BashError> {
         let stream = match self.pipeline_stream_redirections(&pipeline) {
-            Some(redirections) => match self.open_pipeline_stream(&redirections, host) {
-                Ok(stream) => Some(stream),
-                Err(error) => {
-                    self.failed = true;
-                    return Err(error);
+            Some((redirections, arguments)) => {
+                match self.open_pipeline_stream(&redirections, arguments, host) {
+                    Ok(stream) => Some(stream),
+                    Err(error) => {
+                        self.failed = true;
+                        return Err(error);
+                    }
                 }
-            },
+            }
             None => None,
         };
         let previous_causes = std::mem::take(&mut self.emulator.pipe_causes);
@@ -54,7 +56,10 @@ impl BashExecution {
         Ok(())
     }
 
-    fn pipeline_stream_redirections(&self, pipeline: &Pipeline) -> Option<Vec<Redirection>> {
+    fn pipeline_stream_redirections(
+        &self,
+        pipeline: &Pipeline,
+    ) -> Option<(Vec<Redirection>, &'static str)> {
         let [Command::Group { body, .. }, Command::Simple(sink)] = pipeline.commands.as_slice()
         else {
             return None;
@@ -64,8 +69,18 @@ impl BashExecution {
         {
             return None;
         }
-        let [word] = sink.words.as_slice() else {
-            return None;
+        let (word, arguments) = match sink.words.as_slice() {
+            [word] => (word, ""),
+            [word, argument] => {
+                let [span] = argument.fragments.as_slice() else {
+                    return None;
+                };
+                if self.document.source().get(span.start..span.end)? != "-" {
+                    return None;
+                }
+                (word, "-")
+            }
+            _ => return None,
         };
         let [span] = word.fragments.as_slice() else {
             return None;
@@ -95,12 +110,13 @@ impl BashExecution {
         {
             return None;
         }
-        Some(sink.redirections.clone())
+        Some((sink.redirections.clone(), arguments))
     }
 
     fn open_pipeline_stream(
         &mut self,
         redirections: &[Redirection],
+        arguments: &str,
         host: &mut dyn Host,
     ) -> Result<PipelineStream, BashError> {
         host.consume_step(Engine::Bash, self.depth, "executing Bash command")?;
@@ -124,7 +140,7 @@ impl BashExecution {
                             EventKind::Command,
                             "emulating Bash command cat",
                         )
-                        .with_data("arguments", ""),
+                        .with_data("arguments", arguments),
                     );
                     PipelineSink::Redirected(output)
                 }

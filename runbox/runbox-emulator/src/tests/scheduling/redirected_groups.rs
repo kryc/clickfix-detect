@@ -55,6 +55,35 @@ fn another_process_observes_streamed_pipeline_output_between_slices() {
 }
 
 #[test]
+fn pipeline_cat_stdin_operand_streams_incrementally() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf B; } | cat - > /tmp/streamed",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b"A"[..]));
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    assert!(runbox.host().snapshot().trace.iter().any(|event| {
+        event.message == "emulating Bash command cat"
+            && event.data.get("arguments").map(String::as_str) == Some("-")
+    }));
+}
+
+#[test]
 fn streamed_pipeline_preserves_binary_bytes_and_appends() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,
@@ -273,8 +302,12 @@ fn rejected_stream_pipe_does_not_truncate_destination() {
 fn unsupported_pipeline_shapes_keep_the_buffered_fallback() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
+        .host_mut()
+        .add_virtual_file("/tmp/static", b"fixed")
+        .unwrap();
+    runbox
         .process_intent(scheduled_bash(
-            "{ printf A; printf B; } | cat - > /tmp/streamed",
+            "{ printf A; printf B; } | cat /tmp/static > /tmp/streamed",
         ))
         .unwrap();
     assert!(runbox
@@ -287,7 +320,7 @@ fn unsupported_pipeline_shapes_keep_the_buffered_fallback() {
     while runbox.run_next_process_slice().unwrap().is_some() {}
     assert_eq!(
         runbox.host().virtual_file("/tmp/streamed"),
-        Some(&b"AB"[..])
+        Some(&b"fixed"[..])
     );
 
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());

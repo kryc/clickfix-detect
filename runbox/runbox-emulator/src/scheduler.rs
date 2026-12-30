@@ -259,7 +259,7 @@ impl Runbox {
     /// statements, and literal function calls without output redirection.
     /// Output-redirected groups containing only supported literal, unshadowed
     /// builtins also yield and write incrementally. A supported simple
-    /// producer group piped to a literal `cat > path` or `cat >> path`
+    /// producer group piped to `cat [-] > path` or `cat [-] >> path`
     /// streams within the Bash process. Other pipeline stages execute
     /// sequentially with buffered output. Other process models run
     /// synchronously.
