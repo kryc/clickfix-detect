@@ -1453,7 +1453,8 @@ impl Host for VirtualHost {
     }
 
     fn directory_exists(&self, path: &str) -> bool {
-        self.directories.contains_key(&self.normalize_path(path))
+        matches!(self.existing_posix_parents(path), Ok(true))
+            && self.directories.contains_key(&self.normalize_path(path))
     }
 
     fn directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
@@ -1490,6 +1491,9 @@ impl Host for VirtualHost {
         read: bool,
         search: bool,
     ) -> Result<bool, HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }
@@ -1590,6 +1594,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }

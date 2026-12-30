@@ -618,6 +618,35 @@ fn posix_redirections_do_not_write_through_missing_parent_components() {
 }
 
 #[test]
+fn posix_rm_does_not_remove_directory_through_missing_parent_components() {
+    for scheduled in [false, true] {
+        for (flag, expected) in [("-r", 1), ("-rf", 0)] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/tree/file", b"evidence")
+                .unwrap();
+            let intent = scheduled_bash(&format!("rm {flag} /tmp/missing/../tree"));
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, expected, "{flag}");
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/tree/file"),
+                Some(&b"evidence"[..])
+            );
+        }
+    }
+}
+
+#[test]
 fn posix_touch_does_not_update_metadata_through_missing_parent_components() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

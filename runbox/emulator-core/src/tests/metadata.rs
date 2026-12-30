@@ -696,6 +696,28 @@ fn posix_metadata_updates_do_not_skip_missing_parents() {
 }
 
 #[test]
+fn posix_directory_operations_do_not_skip_missing_parents() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/tree/file", b"evidence")
+            .unwrap();
+        let path = "/tmp/missing/../tree";
+        assert!(!host.directory_exists(path));
+        assert!(!host.check_directory_access(path, true, true).unwrap());
+        assert!(!host
+            .try_delete_directory(path, true, Engine::Bash, 0)
+            .unwrap());
+        assert_eq!(host.virtual_file("/tmp/tree/file"), Some(&b"evidence"[..]));
+        host.add_virtual_directory("/tmp/present").unwrap();
+        assert!(host.directory_exists("/tmp/present/../tree"));
+        assert!(host
+            .try_delete_directory("/tmp/present/../tree", true, Engine::Bash, 0)
+            .unwrap());
+        assert!(host.virtual_file("/tmp/tree/file").is_none());
+    }
+}
+
+#[test]
 fn posix_directory_attribute_writes_require_parent_search_permission() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
