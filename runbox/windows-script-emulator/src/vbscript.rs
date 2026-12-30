@@ -117,22 +117,25 @@ fn execute_range_inner(
                 depth,
             )?;
             let block_end = find_terminator(lines, index + 1, end, "next")?;
-            let values = match collection {
+            let mut values = match collection {
                 Value::Array(values) => values.lock().unwrap().clone(),
                 Value::Object(values) => values.lock().unwrap().values().cloned().collect(),
                 _ => Vec::new(),
             };
             let loop_limit = host.limits().max_loop_iterations;
-            for (iteration, value) in values.into_iter().enumerate() {
+            for iteration in 0..values.len() {
                 if iteration == loop_limit {
                     return Err(ScriptError::LoopLimit { limit: loop_limit });
                 }
+                let value = std::mem::replace(&mut values[iteration], Value::Undefined);
                 runtime.set_variable(name, value, host, depth);
                 match execute_range(lines, index + 1, block_end, runtime, host, depth)? {
                     Flow::Continue => {}
                     Flow::Break => break,
                     flow => return Ok(flow),
                 }
+                runtime
+                    .collect_after_top_level_statement_with_roots(host, &values[iteration + 1..]);
             }
             index = block_end + 1;
             continue;

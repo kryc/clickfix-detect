@@ -40,8 +40,8 @@ launch environments. The older intent-only methods do not include environments.
 Starting a queued process by ID removes it from the pending queue.
 Windows Script reclaims unreachable cyclic text streams between top-level
 VBScript statements when open-file capacity is exhausted.
-It also reclaims them between top-level numeric and conditional loop
-iterations in JScript and VBScript; collection-based loops are excluded.
+It also reclaims them between top-level loop iterations in JScript and
+VBScript, preserving unvisited collection values.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 Filesystem integration tests are grouped in

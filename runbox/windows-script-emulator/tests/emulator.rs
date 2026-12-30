@@ -400,6 +400,53 @@ input.Close"#,
 }
 
 #[test]
+fn discarded_cyclic_streams_are_reclaimed_between_collection_iterations() {
+    let scripts = [
+        (
+            ScriptLanguage::JScript,
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+for (var i in [1, 2, 3]) {
+  var a = [f.OpenTextFile("C:\\file.txt", 1)]; a.push(a); a = null;
+}
+var input = f.OpenTextFile("C:\\file.txt", 1);
+WScript.Echo(input.ReadAll()); input.Close();"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+For Each i In Array(1, 2, 3)
+Set a = Array(f.OpenTextFile("C:\file.txt", 1))
+a.push a
+Set a = Nothing
+Next
+Set input = f.OpenTextFile("C:\file.txt", 1)
+WScript.Echo input.ReadAll()
+input.Close"#,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (language, script) in scripts {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 1,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+        match WindowsScriptEmulator::new().emulate(
+            script,
+            language,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        ) {
+            Ok(result) => assert_eq!(result.stdout, ["data"], "{language:?}"),
+            Err(error) => failures.push(format!("{language:?}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn collection_loops_preserve_unvisited_streams() {
     for (language, script) in [
         (
@@ -433,6 +480,48 @@ Next"#,
             )
             .unwrap();
         assert_eq!(result.stdout, ["data", "data"], "{language:?}");
+    }
+}
+
+#[test]
+fn collection_loops_release_past_iteration_values() {
+    for (language, script) in [
+        (
+            ScriptLanguage::JScript,
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var n = 0;
+for (var input in [f.OpenTextFile("C:\\file.txt", 1), f.OpenTextFile("C:\\file.txt", 1)]) {
+  n++; if (n == 2) { var extra = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(extra.ReadAll()); }
+}"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+n = 0
+For Each input In Array(f.OpenTextFile("C:\file.txt", 1), f.OpenTextFile("C:\file.txt", 1))
+n = n + 1
+If n = 2 Then
+Set extra = f.OpenTextFile("C:\file.txt", 1)
+WScript.Echo extra.ReadAll()
+End If
+Next"#,
+        ),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 2,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+        let result = WindowsScriptEmulator::new()
+            .emulate(
+                script,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout, ["data"], "{language:?}");
     }
 }
 

@@ -100,7 +100,13 @@ impl Runtime {
     }
 
     pub fn collect_garbage(&mut self) {
-        let reachable = self.heap.collect(self.variables.values());
+        self.collect_garbage_with_roots(&[]);
+    }
+
+    fn collect_garbage_with_roots(&mut self, roots: &[Value]) {
+        let reachable = self
+            .heap
+            .collect(self.variables.values().chain(roots.iter()));
         self.open_text_files.retain(|id| {
             if reachable.contains(id) {
                 return true;
@@ -137,6 +143,14 @@ impl Runtime {
     }
 
     pub fn collect_after_top_level_statement(&mut self, host: &dyn Host) {
+        self.collect_after_top_level_statement_with_roots(host, &[]);
+    }
+
+    pub fn collect_after_top_level_statement_with_roots(
+        &mut self,
+        host: &dyn Host,
+        roots: &[Value],
+    ) {
         if self.source_depth == 1
             && ((self.jscript_depth == 1 && self.vbscript_depth == 0)
                 || (self.vbscript_depth == 1 && self.jscript_depth == 0))
@@ -145,7 +159,7 @@ impl Runtime {
                 .is_none_or(|count| count >= host.limits().max_open_virtual_files)
             && !self.open_text_files.is_empty()
         {
-            self.collect_garbage();
+            self.collect_garbage_with_roots(roots);
         }
     }
 

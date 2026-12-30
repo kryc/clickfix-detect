@@ -224,7 +224,7 @@ impl Parser<'_> {
                 self.host,
                 self.depth,
             )?;
-            let values = match values {
+            let mut values = match values {
                 Value::Array(values) => values.lock().unwrap().clone(),
                 Value::Object(values) => values
                     .lock()
@@ -236,10 +236,11 @@ impl Parser<'_> {
                 _ => Vec::new(),
             };
             let limit = self.host.limits().max_loop_iterations;
-            for (iteration, value) in values.into_iter().enumerate() {
+            for iteration in 0..values.len() {
                 if iteration == limit {
                     return Err(ScriptError::LoopLimit { limit });
                 }
+                let value = std::mem::replace(&mut values[iteration], Value::Undefined);
                 self.runtime
                     .set_variable(name, value, self.host, self.depth);
                 match execute(&body, self.runtime, self.host, self.depth)? {
@@ -247,6 +248,10 @@ impl Parser<'_> {
                     Flow::Break => break,
                     flow => return Ok(flow),
                 }
+                self.runtime.collect_after_top_level_statement_with_roots(
+                    self.host,
+                    &values[iteration + 1..],
+                );
             }
             return Ok(Flow::Continue);
         }
