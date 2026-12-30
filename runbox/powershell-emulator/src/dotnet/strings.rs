@@ -1,6 +1,99 @@
+use crate::transforms::reverse_string;
 use crate::{PowerShellError, Value};
 use emulator_core::{Engine, Host, HostError};
 use std::borrow::Cow;
+
+pub(super) fn eval_instance_string_call(
+    receiver: &Value,
+    method: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Option<Value>, PowerShellError> {
+    let Value::String(value) = receiver else {
+        return Ok(None);
+    };
+    let result = match method {
+        "substring" => {
+            let start = args.first().and_then(Value::as_i64).unwrap_or_default();
+            let start = usize::try_from(start.max(0)).unwrap_or_default();
+            let length = args.get(1).and_then(Value::as_i64);
+            let count = value.encode_utf16().count();
+            let end = length.map_or(count, |length| {
+                start.saturating_add(usize::try_from(length.max(0)).unwrap_or_default())
+            });
+            string_from_utf16_units(
+                value
+                    .encode_utf16()
+                    .skip(start)
+                    .take(end.min(count).saturating_sub(start)),
+                host,
+                depth,
+            )?
+        }
+        "tochararray" => to_char_array(value, host, depth)?,
+        "contains" => {
+            Value::Bool(value.contains(&args.first().map_or_else(String::new, Value::as_string)))
+        }
+        "startswith" => {
+            Value::Bool(value.starts_with(&args.first().map_or_else(String::new, Value::as_string)))
+        }
+        "endswith" => {
+            Value::Bool(value.ends_with(&args.first().map_or_else(String::new, Value::as_string)))
+        }
+        "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
+        "insert" => {
+            let index = args.first().and_then(Value::as_i64).unwrap_or_default();
+            let index = usize::try_from(index.max(0))
+                .unwrap_or_default()
+                .min(value.encode_utf16().count());
+            let insertion = match args.get(1) {
+                Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
+                Some(value) => Cow::Owned(value.as_string()),
+                None => Cow::Borrowed(""),
+            };
+            string_from_utf16_units(
+                value
+                    .encode_utf16()
+                    .take(index)
+                    .chain(insertion.encode_utf16())
+                    .chain(value.encode_utf16().skip(index)),
+                host,
+                depth,
+            )?
+        }
+        "remove" => {
+            let start = args.first().and_then(Value::as_i64).unwrap_or_default();
+            let length = value.encode_utf16().count();
+            let start = usize::try_from(start.max(0))
+                .unwrap_or_default()
+                .min(length);
+            let count = args.get(1).and_then(Value::as_i64).unwrap_or(i64::MAX);
+            let end = start
+                .saturating_add(usize::try_from(count.max(0)).unwrap_or(usize::MAX))
+                .min(length);
+            string_from_utf16_units(
+                value
+                    .encode_utf16()
+                    .take(start)
+                    .chain(value.encode_utf16().skip(end)),
+                host,
+                depth,
+            )?
+        }
+        "padleft" | "padright" => {
+            let width = args.first().and_then(Value::as_i64).unwrap_or_default();
+            let width = usize::try_from(width.max(0)).unwrap_or_default();
+            let fill = args
+                .get(1)
+                .map_or(' ', |value| value.as_string().chars().next().unwrap_or(' '));
+            pad_string(value, width, fill, method == "padleft", host, depth)?
+        }
+        "reverse" => Value::String(reverse_string(value)),
+        _ => return Ok(None),
+    };
+    Ok(Some(result))
+}
 
 fn single_case_mapping(character: char, mut mapping: impl Iterator<Item = char>) -> char {
     let first = mapping.next().unwrap_or(character);

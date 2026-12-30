@@ -16,12 +16,10 @@ use crate::transforms::{
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest, NetworkResponse};
 use regex::Regex;
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub(crate) use file_stream::construct_file_stream;
 pub(crate) use filesystem::temporary_path;
-use strings::{pad_string, string_from_utf16_units, to_char_array};
 pub(crate) use strings::{replace_string, split_string, transform_string, trim_string};
 
 pub(crate) enum DotNetDispatch {
@@ -364,6 +362,11 @@ impl PowerShellEmulator {
         )? {
             return Ok(DotNetDispatch::Handled(value));
         }
+        if let Some(value) =
+            strings::eval_instance_string_call(receiver, &method, args, host, depth)?
+        {
+            return Ok(DotNetDispatch::Handled(value));
+        }
         let value = match (receiver, method.as_str()) {
             (Value::Map(values), "downloadstring" | "downloaddata" | "downloadfile")
                 if map_type(values)
@@ -393,84 +396,6 @@ impl PowerShellEmulator {
             {
                 webclient_upload(&method, args, host, depth)?
             }
-            (Value::String(value), "substring") => {
-                let start = args.first().and_then(Value::as_i64).unwrap_or_default();
-                let start = usize::try_from(start.max(0)).unwrap_or_default();
-                let length = args.get(1).and_then(Value::as_i64);
-                let count = value.encode_utf16().count();
-                let end = length.map_or(count, |length| {
-                    start.saturating_add(usize::try_from(length.max(0)).unwrap_or_default())
-                });
-                string_from_utf16_units(
-                    value
-                        .encode_utf16()
-                        .skip(start)
-                        .take(end.min(count).saturating_sub(start)),
-                    host,
-                    depth,
-                )?
-            }
-            (Value::String(value), "tochararray") => to_char_array(value, host, depth)?,
-            (Value::String(value), "contains") => Value::Bool(
-                value.contains(&args.first().map_or_else(String::new, Value::as_string)),
-            ),
-            (Value::String(value), "startswith") => Value::Bool(
-                value.starts_with(&args.first().map_or_else(String::new, Value::as_string)),
-            ),
-            (Value::String(value), "endswith") => Value::Bool(
-                value.ends_with(&args.first().map_or_else(String::new, Value::as_string)),
-            ),
-            (Value::String(value), "trimstart" | "trimend") => {
-                trim_string(value, args, &method, host, depth)?
-            }
-            (Value::String(value), "insert") => {
-                let index = args.first().and_then(Value::as_i64).unwrap_or_default();
-                let index = usize::try_from(index.max(0))
-                    .unwrap_or_default()
-                    .min(value.encode_utf16().count());
-                let insertion = match args.get(1) {
-                    Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
-                    Some(value) => Cow::Owned(value.as_string()),
-                    None => Cow::Borrowed(""),
-                };
-                string_from_utf16_units(
-                    value
-                        .encode_utf16()
-                        .take(index)
-                        .chain(insertion.encode_utf16())
-                        .chain(value.encode_utf16().skip(index)),
-                    host,
-                    depth,
-                )?
-            }
-            (Value::String(value), "remove") => {
-                let start = args.first().and_then(Value::as_i64).unwrap_or_default();
-                let length = value.encode_utf16().count();
-                let start = usize::try_from(start.max(0))
-                    .unwrap_or_default()
-                    .min(length);
-                let count = args.get(1).and_then(Value::as_i64).unwrap_or(i64::MAX);
-                let end = start
-                    .saturating_add(usize::try_from(count.max(0)).unwrap_or(usize::MAX))
-                    .min(length);
-                string_from_utf16_units(
-                    value
-                        .encode_utf16()
-                        .take(start)
-                        .chain(value.encode_utf16().skip(end)),
-                    host,
-                    depth,
-                )?
-            }
-            (Value::String(value), "padleft" | "padright") => {
-                let width = args.first().and_then(Value::as_i64).unwrap_or_default();
-                let width = usize::try_from(width.max(0)).unwrap_or_default();
-                let fill = args
-                    .get(1)
-                    .map_or(' ', |value| value.as_string().chars().next().unwrap_or(' '));
-                pad_string(value, width, fill, method == "padleft", host, depth)?
-            }
-            (Value::String(value), "reverse") => Value::String(reverse_string(value)),
             (Value::Array(values), "reverse") => {
                 let mut values = values.clone();
                 values.reverse();

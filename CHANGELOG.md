@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Group PowerShell .NET string instance dispatch in its string module.
 - Reject unmodeled PowerShell Split array overloads instead of ignoring arguments.
 - Support PowerShell Split trimming and empty-entry options.
 - Reject empty PowerShell string replacement search text.
