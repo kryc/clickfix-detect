@@ -219,6 +219,29 @@ impl Host for Runbox {
         )
     }
 
+    fn lease_virtual_file_read_write(
+        &mut self,
+        path: &str,
+        truncate: bool,
+        create: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<VirtualWriteLease>, HostError> {
+        Host::lease_virtual_file_read_write(&mut self.host, path, truncate, create, engine, depth)
+    }
+
+    fn virtual_write_handle_size(&self, handle: VirtualWriteHandle) -> Option<usize> {
+        Host::virtual_write_handle_size(&self.host, handle)
+    }
+
+    fn read_virtual_file_write_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Host::read_virtual_file_write_handle(&mut self.host, handle, length)
+    }
+
     fn seek_virtual_file_write_handle(
         &mut self,
         handle: VirtualWriteHandle,

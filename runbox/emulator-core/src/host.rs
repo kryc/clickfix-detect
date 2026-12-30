@@ -223,6 +223,40 @@ pub trait Host {
         Ok(None)
     }
 
+    /// Open one stable handle for both reading and writing at a shared position.
+    ///
+    /// # Errors
+    ///
+    /// Returns access or host resource-limit errors.
+    fn lease_virtual_file_read_write(
+        &mut self,
+        _path: &str,
+        _truncate: bool,
+        _create: bool,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<Option<VirtualWriteLease>, HostError> {
+        Ok(None)
+    }
+
+    /// Return the current length of a file referenced by a write handle.
+    fn virtual_write_handle_size(&self, _handle: VirtualWriteHandle) -> Option<usize> {
+        None
+    }
+
+    /// Read through a read-write handle, advancing its shared position.
+    ///
+    /// # Errors
+    ///
+    /// Returns access, resource, or storage errors.
+    fn read_virtual_file_write_handle(
+        &mut self,
+        _handle: VirtualWriteHandle,
+        _length: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Ok(None)
+    }
+
     /// Set a write handle's absolute byte position.
     fn seek_virtual_file_write_handle(
         &mut self,

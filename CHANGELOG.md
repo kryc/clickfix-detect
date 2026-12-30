@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add shared-position virtual read-write handles with access checks.
 - Add stable write-handle resizing, including unlinked-file evidence.
 - Account for cmd pipeline and redirected-input buffers while they are in use.
 - Propagate source-read resource errors from PowerShell FileStream construction.

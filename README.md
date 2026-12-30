@@ -199,6 +199,8 @@ retain file identity across moves and deletion when the host supports handles.
 Writes through an unlinked stream remain available as evidence.
 Host write handles also support resizing after moves or deletion, retaining
 unlinked changes as evidence without changing the handle position.
+Read-write leases use one handle and a shared position for reads and writes,
+and require both read and write access when opened.
 Oversized positioned writes are rejected and recorded as resource limits.
 The `AtEndOfStream` property reflects the current virtual file size.
 Like stream reads and closes, it rejects a handle used with an unrelated host.

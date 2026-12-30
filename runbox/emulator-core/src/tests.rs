@@ -1692,6 +1692,99 @@ fn write_handles_follow_moves_and_preserve_unlinked_writes() {
 }
 
 #[test]
+fn read_write_handle_shares_position_and_survives_moves() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abcd").unwrap();
+    let lease =
+        Host::lease_virtual_file_read_write(&mut host, r"C:\a", false, false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    let handle = lease.handle();
+    assert_eq!(Host::virtual_write_handle_size(&host, handle), Some(4));
+    assert_eq!(
+        Host::read_virtual_file_write_handle(&mut host, handle, 2).unwrap(),
+        Some(b"ab".to_vec())
+    );
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert!(host.write_virtual_file_handle(handle, b"Z").unwrap());
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"abZd".as_slice()));
+    assert_eq!(
+        Host::read_virtual_file_write_handle(&mut host, handle, 2).unwrap(),
+        Some(b"d".to_vec())
+    );
+    assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+    assert_eq!(Host::virtual_write_handle_size(&host, handle), Some(4));
+    assert!(host.seek_virtual_file_write_handle(handle, 0));
+    assert_eq!(
+        Host::read_virtual_file_write_handle(&mut host, handle, 10).unwrap(),
+        Some(b"abZd".to_vec())
+    );
+    assert_eq!(host.open_virtual_file_count(), Some(1));
+}
+
+#[test]
+fn read_write_handle_failed_read_preserves_position() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abcd").unwrap();
+    let lease =
+        Host::lease_virtual_file_read_write(&mut host, r"C:\a", false, false, Engine::Runbox, 0)
+            .unwrap()
+            .unwrap();
+    let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        Host::read_virtual_file_write_handle(&mut host, lease.handle(), 2),
+        Err(HostError::MemoryLimit)
+    ));
+    drop(reservation);
+    assert_eq!(
+        Host::read_virtual_file_write_handle(&mut host, lease.handle(), 2).unwrap(),
+        Some(b"ab".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn read_write_handle_requires_both_permissions() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/a", b"abc").unwrap();
+    host.set_virtual_file_mode("/tmp/a", 0o222).unwrap();
+    assert!(matches!(
+        Host::lease_virtual_file_read_write(&mut host, "/tmp/a", false, false, Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    let write_only = host
+        .open_virtual_file_write("/tmp/a", false)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        Host::read_virtual_file_write_handle(&mut host, write_only, 1),
+        Err(HostError::AccessDenied)
+    ));
+}
+
+#[test]
+fn read_write_handle_limit_does_not_truncate_file() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"data").unwrap();
+    let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    assert!(matches!(
+        Host::lease_virtual_file_read_write(&mut host, r"C:\a", true, false, Engine::Runbox, 0),
+        Err(HostError::FileHandleLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"data".as_slice()));
+    assert!(host.close_virtual_file_handle(reader));
+}
+
+#[test]
 fn write_handle_resize_tracks_file_identity_and_unlinked_evidence() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\a", b"abcdef").unwrap();

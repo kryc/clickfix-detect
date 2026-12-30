@@ -94,18 +94,31 @@ impl VirtualHost {
         let Some(state) = self.open_read_handles.get(&handle).cloned() else {
             return Ok(None);
         };
-        let size = if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+        let bytes = self.read_file_id_at(state.file_id, state.position, length)?;
+        if let Some(state) = self.open_read_handles.get_mut(&handle) {
+            state.position = state.position.saturating_add(bytes.len());
+        }
+        Ok(Some(bytes))
+    }
+
+    pub(super) fn read_file_id_at(
+        &mut self,
+        file_id: VirtualFileId,
+        position: usize,
+        length: usize,
+    ) -> Result<Vec<u8>, content::ContentStoreError> {
+        let size = if let Some(path) = self.file_paths_by_id.get(&file_id) {
             self.files
                 .get(path)
                 .ok_or(content::ContentStoreError::InvalidChunk)?
                 .content
                 .len()
-        } else if let Some(orphan) = self.orphaned_file_content.get(&state.file_id) {
+        } else if let Some(orphan) = self.orphaned_file_content.get(&file_id) {
             orphan.size
         } else {
             return Err(content::ContentStoreError::InvalidChunk);
         };
-        let read_len = length.min(size.saturating_sub(state.position));
+        let read_len = length.min(size.saturating_sub(position));
         let Ok(_reservation) = self.memory_budget.reserve(read_len) else {
             self.record_limit(
                 Engine::Runbox,
@@ -114,20 +127,15 @@ impl VirtualHost {
             );
             return Err(content::ContentStoreError::MemoryLimit);
         };
-        let bytes = if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+        let bytes = if let Some(path) = self.file_paths_by_id.get(&file_id) {
             self.files
                 .get(path)
                 .ok_or(content::ContentStoreError::InvalidChunk)?
                 .content
-                .read_range_with_budget(state.position, length, Some(&self.memory_budget))
-        } else if let Some(orphan) = self.orphaned_file_content.get(&state.file_id) {
+                .read_range_with_budget(position, length, Some(&self.memory_budget))
+        } else if let Some(orphan) = self.orphaned_file_content.get(&file_id) {
             self.evidence
-                .read_range_with_budget(
-                    orphan.content_id,
-                    state.position,
-                    length,
-                    &self.memory_budget,
-                )
+                .read_range_with_budget(orphan.content_id, position, length, &self.memory_budget)
                 .and_then(|bytes| bytes.ok_or(content::ContentStoreError::InvalidChunk))
         } else {
             return Err(content::ContentStoreError::InvalidChunk);
@@ -145,16 +153,13 @@ impl VirtualHost {
         };
         if !bytes.is_empty() {
             let now = self.virtual_time().unix_millis;
-            if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+            if let Some(path) = self.file_paths_by_id.get(&file_id) {
                 if let Some(file) = self.files.get_mut(path) {
                     file.timestamps.accessed_millis = now;
                 }
             }
         }
-        if let Some(state) = self.open_read_handles.get_mut(&handle) {
-            state.position = state.position.saturating_add(bytes.len());
-        }
-        Ok(Some(bytes))
+        Ok(bytes)
     }
 
     /// Moves an open handle's position to an absolute byte offset.
@@ -212,6 +217,7 @@ impl VirtualHost {
                 file_id,
                 position: 0,
                 append,
+                readable: false,
                 lease: None,
             },
         );

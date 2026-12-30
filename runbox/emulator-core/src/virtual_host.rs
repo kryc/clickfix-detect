@@ -106,11 +106,71 @@ impl Host for VirtualHost {
                 file_id,
                 position: 0,
                 append,
+                readable: false,
                 lease: Some(Arc::downgrade(&lifetime)),
             },
         );
         *self.open_file_counts.entry(file_id).or_default() += 1;
         Ok(Some(VirtualWriteLease { handle, lifetime }))
+    }
+
+    fn lease_virtual_file_read_write(
+        &mut self,
+        path: &str,
+        truncate: bool,
+        create: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<VirtualWriteLease>, HostError> {
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
+        if self.content_read_protected_path(path) {
+            return Err(HostError::AccessDenied);
+        }
+        let lease =
+            Host::lease_virtual_file_write(self, path, false, truncate, create, engine, depth)?;
+        if let Some(lease) = &lease {
+            self.open_write_handles
+                .get_mut(&lease.handle())
+                .expect("opened handle exists")
+                .readable = true;
+        }
+        Ok(lease)
+    }
+
+    fn virtual_write_handle_size(&self, handle: VirtualWriteHandle) -> Option<usize> {
+        let state = self.open_write_handles.get(&handle)?;
+        if let Some(path) = self.file_paths_by_id.get(&state.file_id) {
+            self.files.get(path).map(|file| file.content.len())
+        } else {
+            self.orphaned_file_content
+                .get(&state.file_id)
+                .map(|file| file.size)
+        }
+    }
+
+    fn read_virtual_file_write_handle(
+        &mut self,
+        handle: VirtualWriteHandle,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        let Some(state) = self.open_write_handles.get(&handle).cloned() else {
+            return Ok(None);
+        };
+        if !state.readable {
+            return Err(HostError::AccessDenied);
+        }
+        let bytes = self
+            .read_file_id_at(state.file_id, state.position, length)
+            .map_err(|error| match error {
+                content::ContentStoreError::MemoryLimit => HostError::MemoryLimit,
+                other => other.into(),
+            })?;
+        if let Some(state) = self.open_write_handles.get_mut(&handle) {
+            state.position = state.position.saturating_add(bytes.len());
+        }
+        Ok(Some(bytes))
     }
 
     fn seek_virtual_file_write_handle(

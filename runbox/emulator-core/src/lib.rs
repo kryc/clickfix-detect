@@ -304,6 +304,7 @@ struct WriteHandleState {
     file_id: VirtualFileId,
     position: usize,
     append: bool,
+    readable: bool,
     lease: Option<Weak<()>>,
 }
 
