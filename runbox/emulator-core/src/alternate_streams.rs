@@ -101,6 +101,67 @@ impl VirtualHost {
         }
     }
 
+    pub(super) fn write_alternate_stream_path(
+        &mut self,
+        path: &str,
+        name: &str,
+        bytes: &[u8],
+        append: bool,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(), HostError> {
+        self.check_analysis_limit()?;
+        validate_name(name)?;
+        let Some(key) = self.alternate_stream_key(path)? else {
+            return Err(HostError::NotFound);
+        };
+        let prior = self
+            .alternate_streams(&key)
+            .and_then(|streams| find_stream(streams, name))
+            .map(|stream| (stream.artifact_id, stream.size));
+        if !append || prior.is_none() {
+            return self
+                .set_alternate_stream(&key, name, bytes, engine, depth)?
+                .then_some(())
+                .ok_or(HostError::NotFound);
+        }
+        self.check_alternate_stream_access(&key, true)?;
+        let (artifact_id, size) = prior.expect("checked stream existence");
+        let total = size.checked_add(bytes.len()).ok_or(HostError::DiskFull)?;
+        if total > self.limits.max_artifact_bytes {
+            self.record_limit(engine, depth, "alternate stream exceeds artifact limit");
+            return Err(HostError::DiskFull);
+        }
+        let mut previous = self
+            .read_accounted_attribute(
+                artifact_id,
+                size,
+                depth,
+                "alternate stream append memory limit reached",
+            )?
+            .ok_or(HostError::NotFound)?;
+        let capacity = previous.value.capacity();
+        let growth = total.saturating_sub(capacity);
+        if previous.reservation.grow(growth).is_err()
+            || previous.value.try_reserve_exact(bytes.len()).is_err()
+            || previous
+                .reservation
+                .grow(previous.value.capacity().saturating_sub(capacity + growth))
+                .is_err()
+        {
+            self.record_limit(
+                engine,
+                depth,
+                "alternate stream append memory limit reached",
+            );
+            return Err(HostError::MemoryLimit);
+        }
+        previous.value.extend_from_slice(bytes);
+        self.set_alternate_stream(&key, name, &previous.value, engine, depth)?
+            .then_some(())
+            .ok_or(HostError::NotFound)
+    }
+
     /// Lists named streams on a Windows file or directory.
     ///
     /// The returned allocation is unaccounted; use

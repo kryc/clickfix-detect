@@ -45,6 +45,87 @@ fn posix_file_reads_preserve_literal_colon_names() {
 }
 
 #[test]
+fn ordinary_file_writes_target_named_and_default_windows_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.write_file(r"C:\file:name", b"left", false, Engine::Cmd, 0)
+        .unwrap();
+    host.write_file(r"C:\file:NAME:$DATA", b"right", true, Engine::Cmd, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"leftright".to_vec())
+    );
+    assert!(host
+        .snapshot()
+        .virtual_files
+        .iter()
+        .all(|file| file.path != r"c:\file:name"));
+    host.write_file(r"C:\file::$DATA", b"new", false, Engine::Cmd, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"new"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"leftright".to_vec())
+    );
+}
+
+#[test]
+fn stream_path_writes_reject_missing_owners_and_failed_appends_without_mutation() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_virtual_file_bytes: 6,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    assert!(matches!(
+        host.write_file(r"C:\missing:name", b"x", false, Engine::Cmd, 0),
+        Err(HostError::NotFound)
+    ));
+    host.write_file(r"C:\file:name", b"12", false, Engine::Cmd, 0)
+        .unwrap();
+    assert!(matches!(
+        host.write_file(r"C:\file:name", b"3", true, Engine::Cmd, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"12".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+}
+
+#[test]
+fn posix_file_writes_preserve_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.write_file("/tmp/file:name", b"posix", false, Engine::Bash, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/file:name"), Some(&b"posix"[..]));
+}
+
+#[test]
+fn stream_path_append_memory_exhaustion_preserves_content() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(130),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    host.write_file(r"C:\file:name", &[b'a'; 48], false, Engine::Cmd, 0)
+        .unwrap();
+    let used = host.memory_budget().unwrap().used();
+    assert!(matches!(
+        host.write_file(r"C:\file:name", &[b'b'; 48], true, Engine::Cmd, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), used);
+    assert_eq!(host.artifact_content(1).unwrap(), Some(vec![b'a'; 48]));
+    assert_eq!(
+        host.alternate_stream_size(r"C:\file", "name").unwrap(),
+        Some(48)
+    );
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();

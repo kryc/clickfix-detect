@@ -535,6 +535,24 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError> {
+        if self.platform == HostPlatform::Windows {
+            if let Some(stream) = crate::windows::split_windows_stream_path(path)? {
+                return match stream.stream {
+                    crate::windows::WindowsStreamName::Default => {
+                        self.write_file(stream.owner, bytes, append, engine, depth)
+                    }
+                    crate::windows::WindowsStreamName::Named(name) => self
+                        .write_alternate_stream_path(
+                            stream.owner,
+                            name,
+                            bytes,
+                            append,
+                            engine,
+                            depth,
+                        ),
+                };
+            }
+        }
         self.write_file_internal(path, bytes, append, engine, depth, false)
     }
 

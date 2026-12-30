@@ -253,6 +253,28 @@ fn cmd_type_reads_named_stream_paths_through_runbox() {
     );
 }
 
+#[test]
+fn cmd_redirection_writes_named_stream_paths_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"base")
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::RawCommand(
+            r"cmd.exe /c echo left>C:\file:name & echo right>>C:\file:name".into(),
+        ))
+        .unwrap();
+    assert_eq!(runbox.host().virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_alternate_stream(r"C:\file", "name")
+            .unwrap(),
+        Some(b"left\r\nright\r\n".to_vec())
+    );
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");
