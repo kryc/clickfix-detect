@@ -3,6 +3,8 @@ use crate::{PowerShellError, Value};
 use emulator_core::{Engine, Host, HostError};
 use std::borrow::Cow;
 
+mod split;
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn utf16_index(value: &Value) -> Option<usize> {
     match value {
@@ -72,6 +74,10 @@ pub(super) fn eval_instance_string_call(
         "padleft" | "padright" if args.get(1..).is_some_and(trim_needs_utf16) => {
             let (units, _reservation) = comparison_units(receiver, host, depth)?;
             pad_utf16(&units, args, method, host, depth)?
+        }
+        "split" if trim_needs_utf16(args) => {
+            let (units, _reservation) = comparison_units(receiver, host, depth)?;
+            split::split_utf16(&units, args, host, depth)?
         }
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
         "insert" => insert_string(value, args, host, depth)?,
@@ -263,6 +269,7 @@ fn eval_utf16_string_call(
         "replace" => replace_utf16(units, args, host, depth)?,
         "trim" | "trimstart" | "trimend" => trim_utf16(units, args, method, host, depth)?,
         "padleft" | "padright" => pad_utf16(units, args, method, host, depth)?,
+        "split" => split::split_utf16(units, args, host, depth)?,
         _ => return Ok(None),
     };
     Ok(Some(result))

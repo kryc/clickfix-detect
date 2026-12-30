@@ -1646,6 +1646,19 @@ fn padding_preserves_utf16_code_units() {
 }
 
 #[test]
+fn splitting_preserves_and_matches_utf16_code_units() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $source = $h + ',' + $l; $parts = $source.Split(','); \
+         [int]($parts[0][0]); [int]($parts[1][0]); \
+         $parts = '🦀x'.Split($h); $parts.Length; [int]($parts[1][0]); \
+         $parts = $source.Split([char[]]@([char]55358, [char]56704)); \
+         $parts.Length; $parts[1]",
+    );
+    assert_eq!(stdout, ["55358", "56704", "2", "56704", "3", ","]);
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \

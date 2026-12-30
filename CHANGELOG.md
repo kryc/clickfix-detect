@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve UTF-16 units during PowerShell string splitting.
+
 - Preserve UTF-16 code units during PowerShell string padding.
 
 - Preserve UTF-16 code units during PowerShell string trimming.

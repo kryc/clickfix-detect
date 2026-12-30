@@ -1,0 +1,445 @@
+use super::{comparison_units, split_options, trim_unit, utf16_index, utf16_prefix, Utf16Matches};
+use crate::{PowerShellError, Value};
+use emulator_core::{Engine, Host, HostError};
+
+fn whitespace(unit: u16) -> bool {
+    char::from_u32(u32::from(unit)).is_some_and(char::is_whitespace)
+}
+
+#[derive(Clone)]
+enum Separators<'a> {
+    Whitespace(std::iter::Enumerate<std::iter::Copied<std::slice::Iter<'a, u16>>>),
+    Characters(
+        std::iter::Enumerate<std::iter::Copied<std::slice::Iter<'a, u16>>>,
+        &'a [u16],
+    ),
+    String(Utf16Matches<'a>),
+    Empty,
+}
+
+impl Iterator for Separators<'_> {
+    type Item = (usize, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Whitespace(units) => units
+                .find(|(_, unit)| whitespace(*unit))
+                .map(|(i, _)| (i, 1)),
+            Self::Characters(units, chars) => units
+                .find(|(_, unit)| chars.binary_search(unit).is_ok())
+                .map(|(i, _)| (i, 1)),
+            Self::String(matches) => matches.next().map(|index| (index, matches.needle.len())),
+            Self::Empty => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Parts<'a> {
+    units: &'a [u16],
+    separators: std::iter::Peekable<Separators<'a>>,
+    position: usize,
+    emitted: usize,
+    limit: usize,
+    trim: bool,
+    remove_empty: bool,
+    finished: bool,
+}
+
+impl<'a> Parts<'a> {
+    fn trimmed(&self, mut part: &'a [u16]) -> &'a [u16] {
+        if self.trim {
+            while part.first().is_some_and(|unit| whitespace(*unit)) {
+                part = &part[1..];
+            }
+            while part.last().is_some_and(|unit| whitespace(*unit)) {
+                part = &part[..part.len() - 1];
+            }
+        }
+        part
+    }
+}
+
+impl<'a> Iterator for Parts<'a> {
+    type Item = &'a [u16];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.finished || self.emitted >= self.limit {
+            return None;
+        }
+        loop {
+            let last = self.emitted == self.limit - 1;
+            if last && self.remove_empty && self.limit > 1 {
+                while let Some(&(index, length)) = self.separators.peek() {
+                    if !self.trimmed(&self.units[self.position..index]).is_empty() {
+                        break;
+                    }
+                    self.separators.next();
+                    self.position = index + length;
+                }
+            }
+            let part = if last {
+                self.finished = true;
+                &self.units[self.position..]
+            } else if let Some((index, length)) = self.separators.next() {
+                let part = &self.units[self.position..index];
+                self.position = index + length;
+                part
+            } else {
+                self.finished = true;
+                &self.units[self.position..]
+            };
+            let part = self.trimmed(part);
+            if self.remove_empty && part.is_empty() {
+                if self.finished {
+                    return None;
+                }
+                continue;
+            }
+            self.emitted += 1;
+            return Some(part);
+        }
+    }
+}
+
+fn part_size(part: &[u16]) -> Option<(bool, usize)> {
+    let mut valid = true;
+    let mut bytes = 0usize;
+    for unit in std::char::decode_utf16(part.iter().copied()) {
+        match unit {
+            Ok(character) => bytes = bytes.checked_add(character.len_utf8())?,
+            Err(_) => valid = false,
+        }
+    }
+    if valid {
+        Some((true, bytes))
+    } else {
+        Some((false, part.len().checked_mul(std::mem::size_of::<u16>())?))
+    }
+}
+
+fn parts_array(
+    units: &[u16],
+    separators: Separators<'_>,
+    count: usize,
+    options: u8,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let parts = Parts {
+        units,
+        separators: separators.peekable(),
+        position: 0,
+        emitted: 0,
+        limit: count,
+        trim: options & 2 != 0,
+        remove_empty: options & 1 != 0,
+        finished: false,
+    };
+    let error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string array exceeds the accounted memory limit",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let (count, size) = parts
+        .clone()
+        .try_fold((0usize, "string[]".len()), |(count, size), part| {
+            let (_, bytes) = part_size(part)?;
+            Some((
+                count.checked_add(1)?,
+                size.checked_add(bytes)?
+                    .checked_add(std::mem::size_of::<Value>())?,
+            ))
+        })
+        .ok_or_else(|| error(host))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(size))
+        .transpose()
+        .map_err(|_| error(host))?;
+    let mut values = Vec::new();
+    values.try_reserve_exact(count).map_err(|_| error(host))?;
+    grow(
+        &mut reservation,
+        values
+            .capacity()
+            .saturating_sub(count)
+            .checked_mul(std::mem::size_of::<Value>()),
+        host,
+        depth,
+    )?;
+    for part in parts {
+        let (valid, size) = part_size(part).ok_or_else(|| error(host))?;
+        if valid {
+            let mut value = String::new();
+            value.try_reserve_exact(size).map_err(|_| error(host))?;
+            grow(
+                &mut reservation,
+                Some(value.capacity().saturating_sub(size)),
+                host,
+                depth,
+            )?;
+            value.extend(
+                std::char::decode_utf16(part.iter().copied())
+                    .map(|unit| unit.expect("valid UTF-16")),
+            );
+            values.push(Value::String(value));
+        } else {
+            let mut value = Vec::new();
+            value
+                .try_reserve_exact(part.len())
+                .map_err(|_| error(host))?;
+            grow(
+                &mut reservation,
+                value
+                    .capacity()
+                    .saturating_sub(part.len())
+                    .checked_mul(std::mem::size_of::<u16>()),
+                host,
+                depth,
+            )?;
+            value.extend_from_slice(part);
+            values.push(Value::Utf16String(value));
+        }
+    }
+    let mut name = String::new();
+    name.try_reserve_exact("string[]".len())
+        .map_err(|_| error(host))?;
+    grow(
+        &mut reservation,
+        Some(name.capacity().saturating_sub("string[]".len())),
+        host,
+        depth,
+    )?;
+    name.push_str("string[]");
+    Ok(Value::TypedArray {
+        type_name: name,
+        values,
+    })
+}
+
+fn grow(
+    reservation: &mut Option<emulator_core::memory::MemoryReservation>,
+    extra: Option<usize>,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), PowerShellError> {
+    let error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string array exceeds the accounted memory limit",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let extra = extra.ok_or_else(|| error(host))?;
+    if let Some(reservation) = reservation {
+        reservation.grow(extra).map_err(|_| error(host))?;
+    }
+    Ok(())
+}
+
+pub(super) fn split_utf16(
+    units: &[u16],
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let count = match args.get(1) {
+        Some(count @ (Value::Number(_) | Value::Int64(_) | Value::Float(_))) => Some(
+            utf16_index(count)
+                .ok_or_else(|| PowerShellError::Evaluation("invalid string split count".into()))?,
+        ),
+        _ => None,
+    };
+    let options = if count.is_some() {
+        args.get(2).map_or(Some(0), split_options)
+    } else if let Some(value @ Value::Object(_)) = args.get(1) {
+        split_options(value)
+    } else {
+        Some(0)
+    }
+    .ok_or_else(|| PowerShellError::Evaluation("invalid string split options".into()))?;
+    let limit = count.unwrap_or(usize::MAX);
+    let Some(value) = args.first() else {
+        return parts_array(
+            units,
+            Separators::Whitespace(units.iter().copied().enumerate()),
+            limit,
+            options,
+            host,
+            depth,
+        );
+    };
+    if (count.is_some() && args.len() > 3)
+        || (matches!(args.get(1), Some(Value::Object(_))) && args.len() > 2)
+        || (matches!(value, Value::Array(_) | Value::TypedArray { .. })
+            && count.is_none()
+            && args.len() > 1
+            && !matches!(args.get(1), Some(Value::Object(_))))
+    {
+        host.unsupported(
+            Engine::PowerShell,
+            depth,
+            "string split options are not modeled",
+        );
+        return Err(PowerShellError::Evaluation(
+            "unsupported string split options".into(),
+        ));
+    }
+    let characters = match value {
+        Value::Array(values) | Value::TypedArray { values, .. } => Some(values.as_slice()),
+        _ if count.is_none()
+            && args.len() > 1
+            && !matches!(args.get(1), Some(Value::Object(_))) =>
+        {
+            Some(args)
+        }
+        _ => None,
+    };
+    if let Some(characters) = characters {
+        return split_characters(units, characters, limit, options, host, depth);
+    }
+    let (separator, _reservation) = comparison_units(value, host, depth)?;
+    if separator.is_empty() || separator.len() > units.len() {
+        return parts_array(units, Separators::Empty, limit, options, host, depth);
+    }
+    let prefix = if separator.len() > 1 {
+        Some(utf16_prefix(&separator, host, depth)?)
+    } else {
+        None
+    };
+    let single = [0];
+    let prefix_slice = prefix
+        .as_ref()
+        .map_or(single.as_slice(), |(prefix, _)| prefix.as_slice());
+    parts_array(
+        units,
+        Separators::String(Utf16Matches::new(units, &separator, prefix_slice)),
+        limit,
+        options,
+        host,
+        depth,
+    )
+}
+
+fn split_characters(
+    units: &[u16],
+    characters: &[Value],
+    limit: usize,
+    options: u8,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    if characters.iter().any(|value| trim_unit(value).is_none()) {
+        return Err(PowerShellError::Evaluation(
+            "unsupported split character argument".into(),
+        ));
+    }
+    if characters.is_empty() {
+        return parts_array(
+            units,
+            Separators::Whitespace(units.iter().copied().enumerate()),
+            limit,
+            options,
+            host,
+            depth,
+        );
+    }
+    let error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "split character memory limit reached",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let bytes = characters
+        .len()
+        .checked_mul(std::mem::size_of::<u16>())
+        .ok_or_else(|| error(host))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes))
+        .transpose()
+        .map_err(|_| error(host))?;
+    let mut set = Vec::new();
+    set.try_reserve_exact(characters.len())
+        .map_err(|_| error(host))?;
+    grow(
+        &mut reservation,
+        set.capacity()
+            .saturating_sub(characters.len())
+            .checked_mul(std::mem::size_of::<u16>()),
+        host,
+        depth,
+    )?;
+    set.extend(characters.iter().filter_map(trim_unit));
+    set.sort_unstable();
+    set.dedup();
+    parts_array(
+        units,
+        Separators::Characters(units.iter().copied().enumerate(), &set),
+        limit,
+        options,
+        host,
+        depth,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dotnet::strings::split_string;
+    use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn utf16_split_matches_existing_options_for_valid_strings() {
+        for text in ["", " a,,b , ", "abcabc", ",,,", "🦀,é"] {
+            for separator in ["", " ", ",", "ab", "🦀"] {
+                for count in 0..=3 {
+                    for options in 0..=3 {
+                        let args = [
+                            Value::String(separator.into()),
+                            Value::Number(count),
+                            Value::Number(options),
+                        ];
+                        let units = text.encode_utf16().collect::<Vec<_>>();
+                        let mut host = VirtualHost::new(AnalysisLimits::default());
+                        let expected = split_string(text, &args, &mut host, 0).unwrap();
+                        let actual = split_utf16(&units, &args, &mut host, 0).unwrap();
+                        assert_eq!(actual, expected, "{text:?} {separator:?} {count} {options}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn utf16_split_accounts_all_result_elements() {
+        let input = [0xd83e, u16::from(b','), 0xdd80];
+        let args = [Value::Char(u16::from(b','))];
+        let required =
+            2 * std::mem::size_of::<Value>() + 2 * std::mem::size_of::<u16>() + "string[]".len();
+        for (limit, succeeds) in [(required - 1, false), (required, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = split_utf16(&input, &args, &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::TypedArray { values, .. })
+                    if values == [Value::Utf16String(vec![0xd83e]), Value::Utf16String(vec![0xdd80])]));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
