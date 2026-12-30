@@ -1,4 +1,5 @@
 use crate::archives::{extract_zip, read_archive_file, ArchiveError};
+use crate::engine_support::read_optional_file;
 use crate::syntax::{normalize_variable, split_windows_command_line};
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{windows::classify_com_progid, Engine, Host, NetworkRequest};
@@ -264,9 +265,8 @@ impl PowerShellEmulator {
             }
             ("adodb.stream", "loadfromfile") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                let data = host
-                    .read_file(&path, Engine::PowerShell, depth)
-                    .map_or(Value::Null, Value::Bytes);
+                let data =
+                    read_optional_file(host, &path, depth)?.map_or(Value::Null, Value::Bytes);
                 self.update_com_properties(receiver_expression, [("Data".into(), data)]);
                 Value::Null
             }
@@ -297,7 +297,11 @@ impl PowerShellEmulator {
             ),
             ("scripting.filesystemobject", "fileexists") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(host.read_file(&path, Engine::PowerShell, depth).is_some())
+                Value::Bool(
+                    host.check_path_search(&path).is_ok()
+                        && (host.virtual_file_size(&path).is_some()
+                            || read_optional_file(host, &path, depth)?.is_some()),
+                )
             }
             ("scripting.filesystemobject", "deletefile") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);

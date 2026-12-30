@@ -1822,6 +1822,66 @@ fn static_file_reads_propagate_memory_exhaustion() {
 }
 
 #[test]
+fn com_file_reads_respect_resource_limits_and_metadata() {
+    let read = "$s = New-Object -ComObject ADODB.Stream; $s.WriteText('before'); \
+                $s.LoadFromFile('/tmp/input'); $s.ReadText()";
+    for (limit, expected) in [(3, None), (4, Some("data"))] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/input", b"data").unwrap();
+        let mut emulator = PowerShellEmulator::new();
+        let result = emulator.emulate(read, &mut host, 0);
+        if let Some(expected) = expected {
+            assert_eq!(result.unwrap().stdout, [expected]);
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert_eq!(host.snapshot().limits_reached, 1);
+            assert_eq!(
+                emulator
+                    .emulate("$s.ReadText()", &mut host, 0)
+                    .unwrap()
+                    .stdout,
+                ["before"]
+            );
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/input", b"data").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "$f = New-Object -ComObject Scripting.FileSystemObject; $f.FileExists('/tmp/input')",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["True"]);
+    assert_eq!(host.snapshot().limits_reached, 0);
+
+    host.set_file_mode("/tmp/input", 0, Engine::PowerShell, 0)
+        .unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "$f = New-Object -ComObject Scripting.FileSystemObject; \
+             $f.FileExists('/tmp/input'); $f.FileExists('/tmp/missing')",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["True", "False"]);
+    assert_eq!(host.snapshot().limits_reached, 0);
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_count_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::FileOptions::default();

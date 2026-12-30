@@ -393,6 +393,8 @@ lossy UTF-8 conversion buffer during staging. File-backed reads may also
 reserve host read buffers concurrently; stream snapshots remain unaccounted.
 PowerShell static `File.ReadAllText` and `File.ReadAllBytes` propagate resource
 errors from virtual-file reads.
+PowerShell ADODB streams also propagate read resource errors, while COM
+`FileExists` uses available file metadata without reading contents.
 PowerShell scripts read from stdin also count their decoded text against it.
 PowerShell `-File` script text shares the budget with inherited stdin.
 PowerShell `-Command` text is also accounted alongside inherited stdin.

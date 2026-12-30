@@ -10,6 +10,18 @@ use emulator_core::memory::MemoryReservation;
 use emulator_core::HostError;
 use std::collections::HashSet;
 
+pub(crate) fn read_optional_file(
+    host: &mut dyn Host,
+    path: &str,
+    depth: usize,
+) -> Result<Option<Vec<u8>>, PowerShellError> {
+    match host.try_read_file(path, Engine::PowerShell, depth) {
+        Ok(bytes) => Ok(bytes),
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn append_native_pipeline_input(
     value: &Value,
     bytes: &mut Vec<u8>,
