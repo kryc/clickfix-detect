@@ -561,7 +561,13 @@ impl PowerShellEmulator {
                     }
                 }
                 if let (Some(units), Value::String(_)) = (units, &right) {
-                    if pattern.len() > 1 && pattern.bytes().all(literal_separator) {
+                    if pattern.len() > 1
+                        && (pattern.bytes().all(literal_separator)
+                            || normalized == "-csplit"
+                                && pattern
+                                    .chars()
+                                    .all(|character| !".^$|?*+()[]{}\\".contains(character)))
+                    {
                         return crate::dotnet::split_literal_utf16(units, &right, host, depth);
                     }
                 }

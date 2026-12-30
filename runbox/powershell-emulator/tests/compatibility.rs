@@ -4333,6 +4333,18 @@ fn case_sensitive_literal_split_preserves_utf16_units() {
 }
 
 #[test]
+fn case_sensitive_unicode_literal_split_preserves_utf16_units() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $s = $h + '💥é' + $l; \
+         $parts = $s -csplit '💥é'; ($parts[0] + $parts[1]) -eq '🦀'; \
+         $same = $s -csplit '💥É'; [int]($same[0][0]); \
+         $parts = ($h + 'é' + $l) -csplit 'é'; ($parts[0] + $parts[1]) -eq '🦀'",
+    );
+    assert_eq!(stdout, ["True", "55358", "True"]);
+}
+
+#[test]
 fn format_operator_preserves_isolated_utf16_units() {
     let (stdout, _) = emulate(
         "$h = [char]55358; $l = [char]56704; \

@@ -124,8 +124,8 @@ conversion of non-string format values is not yet comprehensively accounted.
 The `-split` operator accounts for its result array and string contents; its
 input conversion and regex allocations are not yet comprehensively accounted.
 With an ASCII non-letter literal separator, `-split` also preserves isolated
-UTF-16 units; `-csplit` supports ASCII letter literals too. Other regex
-separator forms still use the lossy text fallback.
+UTF-16 units; `-csplit` supports Unicode literals too. Other regex separator
+forms still use the lossy text fallback.
 The `-replace` operator accounts for literal and capture-reference replacement
 results, including invalid-regex fallback; regex and input-conversion allocations
 are not yet comprehensively accounted.
