@@ -778,6 +778,7 @@ fn create_symbolic_link(
     target: &str,
     host: &mut dyn Host,
     depth: usize,
+    force: bool,
     errors: &mut Vec<String>,
 ) -> Result<(), BashError> {
     let destination = if host.directory_exists(target) {
@@ -790,7 +791,19 @@ fn create_symbolic_link(
     } else {
         target.to_owned()
     };
-    let reason = match host.create_symbolic_link(source, &destination, Engine::Bash, depth) {
+    let result = match host.create_symbolic_link(source, &destination, Engine::Bash, depth) {
+        Err(HostError::AlreadyExists) if force => {
+            let removed = host.try_delete_file(&destination, Engine::Bash, depth);
+            host.check_analysis_limit()?;
+            match removed {
+                Ok(true) => host.create_symbolic_link(source, &destination, Engine::Bash, depth),
+                Ok(false) => Err(HostError::AccessDenied),
+                Err(error) => Err(error),
+            }
+        }
+        result => result,
+    };
+    let reason = match result {
         Ok(true) => return Ok(()),
         Ok(false) | Err(HostError::NotFound) => "No such file or directory",
         Err(HostError::AccessDenied) => "Permission denied",
@@ -814,18 +827,31 @@ pub(super) fn hard_link(
     let mut operands = Vec::new();
     let mut options = true;
     let mut symbolic = false;
+    let mut force = false;
     for argument in arguments {
         if options && argument == "--" {
             options = false;
         } else if options && argument.starts_with('-') && argument != "-" {
-            if matches!(argument.as_str(), "-s" | "--symbolic") && !symbolic {
-                symbolic = true;
-            } else {
-                host.unsupported(Engine::Bash, depth, "ln options are not modeled");
-                return Ok(failure(format!("ln: unsupported option: {argument}")));
+            match argument.as_str() {
+                "--symbolic" => symbolic = true,
+                "--force" => force = true,
+                _ if !argument.starts_with("--")
+                    && argument[1..].chars().all(|flag| matches!(flag, 's' | 'f')) =>
+                {
+                    symbolic |= argument[1..].contains('s');
+                    force |= argument[1..].contains('f');
+                }
+                _ => {
+                    host.unsupported(Engine::Bash, depth, "ln options are not modeled");
+                    return Ok(failure(format!("ln: unsupported option: {argument}")));
+                }
             }
         } else {
             operands.push(argument.as_str());
+        }
+        if force && !symbolic {
+            host.unsupported(Engine::Bash, depth, "forced hard links are not modeled");
+            return Ok(failure("ln: unsupported option: -f"));
         }
     }
     if operands.is_empty() {
@@ -860,7 +886,7 @@ pub(super) fn hard_link(
             continue;
         }
         if symbolic {
-            create_symbolic_link(source, &target, host, depth, &mut errors)?;
+            create_symbolic_link(source, &target, host, depth, force, &mut errors)?;
             continue;
         }
         let source_has_separator = source.ends_with('/');

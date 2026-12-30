@@ -3561,6 +3561,67 @@ fn ln_symbolic_links_can_dangle_until_target_is_created() {
     assert_eq!(result.stdout, ["created"]);
 }
 
+#[test]
+fn ln_force_symbolic_replaces_files_and_links_with_evidence() {
+    for options in ["-sf", "-fs", "--symbolic --force"] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/file", b"old-file").unwrap();
+        host.create_symbolic_link("old-target", "/tmp/link")
+            .unwrap();
+        let script = format!(
+            "ln {options} new-file /tmp/file; ln {options} new-link /tmp/link; readlink /tmp/file /tmp/link"
+        );
+        let result = BashEmulator::new().emulate(&script, &mut host, 0).unwrap();
+        assert_eq!(result.exit_code, 0, "{options}: {:?}", result.stderr);
+        assert_eq!(result.stdout, ["new-file", "new-link"]);
+        assert_eq!(
+            host.deleted_file_content(1).unwrap(),
+            Some(b"old-file".to_vec())
+        );
+        assert_eq!(
+            host.deleted_symbolic_link_content(1).unwrap(),
+            Some(b"old-target".to_vec())
+        );
+    }
+}
+
+#[test]
+fn ln_force_symbolic_stops_on_evidence_exhaustion_and_preserves_target() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/file", b"old").unwrap();
+    let error = BashEmulator::new()
+        .emulate("ln -sf new /tmp/file; echo later", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        bash_emulator::BashError::Host(emulator_core::HostError::EvidenceLimit)
+    ));
+    assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"old".to_vec()));
+    assert!(host.symbolic_link_target("/tmp/file").is_none());
+    assert!(host.virtual_file("/tmp/file").is_none());
+}
+
+#[test]
+fn ln_force_symbolic_respects_directory_permissions() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/locked/file", b"old").unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o500)
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate("ln -sf new /tmp/locked/file", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_file("/tmp/locked/file"),
+        Some(b"old".as_slice())
+    );
+    assert!(host.deleted_files().is_empty());
+}
+
 fn run_ls(host: &mut VirtualHost, script: &str) -> bash_emulator::BashResult {
     BashEmulator::new().emulate(script, host, 0).unwrap()
 }

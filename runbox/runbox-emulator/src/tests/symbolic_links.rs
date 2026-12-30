@@ -37,6 +37,45 @@ fn symbolic_link_moves_work_in_direct_and_scheduled_bash_processes() {
 }
 
 #[test]
+fn forced_symbolic_links_retain_evidence_in_direct_and_scheduled_bash() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/link", b"old")
+            .unwrap();
+        let script = "ln -sf new /tmp/link; readlink /tmp/link";
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), script.into()],
+            command_line: format!("bash -c {script}"),
+            origin: "forced-symbolic-link-test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                let slice = runbox.run_next_process_slice().unwrap().unwrap();
+                if let Some(result) = slice.result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "scheduled: {scheduled}");
+        assert_eq!(result.stdout, b"new\n", "scheduled: {scheduled}");
+        assert_eq!(
+            runbox.host().deleted_file_content(1).unwrap(),
+            Some(b"old".to_vec())
+        );
+    }
+}
+
+#[test]
 fn symbolic_link_replacement_retains_evidence_in_direct_and_scheduled_bash() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());
