@@ -1,6 +1,6 @@
 use emulator_core::memory::{MemoryBudget, MemoryReservation};
 use emulator_core::{Engine, Host, HostError, HostPlatform};
-use std::io::{Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use thiserror::Error;
 use zip::write::FileOptions;
 
@@ -151,15 +151,107 @@ pub(crate) fn archive_output_path(
     }
 }
 
-pub(crate) fn create_zip(name: &str, bytes: &[u8]) -> Result<Vec<u8>, ArchiveError> {
-    let mut output = Cursor::new(Vec::new());
-    {
-        let mut writer = zip::ZipWriter::new(&mut output);
-        writer.start_file(name, FileOptions::default())?;
-        writer.write_all(bytes)?;
-        writer.finish()?;
+#[derive(Debug, Error)]
+enum ZipBufferError {
+    #[error("ZIP staging memory limit reached")]
+    Limit,
+    #[error("unable to allocate ZIP staging buffer")]
+    Allocation,
+}
+
+struct ZipBuffer {
+    output: Cursor<Vec<u8>>,
+    reservation: Option<MemoryReservation>,
+    discard: bool,
+}
+
+impl ZipBuffer {
+    fn fail(&mut self, error: ZipBufferError) -> io::Error {
+        // ZipWriter retries finalization on drop after a write error.
+        self.discard = true;
+        io::Error::other(error)
     }
-    Ok(output.into_inner())
+}
+
+impl Write for ZipBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.discard {
+            if let Some(position) = self.output.position().checked_add(bytes.len() as u64) {
+                self.output.set_position(position);
+            }
+            return Ok(bytes.len());
+        }
+        let Ok(position) = usize::try_from(self.output.position()) else {
+            return Err(self.fail(ZipBufferError::Limit));
+        };
+        let Some(end) = position.checked_add(bytes.len()) else {
+            return Err(self.fail(ZipBufferError::Limit));
+        };
+        let additional = end.saturating_sub(self.output.get_ref().len());
+        if let Some(reservation) = &mut self.reservation {
+            if reservation.grow(additional).is_err() {
+                return Err(self.fail(ZipBufferError::Limit));
+            }
+        }
+        if self.output.get_mut().try_reserve_exact(additional).is_err() {
+            return Err(self.fail(ZipBufferError::Allocation));
+        }
+        self.output.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+impl Seek for ZipBuffer {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.output.seek(position)
+    }
+}
+
+fn zip_io_error(error: io::Error) -> ArchiveError {
+    match error
+        .get_ref()
+        .and_then(|error| error.downcast_ref::<ZipBufferError>())
+    {
+        Some(ZipBufferError::Limit) => ArchiveError::Limit,
+        Some(ZipBufferError::Allocation) => ArchiveError::Allocation,
+        None => ArchiveError::Io(error),
+    }
+}
+
+fn zip_write_error(error: zip::result::ZipError) -> ArchiveError {
+    match error {
+        zip::result::ZipError::Io(error) => zip_io_error(error),
+        error => ArchiveError::Zip(error),
+    }
+}
+
+pub(crate) fn create_zip(
+    name: &str,
+    bytes: &[u8],
+    budget: Option<&MemoryBudget>,
+) -> Result<(Vec<u8>, Option<MemoryReservation>), ArchiveError> {
+    let reservation = budget
+        .map(|budget| budget.reserve(bytes.len()))
+        .transpose()
+        .map_err(|_| ArchiveError::Limit)?;
+    let output = ZipBuffer {
+        output: Cursor::new(Vec::new()),
+        reservation,
+        discard: false,
+    };
+    let mut writer = zip::ZipWriter::new(output);
+    writer
+        .start_file(name, FileOptions::default())
+        .map_err(zip_write_error)?;
+    writer.write_all(bytes).map_err(zip_io_error)?;
+    let output = writer.finish().map_err(zip_write_error)?;
+    if output.discard {
+        return Err(ArchiveError::Limit);
+    }
+    Ok((output.output.into_inner(), output.reservation))
 }
 
 #[cfg(test)]
@@ -167,9 +259,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zip_buffer_accounts_growth_but_not_overwrites() {
+        let budget = MemoryBudget::new(Some(5));
+        let held = budget.reserve(2).unwrap();
+        let mut output = ZipBuffer {
+            output: Cursor::new(Vec::new()),
+            reservation: Some(budget.reserve(0).unwrap()),
+            discard: false,
+        };
+        output.write_all(b"abc").unwrap();
+        output.seek(SeekFrom::Start(0)).unwrap();
+        output.write_all(b"z").unwrap();
+        assert_eq!(output.output.get_ref(), b"zbc");
+        assert_eq!(budget.used(), 5);
+        output.seek(SeekFrom::End(0)).unwrap();
+        assert!(output.write_all(b"x").is_err());
+        assert_eq!(budget.used(), 5);
+        output.write_all(b"discarded").unwrap();
+        assert_eq!(output.output.get_ref(), b"zbc");
+        drop(output);
+        assert_eq!(budget.used(), 2);
+        drop(held);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
     fn zip_input_and_extracted_files_share_memory_budget() {
         let contents = vec![b'a'; 9_000];
-        let archive = create_zip("data.txt", &contents).unwrap();
+        let (archive, _reservation) = create_zip("data.txt", &contents, None).unwrap();
         let total = archive.len() + contents.len();
         let budget = MemoryBudget::new(Some(total - 1));
         assert!(matches!(
@@ -203,7 +320,7 @@ mod tests {
 
     #[test]
     fn zip_round_trip_is_deterministic() {
-        let archive = create_zip("safe.txt", b"safe").unwrap();
+        let (archive, _reservation) = create_zip("safe.txt", b"safe", None).unwrap();
         let files = extract_zip_with_limit(&archive, 4, 1, HostPlatform::Windows, None).unwrap();
 
         assert_eq!(

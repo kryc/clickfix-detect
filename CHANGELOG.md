@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account for PowerShell ZIP creation with a fallible output writer.
 - Account for Runbox TAR creation buffers with fallible staging.
 - Account for Runbox cabinet input and output during fallible staging.
 - Account for Runbox archive input while extracted files are staged.

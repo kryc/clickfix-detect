@@ -410,6 +410,8 @@ Bash gzip and PowerShell gzip/zlib account for compressed input alongside
 decompressed output during expansion.
 PowerShell ZIP extraction also accounts for its source archive while extracted
 files are staged and written.
+PowerShell ZIP creation uses a fallible, budgeted writer and accounts for its
+source alongside the resulting archive.
 Runbox ZIP, TAR and synthetic CAB extraction do the same.
 Runbox cabinet creation reserves its source and encoded output together and
 uses fallible staging before writing the destination.

@@ -734,6 +734,49 @@ fn zip_expansion_preserves_posix_paths() {
 }
 
 #[test]
+fn zip_creation_accounts_source_and_output_before_writing() {
+    let script = "Compress-Archive -Path '/tmp/file' -DestinationPath '/tmp/archive.zip'";
+    let mut baseline = VirtualHost::linux(AnalysisLimits::default());
+    baseline.add_virtual_file("/tmp/file", b"data").unwrap();
+    PowerShellEmulator::new()
+        .emulate(script, &mut baseline, 0)
+        .unwrap();
+    let archive = baseline.virtual_file("/tmp/archive.zip").unwrap().to_vec();
+    let total = archive.len() + 4;
+
+    for (limit, enough, existing) in [
+        (4, false, true),
+        (total - 1, false, false),
+        (total, true, false),
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/file", b"data").unwrap();
+        if existing {
+            host.add_virtual_file("/tmp/archive.zip", b"old").unwrap();
+        }
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        if enough {
+            result.unwrap();
+            assert_eq!(
+                host.virtual_file("/tmp/archive.zip"),
+                Some(archive.as_slice())
+            );
+        } else {
+            assert!(result.is_err());
+            assert!(host.snapshot().limits_reached > 0);
+            assert_eq!(
+                host.virtual_file("/tmp/archive.zip"),
+                existing.then_some(b"old".as_slice())
+            );
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn archive_file_reads_propagate_memory_exhaustion() {
     for script in [
         "Compress-Archive -Path '/tmp/input' -DestinationPath '/tmp/result.zip'",

@@ -232,8 +232,20 @@ impl PowerShellEmulator {
                     source.rsplit('/').next()
                 }
                 .unwrap_or("artifact.bin");
-                let archive = create_zip(name, &bytes)
-                    .map_err(|error| PowerShellError::Evaluation(error.to_string()))?;
+                let result = create_zip(name, &bytes, host.memory_budget());
+                if matches!(
+                    result,
+                    Err(crate::archives::ArchiveError::Limit
+                        | crate::archives::ArchiveError::Allocation)
+                ) {
+                    host.record_resource_limit(
+                        Engine::PowerShell,
+                        depth,
+                        "ZIP creation memory limit reached",
+                    );
+                }
+                let (archive, _reservation) =
+                    result.map_err(|error| PowerShellError::Evaluation(error.to_string()))?;
                 host.write_file(&destination, &archive, false, Engine::PowerShell, depth)?;
                 Some(Value::Null)
             }
