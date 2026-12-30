@@ -1349,6 +1349,44 @@ fn stream_reader_staging_respects_memory_budget() {
 }
 
 #[test]
+fn failed_stream_reader_decode_preserves_stream_position() {
+    for constructor in [
+        r"[IO.MemoryStream]::new([byte[]](65, 255, 65))",
+        r"[IO.FileStream]::new('C:\Temp\reader', 3, 1)",
+        r"[IO.FileStream]::new('C:\Temp\reader', 3, 3)",
+    ] {
+        for position in [0, 1] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(if position == 0 { 7 } else { 5 }),
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file(r"C:\Temp\reader", &[65, 255, 65])
+                .unwrap();
+            let mut emulator = PowerShellEmulator::new();
+            let setup = format!(
+                "$s = {constructor}; $s.Position = {position}; $r = [IO.StreamReader]::new($s); $s"
+            );
+            let stream = emulator
+                .emulate(&setup, &mut host, 0)
+                .unwrap()
+                .last_value
+                .unwrap();
+            let result = emulator.emulate("$r.ReadToEnd()", &mut host, 0);
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            let serialized = serde_json::to_value(stream).unwrap();
+            assert_eq!(
+                serialized["value"]["Position"]["value"], position,
+                "{constructor}"
+            );
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn shared_stream_reads_preserve_nonbyte_data_fallbacks() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

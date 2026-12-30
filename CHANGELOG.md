@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve PowerShell stream positions when `ReadToEnd` conversion runs out of memory.
 - Resume supported cmd pipeline calls when positional or environment expansions are empty.
 - Resume cmd call groups with safe `echo` argument expansions while retaining group-wide snapshots.
 - Resume safely expanded cmd call groups with `echo` commands before pipelines without native stack growth.

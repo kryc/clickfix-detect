@@ -442,27 +442,40 @@ impl PowerShellEmulator {
         let bytes = self.binary_reader_read(receiver_expression, &wrapper, count, host, depth)?;
         match bytes {
             Value::Bytes(bytes) => {
-                let text = match String::from_utf8(bytes) {
-                    Ok(text) => text,
-                    Err(error) => {
-                        let bytes = error.into_bytes();
-                        let length = lossy_utf8_length(&bytes)
-                            .ok_or_else(|| stream_memory_error(host, depth))?;
-                        let reservation = host
-                            .memory_budget()
-                            .map(|budget| budget.reserve(length))
-                            .transpose();
-                        let Ok(_reservation) = reservation else {
-                            return Err(stream_memory_error(host, depth));
-                        };
-                        let mut text = String::new();
-                        text.try_reserve_exact(length)
-                            .map_err(|_| stream_memory_error(host, depth))?;
-                        append_lossy_utf8(&bytes, &mut text);
-                        text
+                let text = (|| {
+                    Ok(match String::from_utf8(bytes) {
+                        Ok(text) => text,
+                        Err(error) => {
+                            let bytes = error.into_bytes();
+                            let length = lossy_utf8_length(&bytes)
+                                .ok_or_else(|| stream_memory_error(host, depth))?;
+                            let reservation = host
+                                .memory_budget()
+                                .map(|budget| budget.reserve(length))
+                                .transpose();
+                            let Ok(_reservation) = reservation else {
+                                return Err(stream_memory_error(host, depth));
+                            };
+                            let mut text = String::new();
+                            text.try_reserve_exact(length)
+                                .map_err(|_| stream_memory_error(host, depth))?;
+                            append_lossy_utf8(&bytes, &mut text);
+                            text
+                        }
+                    })
+                })();
+                if text.is_err() {
+                    shared.update([(
+                        "Position".into(),
+                        Value::Number(i64::try_from(position).unwrap_or(i64::MAX)),
+                    )]);
+                    if let Some(lease) = shared.read_lease() {
+                        host.seek_virtual_file_handle(lease.handle(), position);
+                    } else if let Some(lease) = shared.file_lease() {
+                        host.seek_virtual_file_write_handle(lease.handle(), position);
                     }
-                };
-                Ok(Some(Value::String(text)))
+                }
+                text.map(|text| Some(Value::String(text)))
             }
             _ => Ok(None),
         }

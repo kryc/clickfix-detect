@@ -406,7 +406,8 @@ rendered as UTF-8 lines for native children without consuming inherited stdin.
 PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
 PowerShell StreamReader `ReadToEnd` accounts its read buffer and any additional
-lossy UTF-8 conversion buffer during staging. File-backed reads may also
+lossy UTF-8 conversion buffer during staging; a failed conversion allocation
+restores the stream position. File-backed reads may also
 reserve host read buffers concurrently. Byte-backed shared-stream reads avoid
 full snapshots, but other stream snapshots remain unaccounted.
 PowerShell static `File.ReadAllText` and `File.ReadAllBytes` propagate resource

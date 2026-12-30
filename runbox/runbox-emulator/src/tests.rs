@@ -824,6 +824,33 @@ fn powershell_parent_retains_native_cmd_stderr() {
 }
 
 #[test]
+fn powershell_stream_reader_preserves_cursor_after_memory_exhaustion() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    let stream = emulator
+        .emulate(
+            "$s = [IO.MemoryStream]::new([byte[]](255, 65)); $r = [IO.StreamReader]::new($s); $s",
+            &mut runbox,
+            0,
+        )
+        .unwrap()
+        .last_value
+        .unwrap();
+    let result = emulator.emulate("$r.ReadToEnd()", &mut runbox, 0);
+    assert!(matches!(
+        result,
+        Err(powershell_emulator::PowerShellError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    let serialized = serde_json::to_value(stream).unwrap();
+    assert_eq!(serialized["value"]["Position"]["value"], 0);
+}
+
+#[test]
 fn cmd_writes_to_virtual_files_and_dispatches_children() {
     let mut runbox = Runbox::default();
     let result = runbox
