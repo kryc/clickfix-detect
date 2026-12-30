@@ -1,6 +1,6 @@
 use super::{
     bitwise_binary, bitwise_shift, compare_values, numeric_binary, values_equal, wildcard_match,
-    Engine, EventKind, Host, PowerShellEmulator, TraceEvent, Value,
+    Engine, EventKind, Host, HostError, PowerShellEmulator, PowerShellError, TraceEvent, Value,
 };
 use crate::value::{normalize_type_name, value_is_type};
 
@@ -87,9 +87,9 @@ impl PowerShellEmulator {
         right: Value,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Value {
+    ) -> Result<Value, PowerShellError> {
         let normalized = operator.to_ascii_lowercase();
-        match normalized.as_str() {
+        Ok(match normalized.as_str() {
             "+" => match (left, right) {
                 (Value::Number(left), Value::Number(right))
                     if i32::try_from(left).is_err() || i32::try_from(right).is_err() =>
@@ -166,7 +166,32 @@ impl PowerShellEmulator {
                             "string repetition was truncated",
                         ));
                     }
-                    Value::String(value.repeat(accepted))
+                    let size = value.len().saturating_mul(accepted);
+                    let reservation = host
+                        .memory_budget()
+                        .map(|budget| budget.reserve(size))
+                        .transpose();
+                    let Ok(_reservation) = reservation else {
+                        host.record_resource_limit(
+                            Engine::PowerShell,
+                            depth,
+                            "string repetition exceeds the accounted memory limit",
+                        );
+                        return Err(HostError::MemoryLimit.into());
+                    };
+                    let mut output = String::new();
+                    if output.try_reserve_exact(size).is_err() {
+                        host.record_resource_limit(
+                            Engine::PowerShell,
+                            depth,
+                            "string repetition could not allocate its result",
+                        );
+                        return Err(HostError::MemoryLimit.into());
+                    }
+                    for _ in 0..accepted {
+                        output.push_str(value);
+                    }
+                    Value::String(output)
                 }
                 (
                     Value::Array(values) | Value::TypedArray { values, .. },
@@ -206,10 +231,10 @@ impl PowerShellEmulator {
             "%" => {
                 let long_result = left.type_name() == "int64" || right.type_name() == "int64";
                 let Some(left) = left.as_i64() else {
-                    return Value::Null;
+                    return Ok(Value::Null);
                 };
                 let Some(right) = right.as_i64() else {
-                    return Value::Null;
+                    return Ok(Value::Null);
                 };
                 if right == 0 {
                     host.unsupported(Engine::PowerShell, depth, "remainder by zero");
@@ -403,6 +428,6 @@ impl PowerShellEmulator {
                 );
                 Value::Null
             }
-        }
+        })
     }
 }

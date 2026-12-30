@@ -306,7 +306,7 @@ impl PowerShellEmulator {
                 let name = normalize_variable(parser.text(*target));
                 let current = self.variables.get(&name).cloned().unwrap_or(Value::Null);
                 let right = self.eval_expression(parser, parser.text(value.range), host, depth)?;
-                let value = self.apply_binary(current, operator, right, host, depth);
+                let value = self.apply_binary(current, operator, right, host, depth)?;
                 self.variables.insert(name, value.clone());
                 Ok(Some(value))
             }

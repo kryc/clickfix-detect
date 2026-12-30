@@ -214,7 +214,7 @@ impl PowerShellEmulator {
                     return Ok(Value::Bool(right.truthy()));
                 }
                 let right = self.eval_parsed_expression(parser, right, host, depth)?;
-                Ok(self.apply_binary(left, operator, right, host, depth))
+                self.apply_binary(left, operator, right, host, depth)
             }
             ExpressionKind::Index {
                 value,

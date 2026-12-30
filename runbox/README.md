@@ -70,6 +70,8 @@ Temporary files are created exclusively; custom hosts must support exclusive
 creation rather than allowing an existing entry to be overwritten.
 `Clear-Content` requires an existing file and does not require read permission
 when the host provides file-size metadata.
+PowerShell string repetition accounts its result allocation against the shared
+memory budget; retaining resulting values is not yet comprehensively accounted.
 On POSIX profiles, file and directory attribute updates require search
 permission on parent directories, as do timestamp and mode updates.
 Hard-link creation also checks source and destination parent search permission

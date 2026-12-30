@@ -2669,6 +2669,45 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn string_repetition_respects_accounted_memory_limit() {
+    for (script, limit, succeeds) in [
+        ("'abc' * 3", 8, false),
+        ("'abc' * 3", 9, true),
+        ("$a = 'abc'; $a *= 3; $a", 8, false),
+        ("$a = 'abc'; $a *= 3; $a", 9, true),
+        ("'é' * 2", 4, true),
+        ("'' * 3", 0, true),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        if succeeds {
+            let expected = if script == "'é' * 2" {
+                "éé"
+            } else if script == "'' * 3" {
+                ""
+            } else {
+                "abcabcabc"
+            };
+            assert!(matches!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String(value)) if value == expected
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(powershell_emulator::PowerShellError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+    }
+}
+
+#[test]
 fn caps_adversarial_ranges_and_repetition() {
     let limits = AnalysisLimits {
         max_loop_iterations: 16,
