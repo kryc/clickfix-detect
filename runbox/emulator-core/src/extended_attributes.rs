@@ -2,6 +2,16 @@ use crate::{
     content, ArtifactKind, Engine, EventKind, Host, HostError, TraceEvent,
     VirtualExtendedAttributeSnapshot, VirtualHost,
 };
+use std::collections::BTreeMap;
+
+pub(super) const ATTRIBUTE_ENTRY_BYTES: usize = std::mem::size_of::<(String, StoredAttribute)>();
+
+pub(super) fn attribute_metadata_bytes(attributes: &BTreeMap<String, StoredAttribute>) -> usize {
+    attributes
+        .values()
+        .map(|attribute| attribute.metadata_bytes)
+        .sum()
+}
 
 /// Attribute names and their shared-memory reservation.
 #[derive(Debug)]
@@ -21,6 +31,7 @@ impl AccountedAttributeNames {
 pub(super) struct StoredAttribute {
     artifact_id: usize,
     pub(super) size: usize,
+    metadata_bytes: usize,
 }
 
 impl StoredAttribute {
@@ -33,7 +44,54 @@ impl StoredAttribute {
     }
 }
 
+fn store_attribute(
+    attributes: &mut BTreeMap<String, StoredAttribute>,
+    name: &str,
+    new_name: Option<String>,
+    attribute: StoredAttribute,
+) {
+    if let Some(name) = new_name {
+        attributes.insert(name, attribute);
+    } else {
+        *attributes.get_mut(name).expect("attribute exists") = attribute;
+    }
+}
+
 impl VirtualHost {
+    fn prepare_attribute_name(
+        &mut self,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(String, crate::memory::MemoryReservation), HostError> {
+        let result = (|| {
+            let size = name
+                .len()
+                .checked_add(ATTRIBUTE_ENTRY_BYTES)
+                .ok_or(HostError::MemoryLimit)?;
+            let mut reservation = self
+                .memory_budget
+                .reserve(size)
+                .map_err(|_| HostError::MemoryLimit)?;
+            let mut key = String::new();
+            key.try_reserve_exact(name.len())
+                .map_err(|_| HostError::MemoryLimit)?;
+            reservation
+                .grow(key.capacity() - name.len())
+                .map_err(|_| HostError::MemoryLimit)?;
+            key.push_str(name);
+            Ok((key, reservation))
+        })();
+        if result.is_err() {
+            self.record_limit(
+                engine,
+                depth,
+                "extended attribute metadata memory limit reached",
+            );
+        }
+        result
+    }
+
     /// Lists extended attribute names while accounting for the returned allocation.
     ///
     /// # Errors
@@ -210,10 +268,12 @@ impl VirtualHost {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
-        let old_size = file
+        let old_attribute = file
             .and_then(|file| file.extended_attributes.get(name))
-            .or_else(|| directory.and_then(|directory| directory.extended_attributes.get(name)))
-            .map_or(0, |attribute| attribute.size);
+            .or_else(|| directory.and_then(|directory| directory.extended_attributes.get(name)));
+        let old_size = old_attribute.map_or(0, |attribute| attribute.size);
+        let metadata_bytes = old_attribute.map_or(0, |attribute| attribute.metadata_bytes);
+        let exists = old_attribute.is_some();
         let promoted_len = self.reserve_baseline_promotion(&key, engine, depth)?;
         let retained = self
             .retained_file_bytes
@@ -237,6 +297,12 @@ impl VirtualHost {
             self.record_limit(engine, depth, "artifact count limit reached");
             return Err(HostError::ArtifactLimit);
         }
+        let (new_name, name_reservation) = if exists {
+            (None, None)
+        } else {
+            let (name, reservation) = self.prepare_attribute_name(name, engine, depth)?;
+            (Some(name), Some(reservation))
+        };
         let artifact_id = self.add_artifact(
             ArtifactKind::ExtendedAttribute,
             &format!("{key}:xattr:{name}"),
@@ -250,13 +316,24 @@ impl VirtualHost {
         let attribute = StoredAttribute {
             artifact_id,
             size: value.len(),
+            metadata_bytes: new_name.as_ref().map_or(metadata_bytes, |name| {
+                name.capacity() + ATTRIBUTE_ENTRY_BYTES
+            }),
         };
         if let Some(file) = self.file_at_mut(&key) {
-            file.extended_attributes.insert(name.into(), attribute);
+            store_attribute(&mut file.extended_attributes, name, new_name, attribute);
             file.baseline = false;
         } else if let Some(directory) = self.directories.get_mut(&key) {
-            directory.extended_attributes.insert(name.into(), attribute);
+            store_attribute(
+                &mut directory.extended_attributes,
+                name,
+                new_name,
+                attribute,
+            );
             directory.baseline = false;
+        }
+        if let Some(reservation) = name_reservation {
+            self.memory_budget.retain(reservation);
         }
         self.retained_file_count += usize::from(baseline);
         self.retained_file_bytes = retained;
@@ -293,15 +370,17 @@ impl VirtualHost {
         };
         self.check_extended_attribute_access(&key, true)?;
         let attribute = if let Some(file) = self.file_at_mut(&key) {
-            file.extended_attributes.remove(name)
+            file.extended_attributes.remove_entry(name)
         } else {
             self.directories
                 .get_mut(&key)
-                .and_then(|directory| directory.extended_attributes.remove(name))
+                .and_then(|directory| directory.extended_attributes.remove_entry(name))
         };
-        let Some(attribute) = attribute else {
+        let Some((name, attribute)) = attribute else {
             return Ok(false);
         };
+        self.memory_budget
+            .release_retained(attribute.metadata_bytes);
         self.retained_file_bytes -= attribute.size;
         self.volume_used_bytes -= attribute.size;
         self.emit(

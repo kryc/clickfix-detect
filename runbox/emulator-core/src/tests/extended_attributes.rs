@@ -120,6 +120,135 @@ fn extended_attribute_symlink_resolution_enforces_search_and_detects_loops() {
 }
 
 #[test]
+fn extended_attribute_names_respect_and_release_memory_budget() {
+    let mut host = VirtualHost::macos(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    assert!(matches!(
+        host.set_extended_attribute("/tmp/file", "user.name", b"", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host
+        .list_extended_attributes("/tmp/file")
+        .unwrap()
+        .unwrap()
+        .is_empty());
+
+    let needed = crate::extended_attributes::ATTRIBUTE_ENTRY_BYTES + "name".len();
+    let mut host = VirtualHost::macos(AnalysisLimits {
+        max_accounted_memory_bytes: Some(needed),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    host.set_extended_attribute("/tmp/file", "name", b"", Engine::Runbox, 0)
+        .unwrap();
+    host.set_extended_attribute("/tmp/file", "name", b"", Engine::Runbox, 0)
+        .unwrap();
+    assert!(matches!(
+        host.set_extended_attribute("/tmp/file", "more", b"", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(
+        host.list_extended_attributes("/tmp/file").unwrap().unwrap(),
+        ["name"]
+    );
+    assert!(host
+        .remove_extended_attribute("/tmp/file", "name", Engine::Runbox, 0)
+        .unwrap());
+    host.set_extended_attribute("/tmp/file", "more", b"", Engine::Runbox, 0)
+        .unwrap();
+}
+
+#[test]
+fn extended_attribute_metadata_tracks_links_moves_and_host_clones() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    host.set_extended_attribute("/tmp/file", "name", b"", Engine::Runbox, 0)
+        .unwrap();
+    let used = host.memory_budget().unwrap().used();
+    assert!(used >= crate::extended_attributes::ATTRIBUTE_ENTRY_BYTES + "name".len());
+    host.set_extended_attribute("/tmp/file", "name", b"", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.memory_budget().unwrap().used(), used);
+    let mut cloned = host.clone();
+    assert_eq!(cloned.memory_budget().unwrap().used(), used);
+    assert!(cloned
+        .remove_extended_attribute("/tmp/file", "name", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(cloned.memory_budget().unwrap().used(), 0);
+    assert_eq!(host.memory_budget().unwrap().used(), used);
+    host.create_hard_link("/tmp/file", "/tmp/alias").unwrap();
+    assert!(host.delete_file("/tmp/file", Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), used);
+    assert!(host
+        .move_file("/tmp/alias", "/tmp/moved", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget().unwrap().used(), used);
+    assert!(host.delete_file("/tmp/moved", Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn extended_attribute_metadata_releases_on_replacement_and_recursive_removal() {
+    for hard_linked in [false, true] {
+        let mut host = VirtualHost::macos(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/source", b"").unwrap();
+        host.add_virtual_file("/tmp/target", b"").unwrap();
+        host.set_extended_attribute("/tmp/source", "source", b"", Engine::Runbox, 0)
+            .unwrap();
+        let source_used = host.memory_budget().unwrap().used();
+        host.set_extended_attribute("/tmp/target", "target", b"", Engine::Runbox, 0)
+            .unwrap();
+        let both_used = host.memory_budget().unwrap().used();
+        if hard_linked {
+            host.create_hard_link("/tmp/target", "/tmp/alias").unwrap();
+        }
+        assert!(host
+            .move_file("/tmp/source", "/tmp/target", Engine::Runbox, 0)
+            .unwrap());
+        assert_eq!(
+            host.memory_budget().unwrap().used(),
+            if hard_linked { both_used } else { source_used }
+        );
+        if hard_linked {
+            assert!(host.delete_file("/tmp/alias", Engine::Runbox, 0));
+            assert_eq!(host.memory_budget().unwrap().used(), source_used);
+        }
+        assert!(host.delete_file("/tmp/target", Engine::Runbox, 0));
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/dir/child").unwrap();
+    host.set_extended_attribute("/tmp/dir", "a", b"", Engine::Runbox, 0)
+        .unwrap();
+    host.set_extended_attribute("/tmp/dir/child", "b", b"", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.memory_budget().unwrap().used() > 0);
+    assert!(host.delete_directory("/tmp/dir", true, Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn extended_attribute_metadata_releases_when_symbolic_link_replaces_file() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    host.set_extended_attribute("/tmp/file", "name", b"", Engine::Runbox, 0)
+        .unwrap();
+    let metadata = host.memory_budget().unwrap().used();
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    let both = host.memory_budget().unwrap().used();
+    assert!(host
+        .move_file("/tmp/link", "/tmp/file", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget().unwrap().used(), both - metadata);
+    assert!(host.delete_file("/tmp/file", Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn attributes_follow_hard_links_and_keep_removed_values_as_evidence() {
     let mut host = VirtualHost::macos(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"data").unwrap();
@@ -284,10 +413,12 @@ fn legacy_finish_move_transfers_attributes_and_releases_replaced_values() {
     host.add_virtual_file("/tmp/target", b"data").unwrap();
     host.set_extended_attribute("/tmp/source", "source", b"12", Engine::Runbox, 0)
         .unwrap();
+    let source_memory = host.memory_budget().unwrap().used();
     host.set_extended_attribute("/tmp/target", "target", b"345", Engine::Runbox, 0)
         .unwrap();
     let initial_volume = host.virtual_volume().used_bytes;
     assert!(host.finish_file_move("/tmp/source", "/tmp/target", Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), source_memory);
     assert_eq!(host.retained_file_bytes, 6);
     assert_eq!(host.virtual_volume().used_bytes, initial_volume - 7);
     assert_eq!(
@@ -327,9 +458,10 @@ fn attributes_do_not_change_when_artifact_capacity_is_exhausted() {
 #[test]
 fn accounted_attribute_names_hold_and_release_their_budget() {
     let needed = std::mem::size_of::<String>() + "name".len();
+    let retained = crate::extended_attributes::ATTRIBUTE_ENTRY_BYTES + "name".len();
     for (limit, succeeds) in [(needed - 1, false), (needed, true)] {
         let mut host = VirtualHost::macos(AnalysisLimits {
-            max_accounted_memory_bytes: Some(limit),
+            max_accounted_memory_bytes: Some(retained + limit),
             ..AnalysisLimits::default()
         });
         host.add_virtual_file("/tmp/file", b"").unwrap();
@@ -339,20 +471,21 @@ fn accounted_attribute_names_hold_and_release_their_budget() {
         if succeeds {
             let names = result.unwrap().unwrap();
             assert_eq!(names.as_slice(), ["name"]);
-            assert_eq!(host.memory_budget().unwrap().used(), needed);
+            assert_eq!(host.memory_budget().unwrap().used(), retained + needed);
             drop(names);
-            assert_eq!(host.memory_budget().unwrap().used(), 0);
+            assert_eq!(host.memory_budget().unwrap().used(), retained);
         } else {
             assert!(matches!(result, Err(HostError::MemoryLimit)));
-            assert_eq!(host.memory_budget().unwrap().used(), 0);
+            assert_eq!(host.memory_budget().unwrap().used(), retained);
         }
     }
 }
 
 #[test]
 fn extended_attribute_reads_respect_accounted_memory() {
+    let retained = crate::extended_attributes::ATTRIBUTE_ENTRY_BYTES + "a".len();
     let mut host = VirtualHost::macos(AnalysisLimits {
-        max_accounted_memory_bytes: Some(2),
+        max_accounted_memory_bytes: Some(retained + 2),
         ..AnalysisLimits::default()
     });
     host.add_virtual_file("/tmp/file", b"").unwrap();

@@ -206,7 +206,10 @@ impl VirtualHost {
         if paths.is_empty() {
             self.file_links_by_id.remove(&id);
             self.file_paths_by_id.remove(&id);
-            self.files.remove(&canonical).expect("target data exists");
+            let removed = self.files.remove(&canonical).expect("target data exists");
+            self.memory_budget.release_retained(
+                crate::extended_attributes::attribute_metadata_bytes(&removed.extended_attributes),
+            );
             if self.open_file_counts.contains_key(&id) {
                 self.orphaned_file_content.insert(
                     id,
@@ -343,9 +346,15 @@ impl VirtualHost {
             if destination_last {
                 self.file_links_by_id.remove(&id);
                 self.file_paths_by_id.remove(&id);
-                self.files
+                let removed = self
+                    .files
                     .remove(target_canonical.as_ref().expect("target storage path"))
                     .expect("target data exists");
+                self.memory_budget.release_retained(
+                    crate::extended_attributes::attribute_metadata_bytes(
+                        &removed.extended_attributes,
+                    ),
+                );
                 if let Some(displaced) = displacement
                     .as_ref()
                     .filter(|item| self.open_file_counts.contains_key(&item.file_id))
@@ -669,6 +678,13 @@ impl VirtualHost {
         let prune_overwritten = overwritten
             .as_ref()
             .is_some_and(|file| file.content.has_shared_chunks());
+        if let Some(overwritten) = &overwritten {
+            self.memory_budget.release_retained(
+                crate::extended_attributes::attribute_metadata_bytes(
+                    &overwritten.extended_attributes,
+                ),
+            );
+        }
         drop(overwritten);
         file.baseline = false;
         file.display_path.clone_from(&display);
@@ -830,6 +846,11 @@ impl VirtualHost {
                 .insert(destination.clone(), destination_display.clone());
             if let Some(destination_file) = self.files.get_mut(&destination) {
                 let old_attributes = destination_file.extended_attribute_bytes();
+                self.memory_budget.release_retained(
+                    crate::extended_attributes::attribute_metadata_bytes(
+                        &destination_file.extended_attributes,
+                    ),
+                );
                 self.volume_used_bytes -= old_attributes;
                 if !destination_file.baseline {
                     self.retained_file_bytes -= old_attributes;

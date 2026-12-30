@@ -1,5 +1,13 @@
 use super::*;
 
+fn xattr_name_memory(name: &str) -> usize {
+    let mut host = emulator_core::VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    host.set_extended_attribute("/tmp/file", name, b"", Engine::Runbox, 0)
+        .unwrap();
+    host.memory_budget().unwrap().used()
+}
+
 #[test]
 fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
     for scheduled in [false, true] {
@@ -809,7 +817,7 @@ fn macos_xattr_single_path_output_obeys_byte_limit() {
 fn macos_xattr_single_path_read_propagates_memory_limit() {
     for args in [vec!["/tmp/file"], vec!["-p", "x", "/tmp/file"]] {
         let mut runbox = Runbox::new_macos(AnalysisLimits {
-            max_accounted_memory_bytes: Some(3),
+            max_accounted_memory_bytes: Some(xattr_name_memory("x") + 3),
             ..AnalysisLimits::default()
         });
         runbox
@@ -892,7 +900,7 @@ fn macos_xattr_errors_obey_output_and_memory_limits() {
 fn macos_xattr_clear_accounts_attribute_name_staging() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits {
-            max_accounted_memory_bytes: Some(0),
+            max_accounted_memory_bytes: Some(xattr_name_memory("long-attribute-name")),
             ..AnalysisLimits::default()
         });
         runbox
@@ -962,6 +970,53 @@ fn macos_xattr_multiple_errors_obey_output_limit() {
         } else {
             assert!(matches!(result, Err(emulator_core::HostError::OutputLimit)));
         }
+    }
+}
+
+#[test]
+fn macos_xattr_write_respects_retained_name_memory_in_both_execution_modes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits {
+            max_accounted_memory_bytes: Some(0),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec![
+                "-w".into(),
+                "name".into(),
+                String::new(),
+                "/tmp/file".into(),
+            ],
+            command_line: "xattr -w name '' /tmp/file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+        assert!(runbox
+            .host()
+            .list_extended_attributes("/tmp/file")
+            .unwrap()
+            .unwrap()
+            .is_empty());
     }
 }
 
@@ -1126,8 +1181,9 @@ fn macos_xattr_long_output_handles_multiple_paths_and_limits() {
     }
 
     for limit in [10, 11] {
+        let retained = xattr_name_memory("x");
         let mut runbox = Runbox::new_macos(AnalysisLimits {
-            max_accounted_memory_bytes: Some(limit),
+            max_accounted_memory_bytes: Some(retained + limit),
             ..AnalysisLimits::default()
         });
         runbox
@@ -1154,7 +1210,7 @@ fn macos_xattr_long_output_handles_multiple_paths_and_limits() {
         } else {
             assert_eq!(result.unwrap().unwrap().stdout, b"x: v\n");
         }
-        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), retained);
     }
 }
 
@@ -1207,7 +1263,7 @@ fn macos_xattr_verbose_prefixes_single_path_output() {
 fn macos_xattr_verbose_print_needs_no_traversal_stack() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits {
-            max_accounted_memory_bytes: Some(17),
+            max_accounted_memory_bytes: Some(xattr_name_memory("x") + 17),
             ..AnalysisLimits::default()
         });
         runbox
@@ -1246,7 +1302,7 @@ fn macos_xattr_verbose_print_needs_no_traversal_stack() {
 #[test]
 fn macos_xattr_verbose_write_does_not_require_traversal_memory() {
     let mut runbox = Runbox::new_macos(AnalysisLimits {
-        max_accounted_memory_bytes: Some(0),
+        max_accounted_memory_bytes: Some(xattr_name_memory("user.x")),
         ..AnalysisLimits::default()
     });
     runbox
@@ -1513,7 +1569,7 @@ fn macos_xattr_hex_conversion_respects_shared_memory_budget() {
 fn macos_xattr_hex_output_respects_shared_memory_budget() {
     for (limit, succeeds) in [(29, false), (30, true)] {
         let mut runbox = Runbox::new_macos(AnalysisLimits {
-            max_accounted_memory_bytes: Some(limit),
+            max_accounted_memory_bytes: Some(xattr_name_memory("binary") + limit),
             ..AnalysisLimits::default()
         });
         runbox

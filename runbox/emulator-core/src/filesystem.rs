@@ -403,6 +403,10 @@ impl VirtualHost {
             }
             if last_link {
                 self.volume_used_bytes -= file.content.len() + file.extended_attribute_bytes();
+                let metadata = removed_data.as_ref().map_or(0, |file| {
+                    crate::extended_attributes::attribute_metadata_bytes(&file.extended_attributes)
+                });
+                self.memory_budget.release_retained(metadata);
                 if !file.baseline {
                     self.retained_file_count -= 1;
                     self.retained_file_bytes -=

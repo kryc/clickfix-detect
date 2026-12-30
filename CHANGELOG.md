@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account retained extended-attribute names and estimated entry metadata.
+
 - Account ordinary PowerShell string joins against the shared memory budget.
 
 - Preserve UTF-16 code units in PowerShell join separators.
