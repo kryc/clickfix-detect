@@ -22,6 +22,7 @@ enum Separators<'a> {
 pub(super) struct FoldedMatches<'a> {
     regex: &'a regex::Regex,
     text: &'a str,
+    surrogate_marker: char,
     units: std::char::DecodeUtf16<std::iter::Copied<std::slice::Iter<'a, u16>>>,
     byte_position: usize,
     unit_position: usize,
@@ -31,7 +32,7 @@ impl FoldedMatches<'_> {
     fn advance_to(&mut self, position: usize) -> usize {
         while self.byte_position < position {
             let decoded = self.units.next().expect("match is within input");
-            let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+            let character = decoded.unwrap_or(self.surrogate_marker);
             self.byte_position += character.len_utf8();
             self.unit_position += character.len_utf16();
         }
@@ -70,6 +71,18 @@ impl Iterator for Separators<'_> {
     }
 }
 
+pub(crate) fn folded_surrogate_marker(pattern: &str) -> Option<char> {
+    // These characters have no case fold, so an absent marker cannot match a literal pattern.
+    [
+        '\u{e000}',
+        '\u{e001}',
+        '\u{e002}',
+        char::REPLACEMENT_CHARACTER,
+    ]
+    .into_iter()
+    .find(|character| !pattern.contains(*character))
+}
+
 pub(super) fn split_case_insensitive_literal(
     units: &[u16],
     regex: &regex::Regex,
@@ -102,6 +115,9 @@ pub(super) fn with_case_insensitive_literal<T>(
     depth: usize,
     action: impl FnOnce(FoldedMatches<'_>, &mut dyn Host) -> Result<T, PowerShellError>,
 ) -> Result<T, PowerShellError> {
+    let marker = folded_surrogate_marker(regex.as_str()).ok_or_else(|| {
+        PowerShellError::Evaluation("no surrogate marker available for literal matching".into())
+    })?;
     let error = |host: &mut dyn Host| {
         host.record_resource_limit(
             Engine::PowerShell,
@@ -112,7 +128,7 @@ pub(super) fn with_case_insensitive_literal<T>(
     };
     let size = std::char::decode_utf16(units.iter().copied())
         .try_fold(0usize, |size, unit| {
-            size.checked_add(unit.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
+            size.checked_add(unit.unwrap_or(marker).len_utf8())
         })
         .ok_or_else(|| error(host))?;
     let mut reservation = host
@@ -127,13 +143,11 @@ pub(super) fn with_case_insensitive_literal<T>(
             .grow(text.capacity() - size)
             .map_err(|_| error(host))?;
     }
-    text.extend(
-        std::char::decode_utf16(units.iter().copied())
-            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER)),
-    );
+    text.extend(std::char::decode_utf16(units.iter().copied()).map(|unit| unit.unwrap_or(marker)));
     let matches = FoldedMatches {
         regex,
         text: &text,
+        surrogate_marker: marker,
         units: std::char::decode_utf16(units.iter().copied()),
         byte_position: 0,
         unit_position: 0,
@@ -553,11 +567,22 @@ mod tests {
     #[test]
     fn folded_split_matches_regex_boundaries_across_utf16_units() {
         let alphabet = [
-            0xd83e, 0xdd80, 0x212a, 0x017f, 0xe9, 0xc9, 0x20, 0x61, 0x6b, 0x4b, 0x73,
+            0xd83e, 0xdd80, 0x212a, 0x017f, 0xe9, 0xc9, 0x20, 0x61, 0x6b, 0x4b, 0x73, 0xe000,
+            0xe001, 0xfffd,
         ];
         let mut state = 17u32;
         let mut host = VirtualHost::new(AnalysisLimits::default());
-        for pattern in ["k", "ks", "s", "é", "a", "\u{212a}"] {
+        for pattern in [
+            "k",
+            "ks",
+            "s",
+            "é",
+            "a",
+            "\u{212a}",
+            "\u{e000}",
+            "\u{e000}�",
+            "�",
+        ] {
             let regex = regex::RegexBuilder::new(pattern)
                 .case_insensitive(true)
                 .build()
@@ -568,7 +593,9 @@ mod tests {
                     state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                     units.push(alphabet[(state as usize) % alphabet.len()]);
                 }
-                let text = String::from_utf16_lossy(&units);
+                let text = std::char::decode_utf16(units.iter().copied())
+                    .map(|unit| unit.unwrap_or('\u{e003}'))
+                    .collect::<String>();
                 let mut positions = vec![(0, 0)];
                 let (mut bytes, mut offset) = (0, 0);
                 for character in std::char::decode_utf16(units.iter().copied()) {

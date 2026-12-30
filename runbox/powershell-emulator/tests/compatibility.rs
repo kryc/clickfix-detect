@@ -4341,9 +4341,9 @@ fn case_insensitive_literal_split_preserves_utf16_units_and_unicode_folding() {
          $parts = ($h + 'ſ' + $l) -isplit 'S'; ($parts[0] + $parts[1]) -eq '🦀'; \
          $parts = ($h + 'É' + $l) -split 'é'; ($parts[0] + $parts[1]) -eq '🦀'; \
          $parts = ($h + 'K' + $l + 'k') -split 'k'; $parts.Length; $parts[2] -eq ''; \
-         $parts = ($h + 'K' + $l) -split '�'; $parts.Length; $parts[1] -eq 'K'",
+         $parts = ($h + 'K' + $l) -split '�'; $parts.Length; [int]($parts[0][0])",
     );
-    assert_eq!(stdout, ["True", "True", "True", "3", "True", "3", "True"]);
+    assert_eq!(stdout, ["True", "True", "True", "3", "True", "1", "55358"]);
 }
 
 #[test]
@@ -4420,11 +4420,11 @@ fn case_insensitive_literal_replace_preserves_utf16_units_and_unicode_folding() 
          $r = 'aKb' -replace 'k', $h; ($r[1] + $l) -eq '🦀'; \
          $r = ($h + 'K' + $l + 'k') -replace 'k', ''; $r -eq '🦀'; \
          $r = ($h + 'A' + $l) -replace 'k', ''; [int]($r[0]); \
-         $r = ($h + 'K' + $l) -replace '�', ''; $r -eq 'K'",
+         $r = ($h + 'K' + $l) -replace '�', ''; [int]($r[0])",
     );
     assert_eq!(
         stdout,
-        ["True", "True", "True", "True", "True", "55358", "True"]
+        ["True", "True", "True", "True", "True", "55358", "55358"]
     );
 
     let mut host = VirtualHost::new(AnalysisLimits {
@@ -4443,6 +4443,26 @@ fn case_insensitive_literal_replace_preserves_utf16_units_and_unicode_folding() 
     assert!(host.snapshot().limits_reached > 0);
     drop(held);
     assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn case_insensitive_replacement_character_literals_do_not_match_surrogates() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $s = $h + '�' + $l; \
+         $parts = $s -split '�'; $parts.Length; ($parts[0] + $parts[1]) -eq '🦀'; \
+         $r = $s -replace '�', ''; $r -eq '🦀'; \
+         $s = $h + '\u{e000}�' + $l; \
+         $parts = $s -split '\u{e000}�'; ($parts[0] + $parts[1]) -eq '🦀'; \
+         $r = $s -replace '\u{e000}�', ''; $r -eq '🦀'; \
+         $p = '\u{e000}\u{e001}\u{e002}�'; $s = $h + $p + $l; \
+         $parts = $s -split $p; $parts.Length; $parts[0] -eq '�'; \
+         $r = $s -replace $p, ''; $r -eq '��'",
+    );
+    assert_eq!(
+        stdout,
+        ["2", "True", "True", "True", "True", "2", "True", "True"]
+    );
 }
 
 #[test]

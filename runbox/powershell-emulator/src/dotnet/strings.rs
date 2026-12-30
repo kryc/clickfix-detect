@@ -9,6 +9,7 @@ mod tests;
 mod utf16;
 
 pub(crate) use join::{join_text_values, join_text_values_with_separator, join_utf8_text_values};
+pub(crate) use split::folded_surrogate_marker;
 pub(super) use utf16::reverse_utf16;
 
 use utf16::{

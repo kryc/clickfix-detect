@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Distinguish literal replacement characters from isolated surrogates in case-folded splitting and replacement.
+
 - Preserve isolated UTF-16 units when case-insensitive literal replacement uses Unicode case folding.
 
 - Preserve isolated UTF-16 units when case-insensitive literal splitting uses Unicode case folding.

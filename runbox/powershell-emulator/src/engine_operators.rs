@@ -552,10 +552,10 @@ impl PowerShellEmulator {
                         || matches!(left, Value::String(_)) && has_surrogate(replacement_value))
                     && matches!(replacement_parts.first(), Some(Value::String(_)))
                     && !pattern.is_empty()
-                    && pattern.chars().all(|character| {
-                        character != char::REPLACEMENT_CHARACTER
-                            && !".^$|?*+()[]{}\\".contains(character)
-                    })
+                    && pattern
+                        .chars()
+                        .all(|character| !".^$|?*+()[]{}\\".contains(character))
+                    && crate::dotnet::folded_surrogate_marker(&pattern).is_some()
                     && !replacement.contains('$')
                 {
                     if let Ok(regex) = regex::RegexBuilder::new(&pattern)
@@ -632,10 +632,10 @@ impl PowerShellEmulator {
                 if let Some(units) = units {
                     if normalized != "-csplit"
                         && !pattern.is_empty()
-                        && pattern.chars().all(|character| {
-                            character != char::REPLACEMENT_CHARACTER
-                                && !".^$|?*+()[]{}\\".contains(character)
-                        })
+                        && pattern
+                            .chars()
+                            .all(|character| !".^$|?*+()[]{}\\".contains(character))
+                        && crate::dotnet::folded_surrogate_marker(&pattern).is_some()
                     {
                         if let Ok(regex) = regex::RegexBuilder::new(&pattern)
                             .case_insensitive(true)
