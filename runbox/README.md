@@ -198,6 +198,8 @@ command also buffers its own output. An unredirected sink falls back to
 buffered execution if no pipe memory is available or if a completed producer's
 output fits the memory budget only without the pipe. Other Bash
 pipeline forms remain sequential and buffered.
+The Bash execution driver lives in `bash-emulator/src/execution.rs`, alongside
+the specialized continuation modules.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
