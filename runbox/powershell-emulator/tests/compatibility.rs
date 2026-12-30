@@ -2669,6 +2669,32 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn byte_concatenation_respects_accounted_memory_limit() {
+    for (limit, succeeds) in [(3, false), (4, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result =
+            PowerShellEmulator::new().emulate("[byte[]](1, 2) + [byte[]](3, 4)", &mut host, 0);
+        if succeeds {
+            assert!(matches!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::Bytes(value)) if value == [1, 2, 3, 4]
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(powershell_emulator::PowerShellError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+    }
+}
+
+#[test]
 fn string_concatenation_respects_accounted_memory_limit() {
     for (script, limit, succeeds) in [
         ("'abc' + 'def'", 5, false),

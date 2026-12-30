@@ -70,9 +70,9 @@ Temporary files are created exclusively; custom hosts must support exclusive
 creation rather than allowing an existing entry to be overwritten.
 `Clear-Content` requires an existing file and does not require read permission
 when the host provides file-size metadata. Access errors honor `-ErrorAction`.
-PowerShell string repetition and string-to-string concatenation account their
-result allocations against the shared memory budget; retaining resulting values
-is not yet comprehensively accounted.
+PowerShell string repetition and string-to-string or byte-array concatenation
+account their result allocations against the shared memory budget; retaining
+resulting values is not yet comprehensively accounted.
 Symbolic `chmod` clauses without a class use the modeled default umask `0022`;
 changing the process umask is not yet modeled.
 On POSIX profiles, file and directory attribute updates require search
