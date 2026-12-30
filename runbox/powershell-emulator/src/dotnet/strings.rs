@@ -57,6 +57,14 @@ pub(super) fn eval_instance_string_call(
         "contains" | "startswith" | "endswith" => {
             compare_string(receiver, method, args, host, depth)?
         }
+        "replace"
+            if args
+                .iter()
+                .any(|arg| matches!(arg, Value::Utf16String(_) | Value::Char(_))) =>
+        {
+            let (units, _reservation) = comparison_units(receiver, host, depth)?;
+            replace_utf16(&units, args, host, depth)?
+        }
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
         "insert" => insert_string(value, args, host, depth)?,
         "remove" => {
@@ -244,6 +252,7 @@ fn eval_utf16_string_call(
             require_string_arity(args, 0, host, depth)?;
             transform_utf16_case(units, method, host, depth)?
         }
+        "replace" => replace_utf16(units, args, host, depth)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -365,6 +374,17 @@ fn contains_utf16(
     if needle.len() == 1 {
         return Ok(haystack.contains(&needle[0]));
     }
+    let (prefix, _reservation) = utf16_prefix(needle, host, depth)?;
+    Ok(Utf16Matches::new(haystack, needle, &prefix)
+        .next()
+        .is_some())
+}
+
+fn utf16_prefix(
+    needle: &[u16],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(Vec<usize>, Option<emulator_core::memory::MemoryReservation>), PowerShellError> {
     let error = |host: &mut dyn Host| {
         host.record_resource_limit(
             Engine::PowerShell,
@@ -403,19 +423,49 @@ fn contains_utf16(
         }
         prefix[index] = matched;
     }
-    matched = 0;
-    for &unit in haystack {
-        while matched > 0 && unit != needle[matched] {
-            matched = prefix[matched - 1];
-        }
-        if unit == needle[matched] {
-            matched += 1;
-            if matched == needle.len() {
-                return Ok(true);
-            }
+    Ok((prefix, reservation))
+}
+
+#[derive(Clone)]
+struct Utf16Matches<'a> {
+    haystack: &'a [u16],
+    needle: &'a [u16],
+    prefix: &'a [usize],
+    position: usize,
+    matched: usize,
+}
+
+impl<'a> Utf16Matches<'a> {
+    fn new(haystack: &'a [u16], needle: &'a [u16], prefix: &'a [usize]) -> Self {
+        Self {
+            haystack,
+            needle,
+            prefix,
+            position: 0,
+            matched: 0,
         }
     }
-    Ok(false)
+}
+
+impl Iterator for Utf16Matches<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        while let Some(&unit) = self.haystack.get(self.position) {
+            self.position += 1;
+            while self.matched > 0 && unit != self.needle[self.matched] {
+                self.matched = self.prefix[self.matched - 1];
+            }
+            if unit == self.needle[self.matched] {
+                self.matched += 1;
+                if self.matched == self.needle.len() {
+                    self.matched = 0;
+                    return Some(self.position - self.needle.len());
+                }
+            }
+        }
+        None
+    }
 }
 
 fn comparison_units<'a>(
@@ -543,6 +593,75 @@ mod utf16_tests {
             });
             let result = transform_utf16_case(&[0x023f, 0xd800], "toupper", &mut host, 0);
             assert_eq!(result.is_ok(), succeeds);
+        }
+    }
+
+    #[test]
+    fn utf16_replacement_handles_nonoverlapping_matches_and_memory_limits() {
+        let input = [0xd800, 97, 97, 97, 97, 97];
+        let args = [Value::Utf16String(vec![97, 97]), Value::Char(98)];
+        let required = 2 * std::mem::size_of::<usize>() + 4 * std::mem::size_of::<u16>();
+        for (limit, succeeds) in [(required - 1, false), (required, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = replace_utf16(&input, &args, &mut host, 0);
+            if succeeds {
+                assert!(
+                    matches!(result, Ok(Value::Utf16String(units)) if units == [0xd800, 98, 98, 97])
+                );
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+
+    #[test]
+    fn utf16_replacement_allows_byte_shrinks_below_an_existing_oversized_input() {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_artifact_bytes: 2,
+            ..AnalysisLimits::default()
+        });
+        let args = [
+            Value::Utf16String(vec![0xd83e, 0xdd80]),
+            Value::String("abc".into()),
+        ];
+        assert!(matches!(
+            replace_utf16(&[0xd83e, 0xdd80], &args, &mut host, 0),
+            Ok(Value::String(value)) if value == "abc"
+        ));
+    }
+
+    #[test]
+    fn utf16_match_iterator_agrees_with_nonoverlapping_reference() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        for seed in 0..512_u32 {
+            let haystack = (0..12)
+                .map(|index| u16::try_from((seed.rotate_left(index) >> 3) & 3).unwrap())
+                .collect::<Vec<_>>();
+            for start in 0..haystack.len() {
+                for length in 1..=4.min(haystack.len() - start) {
+                    let needle = &haystack[start..start + length];
+                    let (prefix, _reservation) = utf16_prefix(needle, &mut host, 0).unwrap();
+                    let actual = Utf16Matches::new(&haystack, needle, &prefix).collect::<Vec<_>>();
+                    let mut expected = Vec::new();
+                    let mut offset = 0;
+                    while offset + length <= haystack.len() {
+                        if &haystack[offset..offset + length] == needle {
+                            expected.push(offset);
+                            offset += length;
+                        } else {
+                            offset += 1;
+                        }
+                    }
+                    assert_eq!(actual, expected);
+                }
+            }
         }
     }
 }
@@ -820,6 +939,99 @@ pub(crate) fn replace_string(
         output.push_str(part);
     }
     Ok(Value::String(output))
+}
+
+fn replace_utf16(
+    units: &[u16],
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    if args.len() > 2 {
+        host.unsupported(
+            Engine::PowerShell,
+            depth,
+            "string replacement overload is not modeled",
+        );
+        return Err(PowerShellError::Evaluation(
+            "unsupported string replacement overload".into(),
+        ));
+    }
+    let [from, to] = args else {
+        return Err(PowerShellError::Evaluation(
+            "invalid string replacement arguments".into(),
+        ));
+    };
+    let (from, _from_reservation) = comparison_units(from, host, depth)?;
+    if from.is_empty() {
+        return Err(PowerShellError::Evaluation(
+            "string replacement search text cannot be empty".into(),
+        ));
+    }
+    let (to, _to_reservation) = comparison_units(to, host, depth)?;
+    let prefix = if from.len() > 1 && from.len() <= units.len() {
+        Some(utf16_prefix(&from, host, depth)?)
+    } else {
+        None
+    };
+    let single = [0];
+    let prefix_slice = prefix
+        .as_ref()
+        .map_or(single.as_slice(), |(prefix, _)| prefix.as_slice());
+    let search = if from.len() > units.len() {
+        &[][..]
+    } else {
+        units
+    };
+    let matches = Utf16Matches::new(search, &from, prefix_slice);
+    let (count, end) = matches.clone().fold((0usize, 0usize), |(count, _), index| {
+        (count + 1, index + from.len())
+    });
+    let length = count
+        .checked_mul(from.len())
+        .and_then(|removed| units.len().checked_sub(removed))
+        .and_then(|remaining| {
+            count
+                .checked_mul(to.len())
+                .and_then(|added| remaining.checked_add(added))
+        });
+    let Some(length) = length else {
+        return Err(replacement_limit(host, depth));
+    };
+    let byte_len = |iter: &mut dyn Iterator<Item = u16>| {
+        std::char::decode_utf16(iter).try_fold(0usize, |size, unit| {
+            size.checked_add(unit.map_or(3, char::len_utf8))
+        })
+    };
+    let before =
+        byte_len(&mut units.iter().copied()).ok_or_else(|| replacement_limit(host, depth))?;
+    if length > before && length > host.limits().max_artifact_bytes {
+        return Err(replacement_limit(host, depth));
+    }
+    let output = matches
+        .scan(0, |position, index| {
+            let part = &units[*position..index];
+            *position = index + from.len();
+            Some(part.iter().copied().chain(to.iter().copied()))
+        })
+        .flatten()
+        .chain(units[end..].iter().copied());
+    let after = byte_len(&mut output.clone());
+    if !matches!(after, Some(after)
+        if after <= before || after <= host.limits().max_artifact_bytes)
+    {
+        return Err(replacement_limit(host, depth));
+    }
+    string_from_utf16_units(output, host, depth)
+}
+
+fn replacement_limit(host: &mut dyn Host, depth: usize) -> PowerShellError {
+    host.record_resource_limit(
+        Engine::PowerShell,
+        depth,
+        "string replacement limit reached",
+    );
+    PowerShellError::Evaluation("string replacement limit reached".into())
 }
 
 fn string_array<'a>(

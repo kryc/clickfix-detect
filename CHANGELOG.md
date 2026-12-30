@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 units during PowerShell string replacement.
+
 - Preserve isolated UTF-16 units during PowerShell case conversion.
 
 - Preserve UTF-16 code units in PowerShell string searches.

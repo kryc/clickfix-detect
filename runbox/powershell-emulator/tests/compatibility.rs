@@ -1608,6 +1608,19 @@ fn case_conversion_preserves_isolated_surrogates() {
 }
 
 #[test]
+fn replacement_preserves_and_matches_utf16_code_units() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $same = $h.Replace($l, 'x'); ($same + $l) -eq '🦀'; \
+         $created = 'A'.Replace('A', $h); ($created + $l) -eq '🦀'; \
+         $partial = '🦀'.Replace($h, 'x'); [int]($partial[1]); \
+         $partial.Replace($l, 'y'); \
+         $repeat = $h + $h + 'a'; $match = $h + 'a'; $repeat.Replace($match, 'z').Length",
+    );
+    assert_eq!(stdout, ["True", "True", "56704", "xy", "2"]);
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \
