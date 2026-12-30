@@ -55,7 +55,7 @@ pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use execution_scope::SuspendedExecution;
 use execution_scope::{ExecutionCounter, ExecutionIdentity};
 pub use extended_attributes::{AccountedAttributeNames, AccountedAttributeValue};
-pub use file_handles::ReservedFileHandleRead;
+pub use file_handles::{ReservedFileHandleRead, ReservedFileRead};
 pub use file_models::{
     Artifact, ArtifactKind, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
     DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, DisplacedSymbolicLink,

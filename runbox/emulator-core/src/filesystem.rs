@@ -60,6 +60,40 @@ fn direct_paths<T>(
 }
 
 impl VirtualHost {
+    pub(super) fn read_file_path_reserved(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<crate::ReservedFileRead>, HostError> {
+        let Some(file) = self.file_at(path) else {
+            return Ok(None);
+        };
+        let result = self
+            .memory_budget
+            .reserve(file.content.len())
+            .map_err(|_| content::ContentStoreError::MemoryLimit)
+            .and_then(|mut reservation| {
+                let bytes = file.content.read_range_with_budget(
+                    0,
+                    usize::MAX,
+                    Some(&self.memory_budget),
+                )?;
+                reservation
+                    .grow(bytes.capacity().saturating_sub(file.content.len()))
+                    .map_err(|_| content::ContentStoreError::MemoryLimit)?;
+                Ok((bytes, Some(reservation)))
+            });
+        match result {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(engine, depth, "file read exceeds accounted memory limit");
+                Err(HostError::MemoryLimit)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     fn child_path_prefix(&self, directory: &str) -> (String, char) {
         let separator = if self.platform == HostPlatform::Windows {
             '\\'

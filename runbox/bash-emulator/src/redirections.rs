@@ -146,14 +146,22 @@ impl BashEmulator {
             None => Ok(None),
             Some(RedirectInput::Bytes(bytes)) => Ok(Some(bytes.clone())),
             Some(RedirectInput::FallbackFile(path)) => {
-                let bytes = host
-                    .try_read_file(path, Engine::Bash, depth)?
-                    .ok_or(BashError::ClosedRedirectionHandle)?;
-                let reservation = host
-                    .memory_budget()
-                    .map(|budget| budget.reserve(bytes.len()))
-                    .transpose()
-                    .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                let (bytes, reservation) =
+                    match host.try_read_file_reserved(path, Engine::Bash, depth) {
+                        Ok(result) => result.ok_or(BashError::ClosedRedirectionHandle)?,
+                        Err(HostError::UnsupportedOperation) => {
+                            let bytes = host
+                                .try_read_file(path, Engine::Bash, depth)?
+                                .ok_or(BashError::ClosedRedirectionHandle)?;
+                            let reservation = host
+                                .memory_budget()
+                                .map(|budget| budget.reserve(bytes.capacity()))
+                                .transpose()
+                                .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                            (bytes, reservation)
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
                 Ok(Some(InputStream::with_causes(
                     bytes,
                     reservation,

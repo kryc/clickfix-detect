@@ -413,6 +413,15 @@ impl Host for Runbox {
         self.host.try_read_file(path, engine, depth)
     }
 
+    fn try_read_file_reserved(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<emulator_core::ReservedFileRead>, HostError> {
+        self.host.try_read_file_reserved(path, engine, depth)
+    }
+
     fn list_alternate_streams(&mut self, path: &str) -> Result<Option<Vec<String>>, HostError> {
         self.host.list_alternate_streams(path)
     }

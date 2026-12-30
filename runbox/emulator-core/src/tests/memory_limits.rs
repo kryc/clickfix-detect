@@ -798,6 +798,74 @@ fn file_handle_read_buffers_respect_shared_memory_budget() {
 }
 
 #[test]
+fn reserved_path_reads_hold_memory_for_files_and_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        max_trace_events: 8,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abcde").unwrap();
+    let (bytes, reservation) =
+        Host::try_read_file_reserved(&mut host, r"C:\a::$DATA", Engine::Cmd, 2)
+            .unwrap()
+            .unwrap();
+    assert_eq!(bytes, b"abcde");
+    assert_eq!(host.memory_budget().unwrap().used(), bytes.capacity());
+    assert!(matches!(
+        Host::try_read_file_reserved(&mut host, r"C:\a", Engine::Cmd, 2),
+        Err(HostError::MemoryLimit)
+    ));
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    assert_eq!(
+        Host::try_read_file(&mut host, r"C:\a", Engine::Cmd, 2).unwrap(),
+        Some(b"abcde".to_vec())
+    );
+    assert!(
+        Host::try_read_file_reserved(&mut host, r"C:\missing", Engine::Cmd, 2)
+            .unwrap()
+            .is_none()
+    );
+    assert!(host
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::FileRead
+            && event.engine == Engine::Cmd
+            && event.depth == 2));
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(512),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"").unwrap();
+    host.set_alternate_stream(r"C:\a", "note", b"xyz", Engine::Runbox, 0)
+        .unwrap();
+    let baseline = host.memory_budget().unwrap().used();
+    let (bytes, reservation) =
+        Host::try_read_file_reserved(&mut host, r"C:\a:note", Engine::Cmd, 3)
+            .unwrap()
+            .unwrap();
+    assert_eq!(bytes, b"xyz");
+    assert_eq!(
+        host.memory_budget().unwrap().used(),
+        baseline + bytes.capacity()
+    );
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(host.memory_budget().unwrap().used(), baseline);
+    assert!(host
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::FileRead
+            && event.engine == Engine::Cmd
+            && event.depth == 3
+            && event.data.get("name").is_some_and(|name| name == "note")));
+}
+
+#[test]
 fn reserved_file_handle_reads_hold_memory_until_released() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),

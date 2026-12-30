@@ -707,15 +707,25 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
+        self.try_read_file_reserved(path, engine, depth)
+            .map(|result| result.map(|(bytes, _reservation)| bytes))
+    }
+
+    fn try_read_file_reserved(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<crate::ReservedFileRead>, HostError> {
         if self.platform == HostPlatform::Windows {
             if let Some(stream) = crate::windows::split_windows_stream_path(path)? {
                 return match stream.stream {
                     crate::windows::WindowsStreamName::Default => {
-                        self.try_read_file(stream.owner, engine, depth)
+                        self.try_read_file_reserved(stream.owner, engine, depth)
                     }
                     crate::windows::WindowsStreamName::Named(name) => Ok(self
                         .read_alternate_stream_accounted_from(stream.owner, name, engine, depth)?
-                        .map(|value| value.value)),
+                        .map(|value| (value.value, Some(value.reservation)))),
                 };
             }
         }
@@ -757,25 +767,8 @@ impl Host for VirtualHost {
         let denied = self.content_read_protected_path(&resolved_path);
         let bytes = if denied {
             None
-        } else if let Some(file) = self.file_at(&normalized) {
-            let result = self
-                .memory_budget
-                .reserve(file.content.len())
-                .map_err(|_| content::ContentStoreError::MemoryLimit)
-                .and_then(|_reservation| {
-                    file.content
-                        .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))
-                });
-            match result {
-                Ok(bytes) => Some(bytes),
-                Err(content::ContentStoreError::MemoryLimit) => {
-                    self.record_limit(engine, depth, "file read exceeds accounted memory limit");
-                    return Err(HostError::MemoryLimit);
-                }
-                Err(error) => return Err(error.into()),
-            }
         } else {
-            None
+            self.read_file_path_reserved(&normalized, engine, depth)?
         };
         if bytes.is_some() {
             let now = self.virtual_time().unix_millis;

@@ -4,8 +4,11 @@ use crate::{
     WriteHandleState,
 };
 
+/// File bytes and the reservation held while they are in use.
+pub type ReservedFileRead = (Vec<u8>, Option<crate::memory::MemoryReservation>);
+
 /// File-handle bytes and the reservation held while they are in use.
-pub type ReservedFileHandleRead = (Vec<u8>, Option<crate::memory::MemoryReservation>);
+pub type ReservedFileHandleRead = ReservedFileRead;
 
 impl VirtualHost {
     /// Opens a read-only handle with its own position.

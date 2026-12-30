@@ -46,6 +46,29 @@ fn runbox_host_forwards_reserved_file_handle_reads() {
 }
 
 #[test]
+fn runbox_host_forwards_reserved_path_reads() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\a", b"abcde")
+        .unwrap();
+    let (bytes, reservation) = Host::try_read_file_reserved(&mut runbox, r"C:\a", Engine::Cmd, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bytes, b"abcde");
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        bytes.capacity()
+    );
+    drop(bytes);
+    drop(reservation);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn powershell_file_stream_reader_runs_in_direct_and_scheduled_dispatch() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new(AnalysisLimits {

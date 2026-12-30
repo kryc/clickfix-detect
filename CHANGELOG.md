@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Expose reserved virtual-file path reads, including Windows named streams.
+
 - Account for staged PowerShell file-stream data during writes and resizing.
 
 - Avoid double-counting file buffers when PowerShell StreamReader reads to the end.

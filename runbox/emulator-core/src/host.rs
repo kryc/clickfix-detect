@@ -199,6 +199,8 @@ pub trait Host: AsDynHost {
 
     /// Reads a virtual file, distinguishing access errors from missing files.
     ///
+    /// The returned allocation is not reserved after this call returns.
+    ///
     /// # Errors
     ///
     /// Returns an access, resource, or content-storage error when a read fails.
@@ -209,6 +211,22 @@ pub trait Host: AsDynHost {
         depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
         Ok(self.read_file(path, engine, depth))
+    }
+
+    /// Reads a virtual file with a reservation held while its bytes are in use.
+    ///
+    /// Hosts without a memory budget may return no reservation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, access, resource, or storage error.
+    fn try_read_file_reserved(
+        &mut self,
+        _path: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<Option<crate::ReservedFileRead>, HostError> {
+        Err(HostError::UnsupportedOperation)
     }
 
     /// List named streams on a file or directory, or return `None` if it is absent.
