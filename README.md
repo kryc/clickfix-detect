@@ -310,7 +310,8 @@ Invalid read counts fail without advancing the modeled cursor.
 PowerShell gzip and zlib decompression also respects the artifact-byte limit,
 including automatic decoding and modeled compression streams.
 Signature verification is isolated from script decoding and block parsing in
-`runbox/script-signature-inspector/src/verification.rs`.
+`runbox/script-signature-inspector/src/verification.rs`, with RFC 3161
+timestamp verification separated from the main CMS processing routine.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every
 package uses the contracts in `emulator-core`; external commands return typed
 synchronous results when runbox has a model and remain deferred intents
