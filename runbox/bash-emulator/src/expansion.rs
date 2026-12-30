@@ -537,7 +537,9 @@ impl BashEmulator {
         }
         match host.access_directory_for_read(&parent, false) {
             Ok(_) => {}
-            Err(HostError::AccessDenied) => return Ok(vec![pattern.into()]),
+            Err(HostError::AccessDenied | HostError::NotDirectory) => {
+                return Ok(vec![pattern.into()])
+            }
             Err(error) => return Err(error.into()),
         }
         let parent = emulator_core::normalize_posix_path(&parent);

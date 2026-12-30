@@ -498,7 +498,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns an access error when a parent or requested directory permission denies access.
+    /// Returns an access error when a parent or requested directory permission denies access,
+    /// or a not-directory error for a file-valued parent.
     fn check_directory_access(
         &self,
         path: &str,
@@ -512,7 +513,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns an access error when the requested directory cannot be read.
+    /// Returns an access error when the requested directory cannot be read,
+    /// or a not-directory error for a file-valued parent.
     fn access_directory_for_read(&mut self, path: &str, search: bool) -> Result<bool, HostError> {
         self.check_directory_access(path, true, search)
     }

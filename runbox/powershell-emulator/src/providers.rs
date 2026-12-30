@@ -167,6 +167,15 @@ impl PowerShellEmulator {
                             )?;
                             return Ok(ProviderDispatch::Handled(Some(Value::Array(Vec::new()))));
                         }
+                        Err(HostError::NotDirectory) => {
+                            self.file_operation_error(
+                                format!("Get-ChildItem: not a directory: {}", target.path),
+                                arguments,
+                                host,
+                                depth,
+                            )?;
+                            return Ok(ProviderDispatch::Handled(Some(Value::Array(Vec::new()))));
+                        }
                         Err(error) => return Err(error.into()),
                     }
                 }
@@ -902,6 +911,15 @@ impl PowerShellEmulator {
                     Err(HostError::AccessDenied) => {
                         self.file_operation_error(
                             format!("Get-ChildItem: access denied: {path}"),
+                            arguments,
+                            host,
+                            depth,
+                        )?;
+                        blocked.insert(path.clone());
+                    }
+                    Err(HostError::NotDirectory) => {
+                        self.file_operation_error(
+                            format!("Get-ChildItem: not a directory: {path}"),
                             arguments,
                             host,
                             depth,

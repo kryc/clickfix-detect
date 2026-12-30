@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report file-valued parent components during virtual directory-access checks.
 - Report file-valued parent components during fallible virtual-file and directory deletion.
 - Continue Bash `rm` after operand errors and report invalid file-valued parents.
 - Prevent nonrecursive Bash `rm` from removing directories, including with `-f`.

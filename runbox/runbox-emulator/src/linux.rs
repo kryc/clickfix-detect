@@ -506,6 +506,15 @@ impl Runbox {
                 );
                 return Ok(());
             }
+            Err(HostError::NotDirectory) => {
+                self.emit_linux_output(
+                    &[],
+                    &[format!("ls: {requested}: Not a directory")],
+                    2,
+                    intent.depth,
+                );
+                return Ok(());
+            }
             Err(error) => return Err(error.into()),
         }
         let root = emulator_core::normalize_posix_path(&root);
@@ -566,6 +575,10 @@ impl Runbox {
                 Ok(false) => continue,
                 Err(HostError::AccessDenied) => {
                     errors.push(format!("find: {directory}: Permission denied"));
+                    continue;
+                }
+                Err(HostError::NotDirectory) => {
+                    errors.push(format!("find: {directory}: Not a directory"));
                     continue;
                 }
                 Err(error) => return Err(error.into()),

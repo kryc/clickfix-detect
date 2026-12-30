@@ -3872,6 +3872,41 @@ fn file_and_directory_deletion_report_file_parent_components() {
 }
 
 #[test]
+fn directory_access_reports_file_parent_components() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"parent").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let before = host.virtual_directory_timestamps("/tmp/dir");
+    for path in ["/tmp/parent/child", "/tmp/parent/../dir"] {
+        assert!(matches!(
+            host.check_directory_access(path, true, true),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(matches!(
+            host.access_directory_for_read(path, true),
+            Err(HostError::NotDirectory)
+        ));
+    }
+    assert_eq!(host.virtual_directory_timestamps("/tmp/dir"), before);
+    assert!(matches!(
+        host.check_directory_access("/tmp/missing", true, true),
+        Ok(false)
+    ));
+    let mut windows = VirtualHost::new(AnalysisLimits::default());
+    windows
+        .add_virtual_file(r"C:\Temp\parent", b"parent")
+        .unwrap();
+    assert!(matches!(
+        windows.check_directory_access(r"C:\Temp\parent\child", true, true),
+        Err(HostError::NotDirectory)
+    ));
+    assert!(matches!(
+        windows.access_directory_for_read(r"C:\Temp\parent\child", true),
+        Err(HostError::NotDirectory)
+    ));
+}
+
+#[test]
 fn file_timestamps_follow_reads_writes_and_moves() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/clock", b"first").unwrap();

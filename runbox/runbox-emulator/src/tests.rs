@@ -452,6 +452,23 @@ fn host_deletion_reports_non_directory_components() {
 }
 
 #[test]
+fn host_directory_access_reports_non_directory_components() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/parent", b"parent")
+        .unwrap();
+    assert!(matches!(
+        runbox.check_directory_access("/tmp/parent/child", true, true),
+        Err(emulator_core::HostError::NotDirectory)
+    ));
+    assert!(matches!(
+        runbox.access_directory_for_read("/tmp/parent/child", true),
+        Err(emulator_core::HostError::NotDirectory)
+    ));
+}
+
+#[test]
 fn host_read_errors_are_forwarded_to_interpreters() {
     let mut runbox = Runbox::from_profile(RunboxProfile::linux());
     runbox

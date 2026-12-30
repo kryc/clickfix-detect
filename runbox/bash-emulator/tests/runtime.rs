@@ -1045,6 +1045,21 @@ fn rmdir_reports_file_parent_without_stopping_the_shell() {
 }
 
 #[test]
+fn cd_reports_file_parent_without_changing_directory() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"parent").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let result = BashEmulator::new()
+        .emulate("cd /tmp/parent/../dir; pwd", &mut host, 0)
+        .unwrap();
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert_eq!(result.stdout, ["/home/analysis"]);
+}
+
+#[test]
 fn chmod_empty_operand_does_not_change_working_directory() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/work").unwrap();

@@ -878,14 +878,10 @@ pub(super) fn ls(
             match host.access_directory_for_read(&path, false) {
                 Ok(true) => {}
                 Ok(false) => continue,
-                Err(HostError::AccessDenied) => {
-                    output.stderr.push(format!(
-                        "ls: cannot open directory '{target}': Permission denied"
-                    ));
-                    output.code = 2;
+                Err(error) => {
+                    ls_directory_error(&mut output, target, error)?;
                     continue;
                 }
-                Err(error) => return Err(error.into()),
             }
             if multiple_targets {
                 if index > 0 {
@@ -913,6 +909,23 @@ pub(super) fn ls(
         output.code = 2;
     }
     Ok(output)
+}
+
+fn ls_directory_error(
+    output: &mut CommandOutput,
+    target: &str,
+    error: HostError,
+) -> Result<(), BashError> {
+    let message = match error {
+        HostError::AccessDenied => "Permission denied",
+        HostError::NotDirectory => "Not a directory",
+        error => return Err(error.into()),
+    };
+    output
+        .stderr
+        .push(format!("ls: cannot open directory '{target}': {message}"));
+    output.code = 2;
+    Ok(())
 }
 
 fn list_directory(

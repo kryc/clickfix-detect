@@ -252,6 +252,16 @@ impl PowerShellEmulator {
                     blocked.insert(directory);
                     files_incomplete = true;
                 }
+                Err(HostError::NotDirectory) => {
+                    self.file_operation_error(
+                        format!("{command}: not a directory: {directory}"),
+                        arguments,
+                        host,
+                        depth,
+                    )?;
+                    blocked.insert(directory);
+                    files_incomplete = true;
+                }
                 Err(error) => return Err(error.into()),
             }
         }

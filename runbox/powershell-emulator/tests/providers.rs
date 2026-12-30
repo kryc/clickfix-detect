@@ -722,6 +722,31 @@ fn get_childitem_reports_unreadable_directory_and_honors_error_action() {
 }
 
 #[test]
+fn get_childitem_reports_file_parent_and_honors_error_action() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"parent").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let result = emulator
+        .emulate(
+            r#"Get-ChildItem "/tmp/parent/../dir"; Write-Output after"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert!(emulator.drain_stderr()[0].contains("not a directory"));
+    let result = emulator
+        .emulate(
+            r#"try { Get-ChildItem "/tmp/parent/../dir" -ErrorAction Stop } catch { Write-Output caught }"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout.last().map(String::as_str), Some("caught"));
+}
+
+#[test]
 fn filesystem_metadata_commands_do_not_read_file_contents() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

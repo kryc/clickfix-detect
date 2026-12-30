@@ -1055,6 +1055,9 @@ impl Host for VirtualHost {
         read: bool,
         search: bool,
     ) -> Result<bool, HostError> {
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.parent_search_denied(path) {
             return Err(HostError::AccessDenied);
         }

@@ -296,6 +296,9 @@ fn cd(
         Err(HostError::AccessDenied) => {
             return Ok(failure(format!("bash: cd: {target}: Permission denied")));
         }
+        Err(HostError::NotDirectory) => {
+            return Ok(failure(format!("bash: cd: {target}: Not a directory")));
+        }
         Err(error) => return Err(error.into()),
     }
     let path = emulator_core::normalize_posix_path(&path);
@@ -332,6 +335,9 @@ fn popd(emulator: &mut BashEmulator, host: &dyn Host) -> Result<CommandOutput, B
         }
         Err(HostError::AccessDenied) => {
             return Ok(failure(format!("bash: popd: {path}: Permission denied")));
+        }
+        Err(HostError::NotDirectory) => {
+            return Ok(failure(format!("bash: popd: {path}: Not a directory")));
         }
         Err(error) => return Err(error.into()),
     }
