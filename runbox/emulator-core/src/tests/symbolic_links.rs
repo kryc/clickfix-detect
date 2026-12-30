@@ -1237,6 +1237,87 @@ fn windows_file_link_type_storage_is_accounted_and_released() {
 }
 
 #[test]
+fn windows_junction_type_storage_is_accounted_across_creation_move_and_delete() {
+    let path = r"c:\users\analysis\link";
+    let target = r"C:\Users\analysis";
+    let size = target.len()
+        + 2 * path.len()
+        + crate::links::SYMBOLIC_LINK_INDEX_BYTES
+        + crate::links::TYPED_LINK_ENTRY_BYTES;
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(size - 1),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.create_junction(target, path),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(!host.is_junction(path));
+    assert_eq!(host.memory_budget.used(), 0);
+
+    let destination = r"c:\users\analysis\moved";
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(size),
+        ..AnalysisLimits::default()
+    });
+    assert!(host.create_junction(target, path).unwrap());
+    assert!(matches!(
+        host.move_file(path, destination, Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host.is_junction(path));
+    assert!(!host.is_junction(destination));
+    assert_eq!(host.memory_budget.used(), size);
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(size + 2 * destination.len()),
+        ..AnalysisLimits::default()
+    });
+    assert!(host.create_junction(target, path).unwrap());
+    assert_eq!(host.memory_budget.used(), size);
+    assert!(host
+        .move_file(path, destination, Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.is_junction(destination));
+    assert_eq!(
+        host.memory_budget.used(),
+        target.len()
+            + 2 * destination.len()
+            + crate::links::SYMBOLIC_LINK_INDEX_BYTES
+            + crate::links::TYPED_LINK_ENTRY_BYTES
+    );
+    assert!(host
+        .try_delete_directory(destination, false, Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget.used(), 0);
+}
+
+#[test]
+fn replacing_a_junction_releases_its_type_storage() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let target = r"C:\Users\analysis";
+    let destination = r"c:\users\analysis\junction";
+    let source = r"c:\users\analysis\link";
+    assert!(host.create_junction(target, destination).unwrap());
+    assert!(host.create_file_symbolic_link("missing", source).unwrap());
+    assert!(host
+        .move_file(source, destination, Engine::Runbox, 0)
+        .unwrap());
+    assert!(!host.is_junction(destination));
+    assert_eq!(
+        host.memory_budget.used(),
+        "missing".len()
+            + 2 * destination.len()
+            + crate::links::SYMBOLIC_LINK_INDEX_BYTES
+            + crate::links::TYPED_LINK_ENTRY_BYTES
+    );
+    assert!(host
+        .try_delete_file(destination, Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget.used(), 0);
+}
+
+#[test]
 fn windows_relative_junction_target_remains_anchored_when_moved() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\from\target\child", b"original")

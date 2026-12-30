@@ -353,6 +353,7 @@ are not yet comprehensively accounted.
 The host API also models Windows symbolic links and directory junctions,
 including link traversal, typed file and directory links, junction target
 anchoring, and deletion without deleting the target. Generic symbolic links
-remain untyped for compatibility. Junction bookkeeping memory is not yet fully
-modeled. Cmd `mklink /H` creates hard links, `/J` creates junctions, `/D`
-creates directory symbolic links, and the default form creates file links.
+remain untyped for compatibility. Typed-link and junction metadata are included
+in the soft memory budget. Cmd `mklink /H` creates hard links, `/J` creates
+junctions, `/D` creates directory symbolic links, and the default form creates
+file links.

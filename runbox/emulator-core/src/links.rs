@@ -12,9 +12,25 @@ pub(super) const SYMBOLIC_LINK_INDEX_BYTES: usize = std::mem::size_of::<(u64, us
 pub(crate) enum WindowsSymbolicLinkKind {
     File,
     Directory,
+    Junction,
 }
 pub(super) const TYPED_LINK_ENTRY_BYTES: usize =
     std::mem::size_of::<(String, WindowsSymbolicLinkKind)>();
+
+enum WindowsPathPart {
+    Component(String),
+    DirectoryBoundary,
+    FileBoundary,
+}
+
+impl WindowsSymbolicLinkKind {
+    fn boundary(self) -> WindowsPathPart {
+        match self {
+            Self::File => WindowsPathPart::FileBoundary,
+            Self::Directory | Self::Junction => WindowsPathPart::DirectoryBoundary,
+        }
+    }
+}
 
 /// Path hashes of the live links. Each link costs one fixed-size entry however
 /// deep its path is, so the index is bounded by the virtual entry limit.
@@ -216,12 +232,6 @@ impl VirtualHost {
         path: &str,
         follow_final: bool,
     ) -> Result<String, HostError> {
-        enum PathPart {
-            Component(String),
-            DirectoryBoundary,
-            FileBoundary,
-        }
-
         if self.symbolic_links.is_empty() {
             return Ok(path.to_owned());
         }
@@ -231,13 +241,13 @@ impl VirtualHost {
         let mut current = initial_root;
         let mut pending = initial_components
             .into_iter()
-            .map(PathPart::Component)
+            .map(WindowsPathPart::Component)
             .collect::<VecDeque<_>>();
         let mut followed = 0_usize;
 
         while let Some(part) = pending.pop_front() {
             let current_key = self.normalize_path(&current);
-            if matches!(part, PathPart::FileBoundary) {
+            if matches!(part, WindowsPathPart::FileBoundary) {
                 if self.directories.contains_key(&current_key) {
                     return Err(HostError::IsDirectory);
                 }
@@ -246,7 +256,7 @@ impl VirtualHost {
             if self.is_file_path(&current_key) {
                 return Err(HostError::NotDirectory);
             }
-            let PathPart::Component(component) = part else {
+            let WindowsPathPart::Component(component) = part else {
                 continue;
             };
             match component.as_str() {
@@ -291,15 +301,10 @@ impl VirtualHost {
                             current = root;
                             let mut replacement = target_components
                                 .into_iter()
-                                .map(PathPart::Component)
+                                .map(WindowsPathPart::Component)
                                 .collect::<VecDeque<_>>();
-                            let kind = self.windows_symbolic_link_types.get(&candidate);
-                            if kind == Some(&WindowsSymbolicLinkKind::File) {
-                                replacement.push_back(PathPart::FileBoundary);
-                            } else if kind == Some(&WindowsSymbolicLinkKind::Directory)
-                                || self.junctions.contains(&candidate)
-                            {
-                                replacement.push_back(PathPart::DirectoryBoundary);
+                            if let Some(kind) = self.windows_symbolic_link_types.get(&candidate) {
+                                replacement.push_back(kind.boundary());
                             }
                             replacement.append(&mut pending);
                             pending = replacement;
@@ -506,7 +511,11 @@ impl VirtualHost {
     #[must_use]
     pub fn is_junction(&self, path: &str) -> bool {
         self.resolve_symbolic_link_path(path, false)
-            .is_ok_and(|path| self.junctions.contains(&self.normalize_path(&path)))
+            .is_ok_and(|path| {
+                self.windows_symbolic_link_types
+                    .get(&self.normalize_path(&path))
+                    == Some(&WindowsSymbolicLinkKind::Junction)
+            })
     }
 
     /// Returns whether the live entry is a Windows directory symbolic link.
@@ -690,7 +699,7 @@ impl VirtualHost {
             engine,
             depth,
             Some(target),
-            None,
+            Some(WindowsSymbolicLinkKind::Junction),
         )
     }
 
@@ -769,9 +778,6 @@ impl VirtualHost {
         };
         self.symbolic_links.insert(stored_path, stored_target);
         self.symbolic_link_index.insert(&link_path);
-        if requested_junction_target.is_some() {
-            self.junctions.insert(link_path.clone());
-        }
         if let (Some((path, reservation)), Some(kind)) = (typed_entry, link_kind) {
             self.windows_symbolic_link_types.insert(path, kind);
             self.memory_budget.retain(reservation);
@@ -853,14 +859,13 @@ impl VirtualHost {
         if junction {
             event = event.with_data("absolute_target", target);
         }
-        if let Some(kind) = link_kind {
-            event = event.with_data(
-                "link_type",
-                match kind {
-                    WindowsSymbolicLinkKind::File => "file",
-                    WindowsSymbolicLinkKind::Directory => "directory",
-                },
-            );
+        let link_type = match link_kind {
+            Some(WindowsSymbolicLinkKind::File) => Some("file"),
+            Some(WindowsSymbolicLinkKind::Directory) => Some("directory"),
+            _ => None,
+        };
+        if let Some(link_type) = link_type {
+            event = event.with_data("link_type", link_type);
         }
         self.emit(event);
     }

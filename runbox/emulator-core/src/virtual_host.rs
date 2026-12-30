@@ -778,8 +778,7 @@ impl Host for VirtualHost {
     }
 
     fn is_junction(&self, path: &str) -> bool {
-        self.resolve_symbolic_link_path(path, false)
-            .is_ok_and(|path| self.junctions.contains(&self.normalize_path(&path)))
+        VirtualHost::is_junction(self, path)
     }
 
     fn is_directory_symbolic_link(&self, path: &str) -> bool {
@@ -1188,10 +1187,13 @@ impl Host for VirtualHost {
             return Ok(false);
         }
         let normalized = self.normalize_path(path);
-        if self.junctions.contains(&normalized)
-            || self.windows_symbolic_link_types.get(&normalized)
-                == Some(&crate::links::WindowsSymbolicLinkKind::Directory)
-        {
+        if matches!(
+            self.windows_symbolic_link_types.get(&normalized),
+            Some(
+                crate::links::WindowsSymbolicLinkKind::Directory
+                    | crate::links::WindowsSymbolicLinkKind::Junction
+            )
+        ) {
             return self.delete_file_internal(path, engine, depth, false);
         }
         if self.is_file_path(&normalized)

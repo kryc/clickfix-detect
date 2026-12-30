@@ -118,9 +118,6 @@ impl VirtualHost {
         self.symbolic_link_index.remove(source);
         self.symbolic_links.insert(stored_path, target);
         self.symbolic_link_index.insert(destination);
-        if self.junctions.remove(source) {
-            self.junctions.insert(destination.to_owned());
-        }
         if let Some((path, kind, reservation)) = typed_entry {
             self.windows_symbolic_link_types.remove(source);
             self.windows_symbolic_link_types.insert(path, kind);
@@ -176,7 +173,6 @@ impl VirtualHost {
             .remove(destination)
             .expect("destination link exists");
         self.symbolic_link_index.remove(destination);
-        self.junctions.remove(destination);
         if self
             .windows_symbolic_link_types
             .remove(destination)

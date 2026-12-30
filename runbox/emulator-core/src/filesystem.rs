@@ -294,7 +294,6 @@ impl VirtualHost {
                 .remove(&normalized)
                 .expect("symbolic link exists");
             self.symbolic_link_index.remove(&normalized);
-            self.junctions.remove(&normalized);
             if self
                 .windows_symbolic_link_types
                 .remove(&normalized)

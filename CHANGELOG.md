@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account Windows junction metadata against the soft memory budget.
+
 - Model Windows file symbolic-link types and Cmd's default `mklink` form.
 
 - Keep the Runbox native-call-limit regression on a recursive Cmd fallback.
