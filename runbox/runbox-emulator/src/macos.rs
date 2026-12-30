@@ -48,6 +48,7 @@ struct XattrOptions<'a> {
     operation: &'a str,
     hex: bool,
     recursive: bool,
+    verbose: bool,
     name: &'a str,
     value: &'a str,
     paths: &'a [String],
@@ -62,6 +63,7 @@ fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
     let mut operation = "list";
     let mut hex = false;
     let mut recursive = false;
+    let mut verbose = false;
     let mut index = 0;
     while let Some(argument) = args.get(index) {
         if argument == "--" {
@@ -82,6 +84,10 @@ fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
                 }
                 'r' => {
                     recursive = true;
+                    continue;
+                }
+                'v' => {
+                    verbose = true;
                     continue;
                 }
                 'p' => "print",
@@ -109,6 +115,7 @@ fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
         operation,
         hex,
         recursive,
+        verbose,
         name,
         value,
         paths,
@@ -182,6 +189,7 @@ impl Runbox {
             operation,
             hex,
             recursive,
+            verbose,
             name,
             value,
             paths,
@@ -190,7 +198,7 @@ impl Runbox {
             self.unsupported_executable(intent.depth, "xattr: options are not modeled");
             return Ok(());
         };
-        if recursive || paths.len() > 1 {
+        if recursive || verbose || paths.len() > 1 {
             return self.xattr_multiple(intent, operation, name, value, paths, (hex, recursive));
         }
         let path = &paths[0];

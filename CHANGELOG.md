@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support verbose filename prefixes in macOS xattr operations.
 - Account for staged macOS xattr names when listing or clearing attributes.
 - Bound macOS xattr diagnostics by output and shared-memory limits.
 - Bound single-path macOS xattr output and propagate memory-limit interruptions.
