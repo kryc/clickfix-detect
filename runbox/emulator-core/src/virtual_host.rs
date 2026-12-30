@@ -1085,6 +1085,11 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        let final_dot_component = self.platform != HostPlatform::Windows
+            && matches!(
+                path.trim_end_matches('/').rsplit('/').next(),
+                Some("." | "..")
+            );
         let linux_link_with_separator = self.platform == HostPlatform::Linux
             && path.ends_with('/')
             && self
@@ -1107,6 +1112,9 @@ impl Host for VirtualHost {
         }
         if self.evidence.is_exhausted() {
             self.record_evidence_limit(depth);
+            return Ok(false);
+        }
+        if final_dot_component {
             return Ok(false);
         }
         let normalized = self.normalize_path(path);

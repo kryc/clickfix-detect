@@ -3758,6 +3758,36 @@ fn rmdir_preserves_a_trailing_separator_on_a_symbolic_link() {
 }
 
 #[test]
+fn rmdir_rejects_final_dot_components_without_stopping_the_shell() {
+    for path in [
+        "/tmp/link/.",
+        "/tmp/real/.",
+        "/tmp/real/./",
+        "/tmp/real/child/..",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_directory(if path.contains("/child/") {
+            "/tmp/real/child"
+        } else {
+            "/tmp/real"
+        })
+        .unwrap();
+        host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
+        let mut bash = BashEmulator::new();
+        let result = bash
+            .emulate(&format!("rmdir {path}; echo continued"), &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["continued"]);
+        assert_eq!(result.stderr.len(), 1, "{path}");
+        assert!(host.directory_exists("/tmp/real"), "{path}");
+        if path.contains("/child/") {
+            assert!(host.directory_exists("/tmp/real/child"), "{path}");
+        }
+        assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+    }
+}
+
+#[test]
 fn readlink_handles_missing_entries_and_directory_suffixes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.create_symbolic_link("missing", "/tmp/-link").unwrap();

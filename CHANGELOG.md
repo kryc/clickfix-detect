@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject virtual directory removal ending in `.` or `..` on POSIX hosts.
 - Preserve platform-specific `rmdir` behavior for links with trailing slashes.
 - Follow linked parents during virtual directory removal without removing links.
 - Account `Select-Object -ExpandProperty` staging against the memory budget.

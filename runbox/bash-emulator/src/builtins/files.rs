@@ -96,6 +96,9 @@ pub(super) fn rmdir(
             return Ok(failure("rmdir: '': No such file or directory"));
         }
         let mut access = emulator.runtime.resolve_access_path(path);
+        if path.trim_end_matches('/').rsplit('/').next() == Some(".") {
+            access.push_str("/.");
+        }
         if path.ends_with('/') && !access.ends_with('/') {
             access.push('/');
         }

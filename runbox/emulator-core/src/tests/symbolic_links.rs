@@ -40,6 +40,22 @@ fn macos_directory_removal_follows_final_link_with_trailing_separator() {
 }
 
 #[test]
+fn directory_removal_rejects_final_dot_components() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real/child").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
+    for path in ["/tmp/real/.", "/tmp/link/.", "/tmp/real/child/.."] {
+        assert!(
+            !host
+                .try_delete_directory(path, true, Engine::Bash, 0)
+                .unwrap(),
+            "{path}"
+        );
+        assert!(host.directory_exists("/tmp/real/child"), "{path}");
+    }
+}
+
+#[test]
 fn directory_creation_respects_symbolic_link_entries_and_parents() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/real").unwrap();
