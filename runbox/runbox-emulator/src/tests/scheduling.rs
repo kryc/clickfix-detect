@@ -3,6 +3,9 @@ use super::*;
 mod background_jobs;
 mod control_flow;
 mod pipeline_streaming;
+mod pipeline_streaming_controls;
+mod pipeline_streaming_producers;
+mod pipeline_streaming_provenance;
 mod pipeline_streaming_resources;
 mod redirected_groups;
 

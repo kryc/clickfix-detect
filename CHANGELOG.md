@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Organize Bash pipeline scheduler tests by behavior.
 - Stream supported Bash producers containing filesystem and shell-state builtins.
 - Stream supported Bash group producers with file-redirected stderr.
 - Stream supported input-redirected Bash compound pipeline producers.
