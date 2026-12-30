@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reclaim discarded cyclic VBScript text streams between top-level statements.
 - Bound recursive cmd batch fallback calls and report the limit as partial execution.
 - Separate virtual-file write and deletion internals from the core root module.
 - Group Runbox profile, network, and process integration tests by topic.

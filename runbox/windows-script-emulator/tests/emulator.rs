@@ -330,6 +330,59 @@ WScript.Echo(input.ReadAll()); input.Close();"#,
 }
 
 #[test]
+fn vbscript_reclaims_discarded_cyclic_streams_between_statements() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+Set values = Array(f.OpenTextFile("C:\file.txt", 1))
+values.push values
+Set values = Nothing
+Set input = f.OpenTextFile("C:\file.txt", 1)
+WScript.Echo input.ReadAll()
+input.Close"#,
+            ScriptLanguage::VBScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
+fn vbscript_collection_preserves_streams_shadowed_by_function_arguments() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"Function Other(input)
+  Other = 1
+End Function
+Set f = CreateObject("Scripting.FileSystemObject")
+Set input = f.OpenTextFile("C:\file.txt", 1)
+value = Other(Nothing)
+WScript.Echo input.ReadAll()
+input.Close"#,
+            ScriptLanguage::VBScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
 fn vbscript_discarded_streams_inside_a_loop_release_capacity() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_open_virtual_files: 1,

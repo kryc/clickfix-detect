@@ -21,8 +21,23 @@ fn execute_range(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Flow, ScriptError> {
+    runtime.enter_vbscript_range();
+    let result = execute_range_inner(lines, start, end, runtime, host, depth);
+    runtime.leave_vbscript_range();
+    result
+}
+
+fn execute_range_inner(
+    lines: &[String],
+    start: usize,
+    end: usize,
+    runtime: &mut Runtime,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Flow, ScriptError> {
     let mut index = start;
     while index < end {
+        runtime.collect_after_top_level_statement(host);
         if runtime.exited() {
             break;
         }

@@ -34,6 +34,7 @@ pub(crate) struct Runtime {
     eval_passes: usize,
     source_depth: usize,
     jscript_depth: usize,
+    vbscript_depth: usize,
 }
 
 impl Clone for Runtime {
@@ -55,6 +56,7 @@ impl Clone for Runtime {
             eval_passes: self.eval_passes,
             source_depth: 0,
             jscript_depth: 0,
+            vbscript_depth: 0,
         }
     }
 }
@@ -126,9 +128,18 @@ impl Runtime {
         self.jscript_depth -= 1;
     }
 
+    pub fn enter_vbscript_range(&mut self) {
+        self.vbscript_depth += 1;
+    }
+
+    pub fn leave_vbscript_range(&mut self) {
+        self.vbscript_depth -= 1;
+    }
+
     pub fn collect_after_top_level_statement(&mut self, host: &dyn Host) {
         if self.source_depth == 1
-            && self.jscript_depth == 1
+            && ((self.jscript_depth == 1 && self.vbscript_depth == 0)
+                || (self.vbscript_depth == 1 && self.jscript_depth == 0))
             && host
                 .open_virtual_file_count()
                 .is_none_or(|count| count >= host.limits().max_open_virtual_files)
