@@ -535,7 +535,21 @@ impl BashEmulator {
         };
         matches!(
             name,
-            ":" | "true" | "false" | "cat" | "cd" | "echo" | "export" | "printf" | "pwd" | "read"
+            ":" | "true"
+                | "false"
+                | "cat"
+                | "cd"
+                | "echo"
+                | "export"
+                | "grep"
+                | "head"
+                | "printf"
+                | "pwd"
+                | "read"
+                | "sort"
+                | "tail"
+                | "uniq"
+                | "wc"
         ) && !self.runtime.functions.contains_key(name)
     }
 }

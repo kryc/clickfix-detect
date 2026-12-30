@@ -87,6 +87,7 @@ queued children before starting another Runbox submission.
 execution, preserving process parentage and sharing the execution budget.
 The Bash scheduler can stream a supported, unshadowed simple builtin or a group
 of those builtins into an unshadowed `cat` through a bounded byte pipe. The
+supported producers include `grep`, `head`, `tail`, `sort`, `uniq`, and `wc`.
 `cat` may have one literal `-` argument and an optional output-file
 redirection. Its destination is expanded in the isolated sink stage, except
 that process-substitution targets use the buffered fallback. These stages are

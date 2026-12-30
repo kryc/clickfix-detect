@@ -54,6 +54,109 @@ fn simple_builtin_pipeline_streams_over_multiple_slices() {
 }
 
 #[test]
+fn text_tool_producers_stream_before_their_group_finishes() {
+    for (command, first_output) in [
+        ("grep aa /tmp/input", &b"aa\n"[..]),
+        ("head -c 3 /tmp/input", &b"aa\n"[..]),
+        ("tail -n 1 /tmp/input", &b"bb\n"[..]),
+        ("sort /tmp/input", &b"aa\nbb\n"[..]),
+        ("uniq /tmp/input", &b"aa\nbb\n"[..]),
+        ("wc -c /tmp/input", &b"6 /tmp/input\n"[..]),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/input", b"aa\nbb\n")
+            .unwrap();
+        runbox
+            .process_intent(scheduled_bash(&format!(
+                "{{ {command}; printf Z; }} | cat > /tmp/streamed"
+            )))
+            .unwrap();
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(first_output),
+            "{command}"
+        );
+        while runbox.run_next_process_slice().unwrap().is_some() {}
+        let mut expected = first_output.to_vec();
+        expected.push(b'Z');
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(&*expected)
+        );
+    }
+}
+
+#[test]
+fn simple_text_tool_pipeline_streams_binary_output() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"a\0bcdef")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("head -c 4 /tmp/input | cat > /tmp/streamed"))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"a\0"[..])
+    );
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"a\0bc"[..])
+    );
+    assert!(runbox.host().snapshot().causal_edges.iter().any(|edge| {
+        edge.from
+            == emulator_core::CausalEntity::VirtualFile {
+                path: "/tmp/input".into(),
+            }
+            && edge.to
+                == emulator_core::CausalEntity::VirtualFile {
+                    path: "/tmp/streamed".into(),
+                }
+    }));
+}
+
+#[test]
+fn shadowed_text_tool_keeps_buffered_pipeline_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "head() { printf custom; }; { head; printf Z; } | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), None);
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"customZ"[..])
+    );
+}
+
+#[test]
 fn unredirected_cat_pipeline_streams_and_returns_exact_output() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,
