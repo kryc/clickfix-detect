@@ -127,6 +127,8 @@ remains held with the buffer; Bash redirected input uses this API. The legacy
 read APIs return unaccounted buffers, and custom hosts may fall back to them.
 PowerShell `StreamReader.ReadToEnd` uses reserved file-handle reads without
 double-counting the returned buffer; lossy decoding accounts for both buffers.
+PowerShell read-write file streams retain their staged-data reservation during
+writes and resizing, including any buffer growth.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

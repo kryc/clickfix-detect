@@ -2529,6 +2529,39 @@ fn memory_stream_writes_at_the_current_position() {
 }
 
 #[test]
+fn file_stream_write_accounts_for_staged_data_until_host_write_finishes() {
+    for (operation, expected, limit) in [
+        ("$s.WriteByte(90)", &b"ZBC"[..], 9),
+        ("$s.Position = 5; $s.WriteByte(90)", &b"ABC\0\0Z"[..], 15),
+        ("$s.SetLength(2)", &b"AB"[..], 8),
+    ] {
+        for succeeds in [false, true] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit - usize::from(!succeeds)),
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file(r"C:\Temp\writer", b"ABC").unwrap();
+            let result = PowerShellEmulator::new().emulate(
+                &format!(r"$s = [IO.FileStream]::new('C:\Temp\writer', 3, 3); {operation}"),
+                &mut host,
+                0,
+            );
+            if succeeds {
+                result.unwrap();
+                assert_eq!(host.virtual_file(r"C:\Temp\writer"), Some(expected));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+                assert_eq!(host.virtual_file(r"C:\Temp\writer"), Some(&b"ABC"[..]));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn failed_file_stream_write_leaves_stream_and_file_unchanged() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\readonly", b"AB").unwrap();

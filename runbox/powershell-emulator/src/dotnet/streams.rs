@@ -78,6 +78,7 @@ fn append_lossy_utf8(mut bytes: &[u8], output: &mut String) {
 fn reserve_stream_length(
     data: &mut Vec<u8>,
     length: usize,
+    reservation: &mut Option<MemoryReservation>,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<(), PowerShellError> {
@@ -88,8 +89,21 @@ fn reserve_stream_length(
             "stream length limit reached",
         ));
     }
-    data.try_reserve(length.saturating_sub(data.len()))
-        .map_err(|_| stream_limit_error(host, depth, "stream allocation failed"))
+    let capacity = data.capacity();
+    let growth = length.saturating_sub(capacity);
+    if let Some(reservation) = reservation {
+        reservation
+            .grow(growth)
+            .map_err(|_| stream_memory_error(host, depth))?;
+        data.try_reserve_exact(length.saturating_sub(data.len()))
+            .map_err(|_| stream_limit_error(host, depth, "stream allocation failed"))?;
+        reservation
+            .grow(data.capacity().saturating_sub(capacity + growth))
+            .map_err(|_| stream_memory_error(host, depth))
+    } else {
+        data.try_reserve(length.saturating_sub(data.len()))
+            .map_err(|_| stream_limit_error(host, depth, "stream allocation failed"))
+    }
 }
 
 fn persist_file_stream(
@@ -143,15 +157,29 @@ fn stream_read_count(args: &[Value]) -> Result<usize, PowerShellError> {
 fn read_handle_data(
     host: &mut dyn Host,
     lease: &VirtualWriteLease,
-) -> Result<Vec<u8>, PowerShellError> {
+    depth: usize,
+) -> Result<emulator_core::ReservedFileHandleRead, PowerShellError> {
     let handle = lease.handle();
     let invalid = || PowerShellError::Evaluation("invalid file stream handle".into());
     let length = host.virtual_write_handle_size(handle).ok_or_else(invalid)?;
     if !host.seek_virtual_file_write_handle(handle, 0) {
         return Err(invalid());
     }
-    host.read_virtual_file_write_handle(handle, length)?
-        .ok_or_else(invalid)
+    match host.read_virtual_file_write_handle_reserved(handle, length) {
+        Ok(result) => result.ok_or_else(invalid),
+        Err(HostError::UnsupportedOperation) => {
+            let bytes = host
+                .read_virtual_file_write_handle(handle, length)?
+                .ok_or_else(invalid)?;
+            let reservation = host
+                .memory_budget()
+                .map(|budget| budget.reserve(bytes.capacity()))
+                .transpose()
+                .map_err(|_| stream_memory_error(host, depth))?;
+            Ok((bytes, reservation))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn read_reserved_file_stream(
@@ -216,16 +244,20 @@ fn stage_stream_data(
     lease: Option<&VirtualWriteLease>,
     write_only: bool,
     host: &mut dyn Host,
-) -> Result<Option<Vec<u8>>, PowerShellError> {
+    depth: usize,
+) -> Result<(Option<Vec<u8>>, Option<MemoryReservation>), PowerShellError> {
     if write_only && matches!(values.get("Data"), Some(Value::Null)) {
-        return Ok(None);
+        return Ok((None, None));
     }
     if write_only {
-        return Ok(Some(stream_data(values)));
+        return Ok((Some(stream_data(values)), None));
     }
     match lease {
-        Some(lease) => read_handle_data(host, lease).map(Some),
-        None => Ok(Some(stream_data(values))),
+        Some(lease) => {
+            let (bytes, reservation) = read_handle_data(host, lease, depth)?;
+            Ok((Some(bytes), reservation))
+        }
+        None => Ok((Some(stream_data(values)), None)),
     }
 }
 
@@ -237,9 +269,9 @@ fn write_stream_data(
     write_only: bool,
     host: &mut dyn Host,
     depth: usize,
-) -> Result<(Value, i64), PowerShellError> {
+) -> Result<(Value, i64, Option<MemoryReservation>), PowerShellError> {
     let bytes = stream_write_bytes(method, args)?;
-    let mut data = stage_stream_data(values, lease, write_only, host)?;
+    let (mut data, mut reservation) = stage_stream_data(values, lease, write_only, host, depth)?;
     let position = values
         .get("Position")
         .and_then(Value::as_i64)
@@ -250,7 +282,7 @@ fn write_stream_data(
         .ok_or_else(|| stream_limit_error(host, depth, "stream length limit reached"))?;
     if let Some(data) = data.as_mut().filter(|_| !bytes.is_empty()) {
         let length = data.len().max(end);
-        reserve_stream_length(data, length, host, depth)?;
+        reserve_stream_length(data, length, &mut reservation, host, depth)?;
         data.resize(length, 0);
         data[position..end].copy_from_slice(&bytes);
     }
@@ -272,6 +304,7 @@ fn write_stream_data(
     Ok((
         data.map_or(Value::Null, Value::Bytes),
         i64::try_from(end).unwrap_or(i64::MAX),
+        reservation,
     ))
 }
 
@@ -282,15 +315,15 @@ fn resize_stream_data(
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,
-) -> Result<(Value, i64), PowerShellError> {
+) -> Result<(Value, i64, Option<MemoryReservation>), PowerShellError> {
     let length = args
         .first()
         .and_then(Value::as_i64)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or_else(|| PowerShellError::Evaluation("invalid stream length".into()))?;
-    let mut data = stage_stream_data(values, lease, write_only, host)?;
+    let (mut data, mut reservation) = stage_stream_data(values, lease, write_only, host, depth)?;
     if let Some(data) = &mut data {
-        reserve_stream_length(data, length, host, depth)?;
+        reserve_stream_length(data, length, &mut reservation, host, depth)?;
         data.resize(length, 0);
     }
     if let Some(lease) = lease {
@@ -315,7 +348,11 @@ fn resize_stream_data(
         .and_then(Value::as_i64)
         .unwrap_or_default()
         .min(i64::try_from(length).unwrap_or(i64::MAX));
-    Ok((data.map_or(Value::Null, Value::Bytes), position))
+    Ok((
+        data.map_or(Value::Null, Value::Bytes),
+        position,
+        reservation,
+    ))
 }
 
 fn file_lease(value: &Value) -> Option<VirtualWriteLease> {
@@ -365,7 +402,7 @@ fn write_instance_stream<'a>(
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,
-) -> Result<(&'a Value, Value, i64), PowerShellError> {
+) -> Result<(&'a Value, Value, i64, Option<MemoryReservation>), PowerShellError> {
     let (target, snapshot, _reservation) = match values.get("Stream") {
         Some(value @ Value::Stream(stream))
             if map_type(values).is_some_and(|name| name.eq_ignore_ascii_case("BinaryWriter")) =>
@@ -379,7 +416,7 @@ fn write_instance_stream<'a>(
     check_stream_open(target)?;
     check_stream_writable(target)?;
     let lease = file_lease(target);
-    let (data, end) = write_stream_data(
+    let (data, end, reservation) = write_stream_data(
         values,
         method,
         args,
@@ -388,7 +425,7 @@ fn write_instance_stream<'a>(
         host,
         depth,
     )?;
-    Ok((target, data, end))
+    Ok((target, data, end, reservation))
 }
 
 fn file_length(receiver: &Value, host: &dyn Host) -> Result<Option<usize>, PowerShellError> {
@@ -740,7 +777,7 @@ impl PowerShellEmulator {
                     )
                 }) =>
             {
-                let (target, data, end) =
+                let (target, data, end, _data_reservation) =
                     write_instance_stream(receiver, values, method, args, host, depth)?;
                 self.update_stream_properties(
                     receiver_expression,
@@ -790,7 +827,7 @@ impl PowerShellEmulator {
                     check_append_position(receiver, length)?;
                 }
                 let lease = file_lease(receiver);
-                let (data, position) = resize_stream_data(
+                let (data, position, _data_reservation) = resize_stream_data(
                     values,
                     lease.as_ref(),
                     is_write_only_stream(receiver),
