@@ -16,8 +16,8 @@ links share them. Complete values are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports
 list, print, write, delete and clear operations over one or more paths,
 including `-l` long output, `-x` hexadecimal values, `-v` filename prefixes
-and recursive operations with `-r`. Hex
-input must contain complete byte pairs; symlink-specific options remain
+and recursive operations with `-r`. Hex input must contain complete byte pairs;
+symlink-specific options remain
 unsupported. Each output stream is bounded by `max_total_artifact_bytes` and
 reports a limit error instead of truncating.
 The `-v` flag does not change single-path write, delete or clear behavior.
@@ -37,29 +37,25 @@ UTF-16 buffer. `Substring`, `Insert` and `Remove` reject invalid UTF-16 ranges.
 Floating-point indices use PowerShell's nearest-even integer conversion.
 Padding validates widths and UTF-16 character arguments.
 `Insert` converts a PowerShell `$null` string argument to an empty string.
-`ToCharArray` returns
-a typed `char[]` value and accounts its elements and strings, but still splits
-Unicode scalar values rather than
-individual UTF-16 code units.
+`ToCharArray` returns a typed `char[]` value and accounts its elements and
+strings, but still splits Unicode scalar values rather than individual UTF-16
+code units.
 Growing string replacement is bounded by the artifact limit, its complete
 result allocation is accounted against shared memory, and empty search text
-is rejected. `Split` returns a typed
-`string[]`, accounts its result elements and contents, and uses whitespace
+is rejected. `Split` returns a typed `string[]`, accounts its result elements
+and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple
 character separators, a maximum substring count, and `RemoveEmptyEntries` and
 `TrimEntries` options are supported; other overloads remain incomplete.
 Floating-point substring counts use nearest-even integer conversion.
 Unmodeled array overloads are rejected rather than silently ignoring arguments.
 The .NET string instance methods share a focused internal dispatcher.
-The Bash `cat` model reads `-` operands from standard input in operand order.
-The Bash Base64 model tracks file or pipeline provenance from the actual input.
-An unsupported Bash `gzip` compression request leaves standard input unread.
 The modeled case-conversion and trim results are memory-accounted. Case
 conversion handles single-scalar Unicode mappings; locale-sensitive and
 multi-scalar mappings are not modeled. `Trim`, `TrimStart` and `TrimEnd` accept
 character sets and remove whitespace when called without arguments.
-Shared string allocation and
-transformation helpers live in `powershell-emulator/src/dotnet/strings.rs`.
+Shared string allocation and transformation helpers live in
+`powershell-emulator/src/dotnet/strings.rs`.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
@@ -73,6 +69,9 @@ by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.
 The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
+Its `cat` model reads `-` operands from stdin in operand order. Base64 tracks
+file or pipeline provenance from the actual input, and unsupported `gzip`
+compression requests leave stdin unread.
 Bash signed integer division and remainder wrap the minimum integer divided
 by -1, including compound assignments.
 Synchronous Bash pipelines restore inherited causal context on failure.
