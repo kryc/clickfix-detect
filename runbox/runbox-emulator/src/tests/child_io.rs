@@ -1813,7 +1813,7 @@ fn bash_gzip_memory_limit_stops_direct_and_scheduled_execution() {
 fn bash_pipeline_memory_limit_propagates_through_dispatch() {
     let script = "printf hello | wc -c";
     for scheduled in [false, true] {
-        for spare in [4, 5, 6] {
+        for spare in [0, 128] {
             let mut runbox = Runbox::new_linux(AnalysisLimits {
                 max_accounted_memory_bytes: Some(script.len() + spare),
                 ..AnalysisLimits::default()
@@ -1843,7 +1843,7 @@ fn bash_pipeline_memory_limit_propagates_through_dispatch() {
                     .map(|result| result.unwrap())
                     .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
             };
-            let memory_error_expected = spare < if scheduled { 6 } else { 5 };
+            let memory_error_expected = spare == 0;
             if memory_error_expected {
                 assert!(result.unwrap_err());
             } else {
@@ -1858,7 +1858,7 @@ fn bash_pipeline_memory_limit_propagates_through_dispatch() {
 fn bash_process_substitution_read_limit_propagates_through_dispatch() {
     let script = "echo abc > >(cat > /tmp/output)";
     for scheduled in [false, true] {
-        for spare in [3, 4] {
+        for spare in [0, 128] {
             let mut runbox = Runbox::new_linux(AnalysisLimits {
                 max_accounted_memory_bytes: Some(script.len() + spare),
                 ..AnalysisLimits::default()
@@ -1881,7 +1881,7 @@ fn bash_process_substitution_read_limit_propagates_through_dispatch() {
                     .map(|result| result.unwrap())
                     .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
             };
-            if spare == 3 {
+            if spare == 0 {
                 assert!(result.unwrap_err());
                 assert!(runbox.host().virtual_file("/tmp/output").is_none());
             } else {

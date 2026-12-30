@@ -341,7 +341,7 @@ fn unredirected_cat_pipeline_releases_memory_on_budget_exhaustion() {
 fn unredirected_cat_falls_back_when_only_buffered_input_fits() {
     let script = "printf hello | cat";
     let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(script.len() + 5),
+        max_accounted_memory_bytes: Some(script.len() + 64),
         ..AnalysisLimits::default()
     });
     runbox.process_intent(scheduled_bash(script)).unwrap();

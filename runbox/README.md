@@ -145,6 +145,8 @@ Bash text tools keep reserved file/stdin inputs and line buffers while
 processing, including operand/source metadata; `wc` reserves lossy UTF-8
 word-count conversion and output lines, including cooperative pipeline counts,
 and `uniq` also accounts for output-file staging.
+The shared memory budget includes staged inputs and intermediate buffers, not
+only final output bytes.
 Windows Script text-stream handling is maintained separately from COM dispatch.
 Leased and unleased text reads have separate implementations behind that dispatch.
 Text-write staging is also separated from stream dispatch.
