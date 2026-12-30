@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Group core process lifecycle tests in a dedicated module.
+
 - Separate virtual directory-move implementation from file-move handling.
 
 - Stage uncached inspections before moving supported virtual directory trees.
