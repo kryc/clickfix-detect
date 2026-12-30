@@ -193,6 +193,32 @@ fn powershell_get_item_stream_lists_metadata_through_runbox() {
     }));
 }
 
+#[test]
+fn powershell_default_stream_selector_writes_default_content_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"before")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\file", "name", b"kept", Engine::Runbox, 0)
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Set-Content 'C:\file' -Stream ':$DATA' -Value after -NoNewline".into(),
+        ))
+        .unwrap();
+    assert_eq!(runbox.host().virtual_file(r"C:\file"), Some(&b"after"[..]));
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_alternate_stream(r"C:\file", "name")
+            .unwrap(),
+        Some(b"kept".to_vec())
+    );
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

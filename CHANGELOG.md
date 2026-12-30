@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Support the default :$DATA selector in PowerShell content commands.
+
 - List PowerShell alternate streams and sizes with Get-Item -Stream.
 
 - Clear PowerShell named streams without truncating their owners or reading stream contents.

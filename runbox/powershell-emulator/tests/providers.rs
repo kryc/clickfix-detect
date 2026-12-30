@@ -535,6 +535,84 @@ fn get_item_stream_name_staging_respects_memory_limit() {
 }
 
 #[test]
+fn powershell_content_commands_accept_default_stream_selector() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"before").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "named",
+        b"kept",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Get-Content 'C:\file' -Stream ':$DATA' -Raw"
+        ),
+        Some(Value::String("before".into()))
+    );
+    run(
+        &mut emulator,
+        &mut host,
+        r"Set-Content 'C:\file' -Stream ':$DATA' -Value 'new' -NoNewline; Add-Content 'C:\file' -Stream ':$DATA' -Value 'text' -NoNewline",
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"newtext"[..]));
+    run(
+        &mut emulator,
+        &mut host,
+        r"Clear-Content 'C:\file' -Stream ':$DATA'",
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b""[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "named").unwrap(),
+        Some(b"kept".to_vec())
+    );
+}
+
+#[test]
+fn default_stream_selector_is_not_available_on_non_windows_hosts() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"base").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            "try { Set-Content '/tmp/file' -Stream ':$DATA' -Value changed -ErrorAction Stop } catch { Write-Output caught }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+    assert_eq!(host.virtual_file("/tmp/file"), Some(&b"base"[..]));
+}
+
+#[test]
+fn content_stream_selectors_reject_nonfilesystem_providers() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_environment("KEEP", "value");
+    let mut emulator = PowerShellEmulator::new();
+    for command in [
+        r"Get-Content 'Env:\KEEP' -Stream ':$DATA'",
+        r"Set-Content 'Env:\KEEP' -Stream ':$DATA' -Value changed",
+        r"Clear-Content 'Env:\KEEP' -Stream ':$DATA'",
+    ] {
+        assert_eq!(
+            run(
+                &mut emulator,
+                &mut host,
+                &format!("try {{ {command} -ErrorAction Stop }} catch {{ Write-Output caught }}")
+            ),
+            Some(Value::String("caught".into())),
+            "{command}"
+        );
+        assert_eq!(host.environment("KEEP"), Some("value"));
+    }
+}
+
+#[test]
 fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"\\Server\Share\Folder")

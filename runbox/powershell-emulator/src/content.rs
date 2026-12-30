@@ -1,4 +1,5 @@
 use crate::parser::ParsedSource;
+use crate::provider_paths::Provider;
 use crate::syntax::{find_switch, named_or_positional};
 use crate::transforms::{
     decode_ascii, decode_utf16_be, decode_utf16_le, decode_utf32_be, decode_utf32_le, decode_utf8,
@@ -62,8 +63,13 @@ impl PowerShellEmulator {
                 let stream = named_or_positional(arguments, &["-stream"], usize::MAX)
                     .map(|expression| self.eval_content_path(parser, expression, host, depth))
                     .transpose()?;
+                let stream = stream.filter(|name| {
+                    command == "out-file"
+                        || target.provider != Provider::FileSystem
+                        || !is_default_stream(host, name)
+                });
                 let result = if let Some(name) = stream {
-                    if command == "out-file" {
+                    if command == "out-file" || target.provider != Provider::FileSystem {
                         Err(HostError::UnsupportedOperation)
                     } else {
                         write_content_stream(
@@ -103,8 +109,7 @@ impl PowerShellEmulator {
                 let path = self.eval_content_path(parser, path_expression, host, depth)?;
                 let target = self.resolve_provider_path(&path);
                 let explicit_encoding = named_or_positional(arguments, &["-encoding"], usize::MAX);
-                let content =
-                    self.read_content_input(parser, &target.path, arguments, host, depth)?;
+                let content = self.read_content_input(parser, &target, arguments, host, depth)?;
                 let (bytes, _reservation) =
                     content.map_or((None, None), |(bytes, guard)| (Some(bytes), guard));
                 let value = bytes.map_or(Value::Null, |bytes| {
@@ -184,17 +189,31 @@ impl PowerShellEmulator {
     fn read_content_input(
         &mut self,
         parser: &ParsedSource,
-        path: &str,
+        target: &crate::provider_paths::ProviderPath,
         arguments: &[String],
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Option<emulator_core::ReservedAlternateStreamRead>, PowerShellError> {
         if let Some(expression) = named_or_positional(arguments, &["-stream"], usize::MAX) {
             let name = self.eval_content_path(parser, expression, host, depth)?;
-            self.read_content_stream(path, &name, arguments, host, depth)
+            if target.provider != Provider::FileSystem {
+                self.file_operation_error(
+                    format!("Get-Content: named streams unsupported: {}", target.path),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                Ok(None)
+            } else if is_default_stream(host, &name) {
+                Ok(self
+                    .read_content_file("Get-Content", &target.path, arguments, host, depth)?
+                    .map(|bytes| (bytes, None)))
+            } else {
+                self.read_content_stream(&target.path, &name, arguments, host, depth)
+            }
         } else {
             Ok(self
-                .read_content_file("Get-Content", path, arguments, host, depth)?
+                .read_content_file("Get-Content", &target.path, arguments, host, depth)?
                 .map(|bytes| (bytes, None)))
         }
     }
@@ -290,6 +309,10 @@ impl PowerShellEmulator {
             depth,
         )
     }
+}
+
+pub(crate) fn is_default_stream(host: &dyn Host, name: &str) -> bool {
+    host.platform() == emulator_core::HostPlatform::Windows && name.eq_ignore_ascii_case(":$DATA")
 }
 
 fn append_needs_preamble(host: &mut dyn Host, path: &str, depth: usize) -> Result<bool, HostError> {

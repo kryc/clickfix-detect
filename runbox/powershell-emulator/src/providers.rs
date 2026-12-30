@@ -223,8 +223,12 @@ impl PowerShellEmulator {
                     let name = self
                         .eval_expression(parser, expression, host, depth)?
                         .as_string();
-                    self.clear_provider_stream(&target, &name, arguments, host, depth)?;
-                    return Ok(ProviderDispatch::Handled(Some(Value::Null)));
+                    if target.provider != Provider::FileSystem
+                        || !crate::content::is_default_stream(host, &name)
+                    {
+                        self.clear_provider_stream(&target, &name, arguments, host, depth)?;
+                        return Ok(ProviderDispatch::Handled(Some(Value::Null)));
+                    }
                 }
                 if target.provider == Provider::FileSystem {
                     if let Err(error) = host.check_path_search(&target.path) {

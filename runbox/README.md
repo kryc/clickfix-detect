@@ -70,8 +70,9 @@ until dropped. `Host::read_alternate_stream_reserved` also returns a reservation
 streams and the default file stream, including wildcard selection; its returned
 metadata objects are not comprehensively memory-accounted. `Get-Content`,
 `Set-Content` and `Add-Content` support named streams with `-Stream`; writes
-require an existing owner. Appending accounts staged stream buffers, but text
-encoding allocations are not comprehensively accounted. `Remove-Item -Stream`
+require an existing owner. The `:$DATA` selector addresses the default file
+stream for content reads, writes and clearing. Appending accounts staged stream
+buffers, but text encoding allocations are not comprehensively accounted. `Remove-Item -Stream`
 removes the named stream without removing its owner; recursive stream removal
 is not modeled. `Clear-Content -Stream` empties an existing stream without
 reading its bytes or changing its owner. Stream path syntax, stream handles and
