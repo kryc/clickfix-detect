@@ -931,6 +931,65 @@ fn rm_requires_recursive_option_for_directories_even_with_force() {
 }
 
 #[test]
+fn rm_continues_after_operand_errors_and_preserves_failure_status() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    host.add_virtual_file("/tmp/parent", b"parent").unwrap();
+    host.add_virtual_file("/tmp/one", b"one").unwrap();
+    host.add_virtual_file("/tmp/two", b"two").unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "rm -f /tmp/dir /tmp/one /tmp/parent/child /tmp/two",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("is a directory")));
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert!(host.directory_exists("/tmp/dir"));
+    assert!(host.virtual_file("/tmp/one").is_none());
+    assert!(host.virtual_file("/tmp/two").is_none());
+    assert_eq!(host.virtual_file("/tmp/parent"), Some(&b"parent"[..]));
+
+    host.add_virtual_file("/tmp/locked/file", b"evidence")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/locked", 0o500)
+        .unwrap();
+    host.add_virtual_file("/tmp/three", b"three").unwrap();
+    let result = BashEmulator::new()
+        .emulate("rm -f /tmp/locked/file /tmp/three", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+    assert!(host.virtual_file("/tmp/three").is_none());
+    assert_eq!(
+        host.virtual_file("/tmp/locked/file"),
+        Some(&b"evidence"[..])
+    );
+
+    host.add_virtual_file("/tmp/four", b"four").unwrap();
+    let result = BashEmulator::new()
+        .emulate("rm /tmp/missing /tmp/four", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("No such file")));
+    assert!(host.virtual_file("/tmp/four").is_none());
+}
+
+#[test]
 fn rm_does_not_treat_f_in_a_filename_as_force() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let result = BashEmulator::new()

@@ -2067,6 +2067,42 @@ fn bash_rm_without_recursive_option_preserves_directories() {
 }
 
 #[test]
+fn bash_rm_continues_after_an_operand_error() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox.host_mut().add_virtual_directory("/tmp/dir").unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"data")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "rm -f /tmp/dir /tmp/file".into()],
+            command_line: "bash -c 'rm -f /tmp/dir /tmp/file'".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_ne!(result.exit_code, 0, "scheduled={scheduled}");
+        assert!(runbox.host().directory_exists("/tmp/dir"));
+        assert!(runbox.host().virtual_file("/tmp/file").is_none());
+    }
+}
+
+#[test]
 fn linux_systemd_unit_and_enable_are_modeled_as_persistence() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let result = runbox

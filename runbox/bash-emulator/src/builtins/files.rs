@@ -137,44 +137,78 @@ pub(super) fn rm(
     if paths.is_empty() && !force {
         return Ok(failure("rm: missing operand"));
     }
+    let mut output = success();
     for path in paths {
         if path.is_empty() {
-            if force {
-                continue;
+            if !force {
+                rm_error(&mut output, path, "No such file or directory");
             }
-            return Ok(failure("rm: '': No such file or directory"));
+            continue;
         }
         let path = emulator.runtime.resolve_access_path(path);
+        match host.check_path_search(&path) {
+            Ok(()) => {}
+            Err(HostError::AccessDenied) => {
+                rm_error(&mut output, &path, "Permission denied");
+                continue;
+            }
+            Err(HostError::NotDirectory) => {
+                rm_error(&mut output, &path, "Not a directory");
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        }
         if host.directory_exists(&path) {
             if !recursive {
-                return Ok(failure(format!("rm: {path}: is a directory")));
+                rm_error(&mut output, &path, "is a directory");
+                continue;
             }
             let removed = match host.try_delete_directory(&path, recursive, Engine::Bash, depth) {
                 Ok(removed) => removed,
                 Err(HostError::AccessDenied) => {
-                    return Ok(failure(format!("rm: {path}: Permission denied")));
+                    rm_error(&mut output, &path, "Permission denied");
+                    continue;
+                }
+                Err(HostError::NotDirectory) => {
+                    rm_error(&mut output, &path, "Not a directory");
+                    continue;
                 }
                 Err(error) => return Err(error.into()),
             };
             host.check_analysis_limit()?;
             if !removed && !force {
-                return Ok(failure(format!("rm: {path}: is a directory")));
+                rm_error(&mut output, &path, "is a directory");
             }
         } else {
             let removed = match host.try_delete_file(&path, Engine::Bash, depth) {
                 Ok(removed) => removed,
                 Err(HostError::AccessDenied) => {
-                    return Ok(failure(format!("rm: {path}: Permission denied")));
+                    rm_error(&mut output, &path, "Permission denied");
+                    continue;
+                }
+                Err(HostError::NotDirectory) => {
+                    rm_error(&mut output, &path, "Not a directory");
+                    continue;
+                }
+                Err(HostError::IsDirectory) => {
+                    rm_error(&mut output, &path, "is a directory");
+                    continue;
                 }
                 Err(error) => return Err(error.into()),
             };
             host.check_analysis_limit()?;
             if !removed && !force {
-                return Ok(failure(format!("rm: {path}: No such file or directory")));
+                rm_error(&mut output, &path, "No such file or directory");
             }
         }
     }
-    Ok(success())
+    Ok(output)
+}
+
+fn rm_error(output: &mut CommandOutput, path: &str, message: &str) {
+    let path = if path.is_empty() { "''" } else { path };
+    output.stderr.push(format!("rm: {path}: {message}"));
+    output.code = 1;
 }
 
 struct TouchOptions<'a> {

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Continue Bash `rm` after operand errors and report invalid file-valued parents.
 - Prevent nonrecursive Bash `rm` from removing directories, including with `-f`.
 - Preserve PowerShell stream positions when `ReadToEnd` conversion runs out of memory.
 - Resume supported cmd pipeline calls when positional or environment expansions are empty.
