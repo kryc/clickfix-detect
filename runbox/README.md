@@ -87,9 +87,10 @@ queued children before starting another Runbox submission.
 execution, preserving process parentage and sharing the execution budget.
 The Bash scheduler can stream a producer group of supported, unshadowed simple
 builtins into an unshadowed `cat > path` or `cat >> path` through a bounded
-byte pipe. The destination must be one unquoted literal path; `cat` may have
-one literal `-` argument but no other arguments or redirections. These stages
-are interleaved within the Bash process, not registered as separate child
+byte pipe. The destination is expanded in the isolated sink stage, except that
+process-substitution targets use the buffered fallback. `cat` may have one
+literal `-` argument but no other arguments or redirections. These stages are
+interleaved within the Bash process, not registered as separate child
 processes. Each producer
 command still buffers its own output. Other Bash pipeline forms remain
 sequential and buffered.

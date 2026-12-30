@@ -84,6 +84,101 @@ fn pipeline_cat_stdin_operand_streams_incrementally() {
 }
 
 #[test]
+fn streamed_pipeline_expands_its_destination_in_the_sink_stage() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            r#"{ printf A; printf B; } | cat > "${DEST:=/tmp/streamed}"; echo "$DEST""#,
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b"A"[..]));
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+}
+
+#[test]
+fn streamed_pipeline_expands_command_substitution_in_destination() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            r#"{ printf A; printf B; } | cat - > "$(printf /tmp/streamed)""#,
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b"A"[..]));
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+}
+
+#[test]
+fn streamed_pipeline_destination_uses_launch_environment() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            r#"export DEST=/tmp/original; { export DEST=/tmp/changed; printf A; printf B; } | cat > "$DEST"; echo "$DEST""#,
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/original"), Some(&b""[..]));
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"/tmp/original\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/original"),
+        Some(&b"AB"[..])
+    );
+    assert_eq!(runbox.host().virtual_file("/tmp/changed"), None);
+}
+
+#[test]
+fn pipeline_output_process_substitution_uses_buffered_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf B; } | cat > >(cat > /tmp/actual)",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(runbox.host().virtual_file("/tmp/actual"), Some(&b"AB"[..]));
+}
+
+#[test]
 fn streamed_pipeline_preserves_binary_bytes_and_appends() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,

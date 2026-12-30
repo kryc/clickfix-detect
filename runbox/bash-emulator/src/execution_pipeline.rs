@@ -99,16 +99,12 @@ impl BashExecution {
         {
             return None;
         }
-        let [span] = redirection.target.as_ref()?.fragments.as_slice() else {
-            return None;
-        };
-        let path = self.document.source().get(span.start..span.end)?;
-        if path.is_empty()
-            || !path
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
-        {
-            return None;
+        let target = redirection.target.as_ref()?;
+        for span in &target.fragments {
+            let fragment = self.document.source().get(span.start..span.end)?;
+            if fragment.starts_with("<(") || fragment.starts_with(">(") {
+                return None;
+            }
         }
         Some((sink.redirections.clone(), arguments))
     }
@@ -130,22 +126,24 @@ impl BashExecution {
         }
         let (reader, writer) = host.create_pipe(capacity, Engine::Bash, self.depth)?;
         let mut emulator = self.emulator.clone();
-        let sink =
-            match emulator.prepare_redirections(&self.document, redirections, host, self.depth)? {
-                Ok((_, output)) => {
-                    host.emit(
-                        TraceEvent::new(
-                            self.depth,
-                            Engine::Bash,
-                            EventKind::Command,
-                            "emulating Bash command cat",
-                        )
-                        .with_data("arguments", arguments),
-                    );
-                    PipelineSink::Redirected(output)
-                }
-                Err(output) => PipelineSink::Failed(output),
-            };
+        let prepared = super::with_isolated_environment(host, |host| {
+            emulator.prepare_redirections(&self.document, redirections, host, self.depth)
+        })?;
+        let sink = match prepared {
+            Ok((_, output)) => {
+                host.emit(
+                    TraceEvent::new(
+                        self.depth,
+                        Engine::Bash,
+                        EventKind::Command,
+                        "emulating Bash command cat",
+                    )
+                    .with_data("arguments", arguments),
+                );
+                PipelineSink::Redirected(output)
+            }
+            Err(output) => PipelineSink::Failed(output),
+        };
         Ok(PipelineStream {
             reader,
             writer,
