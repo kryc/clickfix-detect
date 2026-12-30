@@ -14,8 +14,8 @@ listing and rendering are handled separately.
 Its `copy` and `move` commands recognize destination directories supplied
 by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.
-The Bash emulator shares inherited stdin with builtins and converts it to text
-lines only for commands that need that representation.
+The Bash emulator shares inherited stdin with builtins and passes its bytes to
+text and compression utilities without constructing an intermediate line list.
 
 `VirtualHost::create_hard_link` creates a second path for the same virtual
 file without copying data or charging file/byte quotas twice. Linked paths

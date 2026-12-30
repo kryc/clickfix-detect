@@ -58,16 +58,9 @@ impl BashEmulator {
                 );
                 if let Some(function) = self.runtime.functions.get(name).cloned() {
                     self.execute_function(&function, arguments, host, depth)?
-                } else if let Some(output) = builtins::execute(
-                    self,
-                    name,
-                    arguments,
-                    stdin_snapshot.as_ref(),
-                    raw_input,
-                    &input_causes,
-                    host,
-                    depth,
-                )? {
+                } else if let Some(output) =
+                    builtins::execute(self, name, arguments, raw_input, &input_causes, host, depth)?
+                {
                     output
                 } else {
                     self.execute_external(

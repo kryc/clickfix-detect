@@ -4,7 +4,6 @@ use emulator_core::{CausalEntity, Engine, Host, HostError};
 
 /// Standard input as seen by a text tool.
 pub(super) struct Stdin<'a> {
-    pub(super) lines: &'a [String],
     pub(super) raw: Option<&'a [u8]>,
     pub(super) causes: &'a [CausalEntity],
 }
@@ -63,18 +62,7 @@ fn read_sources(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Vec<Source>, BashError> {
-    let stdin_bytes = || {
-        stdin.raw.map_or_else(
-            || {
-                if stdin.lines.is_empty() {
-                    Vec::new()
-                } else {
-                    format!("{}\n", stdin.lines.join("\n")).into_bytes()
-                }
-            },
-            <[u8]>::to_vec,
-        )
-    };
+    let stdin_bytes = || stdin.raw.unwrap_or_default().to_vec();
     if operands.is_empty() {
         output.causes.extend_from_slice(stdin.causes);
         return Ok(vec![Source {

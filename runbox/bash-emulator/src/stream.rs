@@ -34,11 +34,6 @@ impl InputStream {
         &self.data.bytes[self.cursor..]
     }
 
-    /// Lines of the unread input, for text-oriented commands.
-    pub(crate) fn lines(&self) -> Vec<String> {
-        bytes_to_lines(self.remaining())
-    }
-
     /// Consume one line. Returns the line (without its terminator) and whether
     /// a newline terminated it, or `None` at end of input.
     pub(crate) fn read_line(&mut self) -> Option<(String, bool)> {
