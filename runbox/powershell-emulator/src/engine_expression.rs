@@ -844,8 +844,9 @@ impl PowerShellEmulator {
             (Value::String(value), "replace") => dotnet::replace_string(value, args, host, depth),
             (
                 Value::String(value),
-                "tolower" | "tolowerinvariant" | "toupper" | "toupperinvariant" | "trim",
+                "tolower" | "tolowerinvariant" | "toupper" | "toupperinvariant",
             ) => dotnet::transform_string(value, &normalized_method, host, depth),
+            (Value::String(value), "trim") => dotnet::trim_string(value, args, host, depth),
             (Value::String(value), "split") => dotnet::split_string(value, args, host, depth),
             (Value::Object(type_name), "downloadstring")
                 if type_name.to_ascii_lowercase().contains("webclient") =>

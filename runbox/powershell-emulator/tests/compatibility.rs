@@ -2776,6 +2776,34 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn dotnet_trim_honors_character_argument() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for (expression, expected) in [
+        ("'xxaéxx'.Trim('x')", "aé"),
+        ("' x ax '.Trim('x')", " x ax "),
+        ("' aé '.Trim()", "aé"),
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::String(expected.into()))
+        );
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some("aé".len() - 1),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'xxaéxx'.Trim('x')", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn dotnet_trim_start_and_end_handle_whitespace() {
     let mut failures = Vec::new();
     for (expression, expected) in [

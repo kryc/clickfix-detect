@@ -39,8 +39,9 @@ accounts the result elements and their contents; a zero-argument `Split`
 uses whitespace separators.
 The modeled case-conversion and trim results are memory-accounted. Case
 conversion handles single-scalar Unicode mappings; locale-sensitive and
-multi-scalar mappings are not modeled. `TrimStart` and `TrimEnd` remove
-whitespace when called without arguments. Shared string allocation and
+multi-scalar mappings are not modeled. `Trim` accepts a single character;
+`TrimStart` and `TrimEnd` remove whitespace when called without arguments.
+Shared string allocation and
 transformation helpers live in `powershell-emulator/src/dotnet/strings.rs`.
 
 The cmd emulator keeps filesystem command implementations in

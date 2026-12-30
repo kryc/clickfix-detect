@@ -69,6 +69,21 @@ pub(crate) fn transform_string(
     Ok(Value::String(output))
 }
 
+pub(crate) fn trim_string(
+    text: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let trimmed = match args.first() {
+        Some(Value::String(pattern)) if pattern.chars().count() == 1 => {
+            text.trim_matches(pattern.chars().next().expect("single character"))
+        }
+        _ => text.trim(),
+    };
+    transform_string(trimmed, "", host, depth)
+}
+
 pub(crate) fn replace_string(
     text: &str,
     args: &[Value],
