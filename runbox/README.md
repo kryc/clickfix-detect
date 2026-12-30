@@ -59,6 +59,7 @@ Virtual-file write and deletion internals live in
 Virtual hard-link implementation lives in `emulator-core/src/links.rs`.
 Its core regression tests live in `emulator-core/src/tests/hard_links.rs`.
 File-handle and memory-budget regressions are grouped alongside them.
+Metadata, permission, and timestamp regressions also have focused modules.
 On POSIX profiles, file and directory attribute updates require search
 permission on parent directories, as do timestamp and mode updates.
 Hard-link creation also checks source and destination parent search permission
