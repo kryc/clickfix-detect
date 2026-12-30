@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid copying and decoding Bash stdin for commands that do not need it.
 - Stream redirected Bash groups containing simple status commands.
 - Stream `cat` output in supported redirected Bash groups.
 - Separate cmd directory listing rendering from enumeration.

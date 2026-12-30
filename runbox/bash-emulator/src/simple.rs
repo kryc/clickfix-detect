@@ -43,12 +43,8 @@ impl BashEmulator {
                 Err(output) => return Ok(output),
             };
         let previous_input = redirected.map(|input| self.stdin.replace(input));
-        let input = self
-            .stdin
-            .as_ref()
-            .map(InputStream::lines)
-            .unwrap_or_default();
-        let raw_input = self.stdin.as_ref().map(|stdin| stdin.remaining().to_vec());
+        let stdin_snapshot = self.stdin.clone();
+        let raw_input = stdin_snapshot.as_ref().map(InputStream::remaining);
         let result = (|| -> Result<CommandOutput, BashError> {
             Ok(if let Some((name, arguments)) = arguments.split_first() {
                 host.emit(
@@ -66,8 +62,8 @@ impl BashEmulator {
                     self,
                     name,
                     arguments,
-                    &input,
-                    raw_input.as_deref(),
+                    stdin_snapshot.as_ref(),
+                    raw_input,
                     &input_causes,
                     host,
                     depth,
@@ -77,7 +73,7 @@ impl BashEmulator {
                     self.execute_external(
                         name,
                         arguments,
-                        raw_input.unwrap_or_default(),
+                        raw_input.unwrap_or_default().to_vec(),
                         input_causes,
                         host,
                         depth,

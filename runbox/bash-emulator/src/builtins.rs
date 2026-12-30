@@ -16,7 +16,7 @@ pub(crate) fn execute(
     emulator: &mut BashEmulator,
     name: &str,
     arguments: &[String],
-    input: &[String],
+    input: Option<&InputStream>,
     raw_input: Option<&[u8]>,
     input_causes: &[CausalEntity],
     host: &mut dyn Host,
@@ -69,24 +69,28 @@ pub(crate) fn execute(
         "touch" => touch(emulator, arguments, host, depth)?,
         "cat" => cat(emulator, arguments, raw_input, input_causes, host, depth)?,
         "base64" => base64_command(emulator, arguments, raw_input, input_causes, host, depth)?,
-        "gzip" | "gunzip" => gzip_command(
-            emulator,
-            name,
-            arguments,
-            input,
-            raw_input,
-            input_causes,
-            host,
-            depth,
-        )?,
+        "gzip" | "gunzip" => {
+            let lines = input.map(InputStream::lines).unwrap_or_default();
+            gzip_command(
+                emulator,
+                name,
+                arguments,
+                &lines,
+                raw_input,
+                input_causes,
+                host,
+                depth,
+            )?
+        }
         "ls" => ls(emulator, arguments, host, depth)?,
         "cp" => copy(emulator, arguments, host, depth)?,
         "mv" => move_file(emulator, arguments, host, depth)?,
         "ln" => hard_link(emulator, arguments, host, depth)?,
         "chmod" => chmod(emulator, arguments, host, depth)?,
         "grep" | "head" | "tail" | "sort" | "uniq" | "wc" => {
+            let lines = input.map(InputStream::lines).unwrap_or_default();
             let stdin = Stdin {
-                lines: input,
+                lines: &lines,
                 raw: raw_input,
                 causes: input_causes,
             };
@@ -755,7 +759,7 @@ fn env(
         index += 1;
     }
     if let Some((command, rest)) = arguments[index..].split_first() {
-        if let Some(output) = execute(emulator, command, rest, &[], None, &[], host, depth)? {
+        if let Some(output) = execute(emulator, command, rest, None, None, &[], host, depth)? {
             return Ok(output);
         }
         return emulator.execute_external(command, rest, Vec::new(), Vec::new(), host, depth);
