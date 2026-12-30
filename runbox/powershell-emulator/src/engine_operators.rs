@@ -518,14 +518,17 @@ impl PowerShellEmulator {
                     matches!(value, Value::Utf16String(_))
                         || matches!(value, Value::Char(unit) if (0xd800..=0xdfff).contains(unit))
                 };
-                if normalized == "-creplace"
-                    && (has_surrogate(&left)
-                        || matches!(left, Value::String(_)) && has_surrogate(replacement_value))
+                if (has_surrogate(&left)
+                    || matches!(left, Value::String(_)) && has_surrogate(replacement_value))
                     && matches!(replacement_parts.first(), Some(Value::String(_)))
                     && !pattern.is_empty()
                     && pattern
                         .chars()
                         .all(|character| !".^$|?*+()[]{}\\".contains(character))
+                    && (normalized == "-creplace"
+                        || pattern
+                            .bytes()
+                            .all(|byte| byte.is_ascii() && !byte.is_ascii_alphabetic()))
                     && !replacement.contains('$')
                 {
                     let left = match left {

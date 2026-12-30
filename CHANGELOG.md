@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 units in non-letter literal replacements.
+
 - Preserve isolated UTF-16 characters in case-sensitive literal replacement.
 
 - Preserve isolated UTF-16 units in case-sensitive literal replacement.
