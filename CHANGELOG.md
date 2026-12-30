@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Extract virtual execution scope lifecycle into a focused module.
+
 - Group virtual network configuration with request handling.
 
 - Extract virtual filesystem path access checks into a focused module.

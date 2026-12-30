@@ -2,13 +2,13 @@ use super::{
     content, display_path_for, memory, probe_format, sha256_hex, AnalysisLimits, Arc, Artifact,
     ArtifactKind, BTreeMap, CausalEdge, CausalEntity, CausalRelation, ClockSource, Engine,
     EnvironmentSnapshot, EventKind, ExecutionCounter, Host, HostError, HostPlatform, NetworkIntent,
-    NetworkRequest, NetworkResponse, Observable, ObservableKind, Ordering, ProcessId,
-    ProcessIntent, ProcessState, RandomSource, ReadHandleState, RetentionLimit,
-    ScriptSignatureInspection, TraceEvent, VirtualDirectory, VirtualDirectoryAttributes,
-    VirtualFile, VirtualFileAttributes, VirtualHost, VirtualReadHandle, VirtualReadLease,
-    VirtualTime, VirtualTimestamps, VirtualVolume, VirtualWriteHandle, VirtualWriteLease,
-    WriteHandleState,
+    NetworkRequest, NetworkResponse, Observable, ObservableKind, ProcessId, ProcessIntent,
+    ProcessState, RandomSource, ReadHandleState, RetentionLimit, ScriptSignatureInspection,
+    TraceEvent, VirtualDirectory, VirtualDirectoryAttributes, VirtualFile, VirtualFileAttributes,
+    VirtualHost, VirtualReadHandle, VirtualReadLease, VirtualTime, VirtualTimestamps,
+    VirtualVolume, VirtualWriteHandle, VirtualWriteLease, WriteHandleState,
 };
+use std::sync::atomic::Ordering;
 
 pub(super) fn read_file_staging(
     file: &VirtualFile,
