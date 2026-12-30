@@ -13,6 +13,8 @@ move the relevant entries into a dated section.
 
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
+- Group Runbox process context, stream I/O, and stdin integration tests.
+
 - Group Runbox PowerShell Unicode and value-memory tests in a dedicated module.
 
 - Separate Windows Script text writes from stream dispatch.

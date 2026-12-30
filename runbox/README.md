@@ -127,6 +127,8 @@ Runbox PowerShell Unicode and value-memory tests are grouped under
 `runbox-emulator/src/tests/powershell_values.rs`.
 Runbox Windows and POSIX dispatch integration tests are grouped in
 `runbox-emulator/src/tests/{windows,posix}_dispatch.rs`.
+Runbox child launch-context, byte-stream, and stdin tests are grouped in
+`runbox-emulator/src/tests/process_{context,io,stdin}.rs`.
 Cooperative Bash pipelines ending in `wc -c` count bytes as they pass through
 the bounded pipe rather than retaining the full pipeline output.
 Bash Base64 file encoding uses reserved input reads and fallible, budgeted
