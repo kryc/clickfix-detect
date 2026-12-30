@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Bound macOS xattr diagnostics by output and shared-memory limits.
 - Bound single-path macOS xattr output and propagate memory-limit interruptions.
 - Support multiple paths in macOS xattr operations.
 - Support bounded recursive macOS xattr listing and printing.

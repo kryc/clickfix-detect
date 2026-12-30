@@ -14,8 +14,8 @@ file, volume, artifact and evidence budgets. The macOS `xattr` model supports
 list, print, write, delete and clear operations over one or more paths,
 including `-x` hexadecimal values and recursive operations with `-r`. Hex
 input must contain complete byte pairs; symlink-specific options remain
-unsupported. Output is bounded by `max_total_artifact_bytes` and reports a
-limit error instead of truncating.
+unsupported. Each output stream is bounded by `max_total_artifact_bytes` and
+reports a limit error instead of truncating.
 Recursive traversal accounts its pending stack, but directory-enumeration
 temporary allocations are not yet accounted.
 

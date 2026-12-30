@@ -1,5 +1,6 @@
 use emulator_core::{ArtifactKind, Engine, EventKind, Host, HostError, ProcessIntent, TraceEvent};
 use regex::Regex;
+use std::fmt::{self, Write};
 use std::sync::LazyLock;
 
 use crate::{Runbox, RunboxError};
@@ -13,6 +14,24 @@ struct XattrNode {
 struct XattrOutput {
     bytes: Vec<u8>,
     reservation: emulator_core::memory::MemoryReservation,
+}
+
+struct XattrByteCount(usize);
+
+impl Write for XattrByteCount {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        self.0 = self.0.checked_add(value.len()).ok_or(fmt::Error)?;
+        Ok(())
+    }
+}
+
+struct XattrByteWriter<'a>(&'a mut Vec<u8>);
+
+impl Write for XattrByteWriter<'_> {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        self.0.extend_from_slice(value.as_bytes());
+        Ok(())
+    }
 }
 
 struct XattrExecution<'a> {
@@ -208,12 +227,7 @@ impl Runbox {
                 if hex {
                     let Some((bytes, reservation)) = self.decode_xattr_hex(value, intent.depth)?
                     else {
-                        self.emit_utility_result(
-                            &[],
-                            &["xattr: invalid hexadecimal value".into()],
-                            1,
-                            intent.depth,
-                        );
+                        self.invalid_xattr_hex(intent.depth)?;
                         return Ok(());
                     };
                     decoded = bytes;
@@ -234,12 +248,24 @@ impl Runbox {
             "clear" => self.clear_xattrs(&resolved, intent.depth),
             _ => unreachable!("xattr operation was parsed"),
         };
-        let errors = match result {
-            Ok(true) => Vec::new(),
-            Ok(false) => vec![format!("xattr: {path}: file or attribute not found")],
-            Err(error) => vec![format!("xattr: {path}: {error}")],
+        let mut errors = XattrOutput {
+            bytes: Vec::new(),
+            reservation: self.reserve_xattr_memory(0, intent.depth)?,
         };
-        self.finish_xattr(&output.bytes, &errors, intent.depth);
+        match result {
+            Ok(true) => {}
+            Ok(false) => self.append_xattr_error(
+                &mut errors,
+                format_args!("xattr: {path}: file or attribute not found"),
+                intent.depth,
+            )?,
+            Err(error) => self.append_xattr_error(
+                &mut errors,
+                format_args!("xattr: {path}: {error}"),
+                intent.depth,
+            )?,
+        }
+        self.finish_xattr(&output.bytes, &errors.bytes, intent.depth);
         self.host.check_analysis_limit()?;
         Ok(())
     }
@@ -263,9 +289,9 @@ impl Runbox {
         Ok(Ok(true))
     }
 
-    fn finish_xattr(&mut self, stdout: &[u8], errors: &[String], depth: usize) {
+    fn finish_xattr(&mut self, stdout: &[u8], errors: &[u8], depth: usize) {
         let code = i32::from(!errors.is_empty());
-        self.record_process_result_with_stdout_bytes(&[], Some(stdout), errors, code);
+        self.record_process_result_with_stream_bytes(&[], Some(stdout), &[], Some(errors), code);
         for line in String::from_utf8_lossy(stdout).lines() {
             self.host.emit(
                 TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)
@@ -273,13 +299,42 @@ impl Runbox {
                     .with_data("exit_code", code.to_string()),
             );
         }
-        for line in errors {
+        for line in String::from_utf8_lossy(errors).lines() {
             self.host.emit(
                 TraceEvent::new(depth, Engine::Runbox, EventKind::Output, line)
                     .with_data("stream", "stderr")
                     .with_data("exit_code", code.to_string()),
             );
         }
+    }
+
+    fn append_xattr_error(
+        &mut self,
+        output: &mut XattrOutput,
+        message: fmt::Arguments<'_>,
+        depth: usize,
+    ) -> Result<(), RunboxError> {
+        let mut count = XattrByteCount(0);
+        fmt::write(&mut count, message).map_err(|_| self.xattr_memory_error(depth))?;
+        self.reserve_xattr_output(output, count.0.checked_add(1), depth)?;
+        fmt::write(&mut XattrByteWriter(&mut output.bytes), message)
+            .expect("writing to a reserved byte buffer cannot fail");
+        output.bytes.push(b'\n');
+        Ok(())
+    }
+
+    fn invalid_xattr_hex(&mut self, depth: usize) -> Result<(), RunboxError> {
+        let mut errors = XattrOutput {
+            bytes: Vec::new(),
+            reservation: self.reserve_xattr_memory(0, depth)?,
+        };
+        self.append_xattr_error(
+            &mut errors,
+            format_args!("xattr: invalid hexadecimal value"),
+            depth,
+        )?;
+        self.finish_xattr(&[], &errors.bytes, depth);
+        Ok(())
     }
 
     fn clear_xattrs(&mut self, path: &str, depth: usize) -> Result<bool, HostError> {
@@ -350,12 +405,7 @@ impl Runbox {
         let mut _value_reservation = None;
         if hex && operation == "write" {
             let Some((bytes, reservation)) = self.decode_xattr_hex(value, intent.depth)? else {
-                self.emit_utility_result(
-                    &[],
-                    &["xattr: invalid hexadecimal value".into()],
-                    1,
-                    intent.depth,
-                );
+                self.invalid_xattr_hex(intent.depth)?;
                 return Ok(());
             };
             decoded = bytes;
@@ -366,7 +416,10 @@ impl Runbox {
         } else {
             value.as_bytes()
         };
-        let mut errors = Vec::new();
+        let mut errors = XattrOutput {
+            bytes: Vec::new(),
+            reservation: self.reserve_xattr_memory(0, intent.depth)?,
+        };
         let mut output = XattrOutput {
             bytes: Vec::new(),
             reservation: self.reserve_xattr_memory(0, intent.depth)?,
@@ -383,7 +436,7 @@ impl Runbox {
         for path in paths {
             self.xattr_run_root(&execution, path, &mut output, &mut errors)?;
         }
-        self.finish_xattr(&output.bytes, &errors, intent.depth);
+        self.finish_xattr(&output.bytes, &errors.bytes, intent.depth);
         Ok(())
     }
 
@@ -392,11 +445,15 @@ impl Runbox {
         execution: &XattrExecution<'_>,
         path: &str,
         output: &mut XattrOutput,
-        errors: &mut Vec<String>,
+        errors: &mut XattrOutput,
     ) -> Result<(), RunboxError> {
         let root = self.resolve_launch_access_path(execution.current_directory, path);
         if let Err(error) = self.host.check_path_search(&root) {
-            errors.push(format!("xattr: {path}: {error}"));
+            self.append_xattr_error(
+                errors,
+                format_args!("xattr: {path}: {error}"),
+                execution.depth,
+            )?;
             return Ok(());
         }
         let root = emulator_core::normalize_posix_path(&root);
@@ -455,9 +512,17 @@ impl Runbox {
             match result {
                 Ok(true) => {}
                 Ok(false) => {
-                    errors.push(format!("xattr: {}: file or attribute not found", node.path));
+                    self.append_xattr_error(
+                        errors,
+                        format_args!("xattr: {}: file or attribute not found", node.path),
+                        execution.depth,
+                    )?;
                 }
-                Err(error) => errors.push(format!("xattr: {}: {error}", node.path)),
+                Err(error) => self.append_xattr_error(
+                    errors,
+                    format_args!("xattr: {}: {error}", node.path),
+                    execution.depth,
+                )?,
             }
             self.host.check_analysis_limit()?;
         }
@@ -561,7 +626,7 @@ impl Runbox {
         &mut self,
         directory: &str,
         pending: &mut Vec<XattrNode>,
-        errors: &mut Vec<String>,
+        errors: &mut XattrOutput,
         depth: usize,
     ) -> Result<(), RunboxError> {
         let prefix = format!("{}/", directory.trim_end_matches('/'));
@@ -578,8 +643,18 @@ impl Runbox {
                 children.sort();
                 children.dedup();
             }
-            Ok(false) => errors.push(format!("xattr: {directory}: directory not found")),
-            Err(error) => errors.push(format!("xattr: {directory}: {error}")),
+            Ok(false) => self.append_xattr_error(
+                errors,
+                format_args!("xattr: {directory}: directory not found"),
+                depth,
+            )?,
+            Err(error) => {
+                self.append_xattr_error(
+                    errors,
+                    format_args!("xattr: {directory}: {error}"),
+                    depth,
+                )?;
+            }
         }
         self.queue_xattr_node(pending, directory.to_owned(), true, depth)?;
         for child in children.into_iter().rev() {

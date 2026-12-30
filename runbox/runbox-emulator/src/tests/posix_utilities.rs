@@ -550,6 +550,89 @@ fn macos_xattr_single_path_read_propagates_memory_limit() {
 }
 
 #[test]
+fn macos_xattr_errors_obey_output_and_memory_limits() {
+    let error = b"xattr: missing: file or attribute not found\n";
+    for (limit, memory, succeeds) in [
+        (error.len() - 1, None, false),
+        (error.len(), None, true),
+        (error.len(), Some(0), false),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_macos(AnalysisLimits {
+                max_total_artifact_bytes: limit,
+                max_accounted_memory_bytes: memory,
+                ..AnalysisLimits::default()
+            });
+            let intent = ProcessIntent {
+                program: "xattr".into(),
+                args: vec!["missing".into()],
+                command_line: "xattr missing".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            };
+            if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let result = runbox.run_next_process_slice();
+                if succeeds {
+                    assert_eq!(result.unwrap().unwrap().result.unwrap().stderr, error);
+                } else if memory.is_some() {
+                    assert!(matches!(
+                        result,
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                    ));
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(RunboxError::Host(emulator_core::HostError::OutputLimit))
+                    ));
+                }
+            } else {
+                let result = runbox.process_request(intent);
+                if succeeds {
+                    assert_eq!(result.unwrap().unwrap().stderr, error);
+                } else if memory.is_some() {
+                    assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+                } else {
+                    assert!(matches!(result, Err(emulator_core::HostError::OutputLimit)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn macos_xattr_multiple_errors_obey_output_limit() {
+    let expected =
+        b"xattr: /tmp/a: file or attribute not found\nxattr: /tmp/b: file or attribute not found\n";
+    for (limit, succeeds) in [(expected.len() - 1, false), (expected.len(), true)] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits {
+            max_total_artifact_bytes: limit,
+            ..AnalysisLimits::default()
+        });
+        let result = runbox.process_request(ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["a".into(), "b".into()],
+            command_line: "xattr a b".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        });
+        if succeeds {
+            let result = result.unwrap().unwrap();
+            assert_eq!(result.stderr, expected);
+            assert_eq!(result.exit_code, 1);
+        } else {
+            assert!(matches!(result, Err(emulator_core::HostError::OutputLimit)));
+        }
+    }
+}
+
+#[test]
 fn macos_xattr_multiple_paths_preserve_output_and_continue_after_errors() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());
