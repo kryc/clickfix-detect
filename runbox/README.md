@@ -42,7 +42,8 @@ strings, but still splits Unicode scalar values rather than individual UTF-16
 code units.
 Growing string replacement is bounded by the artifact limit, its complete
 result allocation is accounted against shared memory, and empty search text
-is rejected. `Split` returns a typed `string[]`, accounts its result elements
+is rejected. Unmodeled replacement overloads are reported instead of ignored.
+`Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple
 character separators, a maximum substring count, and `RemoveEmptyEntries` and

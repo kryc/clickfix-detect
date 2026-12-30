@@ -2983,6 +2983,26 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_replace_rejects_missing_or_unmodeled_overloads() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'abc'.Replace('a')", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    assert!(matches!(
+        PowerShellEmulator::new().emulate(
+            "'abc'.Replace('A', 'x', [StringComparison]::OrdinalIgnoreCase)",
+            &mut host,
+            0
+        ),
+        Err(PowerShellError::Evaluation(_))
+    ));
+    assert!(host.snapshot().unsupported_operations > 0);
+}
+
+#[test]
 fn dotnet_padding_validates_width_and_character_arguments() {
     for expression in [
         "'a'.PadLeft(-1)",

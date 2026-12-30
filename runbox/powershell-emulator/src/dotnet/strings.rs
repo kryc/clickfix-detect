@@ -257,6 +257,21 @@ pub(crate) fn replace_string(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
+    if args.len() > 2 {
+        host.unsupported(
+            Engine::PowerShell,
+            depth,
+            "string replacement overload is not modeled",
+        );
+        return Err(PowerShellError::Evaluation(
+            "unsupported string replacement overload".into(),
+        ));
+    }
+    if args.len() != 2 {
+        return Err(PowerShellError::Evaluation(
+            "invalid string replacement arguments".into(),
+        ));
+    }
     let argument = |index| match args.get(index) {
         Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
         Some(value) => Cow::Owned(value.as_string()),

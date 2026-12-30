@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject missing or unmodeled PowerShell `Replace` overload arguments.
 - Organize Runbox string and stream behavior documentation.
 - Validate PowerShell padding widths and character arguments.
 - Convert PowerShell `Split` floating-point counts using nearest-even rounding.
