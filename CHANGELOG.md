@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Separate PowerShell .NET static and instance dispatch modules.
+
 - Avoid reading redirected Bash input when modeled text utilities use only file operands.
 
 - Avoid reading redirected input for additional non-reading Bash builtins.

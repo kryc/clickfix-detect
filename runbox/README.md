@@ -109,6 +109,8 @@ units instead of replacing them with U+FFFD. Joining paired units reconstructs
 the original text; mixed concatenation also preserves isolated `Char` units.
 String joins account result and top-level mixed-value staging against the shared budget.
 Their implementation is organized under `dotnet/strings/join.rs`.
+PowerShell .NET static and instance dispatch are organized in separate
+`dotnet/static_dispatch.rs` and `dotnet/instance_dispatch.rs` modules.
 Mixed-value string concatenation also accounts its result and conversion staging.
 Substring and related string operations retain isolated surrogate units for
 indexing, joining (including separators), string searches, replacement, splitting,
