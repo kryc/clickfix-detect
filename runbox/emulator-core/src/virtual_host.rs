@@ -965,6 +965,12 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        if self.platform == HostPlatform::Windows
+            && (crate::windows::split_windows_stream_path(source)?.is_some()
+                || crate::windows::split_windows_stream_path(destination)?.is_some())
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
         self.move_file_impl(source, destination, engine, depth)
     }
 
@@ -975,6 +981,15 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> bool {
+        if self.platform == HostPlatform::Windows
+            && (!matches!(crate::windows::split_windows_stream_path(source), Ok(None))
+                || !matches!(
+                    crate::windows::split_windows_stream_path(destination),
+                    Ok(None)
+                ))
+        {
+            return false;
+        }
         self.finish_file_move_impl(source, destination, engine, depth)
     }
 

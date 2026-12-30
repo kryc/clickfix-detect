@@ -83,7 +83,8 @@ the default stream through `::$DATA` is unsupported. Default-stream handles
 address the owning file; named-stream handles return `UnsupportedOperation`.
 Exclusive creation checks or creates the named stream without replacing an
 existing stream or creating a literal colon-named file. Other stream commands
-are not yet modeled.
+are not yet modeled. Moves involving a stream path are rejected rather than
+moving the owner or creating an unrelated literal path.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

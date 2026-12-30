@@ -361,6 +361,43 @@ fn posix_exclusive_creation_preserves_literal_colon_names() {
 }
 
 #[test]
+fn move_stream_paths_do_not_move_or_replace_owners() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"source").unwrap();
+    host.add_virtual_file(r"C:\target", b"target").unwrap();
+    host.set_alternate_stream(r"C:\target", "name", b"stream", Engine::Runbox, 0)
+        .unwrap();
+    for (source, destination) in [
+        (r"C:\source", r"C:\target:name"),
+        (r"C:\target:name", r"C:\source"),
+        (r"C:\source::$DATA", r"C:\target"),
+        (r"C:\source", r"C:\target::$DATA"),
+    ] {
+        assert!(matches!(
+            host.move_file(source, destination, Engine::Runbox, 0),
+            Err(HostError::UnsupportedOperation)
+        ));
+        assert!(!host.finish_file_move(source, destination, Engine::Runbox, 0));
+    }
+    assert_eq!(host.virtual_file(r"C:\source"), Some(&b"source"[..]));
+    assert_eq!(host.virtual_file(r"C:\target"), Some(&b"target"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\target", "name").unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
+fn posix_moves_preserve_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source:name", b"posix").unwrap();
+    assert!(host
+        .move_file("/tmp/source:name", "/tmp/target:name", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.virtual_file("/tmp/target:name"), Some(&b"posix"[..]));
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();
