@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support recursive macOS xattr writes with an accounted traversal stack.
 - Support hexadecimal macOS xattr values with bounded conversion.
 - Model virtual extended attributes and basic macOS xattr operations.
 - Bound PowerShell string padding and account its result allocation.

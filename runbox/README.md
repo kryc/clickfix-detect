@@ -12,8 +12,10 @@ Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports
 single-path list, print, write, delete and clear operations, including `-x`
-hexadecimal values. Hex input must contain complete byte pairs; recursive,
-symlink-specific and other options remain unsupported.
+hexadecimal values, and recursive writes with `-r`. Hex input must contain
+complete byte pairs; other recursive and symlink-specific options remain unsupported.
+Recursive traversal accounts its pending stack, but directory-enumeration
+temporary allocations are not yet accounted.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory

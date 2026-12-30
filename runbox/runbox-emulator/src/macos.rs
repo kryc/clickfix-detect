@@ -4,14 +4,21 @@ use std::sync::LazyLock;
 
 use crate::{Runbox, RunboxError};
 
+struct XattrNode {
+    path: String,
+    visited: bool,
+    _reservation: emulator_core::memory::MemoryReservation,
+}
+
 static DO_SHELL_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)do\s+shell\s+script\s+["']([^"']+)["']"#)
         .expect("valid AppleScript shell regex")
 });
 
-fn xattr_arguments(args: &[String]) -> Option<(&str, bool, &str, &str, &str)> {
+fn xattr_arguments(args: &[String]) -> Option<(&str, bool, bool, &str, &str, &str)> {
     let mut operation = "list";
     let mut hex = false;
+    let mut recursive = false;
     let mut index = 0;
     while let Some(argument) = args.get(index) {
         if argument == "--" {
@@ -28,6 +35,10 @@ fn xattr_arguments(args: &[String]) -> Option<(&str, bool, &str, &str, &str)> {
             let next = match option {
                 'x' => {
                     hex = true;
+                    continue;
+                }
+                'r' => {
+                    recursive = true;
                     continue;
                 }
                 'p' => "print",
@@ -49,7 +60,7 @@ fn xattr_arguments(args: &[String]) -> Option<(&str, bool, &str, &str, &str)> {
         ("write", [name, value, path]) => (name.as_str(), value.as_str(), path.as_str()),
         _ => return None,
     };
-    Some((operation, hex, name, value, path))
+    Some((operation, hex, recursive, name, value, path))
 }
 
 fn hex_nibble(byte: u8) -> Option<u8> {
@@ -115,10 +126,18 @@ impl Runbox {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(0);
         }
-        let Some((operation, hex, name, value, path)) = xattr_arguments(&intent.args) else {
+        let Some((operation, hex, recursive, name, value, path)) = xattr_arguments(&intent.args)
+        else {
             self.unsupported_executable(intent.depth, "xattr: options are not modeled");
             return Ok(());
         };
+        if recursive {
+            if operation == "write" {
+                return self.xattr_recursive_write(intent, name, value, path, hex);
+            }
+            self.unsupported_executable(intent.depth, "xattr: recursive operation is not modeled");
+            return Ok(());
+        }
         let resolved = self.resolve_launch_access_path(&intent.current_directory, path);
         let mut stdout = Vec::new();
         let mut _memory_reservation = None;
@@ -188,20 +207,7 @@ impl Runbox {
                 self.host
                     .remove_extended_attribute(&resolved, name, Engine::Runbox, intent.depth)
             }
-            "clear" => match self.host.list_extended_attributes(&resolved)? {
-                Some(names) => {
-                    for name in names {
-                        self.host.remove_extended_attribute(
-                            &resolved,
-                            &name,
-                            Engine::Runbox,
-                            intent.depth,
-                        )?;
-                    }
-                    Ok(true)
-                }
-                None => Ok(false),
-            },
+            "clear" => self.clear_xattrs(&resolved, intent.depth),
             _ => unreachable!("xattr operation was parsed"),
         };
         let errors = match result {
@@ -233,11 +239,22 @@ impl Runbox {
         }
     }
 
+    fn clear_xattrs(&mut self, path: &str, depth: usize) -> Result<bool, HostError> {
+        let Some(names) = self.host.list_extended_attributes(path)? else {
+            return Ok(false);
+        };
+        for name in names {
+            self.host
+                .remove_extended_attribute(path, &name, Engine::Runbox, depth)?;
+        }
+        Ok(true)
+    }
+
     fn xattr_memory_error(&mut self, depth: usize) -> RunboxError {
         self.host.record_resource_limit(
             Engine::Runbox,
             depth,
-            "extended attribute conversion exceeds accounted memory limit",
+            "extended attribute operation exceeds accounted memory limit",
         );
         HostError::MemoryLimit.into()
     }
@@ -274,6 +291,121 @@ impl Runbox {
             );
         }
         Ok(Some((decoded, reservation)))
+    }
+
+    fn xattr_recursive_write(
+        &mut self,
+        intent: &ProcessIntent,
+        name: &str,
+        value: &str,
+        path: &str,
+        hex: bool,
+    ) -> Result<(), RunboxError> {
+        let mut decoded = Vec::new();
+        let mut _value_reservation = None;
+        if hex {
+            let Some((bytes, reservation)) = self.decode_xattr_hex(value, intent.depth)? else {
+                self.emit_utility_result(
+                    &[],
+                    &["xattr: invalid hexadecimal value".into()],
+                    1,
+                    intent.depth,
+                );
+                return Ok(());
+            };
+            decoded = bytes;
+            _value_reservation = Some(reservation);
+        }
+        let value = if hex {
+            decoded.as_slice()
+        } else {
+            value.as_bytes()
+        };
+        let root = self.resolve_launch_access_path(&intent.current_directory, path);
+        let mut errors = Vec::new();
+        if let Err(error) = self.host.check_path_search(&root) {
+            self.finish_xattr(&[], &[format!("xattr: {path}: {error}")], intent.depth);
+            return Ok(());
+        }
+        let root = emulator_core::normalize_posix_path(&root);
+        let mut pending = Vec::new();
+        self.queue_xattr_node(&mut pending, root, false, intent.depth)?;
+        while let Some(node) = pending.pop() {
+            self.host
+                .consume_step(Engine::Runbox, intent.depth, "traversing recursive xattr")?;
+            if !node.visited && self.host.directory_exists(&node.path) {
+                self.xattr_queue_directory(&node.path, &mut pending, &mut errors, intent.depth)?;
+                continue;
+            }
+            match self.host.set_extended_attribute(
+                &node.path,
+                name,
+                value,
+                Engine::Runbox,
+                intent.depth,
+            ) {
+                Ok(true) => {}
+                Ok(false) => errors.push(format!("xattr: {}: file not found", node.path)),
+                Err(error) => errors.push(format!("xattr: {}: {error}", node.path)),
+            }
+            self.host.check_analysis_limit()?;
+        }
+        self.finish_xattr(&[], &errors, intent.depth);
+        Ok(())
+    }
+
+    fn xattr_queue_directory(
+        &mut self,
+        directory: &str,
+        pending: &mut Vec<XattrNode>,
+        errors: &mut Vec<String>,
+        depth: usize,
+    ) -> Result<(), RunboxError> {
+        let prefix = format!("{}/", directory.trim_end_matches('/'));
+        let mut children = Vec::new();
+        match self.host.access_directory_for_read(directory, true) {
+            Ok(true) => {
+                children.extend(self.host.list_directories(directory, Engine::Runbox, depth));
+                children.extend(self.host.list_files(directory, Engine::Runbox, depth));
+                children.retain(|child| {
+                    child
+                        .strip_prefix(&prefix)
+                        .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains('/'))
+                });
+                children.sort();
+                children.dedup();
+            }
+            Ok(false) => errors.push(format!("xattr: {directory}: directory not found")),
+            Err(error) => errors.push(format!("xattr: {directory}: {error}")),
+        }
+        self.queue_xattr_node(pending, directory.to_owned(), true, depth)?;
+        for child in children.into_iter().rev() {
+            self.queue_xattr_node(pending, child, false, depth)?;
+        }
+        Ok(())
+    }
+
+    fn queue_xattr_node(
+        &mut self,
+        pending: &mut Vec<XattrNode>,
+        path: String,
+        visited: bool,
+        depth: usize,
+    ) -> Result<(), RunboxError> {
+        let bytes = path
+            .len()
+            .checked_add(std::mem::size_of::<XattrNode>())
+            .ok_or_else(|| self.xattr_memory_error(depth))?;
+        let reservation = self.reserve_xattr_memory(bytes, depth)?;
+        pending
+            .try_reserve(1)
+            .map_err(|_| self.xattr_memory_error(depth))?;
+        pending.push(XattrNode {
+            path,
+            visited,
+            _reservation: reservation,
+        });
+        Ok(())
     }
 
     fn reserve_xattr_memory(

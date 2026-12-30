@@ -10,8 +10,8 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
             .unwrap();
         let intent = ProcessIntent {
             program: "xattr".into(),
-            args: vec!["-r".into(), "/tmp/file".into()],
-            command_line: "xattr -r /tmp/file".into(),
+            args: vec!["-s".into(), "/tmp/file".into()],
+            command_line: "xattr -s /tmp/file".into(),
             origin: "test".into(),
             depth: 0,
             stdin: b"unread".to_vec(),
@@ -39,6 +39,201 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
         assert_eq!(
             runbox.host().virtual_file("/tmp/file"),
             Some(b"data".as_slice())
+        );
+    }
+}
+
+#[test]
+fn macos_xattr_recursive_writes_stay_inside_the_requested_tree() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/child/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree-other/file", b"")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec![
+                "-wr".into(),
+                "user.test".into(),
+                "value".into(),
+                "tree".into(),
+            ],
+            command_line: "xattr -wr user.test value tree".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"unread".to_vec(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.stdin_consumed, Some(0));
+        for path in [
+            "/tmp/tree",
+            "/tmp/tree/file",
+            "/tmp/tree/child",
+            "/tmp/tree/child/file",
+        ] {
+            assert_eq!(
+                runbox
+                    .host_mut()
+                    .read_extended_attribute(path, "user.test")
+                    .unwrap(),
+                Some(b"value".to_vec()),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            runbox
+                .host_mut()
+                .read_extended_attribute("/tmp/tree-other/file", "user.test")
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn macos_xattr_recursive_write_respects_directory_access() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/tree/hidden/file", b"")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/tree/hidden", 0o300)
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "xattr".into(),
+            args: vec![
+                "-wr".into(),
+                "user.test".into(),
+                "value".into(),
+                "/tmp/tree".into(),
+            ],
+            command_line: "xattr -wr user.test value /tmp/tree".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("access denied")));
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/tree/hidden", 0o700)
+        .unwrap();
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_extended_attribute("/tmp/tree/hidden", "user.test")
+            .unwrap(),
+        Some(b"value".to_vec())
+    );
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_extended_attribute("/tmp/tree/hidden/file", "user.test")
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn macos_xattr_recursive_write_respects_shared_memory_budget() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/tree/file", b"")
+        .unwrap();
+    let result = runbox.process_request(ProcessIntent {
+        program: "xattr".into(),
+        args: vec![
+            "-wr".into(),
+            "user.test".into(),
+            "value".into(),
+            "/tmp/tree".into(),
+        ],
+        command_line: "xattr -wr user.test value /tmp/tree".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/".into(),
+        causes: Vec::new(),
+    });
+    assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+    assert!(runbox.host().snapshot().limits_reached > 0);
+    assert!(runbox
+        .host()
+        .list_extended_attributes("/tmp/tree")
+        .unwrap()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn macos_xattr_recursive_hex_write_preserves_binary_bytes() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/tree/file", b"")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "xattr".into(),
+            args: vec![
+                "-wrx".into(),
+                "binary".into(),
+                "00ff".into(),
+                "/tmp/tree".into(),
+            ],
+            command_line: "xattr -wrx binary 00ff /tmp/tree".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    for path in ["/tmp/tree", "/tmp/tree/file"] {
+        assert_eq!(
+            runbox
+                .host_mut()
+                .read_extended_attribute(path, "binary")
+                .unwrap(),
+            Some(b"\0\xff".to_vec())
         );
     }
 }
