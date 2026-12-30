@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 units in PowerShell character ToString results.
+
 - Preserve isolated UTF-16 character units when comparing them with text.
 
 - Extract PowerShell repetition and array allocation helpers.

@@ -1591,6 +1591,17 @@ fn isolated_surrogate_characters_do_not_equal_replacement_text() {
 }
 
 #[test]
+fn isolated_surrogate_character_tostring_preserves_code_unit() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; $a = [char]65; \
+         $s = $h.ToString(); \
+         ($h.ToString() + $l.ToString()) -eq '🦀'; \
+         $s -eq '�'; [int]([char]$s); $a.ToString() -eq 'A'",
+    );
+    assert_eq!(stdout, ["True", "False", "55358", "True"]);
+}
+
+#[test]
 fn ordinary_join_preserves_empty_unicode_and_mixed_values() {
     let (stdout, _) = emulate(
         "(@('a', '🦀', '') -join ':') -eq 'a:🦀:'; \

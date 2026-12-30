@@ -874,6 +874,9 @@ impl PowerShellEmulator {
             }
         }
         match (&receiver, normalized_method.as_str()) {
+            (Value::Char(unit), "tostring") if (0xd800..=0xdfff).contains(unit) => {
+                dotnet::string_from_utf16_units(std::iter::once(*unit), host, depth)
+            }
             (Value::String(value), "replace") => dotnet::replace_string(value, args, host, depth),
             (
                 Value::String(value),
