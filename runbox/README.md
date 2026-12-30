@@ -131,15 +131,15 @@ on supported compound producers. Redirected file input retains its causal
 source; later input redirections replace that source. Supported simple-command
 groups can also stream with stderr redirected to a file. Modeled filesystem and
 shell-state builtins may run within supported streaming producers.
-`cat` may have one literal `-` argument, an optional stdout-file redirection,
-and, when stdout is redirected, an optional stderr-file redirection. Destinations
+`cat` may have one literal `-` argument and optional stdout- and stderr-file
+redirections, including stderr-only redirection. Destinations
 are expanded in the isolated sink stage, except
 that process-substitution targets use the buffered fallback. These stages are
 interleaved within the Bash process, not registered as separate child
 processes. Unredirected output is captured until completion; each producer
 command also buffers its own output. An unredirected sink falls back to
-buffered execution if no pipe memory is available or if a completed
-producer's output fits the memory budget only without the pipe. Other Bash
+buffered execution if no pipe memory is available; without redirections it can
+also fall back if a completed producer's output fits only without the pipe. Other Bash
 pipeline forms remain sequential and buffered.
 
 The cmd emulator keeps filesystem command implementations in

@@ -77,6 +77,41 @@ fn pipeline_cat_streams_with_stdout_and_stderr_file_redirections() {
 }
 
 #[test]
+fn pipeline_cat_streams_with_stderr_only_redirection() {
+    for sink in ["cat 2> /tmp/errors", "cat - 2>> /tmp/errors"] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .process_intent(scheduled_bash(&format!(
+                "{{ printf A; printf B; }} | {sink}"
+            )))
+            .unwrap();
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/errors"),
+            Some(b"".as_slice()),
+            "{sink}"
+        );
+        let result = loop {
+            if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                break result;
+            }
+        };
+        assert_eq!(result.exit_code, 0, "{sink}");
+        assert_eq!(result.stdout, b"AB", "{sink}");
+        assert!(result.stderr.is_empty(), "{sink}");
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    }
+}
+
+#[test]
 fn simple_builtin_pipeline_streams_over_multiple_slices() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,

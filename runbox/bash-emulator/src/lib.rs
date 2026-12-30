@@ -229,6 +229,7 @@ enum PipelineSink {
         bytes: Vec<u8>,
         reservation: Option<emulator_core::memory::MemoryReservation>,
         arguments: String,
+        redirections: Option<OutputRedirections>,
     },
     Failed(CommandOutput),
 }

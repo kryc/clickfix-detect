@@ -43,14 +43,14 @@ impl BashExecution {
         if self.document.source().get(span.start..span.end)? != "cat" {
             return None;
         }
-        if !sink.redirections.is_empty()
-            && (sink.redirections.len() > 2
-                || sink
-                    .redirections
+        if sink.redirections.len() > 2
+            || [1, 2].into_iter().any(|fd| {
+                sink.redirections
                     .iter()
-                    .filter(|redirection| redirection.fd == 1)
+                    .filter(|redirection| redirection.fd == fd)
                     .count()
-                    != 1)
+                    > 1
+            })
         {
             return None;
         }
@@ -240,28 +240,45 @@ impl BashExecution {
             .memory_budget()
             .map_or(0, emulator_core::memory::MemoryBudget::used)
             .saturating_sub(used_before);
-        let sink = if redirections.is_empty() {
+        let prepared = if redirections.is_empty() {
+            None
+        } else {
+            let mut emulator = self.emulator.clone();
+            Some(super::with_isolated_environment(host, |host| {
+                emulator.prepare_redirections(&self.document, redirections, host, self.depth)
+            })?)
+        };
+        let sink = if let Some(Err(output)) = prepared {
+            PipelineSink::Failed(output)
+        } else if redirections.iter().any(|redirection| redirection.fd == 1) {
+            let Some(Ok((_, output))) = prepared else {
+                unreachable!("stdout redirection was prepared")
+            };
+            Self::emit_stream_cat_command(host, self.depth, arguments);
+            PipelineSink::Redirected(output)
+        } else {
             let reservation = host
                 .memory_budget()
                 .map(|budget| budget.reserve(0))
-                .transpose()
-                .map_err(|_| HostError::MemoryLimit)?;
+                .transpose();
+            let Ok(reservation) = reservation else {
+                if let Some(Ok((_, output))) = prepared {
+                    output.close(host);
+                }
+                return Err(HostError::MemoryLimit.into());
+            };
+            let redirections = prepared.map(|result| {
+                let Ok((_, output)) = result else {
+                    unreachable!("failed redirection was handled")
+                };
+                Self::emit_stream_cat_command(host, self.depth, arguments);
+                output
+            });
             PipelineSink::Captured {
                 bytes: Vec::new(),
                 reservation,
                 arguments: arguments.into(),
-            }
-        } else {
-            let mut emulator = self.emulator.clone();
-            let prepared = super::with_isolated_environment(host, |host| {
-                emulator.prepare_redirections(&self.document, redirections, host, self.depth)
-            })?;
-            match prepared {
-                Ok((_, output)) => {
-                    Self::emit_stream_cat_command(host, self.depth, arguments);
-                    PipelineSink::Redirected(output)
-                }
-                Err(output) => PipelineSink::Failed(output),
+                redirections,
             }
         };
         Ok(PipelineStream {
@@ -325,6 +342,37 @@ impl BashExecution {
         }
     }
 
+    fn finish_captured_stream(
+        bytes: &mut Vec<u8>,
+        arguments: &str,
+        redirections: &mut Option<super::OutputRedirections>,
+        causes: &mut Vec<emulator_core::CausalEntity>,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<CommandOutput, BashError> {
+        if let Some(redirections) = redirections {
+            BashEmulator::write_output_redirections(
+                redirections,
+                &mut CommandOutput::default(),
+                host,
+                depth,
+                true,
+            )?;
+        } else {
+            host.consume_step(Engine::Bash, depth, "executing Bash command")?;
+            Self::emit_stream_cat_command(host, depth, arguments);
+        }
+        let bytes = std::mem::take(bytes);
+        let output = CommandOutput {
+            stdout: super::bytes_to_lines(&bytes),
+            raw_stdout: Some(bytes),
+            causes: std::mem::take(causes),
+            ..CommandOutput::default()
+        };
+        BashEmulator::emit_command_output(&output, host, depth);
+        Ok(output)
+    }
+
     pub(super) fn step_streamed_pipeline(
         &mut self,
         host: &mut dyn Host,
@@ -383,27 +431,28 @@ impl BashExecution {
                         output
                     }
                     PipelineSink::Captured {
-                        bytes, arguments, ..
+                        bytes,
+                        arguments,
+                        redirections,
+                        ..
                     } => {
-                        if let Err(error) =
-                            host.consume_step(Engine::Bash, self.depth, "executing Bash command")
-                        {
-                            stream.close(host);
-                            active.execution.cancel(host);
-                            self.emulator.pipe_causes = pipeline.previous_causes;
-                            self.failed = true;
-                            return Err(error.into());
+                        match Self::finish_captured_stream(
+                            bytes,
+                            arguments,
+                            redirections,
+                            &mut stream.all_causes,
+                            host,
+                            self.depth,
+                        ) {
+                            Ok(output) => output,
+                            Err(error) => {
+                                stream.close(host);
+                                active.execution.cancel(host);
+                                self.emulator.pipe_causes = pipeline.previous_causes;
+                                self.failed = true;
+                                return Err(error);
+                            }
                         }
-                        let bytes = std::mem::take(bytes);
-                        let output = CommandOutput {
-                            stdout: super::bytes_to_lines(&bytes),
-                            raw_stdout: Some(bytes),
-                            causes: std::mem::take(&mut stream.all_causes),
-                            ..CommandOutput::default()
-                        };
-                        Self::emit_stream_cat_command(host, self.depth, arguments);
-                        BashEmulator::emit_command_output(&output, host, self.depth);
-                        output
                     }
                     PipelineSink::Failed(output) => std::mem::take(output),
                 };
@@ -463,7 +512,7 @@ impl PipelineStream {
 
     fn needs_buffered_fallback(&self, output: &CommandOutput, host: &dyn Host) -> bool {
         if !self.producer_finished
-            || !matches!(&self.sink, PipelineSink::Captured { bytes, .. } if bytes.is_empty())
+            || !matches!(&self.sink, PipelineSink::Captured { bytes, redirections: None, .. } if bytes.is_empty())
         {
             return false;
         }
@@ -551,8 +600,16 @@ impl PipelineStream {
     }
 
     pub(super) fn close(self, host: &mut dyn Host) {
-        if let PipelineSink::Redirected(redirections) = self.sink {
-            redirections.close(host);
+        match self.sink {
+            PipelineSink::Redirected(redirections)
+            | PipelineSink::Captured {
+                redirections: Some(redirections),
+                ..
+            } => redirections.close(host),
+            PipelineSink::Captured {
+                redirections: None, ..
+            }
+            | PipelineSink::Failed(_) => {}
         }
     }
 }

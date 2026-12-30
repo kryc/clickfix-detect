@@ -88,6 +88,65 @@ fn dual_redirected_streamed_sink_cleans_up_on_interruption() {
 }
 
 #[test]
+fn stderr_redirected_captured_sink_cleans_up_on_interruption() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf ABC; printf Z; } | cat 2> /tmp/errors",
+        ))
+        .unwrap();
+    let slice = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(slice.result.is_none());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
+    assert!(runbox.interrupt_suspended_process(slice.id).unwrap());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn stderr_redirected_captured_sink_reports_setup_failure() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf Z > /tmp/progress; } | cat 2> /tmp",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 1);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Is a directory"));
+    assert!(result.stdout.is_empty());
+    assert_eq!(runbox.host().virtual_file("/tmp/progress"), Some(&b"Z"[..]));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn stderr_redirected_sink_does_not_capture_producer_errors() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ cat /tmp/missing; printf A; } | cat 2> /tmp/errors",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, b"A");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("No such file"));
+    assert_eq!(runbox.host().virtual_file("/tmp/errors"), Some(&b""[..]));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn dual_redirected_streamed_sink_reports_redirection_failure() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

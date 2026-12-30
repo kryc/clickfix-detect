@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream supported Bash pipelines into `cat` with stderr-only file redirection.
 - Retain closed destination evidence when finishing a virtual file move.
 - Support Bash `ls -F`/`--classify` indicators for virtual filesystem entries.
 - Account symbolic-link path bytes and estimated index entries against memory limits.
