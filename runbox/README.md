@@ -35,6 +35,7 @@ PowerShell string substring, insert and remove operations account for their
 UTF-8 result allocations against the shared memory budget without staging a
 UTF-16 buffer. `Substring`, `Insert` and `Remove` reject invalid UTF-16 ranges.
 Floating-point indices use PowerShell's nearest-even integer conversion.
+Padding validates widths and UTF-16 character arguments.
 `Insert` converts a PowerShell `$null` string argument to an empty string.
 `ToCharArray` returns
 a typed `char[]` value and accounts its elements and strings, but still splits

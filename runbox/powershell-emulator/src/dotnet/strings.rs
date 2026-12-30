@@ -108,11 +108,16 @@ pub(super) fn eval_instance_string_call(
             )?
         }
         "padleft" | "padright" => {
-            let width = args.first().and_then(Value::as_i64).unwrap_or_default();
-            let width = usize::try_from(width.max(0)).unwrap_or_default();
-            let fill = args
-                .get(1)
-                .map_or(' ', |value| value.as_string().chars().next().unwrap_or(' '));
+            let invalid = || PowerShellError::Evaluation("invalid padding arguments".into());
+            if args.is_empty() || args.len() > 2 {
+                return Err(invalid());
+            }
+            let width = utf16_index(&args[0]).ok_or_else(invalid)?;
+            let fill = match args.get(1) {
+                None => ' ',
+                Some(Value::Null) => '\0',
+                Some(value) => character(value).ok_or_else(invalid)?,
+            };
             pad_string(value, width, fill, method == "padleft", host, depth)?
         }
         "reverse" => Value::String(reverse_string(value)),

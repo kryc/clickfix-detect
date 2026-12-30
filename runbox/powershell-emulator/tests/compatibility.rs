@@ -2983,6 +2983,43 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_padding_validates_width_and_character_arguments() {
+    for expression in [
+        "'a'.PadLeft(-1)",
+        "'a'.PadRight(-1)",
+        "'a'.PadLeft()",
+        "'a'.PadRight(2, 'xy')",
+        "'a'.PadLeft(2, '🦀')",
+        "'a'.PadRight(2, 'x', 'y')",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        assert!(
+            matches!(
+                PowerShellEmulator::new().emulate(expression, &mut host, 0),
+                Err(PowerShellError::Evaluation(_))
+            ),
+            "{expression}"
+        );
+    }
+
+    for (expression, expected) in [
+        ("'a'.PadLeft(2.5, 'x')", "xa"),
+        ("'a'.PadRight(3, 65)", "aAA"),
+        ("'🦀'.PadLeft(3, 'x')", "x🦀"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::String(expected.into())),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn dotnet_string_indices_round_floats_to_nearest_even() {
     for (expression, expected) in [
         ("'abcd'.Substring(1.6, 1)", "c"),
@@ -3713,7 +3750,7 @@ fn string_padding_respects_accounted_memory_limit() {
                 ));
             } else {
                 assert!(result.is_err());
-                assert!(host.snapshot().limits_reached > 0);
+                assert_eq!(host.snapshot().limits_reached > 0, width != i64::MAX);
             }
         }
     }
