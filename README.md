@@ -99,7 +99,8 @@ batch call also use bounded-stack continuations, including conditional calls and
 commands following the call within the group.
 Pipeline-specific cmd batch continuation handling is isolated from other
 batch continuation logic.
-Runbox cooperative scheduler integration tests live in a dedicated test module.
+Runbox cooperative scheduler and child I/O integration tests live in dedicated
+test modules.
 Literal batch calls in supported pipelines also use bounded-stack continuations,
 including calls that receive input from earlier stages or follow simple commands.
 Supported pipelines can also resume after a preceding literal batch call and
