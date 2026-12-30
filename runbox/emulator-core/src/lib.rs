@@ -513,53 +513,6 @@ impl VirtualHost {
         self.platform
     }
 
-    pub fn register_network_response(
-        &mut self,
-        method: impl Into<String>,
-        url: impl Into<String>,
-        response: NetworkResponse,
-    ) {
-        self.network_responses
-            .insert((method.into(), url.into()), response);
-    }
-
-    /// Sets a virtual responder consulted after exact fixtures and before
-    /// real network access or the default fixture. Cloned hosts share it.
-    pub fn set_network_responder(&mut self, responder: impl NetworkResponder + 'static) {
-        self.network_responder = Some(ResponderHandle(Arc::new(responder)));
-    }
-
-    pub fn clear_network_responder(&mut self) {
-        self.network_responder = None;
-    }
-
-    pub fn set_default_network_response(&mut self, response: NetworkResponse) {
-        self.default_network_response = Some(response);
-    }
-
-    pub fn set_default_network_response_text(&mut self, body: impl Into<String>) {
-        self.set_default_network_response(NetworkResponse::text(body));
-    }
-
-    pub fn clear_default_network_response(&mut self) {
-        self.default_network_response = None;
-    }
-
-    pub fn remove_network_response(&mut self, method: &str, url: &str) -> bool {
-        self.network_responses
-            .remove(&(method.to_owned(), url.to_owned()))
-            .is_some()
-    }
-
-    pub fn set_network_policy(&mut self, policy: NetworkPolicy) {
-        self.network_policy = policy;
-    }
-
-    #[must_use]
-    pub const fn network_policy(&self) -> &NetworkPolicy {
-        &self.network_policy
-    }
-
     fn normalize_path(&self, path: &str) -> String {
         normalize_path_for(self.platform, path)
     }

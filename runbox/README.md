@@ -14,6 +14,8 @@ Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 Virtual handle identities and leases live in `emulator-core/src/handle_identity.rs`.
 Shared host errors live in `emulator-core/src/error.rs`.
 Virtual path access checks live in `emulator-core/src/file_access.rs`.
+Virtual network configuration and request handling live in
+`emulator-core/src/network_runtime.rs`.
 `Host::move_file` and `Host::finish_file_move` retain replaced file content as
 evidence, including closed files and individual hard-link entries; a full
 evidence budget stops the move. The latter records the destination after its

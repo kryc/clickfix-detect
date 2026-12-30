@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Group virtual network configuration with request handling.
+
 - Extract virtual filesystem path access checks into a focused module.
 
 - Extract shared host error definitions into a focused module.
