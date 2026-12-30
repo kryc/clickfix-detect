@@ -2027,6 +2027,33 @@ fn bash_external_stdin_copy_shares_memory_budget() {
 }
 
 #[test]
+fn bash_cat_reads_dash_operands_in_direct_and_scheduled_execution() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        for (path, bytes) in [("/tmp/a", &b"A"[..]), ("/tmp/b", &b"B"[..])] {
+            runbox
+                .host_mut()
+                .write_file(path, bytes, false, Engine::Bash, 0)
+                .unwrap();
+        }
+        let mut intent = scheduled_bash("cat /tmp/a - /tmp/b -");
+        intent.stdin = vec![0xff, b'\n'];
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, [b'A', 0xff, b'\n', b'B']);
+        assert_eq!(result.stdin_consumed, Some(2));
+    }
+}
+
+#[test]
 fn bash_env_forwards_stdin_to_builtin_and_external_commands() {
     for (script, expected) in [
         ("env cat", &b"abc"[..]),

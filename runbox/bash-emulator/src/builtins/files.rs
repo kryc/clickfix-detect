@@ -491,6 +491,21 @@ pub(super) fn touch(
     Ok(output)
 }
 
+pub(super) fn cat_operands(arguments: &[String]) -> impl Iterator<Item = &str> {
+    let mut options = true;
+    arguments
+        .iter()
+        .map(String::as_str)
+        .filter(move |argument| {
+            if options && *argument == "--" {
+                options = false;
+                false
+            } else {
+                !options || *argument == "-" || !argument.starts_with('-')
+            }
+        })
+}
+
 pub(super) fn cat(
     emulator: &BashEmulator,
     arguments: &[String],
@@ -499,11 +514,8 @@ pub(super) fn cat(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
-    let paths = arguments
-        .iter()
-        .filter(|argument| !argument.starts_with('-'))
-        .collect::<Vec<_>>();
-    if paths.is_empty() {
+    let mut paths = cat_operands(arguments).peekable();
+    if paths.peek().is_none() {
         let bytes = raw_input.unwrap_or_default().to_vec();
         return Ok(CommandOutput {
             stdout: crate::bytes_to_lines(&bytes),
@@ -515,7 +527,18 @@ pub(super) fn cat(
 
     let mut output = CommandOutput::default();
     let mut raw = Vec::new();
+    let mut stdin_read = false;
     for path in paths {
+        if path == "-" {
+            if !stdin_read {
+                let bytes = raw_input.unwrap_or_default();
+                output.stdout.extend(crate::bytes_to_lines(bytes));
+                raw.extend_from_slice(bytes);
+                output.causes.extend_from_slice(input_causes);
+                stdin_read = true;
+            }
+            continue;
+        }
         let path = emulator.runtime.resolve_access_path(path);
         let bytes = match host.try_read_file(&path, Engine::Bash, depth) {
             Ok(Some(bytes)) => bytes,

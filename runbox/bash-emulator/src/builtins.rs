@@ -237,9 +237,11 @@ fn consumes_stdin(name: &str, arguments: &[String]) -> bool {
             paths.is_empty() || paths.iter().any(|path| path.as_str() == "-")
         }
         "tee" => true,
-        "cat" | "base64" | "gzip" | "gunzip" => {
-            arguments.iter().all(|argument| argument.starts_with('-'))
+        "cat" => {
+            let mut paths = files::cat_operands(arguments).peekable();
+            paths.peek().is_none() || paths.any(|path| path == "-")
         }
+        "base64" | "gzip" | "gunzip" => arguments.iter().all(|argument| argument.starts_with('-')),
         _ => false,
     }
 }

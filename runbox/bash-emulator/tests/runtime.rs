@@ -2831,6 +2831,37 @@ value="one two"; set -- pre${value}" tail"; echo "$#"; echo "$1|$2"
 }
 
 #[test]
+fn cat_interleaves_files_and_standard_input_once() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    for (path, bytes) in [
+        ("/tmp/a", &b"A"[..]),
+        ("/tmp/b", &b"B"[..]),
+        ("/tmp/-file", &b"F"[..]),
+    ] {
+        host.write_file(path, bytes, false, emulator_core::Engine::Bash, 0)
+            .unwrap();
+    }
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(vec![0xff, b'\n']);
+    let result = emulator
+        .emulate("cat /tmp/a - /tmp/b -", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout_bytes, Some(vec![b'A', 0xff, b'\n', b'B']));
+    assert_eq!(result.stdin_consumed, 2);
+
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(b"remaining\n".to_vec());
+    let result = emulator
+        .emulate(
+            "cd /tmp; cat -- -file; read value; echo \"$value\"",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout_bytes, Some(b"Fremaining\n".to_vec()));
+}
+
+#[test]
 fn input_streams_advance_reads_and_keep_bytes_faithful() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.write_file(
