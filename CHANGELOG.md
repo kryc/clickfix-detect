@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Use whitespace separators for PowerShell Split with no arguments.
 - Correct and account PowerShell TrimStart and TrimEnd results.
 - Handle single-scalar Unicode case mappings in PowerShell string methods.
 - Account PowerShell case-conversion and trim allocations.

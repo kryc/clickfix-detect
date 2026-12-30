@@ -216,10 +216,12 @@ pub(crate) fn split_string(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    let separator = match args.first() {
-        Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
-        Some(value) => Cow::Owned(value.as_string()),
-        None => Cow::Borrowed(""),
+    let Some(value) = args.first() else {
+        return string_array(text.split(char::is_whitespace), host, depth);
+    };
+    let separator = match value {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        value => Cow::Owned(value.as_string()),
     };
     string_array(text.split(separator.as_ref()), host, depth)
 }

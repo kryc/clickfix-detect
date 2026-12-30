@@ -34,7 +34,8 @@ UTF-16 buffer. `ToCharArray` also accounts its result elements and strings, but
 still splits Unicode scalar values rather than individual UTF-16 code units.
 Growing string replacement is bounded by the artifact limit, and its complete
 result allocation is accounted against shared memory. String splitting also
-accounts the result elements and their contents.
+accounts the result elements and their contents; a zero-argument `Split`
+uses whitespace separators.
 The modeled case-conversion and trim results are memory-accounted. Case
 conversion handles single-scalar Unicode mappings; locale-sensitive and
 multi-scalar mappings are not modeled. `TrimStart` and `TrimEnd` remove
