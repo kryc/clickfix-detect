@@ -240,12 +240,14 @@ impl PowerShellEmulator {
                 .into_iter()
                 .collect(),
             ),
-            ("emulator.transforms", "reverse") => {
-                match args.first().cloned().unwrap_or(Value::Null) {
-                    Value::Bytes(bytes) => Value::Bytes(reverse_bytes(&bytes)),
-                    value => Value::String(reverse_string(&value.as_string())),
+            ("emulator.transforms", "reverse") => match args.first().unwrap_or(&Value::Null) {
+                Value::Bytes(bytes) => Value::Bytes(reverse_bytes(bytes)),
+                Value::Utf16String(units) => strings::reverse_utf16(units, host, depth)?,
+                Value::Char(unit) if (0xd800..=0xdfff).contains(unit) => {
+                    strings::reverse_utf16(std::slice::from_ref(unit), host, depth)?
                 }
-            }
+                value => Value::String(reverse_string(&value.as_string())),
+            },
             ("emulator.transforms", "xor") => Value::Bytes(
                 repeating_key_xor(
                     &args.first().map_or_else(Vec::new, Value::as_bytes),

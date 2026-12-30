@@ -1790,6 +1790,18 @@ fn ordinary_string_reversal_respects_accounted_memory() {
 }
 
 #[test]
+fn transform_reversal_preserves_isolated_surrogate_units() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $r = [Emulator.Transforms]::Reverse($h); \
+         ($r + $l) -eq '🦀'; $r -eq '�'; \
+         ([Emulator.Transforms]::Reverse([char]55358) + $l) -eq '🦀'; \
+         [Emulator.Transforms]::Reverse('ab🦀') -eq '🦀ba'",
+    );
+    assert_eq!(stdout, ["True", "False", "True", "True"]);
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \

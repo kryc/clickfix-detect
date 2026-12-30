@@ -98,17 +98,25 @@ pub(super) fn eval_utf16_string_call(
         "trim" | "trimstart" | "trimend" => trim_utf16(units, args, method, host, depth)?,
         "padleft" | "padright" => pad_utf16(units, args, method, host, depth)?,
         "split" => split::split_utf16(units, args, host, depth)?,
-        "reverse" => string_from_utf16_units(
-            ReverseUtf16 {
-                units,
-                pending: None,
-            },
-            host,
-            depth,
-        )?,
+        "reverse" => reverse_utf16(units, host, depth)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
+}
+
+pub(in crate::dotnet) fn reverse_utf16(
+    units: &[u16],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    string_from_utf16_units(
+        ReverseUtf16 {
+            units,
+            pending: None,
+        },
+        host,
+        depth,
+    )
 }
 
 #[derive(Clone)]
