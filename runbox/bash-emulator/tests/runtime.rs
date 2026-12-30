@@ -3788,6 +3788,20 @@ fn rmdir_rejects_final_dot_components_without_stopping_the_shell() {
 }
 
 #[test]
+fn rmdir_reports_regular_files_as_not_directories() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"content").unwrap();
+    let mut bash = BashEmulator::new();
+    let result = bash.emulate("rmdir /tmp/file", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stderr, ["rmdir: /tmp/file: Not a directory"]);
+    assert_eq!(
+        host.virtual_file_content_range("/tmp/file", 0, 7).unwrap(),
+        Some(b"content".to_vec())
+    );
+}
+
+#[test]
 fn readlink_handles_missing_entries_and_directory_suffixes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.create_symbolic_link("missing", "/tmp/-link").unwrap();

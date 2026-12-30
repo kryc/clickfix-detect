@@ -1118,7 +1118,10 @@ impl Host for VirtualHost {
             return Ok(false);
         }
         let normalized = self.normalize_path(path);
-        if self.symbolic_links.contains_key(&normalized) || linux_link_with_separator {
+        if self.is_file_path(&normalized)
+            || self.symbolic_links.contains_key(&normalized)
+            || linux_link_with_separator
+        {
             return Err(HostError::NotDirectory);
         }
         let separator = self.path_separator();

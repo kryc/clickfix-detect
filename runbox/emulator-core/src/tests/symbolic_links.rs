@@ -56,6 +56,23 @@ fn directory_removal_rejects_final_dot_components() {
 }
 
 #[test]
+fn directory_removal_reports_files_as_not_directories() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"content").unwrap();
+    host.create_symbolic_link("/tmp/file", "/tmp/link").unwrap();
+    for path in ["/tmp/file", "/tmp/link/"] {
+        assert!(matches!(
+            host.try_delete_directory(path, false, Engine::Bash, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert_eq!(
+            host.virtual_file_content_range("/tmp/file", 0, 7).unwrap(),
+            Some(b"content".to_vec())
+        );
+    }
+}
+
+#[test]
 fn directory_creation_respects_symbolic_link_entries_and_parents() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/real").unwrap();

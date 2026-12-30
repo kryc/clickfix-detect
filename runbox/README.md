@@ -283,6 +283,7 @@ as a non-directory entry. With a trailing slash, Linux rejects a final link;
 macOS follows it to its directory target.
 POSIX directory removal rejects final `.` and `..` components rather than
 normalizing them into removable directories.
+Directory removal reports regular-file operands as non-directories.
 Snapshots include live links and deleted targets; deleting a link retains the
 complete target under the evidence budget, including the item that triggers
 exhaustion. Hard links through intermediate symbolic links are supported, but
