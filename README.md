@@ -397,7 +397,8 @@ PowerShell ADODB streams also propagate read resource errors, while COM
 `FileExists` uses available file metadata without reading contents.
 PowerShell script invocation and `switch -File` also propagate virtual-file
 read resource errors.
-Invoked virtual scripts emit their output once, including when nested.
+Invoked virtual scripts and `Invoke-Expression` emit their output once,
+including when nested.
 PowerShell scripts read from stdin also count their decoded text against it.
 PowerShell `-File` script text shares the budget with inherited stdin.
 PowerShell `-Command` text is also accounted alongside inherited stdin.

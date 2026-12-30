@@ -1948,6 +1948,26 @@ fn invoked_virtual_scripts_do_not_duplicate_output() {
 }
 
 #[test]
+fn invoke_expression_does_not_duplicate_output() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    for script in [
+        "Invoke-Expression 'Write-Output one; Write-Output two'",
+        "iex 'Write-Output one; Write-Output two' | ForEach-Object { $_ }",
+        "iex 'Write-Output one; Write-Host marker; Write-Output two'",
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        let expected = if script.contains("marker") {
+            vec!["one", "marker", "two"]
+        } else {
+            vec!["one", "two"]
+        };
+        assert_eq!(result.stdout, expected, "{script}");
+    }
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_count_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::FileOptions::default();
