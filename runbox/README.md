@@ -57,6 +57,8 @@ Stream property lookup copies only the requested value, not the entire stream.
 Value length and type checks likewise avoid copying unrelated stream contents.
 Byte-property copies in member expressions, including enumerated streams, are
 staged against the shared memory budget; other property lookup paths are not.
+Memory-stream `ReadByte` and BinaryReader `ReadBytes` also account their
+temporary byte buffers without double-charging StreamReader `ReadToEnd`.
 Floating-point indices use PowerShell's nearest-even integer conversion.
 Padding validates widths and UTF-16 character arguments.
 `Insert` converts a PowerShell `$null` string argument to an empty string.

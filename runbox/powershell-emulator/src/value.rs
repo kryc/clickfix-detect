@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+type AccountedBytes = (Vec<u8>, Option<MemoryReservation>);
+
 #[derive(Debug)]
 struct SharedStreamState {
     properties: BTreeMap<String, Value>,
@@ -151,7 +153,8 @@ impl SharedStream {
         &self,
         position: usize,
         count: usize,
-    ) -> Option<Result<Vec<u8>, std::collections::TryReserveError>> {
+        budget: Option<&MemoryBudget>,
+    ) -> Option<Result<AccountedBytes, ()>> {
         let state = self
             .0
             .lock()
@@ -161,12 +164,15 @@ impl SharedStream {
         };
         let start = position.min(data.len());
         let end = start.saturating_add(count).min(data.len());
+        let Ok(reservation) = budget.map(|budget| budget.reserve(end - start)).transpose() else {
+            return Some(Err(()));
+        };
         let mut bytes = Vec::new();
-        if let Err(error) = bytes.try_reserve_exact(end - start) {
-            return Some(Err(error));
+        if bytes.try_reserve_exact(end - start).is_err() {
+            return Some(Err(()));
         }
         bytes.extend_from_slice(&data[start..end]);
-        Some(Ok(bytes))
+        Some(Ok((bytes, reservation)))
     }
 
     pub(crate) fn update(&self, updates: impl IntoIterator<Item = (String, Value)>) {

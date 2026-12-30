@@ -1476,6 +1476,73 @@ fn stream_property_reads_preserve_case_insensitive_lookup_and_data() {
 }
 
 #[test]
+fn memory_stream_binary_reads_respect_shared_memory_budget() {
+    for (operation, reserved) in [("$s.ReadByte()", 3), ("$r.ReadBytes(3)", 1)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(3),
+            ..AnalysisLimits::default()
+        });
+        let mut emulator = PowerShellEmulator::new();
+        emulator
+            .emulate(
+                "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3)); $r = [IO.BinaryReader]::new($s)",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        let held = host.memory_budget().unwrap().reserve(reserved).unwrap();
+        assert!(
+            matches!(
+                emulator.emulate(operation, &mut host, 0),
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ),
+            "{operation}"
+        );
+        assert_eq!(host.snapshot().limits_reached, 1, "{operation}");
+        assert_eq!(
+            host.memory_budget().unwrap().used(),
+            reserved,
+            "{operation}"
+        );
+        drop(held);
+        assert_eq!(
+            emulator
+                .emulate("$s.Position", &mut host, 0)
+                .unwrap()
+                .stdout
+                .last()
+                .map(String::as_str),
+            Some("0"),
+            "{operation}"
+        );
+        assert!(
+            emulator.emulate(operation, &mut host, 0).is_ok(),
+            "{operation}"
+        );
+        assert_eq!(host.memory_budget().unwrap().used(), 0, "{operation}");
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator
+        .emulate(
+            "$s = [IO.MemoryStream]::new([byte[]](65, 66, 67)); \
+             $r = [IO.BinaryReader]::new($s); \
+             [Convert]::ToBase64String($r.ReadBytes(100)); \
+             $s.Position = 0; \
+             $reader = [IO.StreamReader]::new($s); $reader.ReadToEnd()",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["QUJD", "ABC"]);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn stream_byte_property_reads_respect_shared_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(3),

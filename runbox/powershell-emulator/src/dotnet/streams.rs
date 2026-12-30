@@ -458,7 +458,8 @@ impl PowerShellEmulator {
             return Err(stream_memory_error(host, depth));
         };
         let wrapper = [("Stream".into(), stream.clone())].into_iter().collect();
-        let bytes = self.binary_reader_read(receiver_expression, &wrapper, count, host, depth)?;
+        let bytes =
+            self.binary_reader_read(receiver_expression, &wrapper, count, host, depth, true)?;
         match bytes {
             Value::Bytes(bytes) => {
                 let text = (|| {
@@ -522,7 +523,8 @@ impl PowerShellEmulator {
             return Ok(None);
         }
         let wrapper = [("Stream".into(), receiver.clone())].into_iter().collect();
-        let bytes = self.binary_reader_read(receiver_expression, &wrapper, 1, host, depth)?;
+        let bytes =
+            self.binary_reader_read(receiver_expression, &wrapper, 1, host, depth, false)?;
         Ok(Some(match bytes {
             Value::Bytes(bytes) => Value::Number(bytes.first().map_or(-1, |byte| i64::from(*byte))),
             _ => Value::Number(-1),
@@ -536,6 +538,7 @@ impl PowerShellEmulator {
         count: usize,
         host: &mut dyn Host,
         depth: usize,
+        output_is_accounted: bool,
     ) -> Result<Value, PowerShellError> {
         let mut stream = values.get("Stream").cloned().unwrap_or(Value::Null);
         let position_value = match &stream {
@@ -599,8 +602,13 @@ impl PowerShellEmulator {
                 )]);
                 return Ok(Value::Bytes(bytes));
             }
-            if let Some(bytes) = shared.read_byte_data(position, count) {
-                let bytes = bytes.map_err(|_| stream_memory_error(host, depth))?;
+            let budget = if output_is_accounted {
+                None
+            } else {
+                host.memory_budget()
+            };
+            if let Some(bytes) = shared.read_byte_data(position, count, budget) {
+                let (bytes, _reservation) = bytes.map_err(|()| stream_memory_error(host, depth))?;
                 let next = position.saturating_add(bytes.len());
                 shared.update([(
                     "Position".into(),
@@ -688,7 +696,7 @@ impl PowerShellEmulator {
                     .is_some_and(|value| value.eq_ignore_ascii_case("BinaryReader")) =>
             {
                 let count = stream_read_count(args)?;
-                self.binary_reader_read(receiver_expression, values, count, host, depth)?
+                self.binary_reader_read(receiver_expression, values, count, host, depth, false)?
             }
             (Value::Map(values), "seek")
                 if map_type(values).is_some_and(|value| {
