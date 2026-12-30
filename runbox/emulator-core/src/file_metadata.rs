@@ -385,13 +385,14 @@ impl VirtualHost {
         Ok(true)
     }
 
-    /// Sets directory attributes without enforcing access restrictions.
+    /// Sets directory attributes without enforcing the attributes themselves.
     ///
     /// Returns false if the directory does not exist.
     ///
     /// # Errors
     ///
-    /// Returns an error for a file-valued parent or if analysis has stopped.
+    /// Returns an access error, an error for a file-valued parent, or an
+    /// analysis-limit error.
     pub fn set_virtual_directory_attributes(
         &mut self,
         path: &str,
@@ -404,7 +405,8 @@ impl VirtualHost {
     ///
     /// # Errors
     ///
-    /// Returns an error for a file-valued parent or if analysis has stopped.
+    /// Returns an access error, an error for a file-valued parent, or an
+    /// analysis-limit error.
     pub fn set_virtual_directory_attributes_from(
         &mut self,
         path: &str,
@@ -413,9 +415,7 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if self.parent_is_file(path) {
-            return Err(HostError::NotDirectory);
-        }
+        self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         let Some(directory) = self.directories.get_mut(&normalized) else {
             return Ok(false);

@@ -4003,6 +4003,51 @@ fn posix_search_checks_directories_before_parent_components() {
 }
 
 #[test]
+fn posix_directory_attribute_writes_require_parent_search_permission() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_directory("/tmp/private/nested").unwrap();
+        host.add_virtual_directory("/tmp/outside").unwrap();
+        host.set_virtual_directory_mode("/tmp/private", 0o600)
+            .unwrap();
+        let attributes = VirtualDirectoryAttributes {
+            hidden: true,
+            ..VirtualDirectoryAttributes::default()
+        };
+        for path in [
+            "/tmp/private/nested",
+            "/tmp/private/missing",
+            "/tmp/private/../outside",
+        ] {
+            assert!(
+                matches!(
+                    host.set_virtual_directory_attributes(path, attributes),
+                    Err(HostError::AccessDenied)
+                ),
+                "{platform:?}: {path}"
+            );
+        }
+        assert_eq!(
+            host.virtual_directory_attributes("/tmp/private/nested"),
+            Some(VirtualDirectoryAttributes::default())
+        );
+        assert_eq!(
+            host.virtual_directory_attributes("/tmp/outside"),
+            Some(VirtualDirectoryAttributes::default())
+        );
+        host.set_virtual_directory_mode("/tmp/private", 0o700)
+            .unwrap();
+        assert!(host
+            .set_virtual_directory_attributes("/tmp/private/nested", attributes)
+            .unwrap());
+        assert_eq!(
+            host.virtual_directory_attributes("/tmp/private/nested"),
+            Some(attributes)
+        );
+    }
+}
+
+#[test]
 fn posix_file_attribute_writes_require_directory_search_permission() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
