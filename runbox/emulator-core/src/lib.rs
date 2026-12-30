@@ -339,6 +339,7 @@ pub struct VirtualHost {
     /// Directory junction entries, retained separately because junction targets
     /// are directory-only even though they share the reparse-point resolver.
     junctions: BTreeSet<String>,
+    directory_symbolic_links: BTreeSet<String>,
     symbolic_link_index: links::SymbolicLinkIndex,
     denied_search_directories: BTreeSet<String>,
     next_file_id: u64,
@@ -613,6 +614,7 @@ impl VirtualHost {
             file_display_paths_by_path,
             symbolic_links: BTreeMap::new(),
             junctions: BTreeSet::new(),
+            directory_symbolic_links: BTreeSet::new(),
             symbolic_link_index: links::SymbolicLinkIndex::default(),
             denied_search_directories,
             next_file_id,

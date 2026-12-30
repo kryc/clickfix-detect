@@ -85,6 +85,25 @@ impl VirtualHost {
             return Err(HostError::MemoryLimit);
         }
         stored_path.push_str(destination);
+        let directory_entry = if self.directory_symbolic_links.contains(source) {
+            let reservation = self.memory_budget.reserve(destination.len()).map_err(|_| {
+                self.record_limit(
+                    engine,
+                    depth,
+                    "directory link move exceeds accounted memory limit",
+                );
+                HostError::MemoryLimit
+            })?;
+            let mut path = String::new();
+            path.try_reserve_exact(destination.len()).map_err(|_| {
+                self.record_limit(engine, depth, "directory link path allocation failed");
+                HostError::MemoryLimit
+            })?;
+            path.push_str(destination);
+            Some((path, reservation))
+        } else {
+            None
+        };
         self.retain_and_remove_move_link_destination(destination, depth)?;
         let displacement = self.retain_move_destination(destination, engine, depth)?;
         if let Some(displaced) = displacement {
@@ -101,6 +120,12 @@ impl VirtualHost {
         self.symbolic_link_index.insert(destination);
         if self.junctions.remove(source) {
             self.junctions.insert(destination.to_owned());
+        }
+        if let Some((path, reservation)) = directory_entry {
+            self.directory_symbolic_links.remove(source);
+            self.directory_symbolic_links.insert(path);
+            self.memory_budget.retain(reservation);
+            self.memory_budget.release_retained(source.len());
         }
         self.memory_budget.retain(reservation);
         self.memory_budget.release_retained(source.len());
@@ -152,6 +177,10 @@ impl VirtualHost {
             .expect("destination link exists");
         self.symbolic_link_index.remove(destination);
         self.junctions.remove(destination);
+        if self.directory_symbolic_links.remove(destination) {
+            self.memory_budget
+                .release_retained(destination.len() + crate::links::SYMBOLIC_LINK_INDEX_BYTES);
+        }
         self.retained_file_bytes -= removed.len();
         self.volume_used_bytes -= removed.len();
         self.memory_budget.release_retained(

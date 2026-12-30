@@ -441,6 +441,22 @@ pub trait Host {
         Ok(false)
     }
 
+    /// Create a Windows directory symbolic link, which may have a dangling target.
+    ///
+    /// # Errors
+    ///
+    /// Returns path, access, or host resource errors.
+    fn create_directory_symbolic_link(
+        &mut self,
+        _target: &str,
+        _link_path: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        Ok(false)
+    }
+
     /// Create a Windows directory junction.
     ///
     /// Junction targets are resolved as absolute or relative directory paths.
@@ -463,6 +479,11 @@ pub trait Host {
 
     /// Returns whether the path's final directory entry is a symbolic link.
     fn is_symbolic_link(&self, _path: &str) -> bool {
+        false
+    }
+
+    /// Returns whether the final entry is a Windows directory symbolic link.
+    fn is_directory_symbolic_link(&self, _path: &str) -> bool {
         false
     }
 

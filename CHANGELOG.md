@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Model Windows directory symbolic-link types and Cmd `mklink /D`.
+
 - Resume supported Cmd batch `FOR` calls without recursive native frames.
 
 - Support Cmd `mklink /J` using virtual directory junctions.

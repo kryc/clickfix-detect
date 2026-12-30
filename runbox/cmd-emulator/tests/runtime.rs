@@ -454,6 +454,62 @@ fn mklink_j_propagates_virtual_file_limits() {
 }
 
 #[test]
+fn mklink_d_creates_directory_links_without_deleting_targets() {
+    let mut host = host();
+    host.add_virtual_directory(r"C:\Temp\real").unwrap();
+    host.add_virtual_file(r"C:\Temp\real\item", b"value")
+        .unwrap();
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate(
+            r"mklink /D C:\Temp\alias real & type C:\Temp\alias\item",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    assert!(result.stdout.iter().any(|line| line == "value"));
+    assert!(Host::is_symbolic_link(&host, r"C:\Temp\alias"));
+    assert!(!host.is_junction(r"C:\Temp\alias"));
+    assert_ne!(
+        emulator
+            .emulate(r"del C:\Temp\alias", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(
+        emulator
+            .emulate(r"rmdir C:\Temp\alias", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_file(r"C:\Temp\real\item"), Some(&b"value"[..]));
+}
+
+#[test]
+fn mklink_d_allows_dangling_directory_links() {
+    let mut host = host();
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate(r"mklink /D C:\Users\analysis\alias missing", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(Host::is_directory_symbolic_link(
+        &host,
+        r"C:\Users\analysis\alias"
+    ));
+    assert_eq!(
+        emulator
+            .emulate(r"rmdir C:\Users\analysis\alias", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+}
+
+#[test]
 fn mklink_does_not_fake_unmodeled_symbolic_links() {
     let mut host = host();
     host.add_virtual_file(r"C:\Temp\source", b"data").unwrap();

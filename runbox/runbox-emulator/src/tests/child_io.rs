@@ -213,6 +213,46 @@ fn cmd_junctions_work_through_direct_and_scheduled_dispatch() {
 }
 
 #[test]
+fn cmd_directory_symbolic_links_work_through_direct_and_scheduled_dispatch() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::default();
+        runbox
+            .host_mut()
+            .add_virtual_directory(r"C:\Temp\real")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\Temp\real\item", b"value")
+            .unwrap();
+        let script = r"mklink /D C:\Temp\alias real & type C:\Temp\alias\item";
+        let intent = ProcessIntent {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), script.into()],
+            command_line: format!("cmd.exe /c {script}"),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\Temp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert!(result.stdout.ends_with(b"value"));
+        assert!(Host::is_directory_symbolic_link(&runbox, r"C:\Temp\alias"));
+    }
+}
+
+#[test]
 fn cmd_copy_and_move_use_host_directories_in_both_execution_modes() {
     for scheduled in [false, true] {
         for command in ["copy", "move"] {

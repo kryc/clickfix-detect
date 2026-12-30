@@ -662,7 +662,7 @@ impl Host for VirtualHost {
     }
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
-        if self.is_junction(path) {
+        if self.is_junction(path) || self.is_directory_symbolic_link(path) {
             return false;
         }
         self.delete_file_internal(path, engine, depth, false)
@@ -676,7 +676,7 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.reject_unlink_directory_syntax(path)?;
-        if self.is_junction(path) {
+        if self.is_junction(path) || self.is_directory_symbolic_link(path) {
             return Err(HostError::IsDirectory);
         }
         let path = match self.resolve_symbolic_link_path(path, false) {
@@ -699,7 +699,7 @@ impl Host for VirtualHost {
     }
 
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
-        if self.is_junction(path) {
+        if self.is_junction(path) || self.is_directory_symbolic_link(path) {
             return false;
         }
         self.delete_file_internal(path, engine, depth, true)
@@ -749,6 +749,16 @@ impl Host for VirtualHost {
         self.create_junction_from(target, link_path, engine, depth)
     }
 
+    fn create_directory_symbolic_link(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.create_directory_symbolic_link_from(target, link_path, engine, depth)
+    }
+
     fn is_symbolic_link(&self, path: &str) -> bool {
         self.resolve_symbolic_link_path(path, false)
             .is_ok_and(|path| {
@@ -760,6 +770,10 @@ impl Host for VirtualHost {
     fn is_junction(&self, path: &str) -> bool {
         self.resolve_symbolic_link_path(path, false)
             .is_ok_and(|path| self.junctions.contains(&self.normalize_path(&path)))
+    }
+
+    fn is_directory_symbolic_link(&self, path: &str) -> bool {
+        VirtualHost::is_directory_symbolic_link(self, path)
     }
 
     fn symbolic_link_target(&self, path: &str) -> Option<&str> {
@@ -1164,7 +1178,9 @@ impl Host for VirtualHost {
             return Ok(false);
         }
         let normalized = self.normalize_path(path);
-        if self.junctions.contains(&normalized) {
+        if self.junctions.contains(&normalized)
+            || self.directory_symbolic_links.contains(&normalized)
+        {
             return self.delete_file_internal(path, engine, depth, false);
         }
         if self.is_file_path(&normalized)
