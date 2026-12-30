@@ -81,12 +81,14 @@ streams after copying. Copying is not atomic: a limit error may leave a
 partially copied destination, and new streams must fit before stale streams are
 removed. Like the local PowerShell provider, directory copying creates new
 directories without copying their named streams. Modeled .NET `File.Copy` uses
-the same file stream-copy behavior. PowerShell directory moves and renames stage
-directory streams before removing their source when inspection staging cannot
-fit in memory or a POSIX directory is inaccessible; this is not atomic and needs
-temporary capacity. Other supported trees move without copying stored contents,
-preserving symbolic links, junctions, hard links, open handles and associated
-data. Baseline files become reportable and must fit the configured virtual-file
+the same file stream-copy behavior. PowerShell directory moves and renames
+stage directory streams before removing their source. If inspection staging
+reaches the shared memory limit, the move fails without creating a destination
+or removing the source. An inaccessible POSIX directory can still trigger the
+provider's copy fallback, which is not atomic and may need temporary capacity.
+Other supported trees move without copying stored contents, preserving
+symbolic links, junctions, hard links, open handles and associated data.
+Baseline files become reportable and must fit the configured virtual-file
 quotas; inspections include the destination path.
 Existing inspections are shared by content even when a file has not previously
 been inspected under its current name.

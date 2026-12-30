@@ -618,6 +618,31 @@ fn move_item_stream_capacity_failure_retains_source_directory() {
 }
 
 #[test]
+fn move_item_tree_staging_memory_limit_does_not_create_partial_destination() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_script_signature_inspections: 0,
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    let data = vec![b'x'; 4096];
+    host.add_virtual_file(r"C:\tree\file.ps1", &data).unwrap();
+
+    let result = PowerShellEmulator::new().emulate(
+        r"Move-Item 'C:\tree' 'C:\moved' -ErrorAction Stop",
+        &mut host,
+        0,
+    );
+
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        host.virtual_file(r"C:\tree\file.ps1"),
+        Some(data.as_slice())
+    );
+    assert!(!host.directory_exists(r"C:\moved"));
+    assert!(host.virtual_file(r"C:\moved\file.ps1").is_none());
+}
+
+#[test]
 fn rename_item_moves_directories_and_their_streams() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\tree\nested\file", b"file")
@@ -733,7 +758,7 @@ fn host_rejects_linked_tree_move_when_inspection_staging_cannot_fit() {
         .unwrap());
     assert!(matches!(
         host.move_directory(r"C:\tree", r"C:\other", emulator_core::Engine::Runbox, 0),
-        Err(emulator_core::HostError::UnsupportedOperation)
+        Err(emulator_core::HostError::MemoryLimit)
     ));
     assert_eq!(
         host.virtual_file(r"C:\tree\file.ps1"),
@@ -743,7 +768,7 @@ fn host_rejects_linked_tree_move_when_inspection_staging_cannot_fit() {
 }
 
 #[test]
-fn host_falls_back_when_inspection_staging_cannot_fit() {
+fn host_rejects_directory_move_when_inspection_staging_cannot_fit() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_script_signature_inspections: 0,
         max_accounted_memory_bytes: Some(2048),
@@ -753,7 +778,7 @@ fn host_falls_back_when_inspection_staging_cannot_fit() {
         .unwrap();
     assert!(matches!(
         host.move_directory(r"C:\tree", r"C:\other", emulator_core::Engine::Runbox, 0),
-        Err(emulator_core::HostError::UnsupportedOperation)
+        Err(emulator_core::HostError::MemoryLimit)
     ));
     assert_eq!(
         host.virtual_file(r"C:\tree\script.ps1"),

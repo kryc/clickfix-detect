@@ -9,6 +9,9 @@ move the relevant entries into a dated section.
 
 - Stream cooperative Bash `wc -c` pipelines with bounded memory.
 
+- Keep PowerShell directory moves atomic when inspection staging reaches the
+  shared memory limit.
+
 - Enforce the shared memory limit during Bash Base64 file encoding.
 
 - Enforce the shared memory limit during Bash Base64 file decoding.

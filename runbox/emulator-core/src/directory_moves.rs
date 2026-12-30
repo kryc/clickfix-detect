@@ -675,15 +675,14 @@ impl VirtualHost {
                 let inspection_bytes = if binary_cached && script_cached {
                     None
                 } else {
-                    Some(read_file_staging(file, &self.memory_budget).map_err(
-                        |error| match error {
+                    Some(match read_file_staging(file, &self.memory_budget) {
+                        Ok(staging) => staging,
+                        Err(
                             content::ContentStoreError::MemoryLimit
-                            | content::ContentStoreError::Allocation => {
-                                HostError::UnsupportedOperation
-                            }
-                            error => error.into(),
-                        },
-                    )?)
+                            | content::ContentStoreError::Allocation,
+                        ) => return Err(HostError::MemoryLimit),
+                        Err(error) => return Err(error.into()),
+                    })
                 };
                 plan.push(FileMovePath {
                     old: join_move_path(path, "").map_err(|_| HostError::MemoryLimit)?,
@@ -713,7 +712,11 @@ impl VirtualHost {
         })();
         if let Err(error) = staged {
             if matches!(error, HostError::MemoryLimit) {
-                self.record_limit(engine, depth, "file move path allocation failed");
+                self.record_limit(
+                    engine,
+                    depth,
+                    "directory move staging exceeded accounted memory or allocation limits",
+                );
             }
             return Err(error);
         }
