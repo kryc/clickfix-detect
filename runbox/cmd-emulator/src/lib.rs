@@ -18,6 +18,7 @@ use parser::ParsedDocument;
 use runtime::Runtime;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use stream::OutputStream;
 use syntax::{unquote_and_unescape, ChainOperator, Stream};
 use thiserror::Error;
@@ -67,8 +68,9 @@ pub struct CmdEmulator {
 
 #[derive(Debug, Clone)]
 struct PipeInput {
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     position: usize,
+    _reservation: Option<Arc<emulator_core::memory::MemoryReservation>>,
 }
 
 fn read_cmd_file(
@@ -82,10 +84,49 @@ fn read_cmd_file(
     }
 }
 
-impl From<OutputStream> for PipeInput {
-    fn from(output: OutputStream) -> Self {
-        let (_, bytes) = output.into_parts();
-        Self { bytes, position: 0 }
+impl PipeInput {
+    fn reserve(
+        size: usize,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<Arc<emulator_core::memory::MemoryReservation>>, HostError> {
+        let reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(size))
+            .transpose();
+        if let Ok(reservation) = reservation {
+            Ok(reservation.map(Arc::new))
+        } else {
+            host.record_resource_limit(Engine::Cmd, depth, "cmd pipe memory limit reached");
+            Err(HostError::MemoryLimit)
+        }
+    }
+
+    fn from_bytes(bytes: Vec<u8>, host: &mut dyn Host, depth: usize) -> Result<Self, HostError> {
+        let reservation = Self::reserve(bytes.len(), host, depth)?;
+        Ok(Self {
+            bytes: Arc::new(bytes),
+            position: 0,
+            _reservation: reservation,
+        })
+    }
+
+    fn from_output(
+        output: OutputStream,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Self, HostError> {
+        let size = output.byte_len().unwrap_or(usize::MAX);
+        let reservation = Self::reserve(size, host, depth)?;
+        let bytes = output.try_into_bytes().map_err(|_| {
+            host.record_resource_limit(Engine::Cmd, depth, "cmd pipe allocation failed");
+            HostError::MemoryLimit
+        })?;
+        Ok(Self {
+            bytes: Arc::new(bytes),
+            position: 0,
+            _reservation: reservation,
+        })
     }
 }
 
@@ -488,9 +529,24 @@ impl CmdEmulator {
                 && !self.has_batch_action()
             {
                 aggregate.stderr.append(&mut output.stderr);
-                self.pipe_input = Some(std::mem::take(&mut output.stdout).into());
+                let pipe = PipeInput::from_output(std::mem::take(&mut output.stdout), host, depth);
+                let pipe = match pipe {
+                    Ok(pipe) => pipe,
+                    Err(error) => {
+                        self.pipe_input = previous_pipe;
+                        return Err(error.into());
+                    }
+                };
+                self.pipe_input = Some(pipe);
                 index += 1;
-                output = self.execute_ast_command(document, &parts[index].command, host, depth)?;
+                output =
+                    match self.execute_ast_command(document, &parts[index].command, host, depth) {
+                        Ok(output) => output,
+                        Err(error) => {
+                            self.pipe_input = previous_pipe;
+                            return Err(error);
+                        }
+                    };
             }
             self.pipe_input = previous_pipe;
             aggregate.stdout.append(&mut output.stdout);
@@ -616,7 +672,7 @@ impl CmdEmulator {
             let path = self.runtime.resolve_path(&target);
             match host.try_read_file(&path, Engine::Cmd, depth) {
                 Ok(Some(bytes)) => {
-                    input = InputRedirect::File(PipeInput { bytes, position: 0 });
+                    input = InputRedirect::File(PipeInput::from_bytes(bytes, host, depth)?);
                 }
                 Ok(None)
                 | Err(HostError::AccessDenied | HostError::NotDirectory | HostError::IsDirectory) =>

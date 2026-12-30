@@ -2,8 +2,8 @@ use super::{
     ast, batch_call_candidate, emit_group_command, plain_batch_call, render_core, syntax,
     unquote_and_unescape, BatchAction, BatchCallCandidate, BatchCallStart, BatchContinuation,
     BatchResume, ChainOperator, CmdEmulator, CmdError, Command, CommandKind, CommandOutput, Engine,
-    EventKind, GroupTrace, Host, ParsedDocument, PendingBatchCall, Program, SecondBatchExpansion,
-    TraceEvent, VecDeque,
+    EventKind, GroupTrace, Host, ParsedDocument, PendingBatchCall, PipeInput, Program,
+    SecondBatchExpansion, TraceEvent, VecDeque,
 };
 
 impl CmdEmulator {
@@ -237,10 +237,10 @@ impl CmdEmulator {
                 Self::append_command_output(&mut prefix, prelude);
                 return Ok(BatchCallStart::Completed(prefix));
             }
-            let previous_pipe = (call_index > pipeline_start).then(|| {
-                self.pipe_input
-                    .replace(std::mem::take(&mut prelude.stdout).into())
-            });
+            let previous_pipe = (call_index > pipeline_start)
+                .then(|| PipeInput::from_output(std::mem::take(&mut prelude.stdout), host, depth))
+                .transpose()?
+                .map(|pipe| self.pipe_input.replace(pipe));
             let call = ParsedDocument::parse(&render_core(document, command));
             let started = self.start_plain_batch_call(
                 &call,
@@ -971,7 +971,8 @@ impl CmdEmulator {
                 BatchResume::Pipe(continuation, stdout_start) => {
                     resumed = true;
                     let input = result.stdout.split_off(stdout_start);
-                    let previous = self.pipe_input.replace(input.into());
+                    let input = PipeInput::from_output(input, host, continuation.depth)?;
+                    let previous = self.pipe_input.replace(input);
                     let mut program = continuation.program.clone();
                     if let Some(first) = program.parts.first_mut() {
                         first.operator = ChainOperator::Always;

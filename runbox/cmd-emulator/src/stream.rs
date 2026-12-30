@@ -58,6 +58,21 @@ impl OutputStream {
     pub(crate) fn into_lines(self) -> Vec<String> {
         self.into_parts().0
     }
+
+    pub(crate) fn byte_len(&self) -> Option<usize> {
+        self.bytes
+            .iter()
+            .try_fold(0usize, |total, chunk| total.checked_add(chunk.len()))
+    }
+
+    pub(crate) fn try_into_bytes(self) -> Result<Vec<u8>, std::collections::TryReserveError> {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(self.byte_len().unwrap_or(usize::MAX))?;
+        for chunk in self.bytes {
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
 }
 
 impl From<Vec<String>> for OutputStream {

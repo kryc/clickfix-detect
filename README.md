@@ -363,6 +363,8 @@ The same applies when command arguments omit `-Command`.
 PowerShell encoded-command decoding accounts both its byte buffer and decoded text.
 Runbox also accounts cmd console, associated batch and native child input staging.
 Cmd command text shares that budget with inherited stdin.
+Cmd pipeline and redirected-input buffers remain accounted while in use,
+including alongside staged child input.
 Inherited Bash input staged for a cooperative process remains accounted while
 the process is suspended. Bash scripts decoded from stdin are also accounted,
 including replacement characters for invalid UTF-8.
