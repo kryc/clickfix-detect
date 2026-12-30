@@ -32,11 +32,12 @@ fn for_trace_command(raw: String, variable: char, active: bool) -> (String, usiz
 fn single_redirect_target<'a>(
     document: &'a ParsedDocument,
     statement: &ast::ForCommand,
+    allow_input: bool,
 ) -> Option<&'a str> {
     let [part] = statement.body.parts.as_slice() else {
         return None;
     };
-    if !literal_redirected_call(document, &part.command, false) {
+    if !literal_redirected_call(document, &part.command, allow_input) {
         return None;
     }
     let [redirection] = part.command.redirections.as_slice() else {
@@ -57,7 +58,7 @@ fn simple_dynamic_redirect(document: &ParsedDocument, statement: &ast::ForComman
     {
         return false;
     }
-    let Some(target) = single_redirect_target(document, statement) else {
+    let Some(target) = single_redirect_target(document, statement, false) else {
         return false;
     };
     let Ok(variable) = u8::try_from(u32::from(statement.variable.to_ascii_uppercase())) else {
@@ -103,7 +104,7 @@ impl CmdEmulator {
         let CommandKind::For(statement) = &part.command.kind else {
             return Ok(BatchCallStart::NotHandled);
         };
-        let static_redirected_call = single_redirect_target(document, statement)
+        let static_redirected_call = single_redirect_target(document, statement, true)
             .is_some_and(|target| !target.contains(['%', '!']));
         let variable = statement.variable;
         let (command, trace_layers) = for_trace_command(

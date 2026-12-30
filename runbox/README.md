@@ -223,11 +223,11 @@ with `max_cmd_native_call_depth` (default 8), independently of stack-safe
 batch continuations. Supported single `IF` commands and unredirected `FOR`
 commands can resume calls without native recursion. Standalone literal label
 calls with input or output redirection also resume iteratively. Simple `FOR` bodies
-containing a literal label call with one static output redirection can do so
+containing a literal label call with one static input or output redirection can do so
 as well. Simple literal `FOR` sets can also use one output target containing
 the loop variable when its path and values have simple safe characters.
 These values may contain periods, as well as letters, digits, `_`, and `-`.
-Other dynamic targets, expanded calls, `FOR` input redirection and other shapes may
+Other dynamic targets, expanded calls, active nested loop variables and other shapes may
 still use the fallback. `FOR /L` ranges are
 evaluated lazily. `FOR` continuation handling is
 organized in `cmd-emulator/src/continuations/for_loop.rs`. Reaching the limit
