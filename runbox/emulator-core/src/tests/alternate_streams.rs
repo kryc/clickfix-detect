@@ -13,6 +13,10 @@ fn named_stream_operations_are_available_through_host_trait_objects() {
         Some(vec!["name".into()])
     );
     assert_eq!(
+        host.alternate_stream_size(r"C:\file", "NAME").unwrap(),
+        Some(5)
+    );
+    assert_eq!(
         host.read_alternate_stream(r"C:\file", "NAME").unwrap(),
         Some(b"value".to_vec())
     );
@@ -21,6 +25,10 @@ fn named_stream_operations_are_available_through_host_trait_objects() {
         .unwrap());
     assert_eq!(
         host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        None
+    );
+    assert_eq!(
+        host.alternate_stream_size(r"C:\file", "name").unwrap(),
         None
     );
     let mut linux = VirtualHost::linux(AnalysisLimits::default());

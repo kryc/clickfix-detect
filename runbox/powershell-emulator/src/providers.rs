@@ -201,6 +201,13 @@ impl PowerShellEmulator {
                     depth,
                 )?;
                 let target = self.resolve_provider_path(&path);
+                if let Some(expression) = named_or_positional(arguments, &["-stream"], usize::MAX) {
+                    let name = self
+                        .eval_expression(parser, expression, host, depth)?
+                        .as_string();
+                    self.clear_provider_stream(&target, &name, arguments, host, depth)?;
+                    return Ok(ProviderDispatch::Handled(Some(Value::Null)));
+                }
                 if target.provider == Provider::FileSystem {
                     if let Err(error) = host.check_path_search(&target.path) {
                         match error {
@@ -663,6 +670,44 @@ impl PowerShellEmulator {
             }
         }
         Ok(self.get_provider_item(path, host, depth).or(Some(value)))
+    }
+
+    fn clear_provider_stream(
+        &mut self,
+        target: &ProviderPath,
+        name: &str,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(), PowerShellError> {
+        let result = if target.provider == Provider::FileSystem {
+            match host.alternate_stream_size(&target.path, name) {
+                Ok(Some(_)) => {
+                    host.set_alternate_stream(&target.path, name, b"", Engine::PowerShell, depth)
+                }
+                Ok(None) => Ok(false),
+                Err(error) => Err(error),
+            }
+        } else {
+            Err(HostError::UnsupportedOperation)
+        };
+        let reason = match result {
+            Ok(true) => return Ok(()),
+            Ok(false) | Err(HostError::NotFound) => "stream or path not found",
+            Err(HostError::AccessDenied) => "access denied",
+            Err(HostError::NotDirectory) => "path component is not a directory",
+            Err(HostError::InvalidAlternateStreamName) => "invalid stream name",
+            Err(HostError::UnsupportedPlatform | HostError::UnsupportedOperation) => {
+                "named stream operation unsupported"
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.file_operation_error(
+            format!("Clear-Content: {reason}: {}:{name}", target.path),
+            arguments,
+            host,
+            depth,
+        )
     }
 
     fn remove_provider_stream(

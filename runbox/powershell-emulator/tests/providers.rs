@@ -331,6 +331,90 @@ fn remove_item_stream_rejects_recursive_and_nonfilesystem_targets() {
 }
 
 #[test]
+fn clear_content_stream_preserves_owner_and_requires_no_content_read() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(160),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "name",
+        &[b'a'; 512],
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Clear-Content 'C:\file' -Stream name",
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(Vec::new())
+    );
+    assert_eq!(host.artifact_content(1).unwrap(), Some(vec![b'a'; 512]));
+}
+
+#[test]
+fn clear_content_missing_stream_reports_error_without_changing_owner() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"try { Clear-Content 'C:\file' -Stream missing -ErrorAction Stop } catch { Write-Output caught }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+}
+
+#[test]
+fn clear_content_stream_honors_access_and_provider_boundaries() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "name",
+        b"value",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\file",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Clear-Content 'C:\file' -Stream name -ErrorAction SilentlyContinue",
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"value".to_vec())
+    );
+    host.set_environment("KEEP", "value");
+    run(
+        &mut emulator,
+        &mut host,
+        r"Clear-Content 'Env:\KEEP' -Stream name -ErrorAction SilentlyContinue",
+    );
+    assert_eq!(host.environment("KEEP"), Some("value"));
+}
+
+#[test]
 fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"\\Server\Share\Folder")

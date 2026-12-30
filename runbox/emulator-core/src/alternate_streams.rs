@@ -117,6 +117,28 @@ impl VirtualHost {
             .map(|streams| streams.keys().cloned().collect()))
     }
 
+    /// Returns the size of a named stream, or `None` if it or its owner is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a platform, name, access, path, or analysis-limit error.
+    pub fn alternate_stream_size(
+        &self,
+        path: &str,
+        name: &str,
+    ) -> Result<Option<usize>, HostError> {
+        self.check_analysis_limit()?;
+        validate_name(name)?;
+        let Some(key) = self.alternate_stream_key(path)? else {
+            return Ok(None);
+        };
+        self.check_alternate_stream_access(&key, false)?;
+        Ok(self
+            .alternate_streams(&key)
+            .and_then(|streams| find_stream(streams, name))
+            .map(|stream| stream.size))
+    }
+
     /// Lists named streams while reserving the returned allocation.
     ///
     /// # Errors

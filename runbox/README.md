@@ -70,8 +70,9 @@ the ordinary `Host` list and read results do not. PowerShell `Get-Content`,
 require an existing owner. Appending accounts staged stream buffers, but text
 encoding allocations are not comprehensively accounted. `Remove-Item -Stream`
 removes the named stream without removing its owner; recursive stream removal
-is not modeled. Stream path syntax, stream handles and other stream commands
-are not yet modeled.
+is not modeled. `Clear-Content -Stream` empties an existing stream without
+reading its bytes or changing its owner. Stream path syntax, stream handles and
+other stream commands are not yet modeled.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

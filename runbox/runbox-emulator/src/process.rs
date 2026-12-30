@@ -401,6 +401,10 @@ impl Host for Runbox {
         self.host.list_alternate_streams(path)
     }
 
+    fn alternate_stream_size(&self, path: &str, name: &str) -> Result<Option<usize>, HostError> {
+        self.host.alternate_stream_size(path, name)
+    }
+
     fn read_alternate_stream(
         &mut self,
         path: &str,

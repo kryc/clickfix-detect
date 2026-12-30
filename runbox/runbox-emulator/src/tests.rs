@@ -26,6 +26,10 @@ fn host_trait_named_stream_operations_reach_virtual_host() {
         Some(vec!["name".into()])
     );
     assert_eq!(
+        host.alternate_stream_size(r"C:\file", "NAME").unwrap(),
+        Some(5)
+    );
+    assert_eq!(
         host.read_alternate_stream(r"C:\file", "NAME").unwrap(),
         Some(b"value".to_vec())
     );
@@ -130,6 +134,36 @@ fn powershell_remove_item_removes_stream_through_runbox() {
         .find(|file| file.path == r"c:\file")
         .unwrap();
     assert!(file.alternate_streams.is_empty());
+    assert_eq!(runbox.host().virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        runbox.host().artifact_content(1).unwrap(),
+        Some(b"value".to_vec())
+    );
+}
+
+#[test]
+fn powershell_clear_content_clears_stream_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"base")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Clear-Content 'C:\file' -Stream name".into(),
+        ))
+        .unwrap();
+    let file = result
+        .snapshot
+        .virtual_files
+        .iter()
+        .find(|file| file.path == r"c:\file")
+        .unwrap();
+    assert_eq!(file.alternate_streams[0].size, 0);
     assert_eq!(runbox.host().virtual_file(r"C:\file"), Some(&b"base"[..]));
     assert_eq!(
         runbox.host().artifact_content(1).unwrap(),

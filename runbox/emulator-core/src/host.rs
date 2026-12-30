@@ -220,6 +220,15 @@ pub trait Host: AsDynHost {
         Err(HostError::UnsupportedOperation)
     }
 
+    /// Return a named stream's size, or `None` if it or its owner is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, platform, name, access, or resource error.
+    fn alternate_stream_size(&self, _path: &str, _name: &str) -> Result<Option<usize>, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
     /// Read a complete named stream, or return `None` if it or its owner is absent.
     ///
     /// Returned bytes do not retain a shared-memory reservation.
