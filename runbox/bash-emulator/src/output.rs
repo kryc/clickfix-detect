@@ -25,22 +25,32 @@ fn append_stream(
         .unwrap_or_else(|| lines_to_bytes(other_lines));
     other_lines.clear();
     if bytes.last().is_some_and(|byte| *byte != b'\n') {
-        if let Ok(text) = std::str::from_utf8(&appended) {
-            let line = lines.last_mut().expect("nonempty unterminated line");
-            if let Some(newline) = text.find('\n') {
-                line.push_str(&text[..newline]);
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-                lines.extend(bytes_to_lines(&appended[newline + 1..]));
-            } else {
-                line.push_str(text);
-            }
-            bytes.extend_from_slice(&appended);
-            *raw = Some(bytes);
-            *normalized = true;
-            return;
+        // A later chunk can complete at most three trailing UTF-8 bytes.
+        let start = (bytes.len().saturating_sub(3)..bytes.len())
+            .find(|&index| {
+                std::str::from_utf8(&bytes[index..])
+                    .is_err_and(|error| error.valid_up_to() == 0 && error.error_len().is_none())
+            })
+            .unwrap_or(bytes.len());
+        let line = lines.last_mut().expect("nonempty unterminated line");
+        if start < bytes.len() {
+            debug_assert!(line.ends_with('\u{fffd}'));
+            line.pop();
         }
+        bytes.extend_from_slice(&appended);
+        let text = String::from_utf8_lossy(&bytes[start..]);
+        if let Some(newline) = text.find('\n') {
+            line.push_str(&text[..newline]);
+            if line.ends_with('\r') {
+                line.pop();
+            }
+            lines.extend(text[newline + 1..].lines().map(str::to_owned));
+        } else {
+            line.push_str(&text);
+        }
+        *raw = Some(bytes);
+        *normalized = true;
+        return;
     }
     let start = bytes
         .iter()
@@ -204,6 +214,40 @@ mod tests {
                         assert_eq!(output.raw_stderr, expected.raw_stderr);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn binary_stream_appends_match_full_lossy_decoding() {
+        let alphabet = [
+            0, b'a', b'\n', b'\r', 0x7f, 0x80, 0x9f, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xed, 0xef,
+            0xf0, 0xf4, 0xf5, 0xff,
+        ];
+        let mut state = 0x9e37_79b9_u64;
+        for _ in 0..5_000 {
+            let mut output = CommandOutput::default();
+            let mut bytes = Vec::new();
+            for _ in 0..8 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                let length = (state >> 32) as usize % 8;
+                let mut chunk = Vec::new();
+                for _ in 0..length {
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1);
+                    chunk.push(alphabet[(state >> 32) as usize % alphabet.len()]);
+                }
+                bytes.extend_from_slice(&chunk);
+                let mut next = CommandOutput {
+                    raw_stdout: Some(chunk),
+                    ..CommandOutput::default()
+                };
+                output.append_stdout(&mut next);
+                assert_eq!(output.raw_stdout.as_deref(), Some(bytes.as_slice()));
+                assert_eq!(output.stdout, bytes_to_lines(&bytes));
             }
         }
     }

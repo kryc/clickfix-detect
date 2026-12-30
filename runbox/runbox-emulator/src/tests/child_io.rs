@@ -2,6 +2,35 @@ use super::*;
 use emulator_core::CausalEntity;
 
 #[test]
+fn bash_output_preserves_split_utf8_and_binary_across_execution_modes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/first", b"first \xf0\x9f")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/second", b"\x98\x80\r\n\xff")
+            .unwrap();
+        let intent = scheduled_bash("cat /tmp/first; cat /tmp/second; printf 'tail\\n'");
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"first \xf0\x9f\x98\x80\r\n\xfftail\n");
+        assert_eq!(result.stdout_lines(), ["first \u{1f600}", "\u{fffd}tail"]);
+        assert!(result.stderr.is_empty());
+    }
+}
+
+#[test]
 fn powershell_create_new_existing_file_avoids_file_read_limits() {
     let script = r"try { [IO.FileStream]::new('C:\Temp\existing', 1); 'unexpected' } catch { 'already exists' }";
     for scheduled in [false, true] {
