@@ -596,9 +596,11 @@ existing report paths retain their platform-specific normalization.
 moves and changes when a file is removed and recreated. Use
 `VirtualHost::create_hard_link` or `Host::create_hard_link` to add another
 path for the same file on Windows, Linux, and macOS. Hard links share content,
-metadata, and identity and do not consume additional file or byte quota;
-unlinking one path leaves the other links and open handles attached to the
-same file, while removing its final path preserves open-handle behavior.
+metadata, and identity; linked paths to an already-retained file do not consume
+additional file or byte quota. Linking a baseline file promotes its shared
+identity once under the normal retained-file quotas so its paths appear in
+snapshots. Unlinking one path leaves the other links and open handles attached
+to the same file, while removing its final path preserves open-handle behavior.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
 archive attributes on files and directories; file attributes follow identity
 across moves and are retained in deleted and displaced file metadata.

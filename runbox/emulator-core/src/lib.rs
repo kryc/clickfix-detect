@@ -1206,13 +1206,14 @@ impl VirtualHost {
 
     /// Creates a second directory entry for the same virtual file.
     ///
-    /// Hard links share file identity, content, and metadata, and consume no
-    /// additional file or byte quota.
+    /// Hard links share file identity, content, and metadata. Linking an
+    /// already-retained file consumes no additional file or byte quota;
+    /// linking a baseline file promotes its identity under the normal quotas.
     ///
     /// # Errors
     ///
-    /// Returns access, path-type, or analysis-limit errors. Returns
-    /// [`HostError::AlreadyExists`] when the destination is occupied.
+    /// Returns access, path-type, file-count, byte, or analysis-limit errors.
+    /// Returns [`HostError::AlreadyExists`] when the destination is occupied.
     pub fn create_hard_link(&mut self, source: &str, destination: &str) -> Result<bool, HostError> {
         self.create_hard_link_from(source, destination, Engine::Runbox, 0)
     }
@@ -1234,6 +1235,7 @@ impl VirtualHost {
             return Ok(false);
         };
         let file_id = source_file.id;
+        let source_baseline = source_file.baseline;
         if self.directories.contains_key(&destination_key) {
             return Err(HostError::IsDirectory);
         }
@@ -1251,6 +1253,15 @@ impl VirtualHost {
                 return Ok(false);
             }
         }
+        let promoted_len = if source_baseline {
+            if self.retained_file_count >= self.limits.max_virtual_files {
+                self.record_limit(engine, depth, "virtual file limit reached");
+                return Err(HostError::FileLimit);
+            }
+            self.reserve_baseline_promotion(&source_key, engine, depth)?
+        } else {
+            0
+        };
         let display = self.display_path(&display_path_for(self.platform, destination));
         self.file_links_by_id
             .entry(file_id)
@@ -1260,6 +1271,13 @@ impl VirtualHost {
             .insert(destination_key.clone(), file_id);
         self.file_display_paths_by_path
             .insert(destination_key.clone(), display);
+        if source_baseline {
+            self.file_at_mut(&source_key)
+                .expect("source file remains linked")
+                .baseline = false;
+            self.retained_file_count += 1;
+            self.retained_file_bytes += promoted_len;
+        }
         self.mark_parent_directory_modified(&destination_key);
         self.emit(
             TraceEvent::new(

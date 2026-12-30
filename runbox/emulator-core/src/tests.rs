@@ -1574,6 +1574,44 @@ fn linux_hard_links_keep_path_case_and_reject_existing_destinations() {
 }
 
 #[test]
+fn hard_linking_a_baseline_file_promotes_it_for_snapshot_reporting() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let size = host.virtual_file_size("/etc/os-release").unwrap();
+
+    assert!(host
+        .create_hard_link("/etc/os-release", "/tmp/os-release-link")
+        .unwrap());
+
+    assert_eq!(host.retained_file_count, 1);
+    assert_eq!(host.retained_file_bytes, size);
+    let snapshot = host.snapshot();
+    assert!(snapshot
+        .virtual_files
+        .iter()
+        .any(|file| file.path == "/etc/os-release"));
+    assert!(snapshot
+        .virtual_files
+        .iter()
+        .any(|file| file.path == "/tmp/os-release-link"));
+}
+
+#[test]
+fn hard_linking_a_baseline_file_obeys_file_promotion_limits() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+
+    assert!(matches!(
+        host.create_hard_link("/etc/os-release", "/tmp/os-release-link"),
+        Err(HostError::FileLimit)
+    ));
+    assert_eq!(host.virtual_file_id("/tmp/os-release-link"), None);
+    assert_eq!(host.retained_file_count, 0);
+    assert!(host.snapshot().virtual_files.is_empty());
+}
+
+#[test]
 fn moves_update_only_the_renamed_hard_link_and_replace_one_target_link() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/source", b"src").unwrap();
@@ -1603,6 +1641,91 @@ fn moves_update_only_the_renamed_hard_link_and_replace_one_target_link() {
     assert_eq!(host.virtual_file("/tmp/target"), Some(b"src".as_slice()));
     assert_eq!(host.retained_file_count, count_before);
     assert_eq!(host.virtual_volume(), volume_before);
+}
+
+#[test]
+fn moving_a_hard_link_to_a_script_extension_runs_destination_inspection() {
+    let bytes = include_bytes!("../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source.tmp", bytes).unwrap();
+    assert!(host
+        .create_hard_link("/tmp/source.tmp", "/tmp/source-alias")
+        .unwrap());
+
+    assert!(host
+        .move_file("/tmp/source.tmp", "/tmp/script.ps1", Engine::Runbox, 0)
+        .unwrap());
+
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.script_signatures.len(), 1);
+    let expected_sha256 = sha256_hex(bytes);
+    assert!(snapshot.virtual_files.iter().any(|file| {
+        file.path == "/tmp/script.ps1"
+            && file.script_signature_sha256.as_deref() == Some(expected_sha256.as_str())
+    }));
+    assert!(snapshot.virtual_files.iter().any(|file| {
+        file.path == "/tmp/source-alias"
+            && file.script_signature_sha256.as_deref() == Some(expected_sha256.as_str())
+    }));
+}
+
+#[test]
+fn linked_move_evidence_exhaustion_retains_displaced_target_reference() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/source", b"src").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/source", "/tmp/source-alias")
+        .unwrap());
+    host.add_virtual_file("/tmp/target", b"old").unwrap();
+    let target_handle = host.open_virtual_file_read("/tmp/target").unwrap().unwrap();
+
+    assert!(matches!(
+        host.move_file("/tmp/source", "/tmp/target", Engine::Runbox, 0),
+        Err(HostError::EvidenceLimit)
+    ));
+
+    assert_eq!(host.displaced_files().len(), 1);
+    assert!(!host.displaced_files()[0].move_completed);
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(target_handle, 3).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(host.virtual_file("/tmp/target"), Some(b"old".as_slice()));
+}
+
+#[test]
+fn failed_linked_move_does_not_create_destination_parent_directories() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/source", "/tmp/source-alias")
+        .unwrap());
+    let source_id = host.virtual_file_id("/tmp/source");
+    host.limits.max_artifact_bytes = 3;
+    let directories_before = host.virtual_directory_paths();
+
+    assert!(matches!(
+        host.move_file(
+            "/tmp/source",
+            "/tmp/new-parent/child/moved",
+            Engine::Runbox,
+            0
+        ),
+        Err(HostError::DiskFull)
+    ));
+
+    assert_eq!(host.virtual_directory_paths(), directories_before);
+    assert_eq!(host.virtual_file_id("/tmp/source"), source_id);
+    assert_eq!(host.virtual_file_id("/tmp/source-alias"), source_id);
+    assert_eq!(host.virtual_file_id("/tmp/new-parent/child/moved"), None);
+    assert_eq!(host.virtual_file("/tmp/source"), Some(b"data".as_slice()));
 }
 
 #[test]

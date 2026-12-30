@@ -32,6 +32,8 @@ impl VirtualHost {
         destination_display: &str,
         engine: Engine,
         depth: usize,
+        inspect_destination: bool,
+        emit_file_write: bool,
     ) -> Result<bool, HostError> {
         let source_id = *self.file_ids_by_path.get(source).expect("source exists");
         let source_canonical = self.file_paths_by_id[&source_id].clone();
@@ -81,6 +83,36 @@ impl VirtualHost {
             self.record_limit(engine, depth, "file move exceeds virtual file budget");
             return Err(HostError::DiskFull);
         }
+        let needs_inspection = inspect_destination
+            && (probe_format(&source_file.prefix).is_some()
+                || destination
+                    .rsplit_once('.')
+                    .is_some_and(|(_, extension)| script_extension_supported(extension)));
+        let _inspection_reservation = if needs_inspection {
+            let Ok(reservation) = self.memory_budget.reserve(source_len) else {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return Err(HostError::MemoryLimit);
+            };
+            Some(reservation)
+        } else {
+            None
+        };
+        let inspection_bytes = if needs_inspection {
+            match source_file.content.read_range_with_budget(
+                0,
+                usize::MAX,
+                Some(&self.memory_budget),
+            ) {
+                Ok(bytes) => Some(bytes),
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
+        };
         let target_orphan = if let Some((id, _, _, _)) = destination_file
             .as_ref()
             .filter(|(id, _, _, _)| destination_last && self.open_file_counts.contains_key(id))
@@ -100,6 +132,14 @@ impl VirtualHost {
                 .retain(&bytes)
                 .map_err(|_| HostError::EvidenceLimit)?;
             if self.evidence.is_exhausted() {
+                let mut displaced = DisplacedFile::new(
+                    self.displaced_files.len() + 1,
+                    destination,
+                    self.file_at(destination).expect("open target exists"),
+                );
+                displaced.move_completed = false;
+                self.displaced_files.push(displaced);
+                self.displaced_file_content.push(content_id);
                 self.record_limit(engine, depth, "file move exhausts evidence budget");
                 return Err(HostError::EvidenceLimit);
             }
@@ -110,6 +150,7 @@ impl VirtualHost {
         let target_canonical = target_id.map(|id| self.file_paths_by_id[&id].clone());
         let prune_overwritten =
             destination_file.is_some_and(|(_, _, _, has_shared_chunks)| has_shared_chunks);
+        self.ensure_parent_directories(destination_display);
         if let Some((id, target_len, target_baseline, _)) = destination_file {
             let paths = self
                 .file_links_by_id
@@ -194,11 +235,52 @@ impl VirtualHost {
             .insert(destination.to_owned(), destination_display.to_owned());
         self.retained_file_count += usize::from(source_promotion);
         self.retained_file_bytes += if source_promotion { source_len } else { 0 };
-        self.ensure_parent_directories(destination_display);
         self.mark_parent_directory_modified(source);
         self.mark_parent_directory_modified(destination);
         if prune_overwritten {
             self.live_chunks.prune();
+        }
+        if inspect_destination {
+            let final_sha256 = self
+                .file_at(destination)
+                .expect("moved file exists")
+                .sha256();
+            let binary_inspection_sha256 = inspection_bytes
+                .as_deref()
+                .and_then(|bytes| self.inspect_binary_bytes(destination, bytes, engine, depth));
+            let script_signature_sha256 = inspection_bytes.as_deref().and_then(|bytes| {
+                self.inspect_script_signature_bytes(destination, bytes, engine, depth)
+            });
+            if let Some(file) = self.file_at_mut(destination) {
+                file.binary_inspection_sha256 =
+                    binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
+                file.script_signature_sha256 =
+                    script_signature_sha256.filter(|sha256| sha256 == &final_sha256);
+            }
+        }
+        if emit_file_write {
+            let final_sha256 = self
+                .file_at(destination)
+                .expect("moved file exists")
+                .sha256();
+            self.add_observable(Observable {
+                kind: ObservableKind::FilePath,
+                value: destination.to_owned(),
+                source: format!("{engine:?} file write"),
+                depth,
+            });
+            self.emit(
+                TraceEvent::new(
+                    depth,
+                    engine,
+                    EventKind::FileWrite,
+                    format!("wrote virtual file {destination}"),
+                )
+                .with_data("path", destination)
+                .with_data("bytes", source_len.to_string())
+                .with_data("append", "false")
+                .with_data("sha256", final_sha256),
+            );
         }
         self.emit(
             TraceEvent::new(
@@ -816,8 +898,15 @@ impl Host for VirtualHost {
             })
         {
             let display = self.display_path(destination);
-            self.ensure_parent_directories(&display);
-            return self.move_linked_entry(&source_key, &destination_key, &display, engine, depth);
+            return self.move_linked_entry(
+                &source_key,
+                &destination_key,
+                &display,
+                engine,
+                depth,
+                true,
+                true,
+            );
         }
         let target_len = target_file.map_or(0, |file| file.content.len());
         let source_count = usize::from(!source_file.baseline);
@@ -1068,7 +1157,15 @@ impl Host for VirtualHost {
                 .is_some_and(|links| links.len() > 1)
         {
             return self
-                .move_linked_entry(&source, &destination, &destination_display, engine, depth)
+                .move_linked_entry(
+                    &source,
+                    &destination,
+                    &destination_display,
+                    engine,
+                    depth,
+                    false,
+                    false,
+                )
                 .unwrap_or(false);
         }
         let destination_id = destination_file.id;

@@ -10,5 +10,7 @@ The parent ClickFix workspace uses these crates through local path dependencies.
 
 `VirtualHost::create_hard_link` creates a second path for the same virtual
 file without copying data or charging file/byte quotas twice. Linked paths
-share file identity and metadata on Windows, Linux, and macOS; unlinking a
-path preserves the remaining links and open-handle semantics.
+share file identity and metadata on Windows, Linux, and macOS. Linking a
+baseline file promotes its shared identity once under the normal retained-file
+quotas so its paths are reportable; unlinking one path preserves the remaining
+links and open-handle semantics.
