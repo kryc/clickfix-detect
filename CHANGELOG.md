@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move Bash directory-listing implementation into a focused module.
 - Retain closed move-replacement targets under the evidence budget.
 - Report unsupported Bash `mv` replacements without aborting the shell.
 - Support Bash `ls -d` and `--directory` for virtual entries.

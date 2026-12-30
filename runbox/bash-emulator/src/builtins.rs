@@ -1,4 +1,5 @@
 mod files;
+mod listing;
 mod read;
 mod text;
 
@@ -6,9 +7,10 @@ use crate::runtime::FlowControl;
 use crate::{BashEmulator, BashError, CommandOutput};
 use emulator_core::{CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, TraceEvent};
 use files::{
-    base64_command, cat, chmod, copy, gzip_command, hard_link, ls, mkdir, move_file, readlink, rm,
+    base64_command, cat, chmod, copy, gzip_command, hard_link, mkdir, move_file, readlink, rm,
     rmdir, touch,
 };
+use listing::ls;
 use read::read;
 use text::{text_operands, text_tool, Stdin};
 
