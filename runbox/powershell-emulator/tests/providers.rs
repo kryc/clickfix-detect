@@ -7,6 +7,30 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
+fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"\\Server\Share\Folder")
+        .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Set-Content '\\Server\Share\Folder\..\Note.txt' 'data' -NoNewline; Get-Content '\\Server\Share\Note.txt' -Raw"
+        ),
+        Some(Value::String("data".into()))
+    );
+    assert_eq!(
+        host.virtual_file(r"\\server\share\note.txt"),
+        Some(&b"data"[..])
+    );
+    assert_eq!(
+        host.virtual_file(r"C:\Users\analysis\Server\Share\Note.txt"),
+        None
+    );
+}
+
+#[test]
 fn temporary_files_do_not_replace_existing_files_or_directories() {
     for (mut host, directory, first, second, expected) in [
         (

@@ -206,7 +206,8 @@ pub(crate) fn parent_path(path: &str) -> String {
 
 pub(crate) fn is_absolute_windows_path(path: &str) -> bool {
     let bytes = path.as_bytes();
-    bytes.len() >= 3 && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
+    (bytes.len() >= 2 && matches!(bytes[0], b'\\' | b'/') && matches!(bytes[1], b'\\' | b'/'))
+        || (bytes.len() >= 3 && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/'))
 }
 
 pub(crate) fn positional_argument(arguments: &[String], position: usize) -> Option<String> {

@@ -64,7 +64,8 @@ Windows virtual paths distinguish UNC share paths from rooted paths and resolve
 dot components without traversing above the server/share root. A trailing
 separator on the share root is optional. This is lexical virtual filesystem
 behavior; it does not connect to network shares. Cmd file paths preserve UNC
-share paths instead of prefixing the current drive.
+share paths instead of prefixing the current drive; PowerShell filesystem
+provider paths also treat UNC paths as absolute.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
