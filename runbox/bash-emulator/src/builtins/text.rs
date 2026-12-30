@@ -109,6 +109,20 @@ fn read_sources(
     Ok(sources)
 }
 
+fn append_source_lines(
+    sources: &[Source],
+    lines: &mut Vec<String>,
+    reservation: &mut Option<MemoryReservation>,
+    host: &mut dyn Host,
+    depth: usize,
+    message: &str,
+) -> Result<(), BashError> {
+    for source in sources {
+        append_lossy_lines(&source.bytes, lines, reservation, host, depth, message)?;
+    }
+    Ok(())
+}
+
 pub(super) fn text_tool(
     emulator: &BashEmulator,
     name: &str,
@@ -143,39 +157,50 @@ pub(super) fn text_tool(
         "sort" => {
             let mut lines = Vec::new();
             let mut lines_reservation = None;
-            for source in &sources {
-                append_lossy_lines(
-                    &source.bytes,
-                    &mut lines,
-                    &mut lines_reservation,
-                    host,
-                    depth,
-                    "sort memory limit reached",
-                )?;
-            }
+            append_source_lines(
+                &sources,
+                &mut lines,
+                &mut lines_reservation,
+                host,
+                depth,
+                "sort memory limit reached",
+            )?;
             lines.sort_unstable();
             output.stdout = lines;
         }
         "uniq" => {
             let mut lines = Vec::new();
             let mut lines_reservation = None;
-            for source in &sources {
-                append_lossy_lines(
-                    &source.bytes,
-                    &mut lines,
-                    &mut lines_reservation,
-                    host,
-                    depth,
-                    "uniq memory limit reached",
-                )?;
-            }
+            append_source_lines(
+                &sources,
+                &mut lines,
+                &mut lines_reservation,
+                host,
+                depth,
+                "uniq memory limit reached",
+            )?;
             lines.dedup();
             if let Some(target) = uniq_output.as_deref().and_then(<[_]>::first) {
-                let bytes = if lines.is_empty() {
-                    Vec::new()
-                } else {
-                    format!("{}\n", lines.join("\n")).into_bytes()
-                };
+                let mut bytes = Vec::new();
+                let mut bytes_reservation = None;
+                for line in &lines {
+                    append_reserved_bytes(
+                        &mut bytes,
+                        line.as_bytes(),
+                        &mut bytes_reservation,
+                        host,
+                        depth,
+                        "uniq output memory limit reached",
+                    )?;
+                    append_reserved_bytes(
+                        &mut bytes,
+                        b"\n",
+                        &mut bytes_reservation,
+                        host,
+                        depth,
+                        "uniq output memory limit reached",
+                    )?;
+                }
                 let path = emulator.runtime.resolve_access_path(target);
                 match host.write_file(&path, &bytes, false, Engine::Bash, depth) {
                     Ok(()) => {}

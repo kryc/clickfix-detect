@@ -4850,6 +4850,40 @@ fn sort_and_uniq_line_buffers_respect_the_shared_memory_budget() {
 }
 
 #[test]
+fn uniq_output_file_staging_respects_the_shared_memory_budget() {
+    let path = "/tmp/uniq-input";
+    let contents = b"a\na\n";
+    let mut probe = VirtualHost::linux(AnalysisLimits::default());
+    probe.add_virtual_file(path, contents).unwrap();
+    let retained = probe.memory_budget().unwrap().used();
+    let mut lines = Vec::<String>::new();
+    let mut line_bytes = 0;
+    for _ in 0..2 {
+        lines.try_reserve_exact(1).unwrap();
+        let mut line = String::new();
+        line.try_reserve_exact(1).unwrap();
+        line.push('a');
+        line_bytes += line.capacity();
+    }
+    let line_buffers = lines.capacity() * std::mem::size_of::<String>() + line_bytes;
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + line_buffers),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(path, contents).unwrap();
+    assert!(matches!(
+        BashEmulator::new().emulate("uniq /tmp/uniq-input /tmp/uniq-output", &mut host, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+    assert!(host.virtual_file("/tmp/uniq-output").is_none());
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}
+
+#[test]
 fn binary_stdout_redirected_to_stderr_preserves_bytes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     BashEmulator::new()
