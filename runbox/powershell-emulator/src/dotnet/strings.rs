@@ -137,7 +137,7 @@ pub(super) fn eval_instance_string_call(
     Ok(Some(result))
 }
 
-fn reverse_string_accounted(
+pub(super) fn reverse_string_accounted(
     value: &str,
     host: &mut dyn Host,
     depth: usize,

@@ -1802,6 +1802,34 @@ fn transform_reversal_preserves_isolated_surrogate_units() {
 }
 
 #[test]
+fn transform_string_reversal_respects_accounted_memory() {
+    for (limit, succeeds) in [(5, false), (6, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate(
+            "[Emulator.Transforms]::Reverse('a🦀b')",
+            &mut host,
+            0,
+        );
+        if succeeds {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String("b🦀a".into()))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \

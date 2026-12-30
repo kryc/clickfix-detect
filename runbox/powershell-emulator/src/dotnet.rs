@@ -246,6 +246,7 @@ impl PowerShellEmulator {
                 Value::Char(unit) if (0xd800..=0xdfff).contains(unit) => {
                     strings::reverse_utf16(std::slice::from_ref(unit), host, depth)?
                 }
+                Value::String(value) => strings::reverse_string_accounted(value, host, depth)?,
                 value => Value::String(reverse_string(&value.as_string())),
             },
             ("emulator.transforms", "xor") => Value::Bytes(
