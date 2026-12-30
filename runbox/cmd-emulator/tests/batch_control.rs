@@ -461,7 +461,7 @@ fn for_literal_call_with_dynamic_redirect_preserves_streams_and_append() {
 #[test]
 fn dynamic_for_redirect_keeps_complex_shapes_on_fallback() {
     for command in [
-        "for %%A in (one.two) do call :body > C:\\%%A.txt",
+        "for %%A in (one+two) do call :body > C:\\%%A.txt",
         "for %%A in (one two) do call :body > C:\\%%A.txt 2>&1",
         "for %%A in (one two) do call :body > C:\\%%A-!NAME!.txt",
     ] {
@@ -475,6 +475,55 @@ fn dynamic_for_redirect_keeps_complex_shapes_on_fallback() {
             Err(CmdError::Host(HostError::CmdNativeCallLimit { limit: 0 }))
         ));
     }
+}
+
+#[test]
+fn dynamic_for_redirect_accepts_simple_dotted_values() {
+    use emulator_core::EventKind::{Command, FileWrite, Output};
+
+    let script = "for %%A in (one.two) do call :body > C:\\%%A.txt\n\
+                  goto :eof\n:body\necho message\nexit /b\n";
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = CmdEmulator::new()
+        .emulate_batch(script, &mut host, 0)
+        .unwrap();
+    assert!(result.stdout.is_empty());
+    assert!(result.stderr.is_empty());
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_file(r"C:\one.two.txt"),
+        Some(&b"message\r\n"[..])
+    );
+    let snapshot = host.snapshot();
+    let events = snapshot
+        .trace
+        .iter()
+        .map(|event| {
+            (
+                event.depth,
+                event.kind,
+                event
+                    .data
+                    .get("command")
+                    .map_or(event.message.as_str(), String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (0, Command, r"for %A in (one.two) do call :body > C:\%A.txt"),
+            (1, Command, "call :body"),
+            (1, Command, "echo message"),
+            (1, Output, "message"),
+            (1, Command, "exit /b"),
+            (1, FileWrite, r"wrote virtual file c:\one.two.txt"),
+            (0, Command, "goto :eof"),
+        ]
+    );
 }
 
 #[test]

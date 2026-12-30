@@ -51,10 +51,9 @@ fn single_redirect_target<'a>(
 fn simple_dynamic_redirect(document: &ParsedDocument, statement: &ast::ForCommand) -> bool {
     if !statement.variable.is_ascii_alphabetic()
         || !matches!(statement.mode, ast::ForMode::Simple)
-        || !document
-            .text(statement.set)
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'\t' | b'_' | b'-'))
+        || !document.text(statement.set).bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'\t' | b'_' | b'-' | b'.')
+        })
     {
         return false;
     }

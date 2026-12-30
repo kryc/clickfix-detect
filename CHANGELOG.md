@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Resume simple redirected Cmd FOR calls with dotted loop values without native recursion.
+
 - Resume simple per-iteration Cmd FOR label-call redirections without native recursion.
 
 - Distinguish literal replacement characters from isolated surrogates in case-folded splitting and replacement.

@@ -210,6 +210,7 @@ calls with output redirection also resume iteratively. Simple `FOR` bodies
 containing a literal label call with one static output redirection can do so
 as well. Simple literal `FOR` sets can also use one output target containing
 the loop variable when its path and values have simple safe characters.
+These values may contain periods, as well as letters, digits, `_`, and `-`.
 Other dynamic targets, expanded calls, input redirection and other shapes may
 still use the fallback. `FOR /L` ranges are
 evaluated lazily. `FOR` continuation handling is
