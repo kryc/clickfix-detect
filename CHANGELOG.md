@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Bound PowerShell format-operator replacement results by the configured artifact and memory limits.
+
 - Extract Runbox Windows attrib utility into a focused module.
 
 - Extract Cmd FOR batch continuation handling into a focused module.

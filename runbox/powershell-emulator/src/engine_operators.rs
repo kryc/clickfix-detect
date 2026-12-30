@@ -543,7 +543,13 @@ impl PowerShellEmulator {
                 };
                 let mut output = left.as_string();
                 for (index, value) in arguments.iter().enumerate() {
-                    output = output.replace(&format!("{{{index}}}"), &value.as_string());
+                    output = crate::dotnet::replace_literal_string(
+                        &output,
+                        &format!("{{{index}}}"),
+                        &value.as_string(),
+                        host,
+                        depth,
+                    )?;
                 }
                 Value::String(output)
             }

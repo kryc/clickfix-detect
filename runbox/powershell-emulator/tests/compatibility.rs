@@ -4187,6 +4187,73 @@ fn dotnet_replace_rejects_empty_search_text() {
 }
 
 #[test]
+fn format_operator_respects_accounted_memory() {
+    for (limit, succeeds) in [(3, false), (4, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate("'{0}{0}' -f 'é'", &mut host, 0);
+        if succeeds {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String("éé".into()))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'{0}{0}' -f 'é'", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 1);
+    drop(held);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    for (limit, succeeds) in [(5, false), (6, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate("'{0}-{1}' -f 'xy','z'", &mut host, 0);
+        if succeeds {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String("xy-z".into()))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'{0}' -f 'longer'", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
 fn string_replace_respects_accounted_memory() {
     for (expression, expected) in [
         ("'aba'.Replace('a', 'xy')", "xybxy"),

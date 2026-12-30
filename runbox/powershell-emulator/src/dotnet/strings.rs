@@ -404,7 +404,17 @@ pub(crate) fn replace_string(
         ));
     }
     let to = argument(1);
-    let count = text.matches(from.as_ref()).count();
+    replace_literal_string(text, &from, &to, host, depth).map(Value::String)
+}
+
+pub(crate) fn replace_literal_string(
+    text: &str,
+    from: &str,
+    to: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<String, PowerShellError> {
+    let count = text.matches(from).count();
     let size = from
         .len()
         .checked_mul(count)
@@ -447,13 +457,13 @@ pub(crate) fn replace_string(
         );
         return Err(HostError::MemoryLimit.into());
     }
-    for (index, part) in text.split(from.as_ref()).enumerate() {
+    for (index, part) in text.split(from).enumerate() {
         if index > 0 {
-            output.push_str(&to);
+            output.push_str(to);
         }
         output.push_str(part);
     }
-    Ok(Value::String(output))
+    Ok(output)
 }
 
 fn string_array<'a>(
