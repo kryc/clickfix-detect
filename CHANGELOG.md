@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Add a Windows named and default data stream path parser.
+
 - Support the default :$DATA selector in PowerShell content commands.
 
 - List PowerShell alternate streams and sizes with Get-Item -Stream.
