@@ -705,6 +705,13 @@ impl Host for Runbox {
         self.host.process_intent(intent)
     }
 
+    fn spawn_process(
+        &mut self,
+        intent: ProcessIntent,
+    ) -> Result<Option<emulator_core::ProcessId>, HostError> {
+        self.host.spawn_process(intent)
+    }
+
     fn process_state(&self, id: emulator_core::ProcessId) -> Option<emulator_core::ProcessState> {
         self.host.process_state(id)
     }

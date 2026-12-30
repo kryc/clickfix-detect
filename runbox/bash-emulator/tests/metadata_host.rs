@@ -70,6 +70,23 @@ impl Host for HostWithoutMetadata {
 }
 
 #[test]
+fn default_spawn_process_queues_without_fabricating_an_identifier() {
+    let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits::default()));
+    let intent = ProcessIntent {
+        program: "example".into(),
+        args: Vec::new(),
+        command_line: "example".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    assert!(host.spawn_process(intent).unwrap().is_none());
+    assert_eq!(host.0.pop_process_intent().unwrap().program, "example");
+}
+
+#[test]
 fn default_environment_snapshots_preserve_cooperative_isolation() {
     let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits::default()));
     host.set_environment("TEST", "outer");

@@ -1922,10 +1922,14 @@ impl Host for VirtualHost {
     }
 
     fn process_intent(&mut self, intent: ProcessIntent) -> Result<(), HostError> {
+        self.spawn_process(intent).map(|_| ())
+    }
+
+    fn spawn_process(&mut self, intent: ProcessIntent) -> Result<Option<ProcessId>, HostError> {
         let id = self.register_process_request(&intent)?;
         self.process_intents.push_back((id, intent));
         self.queued_process_ids.insert(id);
-        Ok(())
+        Ok(Some(id))
     }
 
     fn process_state(&self, id: ProcessId) -> Option<ProcessState> {

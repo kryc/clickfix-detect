@@ -735,6 +735,19 @@ pub trait Host {
     /// process budget has been exhausted.
     fn process_intent(&mut self, intent: ProcessIntent) -> Result<(), HostError>;
 
+    /// Queue a process and return its identifier when the host tracks it.
+    ///
+    /// Hosts without process identifiers still queue the intent and return
+    /// `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource-limit errors when registration fails.
+    fn spawn_process(&mut self, intent: ProcessIntent) -> Result<Option<ProcessId>, HostError> {
+        self.process_intent(intent)?;
+        Ok(None)
+    }
+
     /// Requests synchronous modeled process execution when the host supports
     /// it, otherwise queues the process intent and returns `None`.
     ///

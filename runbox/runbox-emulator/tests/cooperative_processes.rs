@@ -1,5 +1,7 @@
 use emulator_core::pipe::{PipeRead, PipeReader, PipeWrite, PipeWriter};
-use emulator_core::{AnalysisLimits, Engine, Host, HostError, ProcessIntent, ProcessResult};
+use emulator_core::{
+    AnalysisLimits, Engine, Host, HostError, ProcessId, ProcessIntent, ProcessResult, ProcessState,
+};
 use runbox_emulator::{CommandHandler, CooperativeTask, Runbox};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -347,4 +349,77 @@ fn synchronous_command_propagates_pipe_capacity_limits() {
         runbox.run_next_process_slice(),
         Err(runbox_emulator::RunboxError::Host(HostError::PipeLimit))
     ));
+}
+
+struct ParentTask {
+    child: Option<ProcessId>,
+}
+
+impl CooperativeTask for ParentTask {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        let Some(child) = self.child else {
+            host.set_environment("TASK_CHILD_VALUE", "inherited");
+            let mut child = intent("bash");
+            child.args = vec![
+                "-c".into(),
+                "echo \"$TASK_CHILD_VALUE\" > /tmp/task-child".into(),
+            ];
+            self.child = host.spawn_process(child)?;
+            assert!(self.child.is_some());
+            return Ok(None);
+        };
+        match host.process_state(child) {
+            Some(ProcessState::Exited(code)) => Ok(Some(ProcessResult {
+                stdout: host
+                    .try_read_file("/tmp/task-child", Engine::Runbox, 0)?
+                    .unwrap_or_default(),
+                exit_code: code,
+                ..ProcessResult::default()
+            })),
+            _ => Ok(None),
+        }
+    }
+}
+
+#[test]
+fn cooperative_task_can_spawn_and_wait_for_child_process() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .set_environment("TASK_CHILD_VALUE", "host");
+    let parent = runbox
+        .schedule_task(intent("parent"), ParentTask { child: None })
+        .unwrap();
+    let mut parent_result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent {
+            parent_result = slice.result.or(parent_result);
+        }
+    }
+    assert_eq!(parent_result.unwrap().stdout, b"inherited\n");
+    assert_eq!(runbox.host().processes()[1].parent, Some(parent));
+    assert_eq!(runbox.host().environment("TASK_CHILD_VALUE"), Some("host"));
+}
+
+#[test]
+fn cooperative_child_spawn_obeys_process_budget() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_child_processes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .schedule_task(intent("parent"), ParentTask { child: None })
+        .unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ChildProcessLimit
+        ))
+    ));
+    assert_eq!(runbox.host().processes().len(), 1);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        ProcessState::Interrupted
+    );
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
 }
