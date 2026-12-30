@@ -84,6 +84,16 @@ impl SharedStream {
             .cloned()
     }
 
+    pub(crate) fn member(&self, name: &str) -> Option<Value> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .properties
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+    }
+
     pub(crate) fn byte_data_len(&self) -> Option<usize> {
         let state = self
             .0

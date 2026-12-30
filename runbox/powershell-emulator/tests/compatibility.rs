@@ -1456,6 +1456,26 @@ fn stream_reader_rejects_closed_and_write_only_streams() {
 }
 
 #[test]
+fn stream_property_reads_preserve_case_insensitive_lookup_and_data() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $s = [IO.MemoryStream]::new([byte[]](65, 66, 67))
+            $alias = $s
+            $alias.Position = 1
+            $s.pOsItIoN
+            [Convert]::ToBase64String($alias.dAtA)
+            $null -eq $s.Missing
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["1", "QUJD", "True"]);
+}
+
+#[test]
 fn shared_stream_method_snapshots_respect_memory_budget() {
     for operation in [
         "$s.Seek(0, 0)",
