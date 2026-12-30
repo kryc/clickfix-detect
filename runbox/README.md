@@ -122,8 +122,9 @@ The `-f` formatting operator uses the same limits for each replacement result;
 conversion of non-string format values is not yet comprehensively accounted.
 The `-split` operator accounts for its result array and string contents; its
 input conversion and regex allocations are not yet comprehensively accounted.
-The `-replace` operator accounts for literal replacement results, including
-invalid-regex fallback; regex capture-reference replacements remain unaccounted.
+The `-replace` operator accounts for literal and capture-reference replacement
+results, including invalid-regex fallback; regex and input-conversion allocations
+are not yet comprehensively accounted.
 `Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple

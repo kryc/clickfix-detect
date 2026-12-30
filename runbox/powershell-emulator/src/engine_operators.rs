@@ -514,9 +514,13 @@ impl PowerShellEmulator {
                     Ok(regex) if !replacement.contains('$') => Value::String(
                         regex_replace::replace_literal(&regex, &text, &replacement, host, depth)?,
                     ),
-                    Ok(regex) => {
-                        Value::String(regex.replace_all(&text, replacement.as_str()).into_owned())
-                    }
+                    Ok(regex) => Value::String(regex_replace::replace_captures(
+                        &regex,
+                        &text,
+                        &replacement,
+                        host,
+                        depth,
+                    )?),
                     Err(_) => Value::String(crate::dotnet::replace_literal_string(
                         &text,
                         &pattern,

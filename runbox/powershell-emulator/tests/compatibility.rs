@@ -4187,6 +4187,53 @@ fn dotnet_replace_rejects_empty_search_text() {
 }
 
 #[test]
+fn replace_operator_capture_replacements_respect_accounted_memory() {
+    for (limit, succeeds) in [(3, false), (4, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate("'ab' -replace '(.)','$1$1'", &mut host, 0);
+        if succeeds {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String("aabb".into()))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'ab' -replace '(.)','$1$1'", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 1);
+    drop(held);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'ab' -replace '(.)','$1$1'", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+}
+
+#[test]
 fn replace_operator_literal_replacements_respect_accounted_memory() {
     let cases = [
         ("'aba' -replace 'a','xy'", "xybxy"),
