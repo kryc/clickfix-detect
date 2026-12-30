@@ -23,6 +23,17 @@ pub(crate) enum ProviderDispatch {
     Handled(Option<Value>),
 }
 
+fn stream_item(path: &str, name: &str, size: usize) -> Value {
+    let mut properties = BTreeMap::new();
+    properties.insert("FileName".into(), Value::String(path.into()));
+    properties.insert("Stream".into(), Value::String(name.into()));
+    properties.insert(
+        "Length".into(),
+        Value::Number(i64::try_from(size).unwrap_or(i64::MAX)),
+    );
+    Value::Map(properties)
+}
+
 fn has_blocked_ancestor_with_separator(
     path: &str,
     blocked: &BTreeSet<String>,
@@ -58,7 +69,14 @@ impl PowerShellEmulator {
                     host,
                     depth,
                 )?;
-                self.get_provider_item(&path, host, depth)
+                if let Some(expression) = named_or_positional(arguments, &["-stream"], usize::MAX) {
+                    let name = self
+                        .eval_expression(parser, expression, host, depth)?
+                        .as_string();
+                    Some(self.get_provider_streams(&path, &name, arguments, host, depth)?)
+                } else {
+                    self.get_provider_item(&path, host, depth)
+                }
             }
             "set-item" | "si" => {
                 let path = self.provider_argument(
@@ -670,6 +688,77 @@ impl PowerShellEmulator {
             }
         }
         Ok(self.get_provider_item(path, host, depth).or(Some(value)))
+    }
+
+    fn get_provider_streams(
+        &mut self,
+        path: &str,
+        pattern: &str,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Value, PowerShellError> {
+        let target = self.resolve_provider_path(path);
+        let result = if target.provider == Provider::FileSystem {
+            host.list_alternate_streams_reserved(&target.path, depth)
+        } else {
+            Err(HostError::UnsupportedOperation)
+        };
+        let (names, _reservation) = match result {
+            Ok(Some(names)) => names,
+            Ok(None) | Err(HostError::NotFound) => {
+                self.file_operation_error(
+                    format!("Get-Item: path not found: {}", target.path),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                return Ok(Value::Null);
+            }
+            Err(
+                HostError::AccessDenied
+                | HostError::NotDirectory
+                | HostError::UnsupportedPlatform
+                | HostError::UnsupportedOperation,
+            ) => {
+                self.file_operation_error(
+                    format!(
+                        "Get-Item: named stream operation unavailable: {}",
+                        target.path
+                    ),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                return Ok(Value::Null);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let Some(matcher) = wildcard_regex(pattern, false) else {
+            return Ok(Value::Array(Vec::new()));
+        };
+        let mut streams = Vec::new();
+        if matcher.is_match(":$DATA") {
+            if let Some(size) = host.virtual_file_size(&target.path) {
+                streams.push(stream_item(&target.path, ":$DATA", size));
+            }
+        }
+        for name in names {
+            if matcher.is_match(&name) {
+                if let Some(size) = host.alternate_stream_size(&target.path, &name)? {
+                    streams.push(stream_item(&target.path, &name, size));
+                }
+            }
+        }
+        if streams.is_empty() {
+            self.file_operation_error(
+                format!("Get-Item: stream not found: {}:{pattern}", target.path),
+                arguments,
+                host,
+                depth,
+            )?;
+        }
+        Ok(Value::Array(streams))
     }
 
     fn clear_provider_stream(

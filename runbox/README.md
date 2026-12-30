@@ -65,7 +65,10 @@ their targets. Complete stream values are retained as neutral artifacts and
 count against virtual-file, volume, artifact and evidence budgets. The
 `VirtualHost` accounted list and read variants hold shared-memory reservations
 until dropped. `Host::read_alternate_stream_reserved` also returns a reservation;
-the ordinary `Host` list and read results do not. PowerShell `Get-Content`,
+`Host::list_alternate_streams_reserved` reserves staged names. The ordinary
+`Host` list and read results do not. PowerShell `Get-Item -Stream` lists named
+streams and the default file stream, including wildcard selection; its returned
+metadata objects are not comprehensively memory-accounted. `Get-Content`,
 `Set-Content` and `Add-Content` support named streams with `-Stream`; writes
 require an existing owner. Appending accounts staged stream buffers, but text
 encoding allocations are not comprehensively accounted. `Remove-Item -Stream`

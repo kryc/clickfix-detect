@@ -171,6 +171,28 @@ fn powershell_clear_content_clears_stream_through_runbox() {
     );
 }
 
+#[test]
+fn powershell_get_item_stream_lists_metadata_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"base")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Write-Output (Get-Item 'C:\file' -Stream name).Stream".into(),
+        ))
+        .unwrap();
+    assert!(result.snapshot.trace.iter().any(|event| {
+        event.kind == EventKind::Output
+            && event.data.get("value").is_some_and(|value| value == "name")
+    }));
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

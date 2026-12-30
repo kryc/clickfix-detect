@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- List PowerShell alternate streams and sizes with Get-Item -Stream.
+
 - Clear PowerShell named streams without truncating their owners or reading stream contents.
 
 - Remove named streams with PowerShell Remove-Item -Stream without deleting their owners.

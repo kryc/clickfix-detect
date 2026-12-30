@@ -415,6 +415,126 @@ fn clear_content_stream_honors_access_and_provider_boundaries() {
 }
 
 #[test]
+fn get_item_stream_reports_named_stream_metadata() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "Zone.Identifier",
+        b"value",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    let Some(Value::Array(streams)) = run(
+        &mut emulator,
+        &mut host,
+        r"Get-Item 'C:\file' -Stream 'zone.*'",
+    ) else {
+        panic!("expected stream metadata");
+    };
+    assert_eq!(streams.len(), 1);
+    let Value::Map(stream) = &streams[0] else {
+        panic!("expected stream object")
+    };
+    assert_eq!(
+        stream.get("Stream"),
+        Some(&Value::String("Zone.Identifier".into()))
+    );
+    assert_eq!(stream.get("Length"), Some(&Value::Number(5)));
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+}
+
+#[test]
+fn get_item_missing_stream_honors_error_action() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"try { Get-Item 'C:\file' -Stream missing -ErrorAction Stop } catch { Write-Output caught }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+}
+
+#[test]
+fn get_item_stream_wildcard_includes_default_and_directory_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.add_virtual_directory(r"C:\dir").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "Named",
+        b"abc",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    host.set_alternate_stream(
+        r"C:\dir",
+        "Directory",
+        b"d",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    let Some(Value::Array(streams)) =
+        run(&mut emulator, &mut host, r"Get-Item 'C:\file' -Stream '*'")
+    else {
+        panic!("expected stream metadata")
+    };
+    let names = streams
+        .iter()
+        .filter_map(|value| match value {
+            Value::Map(map) => map.get("Stream"),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            &Value::String(":$DATA".into()),
+            &Value::String("Named".into())
+        ]
+    );
+    let Some(Value::Array(streams)) =
+        run(&mut emulator, &mut host, r"Get-Item 'C:\dir' -Stream '*'")
+    else {
+        panic!("expected directory stream metadata")
+    };
+    assert_eq!(streams.len(), 1);
+}
+
+#[test]
+fn get_item_stream_name_staging_respects_memory_limit() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(130),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        &"n".repeat(40),
+        b"",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert!(matches!(
+        emulator.emulate(r"Get-Item 'C:\file' -Stream '*'", &mut host, 0),
+        Err(powershell_emulator::PowerShellError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+}
+
+#[test]
 fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"\\Server\Share\Folder")

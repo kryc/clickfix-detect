@@ -401,6 +401,14 @@ impl Host for Runbox {
         self.host.list_alternate_streams(path)
     }
 
+    fn list_alternate_streams_reserved(
+        &mut self,
+        path: &str,
+        depth: usize,
+    ) -> Result<Option<emulator_core::ReservedAlternateStreamNames>, HostError> {
+        Host::list_alternate_streams_reserved(&mut self.host, path, depth)
+    }
+
     fn alternate_stream_size(&self, path: &str, name: &str) -> Result<Option<usize>, HostError> {
         self.host.alternate_stream_size(path, name)
     }

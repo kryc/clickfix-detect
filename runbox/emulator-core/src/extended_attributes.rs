@@ -16,8 +16,8 @@ pub(super) fn attribute_metadata_bytes(attributes: &BTreeMap<String, StoredAttri
 /// Attribute names and their shared-memory reservation.
 #[derive(Debug)]
 pub struct AccountedAttributeNames {
-    names: Vec<String>,
-    _reservation: crate::memory::MemoryReservation,
+    pub(super) names: Vec<String>,
+    pub(super) reservation: crate::memory::MemoryReservation,
 }
 
 impl AccountedAttributeNames {
@@ -491,8 +491,5 @@ pub(super) fn copy_accounted_names(
         copy.push_str(name);
         names.push(copy);
     }
-    Ok(AccountedAttributeNames {
-        names,
-        _reservation: reservation,
-    })
+    Ok(AccountedAttributeNames { names, reservation })
 }

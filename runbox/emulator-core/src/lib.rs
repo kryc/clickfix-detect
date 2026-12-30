@@ -41,7 +41,8 @@ mod virtual_host;
 pub mod windows;
 
 pub use alternate_streams::{
-    AccountedAlternateStreamNames, AccountedAlternateStreamValue, ReservedAlternateStreamRead,
+    AccountedAlternateStreamNames, AccountedAlternateStreamValue, ReservedAlternateStreamNames,
+    ReservedAlternateStreamRead,
 };
 pub use binary_inspector::{
     BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator, BinaryIndicatorKind, BinaryKind,

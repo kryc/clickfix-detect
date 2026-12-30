@@ -220,6 +220,21 @@ pub trait Host: AsDynHost {
         Err(HostError::UnsupportedOperation)
     }
 
+    /// List named streams with a reservation held while the names are in use.
+    ///
+    /// Hosts without a shared memory budget may return no reservation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, platform, access, or resource error.
+    fn list_alternate_streams_reserved(
+        &mut self,
+        _path: &str,
+        _depth: usize,
+    ) -> Result<Option<crate::ReservedAlternateStreamNames>, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
     /// Return a named stream's size, or `None` if it or its owner is absent.
     ///
     /// # Errors

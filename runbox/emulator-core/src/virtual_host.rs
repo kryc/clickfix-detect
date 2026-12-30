@@ -569,6 +569,16 @@ impl Host for VirtualHost {
         VirtualHost::list_alternate_streams(self, path)
     }
 
+    fn list_alternate_streams_reserved(
+        &mut self,
+        path: &str,
+        depth: usize,
+    ) -> Result<Option<crate::ReservedAlternateStreamNames>, HostError> {
+        Ok(self
+            .list_alternate_streams_accounted(path, depth)?
+            .map(|names| (names.names, Some(names.reservation))))
+    }
+
     fn alternate_stream_size(&self, path: &str, name: &str) -> Result<Option<usize>, HostError> {
         VirtualHost::alternate_stream_size(self, path, name)
     }
