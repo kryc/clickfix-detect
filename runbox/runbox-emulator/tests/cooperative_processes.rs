@@ -1,6 +1,6 @@
 use emulator_core::pipe::{PipeRead, PipeReader, PipeWrite, PipeWriter};
 use emulator_core::{AnalysisLimits, Engine, Host, HostError, ProcessIntent, ProcessResult};
-use runbox_emulator::{CooperativeTask, Runbox};
+use runbox_emulator::{CommandHandler, CooperativeTask, Runbox};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
@@ -319,4 +319,32 @@ fn tasks_alternate_with_queued_shell_processes() {
     assert_eq!(shell_slice.result.unwrap().stdout, b"shell\n");
     assert!(runbox.interrupt_suspended_process(id).unwrap());
     assert_eq!(reader.try_read(&mut [0; 1]), PipeRead::Eof);
+}
+
+struct OverLimitPipe;
+
+impl CommandHandler for OverLimitPipe {
+    fn execute(
+        &self,
+        _intent: &ProcessIntent,
+        host: &mut dyn Host,
+    ) -> Result<ProcessResult, HostError> {
+        host.create_pipe(0, Engine::Runbox, 0)?;
+        Ok(ProcessResult::default())
+    }
+}
+
+#[test]
+fn synchronous_command_propagates_pipe_capacity_limits() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.register_command("over-limit", OverLimitPipe);
+    assert!(matches!(
+        runbox.process_request(intent("over-limit")),
+        Err(HostError::PipeLimit)
+    ));
+    runbox.process_intent(intent("over-limit")).unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(runbox_emulator::RunboxError::Host(HostError::PipeLimit))
+    ));
 }

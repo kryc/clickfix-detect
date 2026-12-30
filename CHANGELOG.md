@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate pipe-capacity limits through synchronous process dispatch.
 - Schedule resumable virtual tasks that can stream through bounded byte pipes.
 - Apply configurable per-pipe and shared memory limits to host-created pipes.
 - Account allocated pipe-buffer capacity until the buffer is released.

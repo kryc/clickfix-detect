@@ -71,7 +71,8 @@ within the share root.
 Runbox core exposes bounded, nonblocking byte-pipe endpoints with backpressure,
 EOF, broken-pipe detection, and allocated-buffer capacity accounting.
 `Host::create_pipe` enforces the profile's per-pipe capacity and shared memory
-budget and records rejected allocations.
+budget and records rejected allocations. Pipe-capacity exhaustion propagates
+as a resource-limit error through synchronous and scheduled dispatch.
 Embedders can schedule resumable `CooperativeTask` processes, including
 producers and consumers connected by these pipes. Tasks run round-robin with
 independent process environments and execution budgets; interruption calls

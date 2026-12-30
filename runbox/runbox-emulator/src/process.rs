@@ -761,6 +761,7 @@ impl Runbox {
                     | HostError::InputLimit { .. }
                     | HostError::ChildProcessLimit
                     | HostError::ProcessRecordLimit
+                    | HostError::PipeLimit
                     | HostError::EvidenceLimit
                     | HostError::OutputLimit
                     | HostError::MemoryLimit
