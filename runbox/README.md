@@ -85,8 +85,9 @@ temporary allocations are not yet accounted.
 
 PowerShell string substring, insert and remove operations account for their
 UTF-8 or UTF-16 result allocations against the shared memory budget.
-String and byte-array reversal, including `Emulator.Transforms`, also account for
-their result allocations; reversal of other value types does not yet.
+String, byte-array, scalar and object reversal through `Emulator.Transforms`
+account for their result allocations. Scalar conversion staging and reversal of
+compound values are not yet comprehensively accounted.
 UTF-16 string operations are organized under `dotnet/strings/utf16.rs`.
 `Substring`, `Insert` and `Remove` reject invalid UTF-16 ranges.
 Stream method dispatch and nested BinaryWriter snapshots account their

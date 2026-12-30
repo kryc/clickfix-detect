@@ -1830,6 +1830,43 @@ fn transform_string_reversal_respects_accounted_memory() {
 }
 
 #[test]
+fn transform_scalar_reversal_respects_accounted_memory() {
+    for (script, limit, expected) in [
+        ("[Emulator.Transforms]::Reverse(1234)", 3, None),
+        ("[Emulator.Transforms]::Reverse(1234)", 4, Some("4321")),
+        ("[Emulator.Transforms]::Reverse($true)", 3, None),
+        ("[Emulator.Transforms]::Reverse($true)", 4, Some("eurT")),
+        ("[Emulator.Transforms]::Reverse([char]97)", 0, None),
+        ("[Emulator.Transforms]::Reverse([char]97)", 1, Some("a")),
+        ("[Emulator.Transforms]::Reverse([type]'int')", 7, None),
+        (
+            "[Emulator.Transforms]::Reverse([type]'int')",
+            8,
+            Some("tni:epyT"),
+        ),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        if let Some(expected) = expected {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String(expected.into()))
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn transform_byte_reversal_respects_accounted_memory() {
     for (script, limit, succeeds) in [
         (

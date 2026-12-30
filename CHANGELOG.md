@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account scalar and object transform-reversal results against the shared memory budget.
+
 - Resume simple Cmd FOR literal label calls with static output redirection without native recursion.
 
 - Preserve outer Cmd FOR output trace layers for simple loop-variable expansion.

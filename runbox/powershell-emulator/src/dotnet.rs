@@ -275,10 +275,19 @@ impl PowerShellEmulator {
             ("emulator.transforms", "reverse") => match args.first().unwrap_or(&Value::Null) {
                 Value::Bytes(bytes) => reverse_bytes_accounted(bytes, host, depth)?,
                 Value::Utf16String(units) => strings::reverse_utf16(units, host, depth)?,
-                Value::Char(unit) if (0xd800..=0xdfff).contains(unit) => {
+                Value::Char(unit) => {
                     strings::reverse_utf16(std::slice::from_ref(unit), host, depth)?
                 }
-                Value::String(value) => strings::reverse_string_accounted(value, host, depth)?,
+                Value::String(value) | Value::Object(value) => {
+                    strings::reverse_string_accounted(value, host, depth)?
+                }
+                value @ (Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::Int64(_)
+                | Value::Float(_)) => {
+                    strings::reverse_string_accounted(&value.as_string(), host, depth)?
+                }
                 value => Value::String(reverse_string(&value.as_string())),
             },
             ("emulator.transforms", "xor") => Value::Bytes(
