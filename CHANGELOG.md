@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Prevent PowerShell Clear-Content from creating missing virtual files.
 - Prevent PowerShell temporary files from overwriting existing virtual entries.
 - Use POSIX temporary directories for PowerShell `New-TemporaryFile`.
 - Group cooperative scheduler regressions into focused test modules.

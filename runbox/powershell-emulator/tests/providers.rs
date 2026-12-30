@@ -71,6 +71,31 @@ fn temporary_file_collisions_consume_the_execution_budget() {
 }
 
 #[test]
+fn clear_content_requires_an_existing_file_without_read_permission() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut emulator = PowerShellEmulator::new();
+    run(&mut emulator, &mut host, "Clear-Content '/tmp/missing'");
+    assert_eq!(host.virtual_file("/tmp/missing"), None);
+    assert!(emulator.drain_stderr()[0].contains("path not found"));
+
+    host.add_virtual_file("/tmp/write-only", b"before").unwrap();
+    host.set_virtual_file_mode("/tmp/write-only", 0o200)
+        .unwrap();
+    run(&mut emulator, &mut host, "Clear-Content '/tmp/write-only'");
+    assert_eq!(host.virtual_file("/tmp/write-only"), Some(b"".as_slice()));
+
+    run(&mut emulator, &mut host, "Clear-Content '/tmp'");
+    assert!(emulator.drain_stderr()[0].contains("directory"));
+    assert!(emulator
+        .emulate(
+            "Clear-Content '/tmp/missing' -ErrorAction Stop",
+            &mut host,
+            0
+        )
+        .is_err());
+}
+
+#[test]
 fn temporary_files_use_posix_tmpdir_and_separators() {
     for mut host in [
         VirtualHost::linux(AnalysisLimits::default()),

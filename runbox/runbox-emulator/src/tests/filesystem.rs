@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn powershell_clear_content_does_not_create_missing_files_through_dispatch() {
+    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = if macos {
+            Runbox::new_macos(AnalysisLimits::default())
+        } else {
+            Runbox::new_linux(AnalysisLimits::default())
+        };
+        let intent = ProcessIntent {
+            program: "powershell".into(),
+            args: vec!["-Command".into(), "Clear-Content '/tmp/missing'".into()],
+            command_line: "powershell -Command Clear-Content '/tmp/missing'".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert!(String::from_utf8_lossy(&result.stderr).contains("path not found"));
+        assert_eq!(runbox.host().virtual_file("/tmp/missing"), None);
+    }
+}
+
+#[test]
 fn powershell_temporary_files_use_posix_tmpdir_through_dispatch() {
     for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut runbox = if macos {

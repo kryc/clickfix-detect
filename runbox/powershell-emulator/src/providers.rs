@@ -192,6 +192,42 @@ impl PowerShellEmulator {
                 )?;
                 let target = self.resolve_provider_path(&path);
                 if target.provider == Provider::FileSystem {
+                    if let Err(error) = host.check_path_search(&target.path) {
+                        match error {
+                            HostError::AccessDenied | HostError::NotDirectory => {
+                                self.file_operation_error(
+                                    format!("Clear-Content: {error}: {}", target.path),
+                                    arguments,
+                                    host,
+                                    depth,
+                                )?;
+                                return Ok(ProviderDispatch::Handled(Some(Value::Null)));
+                            }
+                            error => return Err(error.into()),
+                        }
+                    }
+                    if host.directory_exists(&target.path) {
+                        self.file_operation_error(
+                            format!("Clear-Content: path is a directory: {}", target.path),
+                            arguments,
+                            host,
+                            depth,
+                        )?;
+                        return Ok(ProviderDispatch::Handled(Some(Value::Null)));
+                    }
+                    if host.virtual_file_size(&target.path).is_none()
+                        && self
+                            .read_content_file(
+                                "Clear-Content",
+                                &target.path,
+                                arguments,
+                                host,
+                                depth,
+                            )?
+                            .is_none()
+                    {
+                        return Ok(ProviderDispatch::Handled(Some(Value::Null)));
+                    }
                     host.write_file(&target.path, b"", false, Engine::PowerShell, depth)?;
                     self.get_provider_item(&target.path, host, depth)
                 } else {

@@ -68,6 +68,8 @@ attempting to read contents; custom hosts without metadata use the read fallback
 On Linux and macOS, PowerShell temporary files use `TMPDIR` or `/tmp`.
 Temporary files are created exclusively; custom hosts must support exclusive
 creation rather than allowing an existing entry to be overwritten.
+`Clear-Content` requires an existing file and does not require read permission
+when the host provides file-size metadata.
 On POSIX profiles, file and directory attribute updates require search
 permission on parent directories, as do timestamp and mode updates.
 Hard-link creation also checks source and destination parent search permission
