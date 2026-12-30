@@ -248,6 +248,8 @@ fail without changing content; shrinking existing streams remains supported.
 Failed virtual-file writes also leave the associated PowerShell stream unchanged.
 PowerShell file-stream length changes update the underlying virtual file.
 PowerShell stream writes honor the current position and zero-fill gaps.
+PowerShell stream operations preserve initial bytes across `New-Object` and
+static constructor forms.
 Invalid stream write ranges fail without changing content or position.
 PowerShell stream seeks support beginning, current and end origins.
 Shortening a PowerShell stream moves a past-end position to the new end.

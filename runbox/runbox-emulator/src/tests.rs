@@ -2514,6 +2514,42 @@ fn cmd_if_exist_uses_metadata_through_dispatch() {
 }
 
 #[test]
+fn powershell_new_object_stream_preserves_bytes_through_dispatch() {
+    let command = "$bytes = [byte[]](1, 2, 3); \
+                   $stream = New-Object IO.MemoryStream -ArgumentList $bytes; \
+                   $stream.WriteByte(9); [Convert]::ToBase64String($stream.ToArray())";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_trace_events: 0,
+            ..AnalysisLimits::default()
+        });
+        let intent = ProcessIntent {
+            program: "powershell.exe".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell stream test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"CQID\n");
+        assert_eq!(result.exit_code, 0);
+    }
+}
+
+#[test]
 fn powershell_child_stdout_preserves_no_newline() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,

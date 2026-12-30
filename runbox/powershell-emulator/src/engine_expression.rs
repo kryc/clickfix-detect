@@ -527,7 +527,7 @@ impl PowerShellEmulator {
                     .transpose()?
                     .unwrap_or(Value::Null);
                 let bytes = match data {
-                    Value::Map(stream) => stream.get("data").map_or_else(Vec::new, Value::as_bytes),
+                    Value::Map(stream) => crate::dotnet::stream_data(&stream),
                     value => value.as_bytes(),
                 };
                 let result = if normalized.contains("gzip") {

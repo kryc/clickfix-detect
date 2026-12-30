@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve PowerShell stream contents across `New-Object` and static constructors.
 - Check cmd `IF EXIST` with file metadata rather than reading file contents.
 - Propagate source-read resource errors from cmd `type`, `copy`, and `FOR /F`.
 - Preserve cmd child and file output bytes through pipelines, redirection and

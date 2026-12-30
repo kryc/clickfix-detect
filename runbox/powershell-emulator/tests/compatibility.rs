@@ -373,6 +373,46 @@ fn file_stream_setlength_updates_file_and_preserves_state_on_failure() {
 }
 
 #[test]
+fn new_object_memory_stream_preserves_initial_bytes() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $bytes = [byte[]](1, 2, 3)
+            $stream = New-Object IO.MemoryStream -ArgumentList $bytes
+            [Convert]::ToBase64String($stream.ToArray())
+            $stream.WriteByte(9)
+            [Convert]::ToBase64String($stream.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["AQID", "CQID"]);
+}
+
+#[test]
+fn new_object_compression_reads_static_memory_stream_contents() {
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(b"hello").unwrap();
+    let payload = base64::engine::general_purpose::STANDARD.encode(gzip.finish().unwrap());
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            &format!(
+                "$bytes = [Convert]::FromBase64String('{payload}'); \
+                 $stream = [IO.MemoryStream]::new($bytes); \
+                 $gzip = New-Object IO.Compression.GzipStream -ArgumentList $stream; \
+                 [Convert]::ToBase64String($gzip.data)"
+            ),
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["aGVsbG8="]);
+}
+
+#[test]
 fn memory_stream_rejects_invalid_write_ranges_without_mutation() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

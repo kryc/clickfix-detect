@@ -799,14 +799,14 @@ fn modeled_type(value: &Value) -> Option<&str> {
     }
 }
 
-fn stream_data(values: &BTreeMap<String, Value>) -> Vec<u8> {
-    if let Some(value) = values.get("Data") {
+pub(crate) fn stream_data(values: &BTreeMap<String, Value>) -> Vec<u8> {
+    if let Some(value) = map_property(values, "Data") {
         return match value {
             Value::Map(stream) => stream_data(stream),
             value => value.as_bytes(),
         };
     }
-    if let Some(Value::Map(stream)) = values.get("Stream") {
+    if let Some(Value::Map(stream)) = map_property(values, "Stream") {
         return stream_data(stream);
     }
     Vec::new()
