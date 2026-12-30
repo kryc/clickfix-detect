@@ -69,7 +69,7 @@ provider paths also treat UNC paths as absolute and keep parent navigation
 within the share root.
 
 Runbox core exposes bounded, nonblocking byte-pipe endpoints with backpressure,
-EOF, broken-pipe detection, and logical buffered-byte memory accounting.
+EOF, broken-pipe detection, and allocated-buffer capacity accounting.
 The Bash scheduler still executes pipeline stages sequentially; these pipe
 endpoints do not yet provide cooperative pipeline streaming.
 

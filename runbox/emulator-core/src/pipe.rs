@@ -37,10 +37,9 @@ struct PipeState {
 }
 
 impl PipeState {
-    fn release(&mut self, bytes: usize) {
-        if let Some(reservation) = &mut self.reservation {
-            reservation.shrink(bytes);
-        }
+    fn release_buffer(&mut self) {
+        self.buffer = VecDeque::new();
+        self.reservation = None;
     }
 }
 
@@ -58,12 +57,13 @@ pub struct PipeReader(Arc<Mutex<PipeState>>);
 #[derive(Debug)]
 pub struct PipeWriter(Arc<Mutex<PipeState>>);
 
-/// Create a bounded byte pipe. Buffered bytes count against `budget` until
-/// consumed or discarded; an empty pipe does not reserve logical bytes.
+/// Create a bounded byte pipe. Its allocated buffer capacity counts against
+/// `budget` until the buffer is no longer needed.
 ///
 /// # Errors
 ///
-/// Returns an error if the capacity is zero or the budget cannot be reserved.
+/// Returns an error if the capacity is zero, the budget cannot be reserved,
+/// or allocation fails.
 pub fn byte_pipe(
     capacity: usize,
     budget: Option<&MemoryBudget>,
@@ -71,12 +71,21 @@ pub fn byte_pipe(
     if capacity == 0 {
         return Err(PipeError::InvalidCapacity);
     }
-    let reservation = budget
-        .map(|budget| budget.reserve(0))
+    let mut reservation = budget
+        .map(|budget| budget.reserve(capacity))
         .transpose()
         .map_err(|_| PipeError::MemoryLimit)?;
+    let mut buffer = VecDeque::new();
+    buffer
+        .try_reserve_exact(capacity)
+        .map_err(|_| PipeError::Allocation)?;
+    if let Some(reservation) = &mut reservation {
+        reservation
+            .grow(buffer.capacity() - capacity)
+            .map_err(|_| PipeError::MemoryLimit)?;
+    }
     let state = Arc::new(Mutex::new(PipeState {
-        buffer: VecDeque::new(),
+        buffer,
         capacity,
         readers: 1,
         writers: 1,
@@ -88,6 +97,7 @@ pub fn byte_pipe(
 impl PipeReader {
     /// Read available bytes, report `Pending` while writers remain, or `Eof`
     /// after all writers close and buffered bytes have been consumed.
+    #[must_use]
     pub fn try_read(&self, output: &mut [u8]) -> PipeRead {
         if output.is_empty() {
             return PipeRead::Data(0);
@@ -106,7 +116,9 @@ impl PipeReader {
                 *byte = value;
             }
         }
-        state.release(count);
+        if state.buffer.is_empty() && state.writers == 0 {
+            state.release_buffer();
+        }
         PipeRead::Data(count)
     }
 }
@@ -114,34 +126,21 @@ impl PipeReader {
 impl PipeWriter {
     /// Write as many bytes as fit without blocking. `Pending` means the pipe
     /// is full; `Broken` means the last reader has closed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the memory budget or allocation fails; no bytes are
-    /// written in that case.
-    pub fn try_write(&self, input: &[u8]) -> Result<PipeWrite, PipeError> {
+    #[must_use]
+    pub fn try_write(&self, input: &[u8]) -> PipeWrite {
         if input.is_empty() {
-            return Ok(PipeWrite::Written(0));
+            return PipeWrite::Written(0);
         }
         let mut state = lock(&self.0);
         if state.readers == 0 {
-            return Ok(PipeWrite::Broken);
+            return PipeWrite::Broken;
         }
         let count = input.len().min(state.capacity - state.buffer.len());
         if count == 0 {
-            return Ok(PipeWrite::Pending);
-        }
-        if let Some(reservation) = &mut state.reservation {
-            reservation
-                .grow(count)
-                .map_err(|_| PipeError::MemoryLimit)?;
-        }
-        if state.buffer.try_reserve(count).is_err() {
-            state.release(count);
-            return Err(PipeError::Allocation);
+            return PipeWrite::Pending;
         }
         state.buffer.extend(&input[..count]);
-        Ok(PipeWrite::Written(count))
+        PipeWrite::Written(count)
     }
 }
 
@@ -164,15 +163,17 @@ impl Drop for PipeReader {
         let mut state = lock(&self.0);
         state.readers -= 1;
         if state.readers == 0 {
-            let count = state.buffer.len();
-            state.buffer = VecDeque::new();
-            state.release(count);
+            state.release_buffer();
         }
     }
 }
 
 impl Drop for PipeWriter {
     fn drop(&mut self) {
-        lock(&self.0).writers -= 1;
+        let mut state = lock(&self.0);
+        state.writers -= 1;
+        if state.writers == 0 && state.buffer.is_empty() {
+            state.release_buffer();
+        }
     }
 }

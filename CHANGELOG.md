@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account allocated pipe-buffer capacity until the buffer is released.
 - Add bounded nonblocking byte pipes with backpressure and memory accounting.
 - Keep PowerShell parent navigation within a UNC share root.
 - Resolve PowerShell provider UNC paths as absolute virtual paths.
