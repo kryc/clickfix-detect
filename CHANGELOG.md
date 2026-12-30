@@ -7,7 +7,7 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
-- Propagate PowerShell directory enumeration size fallback read errors.
+- Propagate PowerShell provider size fallback read errors.
 
 - Propagate CMD directory size fallback read errors.
 

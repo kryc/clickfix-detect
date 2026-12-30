@@ -49,7 +49,7 @@ same check; `Host::check_path_search` reports missing traversed parents.
 Direct virtual-file evidence inspection remains available.
 Cmd `type` reports access denied for files blocked by POSIX read permissions.
 Cmd `dir` propagates file-size fallback read errors when metadata is unavailable.
-PowerShell `Get-ChildItem` propagates file-size fallback read errors when metadata is unavailable.
+PowerShell provider item lookups and `Get-ChildItem` propagate file-size fallback read errors when metadata is unavailable.
 Modeled `systemctl` propagates service-unit read failures instead of silently
 omitting unit artifacts.
 PowerShell `Get-FileHash` and `Get-AuthenticodeSignature` preserve access

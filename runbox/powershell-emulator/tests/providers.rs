@@ -2674,6 +2674,22 @@ fn get_childitem_propagates_size_fallback_read_errors() {
 }
 
 #[test]
+fn get_item_propagates_size_fallback_read_errors() {
+    let mut inner = VirtualHost::new(AnalysisLimits::default());
+    inner
+        .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
+        .unwrap();
+    let mut host = HostWithoutFileSize(inner);
+    let error = PowerShellEmulator::new()
+        .emulate(r"Get-Item C:\Temp\listed.txt", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Host(emulator_core::HostError::MemoryLimit)
+    ));
+}
+
+#[test]
 fn filesystem_metadata_commands_do_not_read_file_contents() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

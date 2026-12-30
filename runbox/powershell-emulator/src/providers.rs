@@ -75,7 +75,7 @@ impl PowerShellEmulator {
                         .as_string();
                     Some(self.get_provider_streams(&path, &name, arguments, host, depth)?)
                 } else {
-                    self.get_provider_item(&path, host, depth)
+                    self.get_provider_item(&path, host, depth)?
                 }
             }
             "set-item" | "si" => {
@@ -127,7 +127,7 @@ impl PowerShellEmulator {
                     .map(|name| self.eval_expression(parser, name, host, depth))
                     .transpose()?
                     .map(|name| name.as_string());
-                self.get_item_property(&path, name.as_deref(), host, depth)
+                self.get_item_property(&path, name.as_deref(), host, depth)?
             }
             "get-itempropertyvalue" => {
                 let path = self.provider_argument(
@@ -140,7 +140,7 @@ impl PowerShellEmulator {
                 )?;
                 let name = named_or_positional(arguments, &["-name"], 1).unwrap_or_default();
                 let name = self.eval_expression(parser, name, host, depth)?.as_string();
-                self.get_item_property(&path, Some(&name), host, depth)
+                self.get_item_property(&path, Some(&name), host, depth)?
                     .map(|value| Self::read_member(value, &name))
             }
             "set-itemproperty" | "new-itemproperty" | "sp" => {
@@ -287,7 +287,7 @@ impl PowerShellEmulator {
                             error => return Err(error.into()),
                         }
                     }
-                    self.get_provider_item(&target.path, host, depth)
+                    self.get_provider_item(&target.path, host, depth)?
                 } else {
                     host.unsupported(
                         Engine::PowerShell,
@@ -449,7 +449,7 @@ impl PowerShellEmulator {
                     .with_data("path", target.path.clone())
                     .with_data("metadata", "Zone.Identifier"),
                 );
-                self.get_provider_item(&target.path, host, depth)
+                self.get_provider_item(&target.path, host, depth)?
             }
             "get-authenticodesignature" => {
                 self.get_authenticode_signature(parser, arguments, host, depth)?
@@ -603,9 +603,9 @@ impl PowerShellEmulator {
         path: &str,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Option<Value> {
+    ) -> Result<Option<Value>, PowerShellError> {
         let target = self.resolve_provider_path(path);
-        match target.provider {
+        let item = match target.provider {
             Provider::FileSystem => {
                 let posix = host.platform() != emulator_core::HostPlatform::Windows
                     && target.path.starts_with('/');
@@ -617,12 +617,13 @@ impl PowerShellEmulator {
                 {
                     Some(Self::file_item(&target.path, 0, true))
                 } else {
-                    host.virtual_file_size(&target.path)
-                        .or_else(|| {
-                            host.read_file(&target.path, Engine::PowerShell, depth)
-                                .map(|bytes| bytes.len())
-                        })
-                        .map(|size| Self::file_item(&target.path, size, false))
+                    let size = match host.virtual_file_size(&target.path) {
+                        Some(size) => Some(size),
+                        None => host
+                            .try_read_file(&target.path, Engine::PowerShell, depth)?
+                            .map(|bytes| bytes.len()),
+                    };
+                    size.map(|size| Self::file_item(&target.path, size, false))
                 }
             }
             Provider::Environment => host.environment(&target.path).map(|value| {
@@ -660,7 +661,8 @@ impl PowerShellEmulator {
                     Value::Map(properties)
                 })
             }
-        }
+        };
+        Ok(item)
     }
 
     fn set_provider_item(
@@ -709,7 +711,7 @@ impl PowerShellEmulator {
                 host.write_registry(&target.path, &value.as_string(), Engine::PowerShell, depth);
             }
         }
-        Ok(self.get_provider_item(path, host, depth).or(Some(value)))
+        Ok(self.get_provider_item(path, host, depth)?.or(Some(value)))
     }
 
     fn get_provider_streams(
@@ -971,7 +973,7 @@ impl PowerShellEmulator {
         name: Option<&str>,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Option<Value> {
+    ) -> Result<Option<Value>, PowerShellError> {
         let target = self.resolve_provider_path(path);
         if target.provider != Provider::Registry {
             return self.get_provider_item(path, host, depth);
@@ -979,7 +981,9 @@ impl PowerShellEmulator {
         let mut properties = item_base("Registry", &target.path);
         if let Some(name) = name {
             let property_path = registry_property_path(&target.path, name);
-            let value = host.read_registry(&property_path, Engine::PowerShell, depth)?;
+            let Some(value) = host.read_registry(&property_path, Engine::PowerShell, depth) else {
+                return Ok(None);
+            };
             properties.insert(name.into(), Value::String(value));
         } else {
             let prefix = format!("{}\\", target.path.trim_end_matches('\\'));
@@ -993,7 +997,7 @@ impl PowerShellEmulator {
                 }
             }
         }
-        Some(Value::Map(properties))
+        Ok(Some(Value::Map(properties)))
     }
 
     fn set_item_property(
@@ -1059,7 +1063,7 @@ impl PowerShellEmulator {
         }
         if target.provider == Provider::Registry || item_type == "registrykey" {
             host.write_registry(&target.path, "", Engine::PowerShell, depth);
-            return Ok(self.get_provider_item(path, host, depth));
+            return self.get_provider_item(path, host, depth);
         }
         self.set_provider_item(path, value, host, depth)
     }
