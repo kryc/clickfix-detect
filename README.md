@@ -103,6 +103,8 @@ Literal batch calls in supported pipelines also use bounded-stack continuations,
 including calls that receive input from earlier stages or follow simple commands.
 Supported pipelines can also resume after a preceding literal batch call and
 respect conditional chain operators, including calls after a skipped pipeline.
+Ungrouped preceding batch calls with safe positional or environment expansions
+also use bounded-stack continuations; complex expansions retain the fallback.
 Supported pipelines can contain multiple literal batch calls.
 Single-command grouped batch calls before supported pipelines also resume
 without growing the native call stack, as do groups with echo preludes and

@@ -27,8 +27,12 @@ impl CmdEmulator {
         let Some(candidate) = batch_call_candidate(document, &parts[0].command) else {
             return Ok(BatchCallStart::NotHandled);
         };
-        if render_core(document, candidate.call).contains(['%', '!'])
-            || !self.batch_call_has_label(document, candidate.call)
+        let expanded = render_core(document, candidate.call).contains(['%', '!']);
+        let safe_expansion = expanded
+            && candidate.groups.is_empty()
+            && self.safe_pipeline_call_arguments(document, candidate.call, host);
+        if (expanded && !safe_expansion)
+            || (!expanded && !self.batch_call_has_label(document, candidate.call))
             || candidate.operator != ChainOperator::Always
             || candidate.prelude.as_ref().is_some_and(|prelude| {
                 prelude.parts.iter().any(|part| {

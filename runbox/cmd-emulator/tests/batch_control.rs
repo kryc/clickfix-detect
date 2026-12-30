@@ -730,6 +730,40 @@ fn skipped_call_pipelines_preserve_status_and_later_calls() {
 }
 
 #[test]
+fn expanded_calls_before_pipelines_match_fallback() {
+    for call in ["call :inner %1", "call :%TARGET% %1"] {
+        for argument in ["alpha123", "dash-value"] {
+            for trace_limit in [0, 1000] {
+                let script = format!(
+                    "call :outer {argument}\ngoto :eof\n:outer\nset TARGET=inner\n{call} & echo input | echo final & echo after-%RECEIVED%\nexit /b\n:inner\nset RECEIVED=%1\necho body\nexit /b\n"
+                );
+                let fallback = script.replace(call, &call.replace("%1", "%1%UNSET%"));
+                let mut actual_host = VirtualHost::new(AnalysisLimits {
+                    max_trace_events: trace_limit,
+                    ..AnalysisLimits::default()
+                });
+                let mut fallback_host = VirtualHost::new(AnalysisLimits {
+                    max_trace_events: trace_limit,
+                    ..AnalysisLimits::default()
+                });
+                let actual = CmdEmulator::new()
+                    .emulate_batch(&script, &mut actual_host, 0)
+                    .unwrap();
+                let expected = CmdEmulator::new()
+                    .emulate_batch(&fallback, &mut fallback_host, 0)
+                    .unwrap();
+                assert_eq!(actual, expected, "{call}, {argument}");
+                assert_eq!(
+                    actual.stdout,
+                    ["body", "final", &format!("after-{argument}")],
+                    "{call}, {argument}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn expanded_pipeline_calls_match_fallback_and_preserve_arguments() {
     for argument in ["alpha123", "dash-value"] {
         let script = format!(
@@ -878,7 +912,7 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..16 {
+    for mode in 0..18 {
         let mut script = String::from(if mode >= 12 {
             "call :level0 argument\ngoto :eof\n"
         } else {
@@ -907,8 +941,13 @@ fn check_deep_piped_calls() {
                 12 => format!("call :level{} %1 | echo piped", index + 1),
                 13 => format!("echo piped | call :level{} %1", index + 1),
                 14 => format!("echo before & call :level{} %1 | echo piped", index + 1),
-                _ => format!(
+                15 => format!(
                     "set TARGET=level{}\ncall :%TARGET% %1 | echo piped",
+                    index + 1
+                ),
+                16 => format!("call :level{} %1 & echo piped | echo final", index + 1),
+                _ => format!(
+                    "set TARGET=level{}\ncall :%TARGET% %1 & echo piped | echo final",
                     index + 1
                 ),
             };
@@ -932,7 +971,7 @@ fn check_deep_piped_calls() {
                 assert_eq!(result.stdout, ["before", "piped", "returned"]);
             }
             8 => assert_eq!(result.stdout, ["returned"]),
-            9 | 10 => {
+            9 | 10 | 16 | 17 => {
                 assert_eq!(result.stdout.len(), 801);
                 assert_eq!(result.stdout.first().map(String::as_str), Some("inner"));
                 assert_eq!(result.stdout.last().map(String::as_str), Some("returned"));

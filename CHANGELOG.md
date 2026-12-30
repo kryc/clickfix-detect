@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Resume safely expanded cmd batch calls before pipelines without native stack growth.
 - Cooperatively schedule Bash pipeline stages with buffered sequential output.
 - Separate Bash pipeline execution and output aggregation into focused modules.
 - Account for Bash pipeline input buffers while they are in use.
