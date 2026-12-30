@@ -167,7 +167,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualWriteLease>, HostError> {
-        let path = self.stream_handle_owner(path)?;
+        let path = self.default_stream_owner(path)?;
         if !self.existing_posix_parents(path)? {
             return Ok(None);
         }
@@ -209,7 +209,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualWriteLease>, HostError> {
-        let path = self.stream_handle_owner(path)?;
+        let path = self.default_stream_owner(path)?;
         if !self.existing_posix_parents(path)? {
             return Ok(None);
         }
@@ -303,7 +303,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualReadLease>, HostError> {
-        let path = self.stream_handle_owner(path)?;
+        let path = self.default_stream_owner(path)?;
         if !self.existing_posix_parents(path)? {
             return Ok(None);
         }
@@ -1427,6 +1427,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError> {
+        let path = self.default_stream_owner(path)?;
         if !self.existing_posix_parents(path)? {
             return Err(HostError::NotFound);
         }

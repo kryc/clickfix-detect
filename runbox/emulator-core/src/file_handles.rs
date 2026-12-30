@@ -14,7 +14,7 @@ impl VirtualHost {
         &mut self,
         path: &str,
     ) -> Result<Option<VirtualReadHandle>, HostError> {
-        let path = self.stream_handle_owner(path)?;
+        let path = self.default_stream_owner(path)?;
         self.check_analysis_limit()?;
         if !self.existing_posix_parents(path)? {
             return Ok(None);
@@ -209,7 +209,7 @@ impl VirtualHost {
         path: &str,
         append: bool,
     ) -> Result<Option<VirtualWriteHandle>, HostError> {
-        let path = self.stream_handle_owner(path)?;
+        let path = self.default_stream_owner(path)?;
         self.check_analysis_limit()?;
         if !self.existing_posix_parents(path)? {
             return Ok(None);

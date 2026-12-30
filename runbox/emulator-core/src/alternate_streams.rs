@@ -46,7 +46,7 @@ impl VirtualHost {
         Ok(())
     }
 
-    pub(super) fn stream_handle_owner<'a>(&self, path: &'a str) -> Result<&'a str, HostError> {
+    pub(super) fn default_stream_owner<'a>(&self, path: &'a str) -> Result<&'a str, HostError> {
         if self.platform == HostPlatform::Windows {
             if let Some(stream) = crate::windows::split_windows_stream_path(path)? {
                 return match stream.stream {

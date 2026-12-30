@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Prevent executable registration from creating literal Windows stream-path files.
+
 - Reject Windows stream paths when creating virtual directories.
 
 - Reject Windows stream paths as hard-link operands or symbolic-link destinations.

@@ -464,6 +464,33 @@ fn posix_directory_creation_preserves_literal_colon_names() {
 }
 
 #[test]
+fn executable_registration_does_not_create_literal_stream_paths() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    assert!(matches!(
+        host.register_executable(r"C:\file:name", Engine::Runbox, 0),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert!(host
+        .snapshot()
+        .virtual_files
+        .iter()
+        .all(|file| !file.path.contains(":name")));
+    host.register_executable(r"C:\file::$DATA", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.virtual_file_mode(r"C:\file").unwrap() & 0o111 != 0);
+}
+
+#[test]
+fn posix_executable_registration_preserves_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.register_executable("/tmp/file:name", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host.virtual_file_mode("/tmp/file:name").unwrap() & 0o111 != 0);
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();
