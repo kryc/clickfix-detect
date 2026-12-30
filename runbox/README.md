@@ -65,10 +65,11 @@ their targets. Complete stream values are retained as neutral artifacts and
 count against virtual-file, volume, artifact and evidence budgets. The
 `VirtualHost` accounted list and read variants hold shared-memory reservations
 until dropped. `Host::read_alternate_stream_reserved` also returns a reservation;
-the ordinary `Host` list and read results do not. PowerShell `Get-Content`
-supports reading named streams with `-Stream`, including `-Raw`, `-Tail` and
-error-action handling. Stream path syntax, stream handles and other stream
-commands are not yet modeled.
+the ordinary `Host` list and read results do not. PowerShell `Get-Content`,
+`Set-Content` and `Add-Content` support named streams with `-Stream`; writes
+require an existing owner. Appending accounts staged stream buffers, but text
+encoding allocations are not comprehensively accounted. Stream path syntax,
+stream handles and other stream commands are not yet modeled.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

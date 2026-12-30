@@ -59,34 +59,42 @@ impl PowerShellEmulator {
                         TextEncoding::Utf8
                     },
                 );
-                let result = (|| {
-                    let include_preamble = if append {
-                        append_needs_preamble(host, &target.path, depth)?
+                let stream = named_or_positional(arguments, &["-stream"], usize::MAX)
+                    .map(|expression| self.eval_content_path(parser, expression, host, depth))
+                    .transpose()?;
+                let result = if let Some(name) = stream {
+                    if command == "out-file" {
+                        Err(HostError::UnsupportedOperation)
                     } else {
-                        true
-                    };
-                    let bytes = encode_text(&text, encoding, include_preamble);
-                    host.write_file(&target.path, &bytes, append, Engine::PowerShell, depth)
-                })();
-                match result {
-                    Ok(()) => {}
-                    Err(HostError::NotFound) => self.file_operation_error(
-                        format!("{command}: path not found: {}", target.path),
-                        arguments,
-                        host,
-                        depth,
-                    )?,
-                    Err(HostError::NotDirectory) => self.file_operation_error(
-                        format!(
-                            "{command}: path component is not a directory: {}",
-                            target.path
-                        ),
-                        arguments,
-                        host,
-                        depth,
-                    )?,
-                    Err(error) => return Err(error.into()),
-                }
+                        write_content_stream(
+                            host,
+                            &target.path,
+                            &name,
+                            &text,
+                            encoding,
+                            append,
+                            depth,
+                        )
+                    }
+                } else {
+                    (|| {
+                        let include_preamble = if append {
+                            append_needs_preamble(host, &target.path, depth)?
+                        } else {
+                            true
+                        };
+                        let bytes = encode_text(&text, encoding, include_preamble);
+                        host.write_file(&target.path, &bytes, append, Engine::PowerShell, depth)
+                    })()
+                };
+                self.handle_content_write_result(
+                    result,
+                    command,
+                    &target.path,
+                    arguments,
+                    host,
+                    depth,
+                )?;
                 Ok(ContentDispatch::Handled(Some(Value::Null)))
             }
             "get-content" => {
@@ -100,28 +108,7 @@ impl PowerShellEmulator {
                 let (bytes, _reservation) =
                     content.map_or((None, None), |(bytes, guard)| (Some(bytes), guard));
                 let value = bytes.map_or(Value::Null, |bytes| {
-                    let encoding = explicit_encoding
-                        .map(|value| parse_encoding(Some(value), TextEncoding::Utf8));
-                    let text = decode_text(&bytes, encoding);
-                    if find_switch(arguments, "-raw").is_some() {
-                        return Value::String(text);
-                    }
-                    let mut records = if let Some(delimiter) =
-                        named_or_positional(arguments, &["-delimiter"], usize::MAX)
-                    {
-                        let delimiter = delimiter.trim_matches(['\'', '"']);
-                        split_with_delimiter(&text, delimiter)
-                    } else {
-                        text.lines().map(str::to_owned).collect()
-                    };
-                    if let Some(total) = numeric_argument(arguments, "-totalcount") {
-                        records.truncate(total);
-                    }
-                    if let Some(tail) = numeric_argument(arguments, "-tail") {
-                        let start = records.len().saturating_sub(tail);
-                        records = records.split_off(start);
-                    }
-                    Value::Array(records.into_iter().map(Value::String).collect())
+                    content_value(&bytes, explicit_encoding, arguments)
                 });
                 Ok(ContentDispatch::Handled(Some(value)))
             }
@@ -275,6 +262,34 @@ impl PowerShellEmulator {
         }
         Ok(())
     }
+
+    fn handle_content_write_result(
+        &mut self,
+        result: Result<(), HostError>,
+        command: &str,
+        path: &str,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(), PowerShellError> {
+        let reason = match result {
+            Ok(()) => return Ok(()),
+            Err(HostError::NotFound) => "path not found",
+            Err(HostError::AccessDenied) => "access denied",
+            Err(HostError::NotDirectory) => "path component is not a directory",
+            Err(HostError::InvalidAlternateStreamName) => "invalid stream name",
+            Err(HostError::UnsupportedPlatform | HostError::UnsupportedOperation) => {
+                "named streams unsupported"
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.file_operation_error(
+            format!("{command}: {reason}: {path}"),
+            arguments,
+            host,
+            depth,
+        )
+    }
 }
 
 fn append_needs_preamble(host: &mut dyn Host, path: &str, depth: usize) -> Result<bool, HostError> {
@@ -285,6 +300,122 @@ fn append_needs_preamble(host: &mut dyn Host, path: &str, depth: usize) -> Resul
         }
         Err(error) => Err(error),
     }
+}
+
+fn content_value(bytes: &[u8], explicit_encoding: Option<&str>, arguments: &[String]) -> Value {
+    let encoding = explicit_encoding.map(|value| parse_encoding(Some(value), TextEncoding::Utf8));
+    let text = decode_text(bytes, encoding);
+    if find_switch(arguments, "-raw").is_some() {
+        return Value::String(text);
+    }
+    let mut records =
+        if let Some(delimiter) = named_or_positional(arguments, &["-delimiter"], usize::MAX) {
+            split_with_delimiter(&text, delimiter.trim_matches(['\'', '"']))
+        } else {
+            text.lines().map(str::to_owned).collect()
+        };
+    if let Some(total) = numeric_argument(arguments, "-totalcount") {
+        records.truncate(total);
+    }
+    if let Some(tail) = numeric_argument(arguments, "-tail") {
+        records = records.split_off(records.len().saturating_sub(tail));
+    }
+    Value::Array(records.into_iter().map(Value::String).collect())
+}
+
+fn write_content_stream(
+    host: &mut dyn Host,
+    path: &str,
+    name: &str,
+    text: &str,
+    encoding: TextEncoding,
+    append: bool,
+    depth: usize,
+) -> Result<(), HostError> {
+    let (mut previous, mut previous_reservation) = if append {
+        host.read_alternate_stream_reserved(path, name, depth)?
+            .unwrap_or_default()
+    } else {
+        (Vec::new(), None)
+    };
+    let bytes = encode_text(text, encoding, !append || previous.is_empty());
+    let _bytes_reservation = reserve_stream_memory(host, bytes.capacity(), depth)?;
+    if !append {
+        return host
+            .set_alternate_stream(path, name, &bytes, Engine::PowerShell, depth)?
+            .then_some(())
+            .ok_or(HostError::NotFound);
+    }
+    let length = previous
+        .len()
+        .checked_add(bytes.len())
+        .ok_or(HostError::DiskFull)?;
+    if length > host.limits().max_artifact_bytes {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "alternate stream exceeds artifact limit",
+        );
+        return Err(HostError::DiskFull);
+    }
+    if previous_reservation.is_none() {
+        previous_reservation = reserve_stream_memory(host, previous.capacity(), depth)?;
+    }
+    let old_capacity = previous.capacity();
+    let growth = length.saturating_sub(old_capacity);
+    if let Some(reservation) = &mut previous_reservation {
+        reservation.grow(growth).map_err(|_| {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "alternate stream write memory limit reached",
+            );
+            HostError::MemoryLimit
+        })?;
+    }
+    previous.try_reserve_exact(bytes.len()).map_err(|_| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "alternate stream write memory limit reached",
+        );
+        HostError::MemoryLimit
+    })?;
+    if let Some(reservation) = &mut previous_reservation {
+        reservation
+            .grow(previous.capacity().saturating_sub(old_capacity + growth))
+            .map_err(|_| {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "alternate stream write memory limit reached",
+                );
+                HostError::MemoryLimit
+            })?;
+    }
+    previous.extend_from_slice(&bytes);
+    host.set_alternate_stream(path, name, &previous, Engine::PowerShell, depth)?
+        .then_some(())
+        .ok_or(HostError::NotFound)
+}
+
+fn reserve_stream_memory(
+    host: &mut dyn Host,
+    bytes: usize,
+    depth: usize,
+) -> Result<Option<emulator_core::memory::MemoryReservation>, HostError> {
+    let result = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes))
+        .transpose();
+    result.map_err(|_| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "alternate stream write memory limit reached",
+        );
+        HostError::MemoryLimit
+    })
 }
 
 fn content_records(value: &Value, no_newline: bool) -> String {

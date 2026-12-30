@@ -75,6 +75,38 @@ fn powershell_get_content_reads_named_stream_through_runbox() {
     }));
 }
 
+#[test]
+fn powershell_content_writes_named_stream_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"default")
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Set-Content 'C:\file' -Stream data -Value first -NoNewline; Add-Content 'C:\file' -Stream data -Value second -NoNewline".into(),
+        ))
+        .unwrap();
+    let file = result
+        .snapshot
+        .virtual_files
+        .iter()
+        .find(|file| file.path == r"c:\file")
+        .unwrap();
+    assert_eq!(file.alternate_streams.len(), 1);
+    assert_eq!(
+        runbox
+            .host()
+            .artifact_content(file.alternate_streams[0].artifact_id)
+            .unwrap(),
+        Some(b"firstsecond".to_vec())
+    );
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\file"),
+        Some(&b"default"[..])
+    );
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

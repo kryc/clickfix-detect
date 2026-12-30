@@ -79,6 +79,166 @@ fn get_content_reports_unsupported_and_invalid_named_streams() {
 }
 
 #[test]
+fn set_and_add_content_write_named_stream_without_changing_default_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"default").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"$name = 'Data'; Set-Content -Stream $name -Path 'C:\file' -Value 'left' -NoNewline; Add-Content -Path 'C:\file' -Stream data -Value 'right' -NoNewline",
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "DATA").unwrap(),
+        Some(b"leftright".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"default"[..]));
+}
+
+#[test]
+fn named_stream_writes_report_missing_owners_without_creating_files() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"try { Set-Content -Path 'C:\missing' -Stream name -Value data -ErrorAction Stop } catch { Write-Output 'caught' }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+    assert_eq!(host.virtual_file(r"C:\missing"), None);
+}
+
+#[test]
+fn named_stream_writes_preserve_encoding_and_honor_access_errors() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"default").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Set-Content 'C:\file' -Stream name -Value left -Encoding UTF8 -NoNewline; Add-Content 'C:\file' -Stream name -Value right -Encoding UTF8 -NoNewline",
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"\xef\xbb\xbfleftright".to_vec())
+    );
+    host.set_virtual_file_attributes(
+        r"C:\file",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Set-Content 'C:\file' -Stream name -Value changed; Write-Output after"
+        ),
+        Some(Value::String("after".into()))
+    );
+    assert!(emulator
+        .drain_stderr()
+        .iter()
+        .any(|entry| entry.contains("access denied")));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"\xef\xbb\xbfleftright".to_vec())
+    );
+}
+
+#[test]
+fn named_stream_append_rejects_insufficient_memory_without_mutation() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(160),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "name",
+        &[b'a'; 48],
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator.emulate(
+        &format!(
+            "Add-Content 'C:\\file' -Stream name -Value '{}' -NoNewline",
+            "b".repeat(48)
+        ),
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(powershell_emulator::PowerShellError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(vec![b'a'; 48])
+    );
+}
+
+#[test]
+fn named_stream_write_limits_and_unsupported_commands_preserve_files() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 5,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "name",
+        b"1234",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert!(matches!(
+        emulator.emulate(
+            r"Add-Content 'C:\file' -Stream name -Value xx -NoNewline",
+            &mut host,
+            0
+        ),
+        Err(powershell_emulator::PowerShellError::Host(
+            emulator_core::HostError::DiskFull
+        ))
+    ));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"1234".to_vec())
+    );
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"try { Out-File -FilePath 'C:\file' -Stream name -InputObject value -ErrorAction Stop } catch { Write-Output caught }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    let mut linux = VirtualHost::linux(AnalysisLimits::default());
+    linux.add_virtual_file("/tmp/file", b"base").unwrap();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut linux,
+            "try { Set-Content '/tmp/file' -Stream name -Value value -ErrorAction Stop } catch { Write-Output caught }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+    assert_eq!(linux.virtual_file("/tmp/file"), Some(&b"base"[..]));
+}
+
+#[test]
 fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"\\Server\Share\Folder")
