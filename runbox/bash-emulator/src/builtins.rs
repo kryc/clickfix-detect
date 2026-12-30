@@ -137,46 +137,89 @@ pub(crate) fn execute(
 }
 
 fn umask(arguments: &[String], host: &mut dyn Host, depth: usize) -> CommandOutput {
-    let mask = host.creation_umask().unwrap_or(0o022);
-    match arguments {
-        [] => line(format!("{mask:04o}")),
-        [option] if option == "-p" => line(format!("umask {mask:04o}")),
-        [option] if option == "-S" => {
-            let mode = 0o777 & !mask;
-            let permissions = |shift: u32| {
-                let bits: u16 = mode >> shift;
-                format!(
-                    "{}{}{}",
-                    if bits & 4 != 0 { "r" } else { "" },
-                    if bits & 2 != 0 { "w" } else { "" },
-                    if bits & 1 != 0 { "x" } else { "" }
-                )
-            };
-            line(format!(
-                "u={},g={},o={}",
-                permissions(6),
-                permissions(3),
-                permissions(0)
-            ))
-        }
-        [value] if value.bytes().all(|byte| byte.is_ascii_digit()) => {
-            let Ok(mask) = u16::from_str_radix(value, 8) else {
-                return failure(format!("umask: invalid octal number: {value}"));
-            };
-            if mask > 0o777 {
-                return failure(format!("umask: invalid octal number: {value}"));
+    let mut mask = host.creation_umask().unwrap_or(0o022);
+    let mut symbolic = false;
+    let mut reusable = false;
+    let mut options = true;
+    let mut value = None;
+    for argument in arguments {
+        if options && argument == "--" {
+            options = false;
+        } else if options && argument.starts_with('-') && argument.len() > 1 {
+            for option in argument[1..].chars() {
+                match option {
+                    'S' => symbolic = true,
+                    'p' => reusable = true,
+                    _ => return failure(format!("umask: invalid option: -{option}")),
+                }
             }
-            if !host.set_creation_umask(mask) {
-                host.unsupported(Engine::Bash, depth, "changing umask is unavailable");
-                return failure("umask: changing umask is unavailable");
-            }
-            success()
-        }
-        _ => {
-            host.unsupported(Engine::Bash, depth, "symbolic umask is not modeled");
-            failure("umask: unsupported arguments")
+        } else {
+            value = Some(argument.as_str());
+            break;
         }
     }
+    if let Some(value) = value {
+        let next = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+            u16::from_str_radix(value, 8)
+                .ok()
+                .filter(|next| *next <= 0o777)
+        } else {
+            symbolic_umask(mask, value)
+        };
+        let Some(next) = next else {
+            return failure(format!("umask: invalid mode: {value}"));
+        };
+        if !host.set_creation_umask(next) {
+            host.unsupported(Engine::Bash, depth, "changing umask is unavailable");
+            return failure("umask: changing umask is unavailable");
+        }
+        mask = next;
+        if !symbolic {
+            return success();
+        }
+        reusable = false;
+    }
+    if symbolic {
+        let mode = 0o777 & !mask;
+        let permissions = |shift: u32| {
+            let bits: u16 = mode >> shift;
+            format!(
+                "{}{}{}",
+                if bits & 4 != 0 { "r" } else { "" },
+                if bits & 2 != 0 { "w" } else { "" },
+                if bits & 1 != 0 { "x" } else { "" }
+            )
+        };
+        line(format!(
+            "{}u={},g={},o={}",
+            if reusable { "umask -S " } else { "" },
+            permissions(6),
+            permissions(3),
+            permissions(0)
+        ))
+    } else {
+        line(format!(
+            "{}{mask:04o}",
+            if reusable { "umask " } else { "" }
+        ))
+    }
+}
+
+fn symbolic_umask(mask: u16, specification: &str) -> Option<u16> {
+    for clause in specification.split(',') {
+        let bytes = clause.as_bytes();
+        let operator = bytes
+            .iter()
+            .position(|byte| !matches!(byte, b'u' | b'g' | b'o' | b'a'))?;
+        if !matches!(bytes[operator], b'+' | b'-' | b'=')
+            || !bytes[operator + 1..]
+                .iter()
+                .all(|byte| matches!(byte, b'r' | b'w' | b'x'))
+        {
+            return None;
+        }
+    }
+    emulator_core::permissions::apply_mode(0o777 & !mask, specification).map(|mode| 0o777 & !mode)
 }
 
 /// Whether a builtin reads its standard input to the end.

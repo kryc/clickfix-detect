@@ -784,12 +784,35 @@ fn umask_reports_and_validates_numeric_values() {
         .emulate("umask 0027; umask; umask -p; umask -S", &mut host, 0)
         .unwrap();
     assert_eq!(result.stdout, ["0027", "umask 0027", "u=rwx,g=rx,o="]);
-    for argument in ["888", "1000", "u=rwx"] {
+    for argument in ["888", "1000"] {
         let result = bash
             .emulate(&format!("umask {argument}"), &mut host, 0)
             .unwrap();
         assert_ne!(result.exit_code, 0);
         assert_eq!(host.creation_umask(), Some(0o027));
+    }
+}
+
+#[test]
+fn symbolic_umask_changes_permissions_and_rejects_invalid_modes_atomically() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut bash = BashEmulator::new();
+    let result = bash
+        .emulate(
+            "umask 022; umask u=rwx,g=rx,o=; umask -p -S; umask -- -w; umask; umask +x; umask; touch /tmp/symbolic",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, ["umask -S u=rwx,g=rx,o=", "0227", "0226"]);
+    assert_eq!(host.virtual_file_mode("/tmp/symbolic"), Some(0o440));
+    for mode in ["u=rwx,g=z", "u=g", "u+r-w", "u+X", "u+s", "u=r,"] {
+        let result = bash
+            .emulate(&format!("umask {mode}"), &mut host, 0)
+            .unwrap();
+        assert_ne!(result.exit_code, 0, "{mode}");
+        assert_eq!(host.creation_umask(), Some(0o226), "{mode}");
     }
 }
 

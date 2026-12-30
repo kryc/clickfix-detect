@@ -6,8 +6,21 @@ mod redirected_groups;
 
 #[test]
 fn shell_umasks_are_isolated_across_processes_groups_and_pipelines() {
-    let script = "umask 077; (umask 002; touch /tmp/sub; bash -c 'touch /tmp/child'); echo x | (umask 027; touch /tmp/stage); umask 002 | cat; touch /tmp/parent; chmod 000 /tmp/parent; command /usr/bin/chmod +rw /tmp/parent";
-    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+    for (macos, scheduled, symbolic) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
+        (false, true, true),
+        (true, false, true),
+        (true, true, true),
+    ] {
+        let script = if symbolic {
+            "umask u=rwx,g=,o=; (umask a=rwx,o-w; touch /tmp/sub; bash -c 'touch /tmp/child'); echo x | (umask u=rwx,g=rx,o=; touch /tmp/stage); umask a=rwx,o-w | cat; touch /tmp/parent; chmod 000 /tmp/parent; command /usr/bin/chmod +rw /tmp/parent"
+        } else {
+            "umask 077; (umask 002; touch /tmp/sub; bash -c 'touch /tmp/child'); echo x | (umask 027; touch /tmp/stage); umask 002 | cat; touch /tmp/parent; chmod 000 /tmp/parent; command /usr/bin/chmod +rw /tmp/parent"
+        };
         let mut runbox = if macos {
             Runbox::new_macos(AnalysisLimits::default())
         } else {

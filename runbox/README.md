@@ -78,7 +78,8 @@ clones; allocations inside nested arrays and maps remain unaccounted.
 Symbolic `chmod` clauses without a class use the current process umask;
 assignment clears existing permissions before applying the mask. Runbox carries
 the mask in process handoffs and applies it to virtual content and directory
-creation. Bash supports numeric `umask` changes; symbolic changes are unmodeled.
+creation. Bash supports numeric and symbolic `umask` changes, including `-S`
+and reusable `-p` output.
 On Linux, `chmod` preserves directory setuid/setgid bits unless the mode
 explicitly specifies them, and evaluates conditional execute against the mode
 at each action. macOS uses the original mode for conditional execute.
