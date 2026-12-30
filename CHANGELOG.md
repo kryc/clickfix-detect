@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Avoid reading redirected Bash input when modeled text utilities use only file operands.
+
 - Avoid reading redirected input for additional non-reading Bash builtins.
 
 - Preserve literal PowerShell split and replace patterns containing isolated UTF-16 surrogates.

@@ -7,6 +7,7 @@ use std::io::Write;
 fn nonreading_builtins_open_redirected_input_without_reading_it() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/input", b"line\n").unwrap();
+    host.add_virtual_file("/tmp/other", b"line\n").unwrap();
     let times = emulator_core::VirtualTimestamps {
         created_millis: 10,
         modified_millis: 11,
@@ -21,6 +22,11 @@ fn nonreading_builtins_open_redirected_input_without_reading_it() {
         "pwd",
         "test -e /tmp/input",
         "mkdir /tmp/new",
+        "cat /tmp/other",
+        "cat -- /tmp/other",
+        "grep line /tmp/other",
+        "grep -m 1 line /tmp/other",
+        "base64 /tmp/other",
     ] {
         host.set_virtual_file_timestamps("/tmp/input", times)
             .unwrap();
@@ -43,13 +49,23 @@ fn nonreading_builtins_open_redirected_input_without_reading_it() {
     assert_eq!(result.stdout, ["line"]);
     assert_ne!(host.virtual_file_timestamps("/tmp/input"), Some(times));
 
-    for command in ["cat", "eval 'read value; echo \"$value\"'"] {
+    for command in [
+        "cat",
+        "cat - /tmp/other",
+        "cat -- - /tmp/other",
+        "eval 'read value; echo \"$value\"'",
+    ] {
         host.set_virtual_file_timestamps("/tmp/input", times)
             .unwrap();
         let result = BashEmulator::new()
             .emulate(&format!("{command} < /tmp/input"), &mut host, 0)
             .unwrap();
-        assert_eq!(result.stdout, ["line"], "{command}");
+        let expected = if command.starts_with("cat ") {
+            vec!["line", "line"]
+        } else {
+            vec!["line"]
+        };
+        assert_eq!(result.stdout, expected, "{command}");
         assert_ne!(host.virtual_file_timestamps("/tmp/input"), Some(times));
     }
 

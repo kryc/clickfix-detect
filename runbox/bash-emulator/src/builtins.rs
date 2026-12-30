@@ -225,7 +225,7 @@ fn symbolic_umask(mask: u16, specification: &str) -> Option<u16> {
     emulator_core::permissions::apply_mode(0o777 & !mask, specification).map(|mode| 0o777 & !mode)
 }
 
-pub(crate) fn ignores_stdin(name: &str) -> bool {
+pub(crate) fn ignores_stdin(name: &str, arguments: &[String]) -> bool {
     matches!(
         name,
         ":" | "true"
@@ -263,7 +263,10 @@ pub(crate) fn ignores_stdin(name: &str) -> bool {
             | "readonly"
             | "type"
             | "umask"
-    )
+    ) || matches!(
+        name,
+        "cat" | "base64" | "gzip" | "gunzip" | "grep" | "head" | "tail" | "sort" | "uniq" | "wc"
+    ) && !consumes_stdin(name, arguments)
 }
 
 /// Whether a builtin reads its standard input to the end.

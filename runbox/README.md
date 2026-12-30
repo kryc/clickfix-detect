@@ -194,7 +194,8 @@ When the host supports read leases, Bash builtins that do not consume stdin,
 including `echo`, `printf`, `test`, and filesystem utilities, open input
 redirections without reading their contents. Function overrides and builtins
 that can execute other commands retain normal input handling. Denied input
-opens are still recorded.
+opens are still recorded. Modeled text utilities also skip reading stdin when
+their operands select files only.
 `cat` may have an optional literal `--` followed by any number of literal `-`
 operands, and optional stdout- and stderr-file
 redirections, including stderr-only redirection. Destinations
