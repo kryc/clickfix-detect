@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Keep assignment-only invoked PowerShell scripts silent.
 - Propagate Bash metadata fallback read limits from custom hosts.
 - Preserve invoked command results when target or argument evaluation writes output.
 - Propagate source read resource errors from modeled copy utilities.

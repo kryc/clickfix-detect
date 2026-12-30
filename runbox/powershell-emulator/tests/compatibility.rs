@@ -2007,6 +2007,36 @@ fn invoke_expression_does_not_duplicate_output() {
 }
 
 #[test]
+fn invoked_scripts_do_not_emit_assignment_results() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/assignment", b"$value = 1")
+        .unwrap();
+    host.add_virtual_file("/tmp/output-and-assignment", b"'one'; $value = 1")
+        .unwrap();
+    for script in [
+        "Invoke-Expression '$value = 1'; 'after'",
+        "iex '$value = 1' | ForEach-Object { 'unexpected' }; 'after'",
+        "& '/tmp/assignment'; 'after'",
+        "& '/tmp/assignment' | ForEach-Object { 'unexpected' }; 'after'",
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["after"], "{script}");
+    }
+    for script in [
+        r#"iex "'one'; $value = 1""#,
+        "& '/tmp/output-and-assignment'",
+        "& '/tmp/output-and-assignment' | ForEach-Object { $_ }",
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["one"], "{script}");
+    }
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_count_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::FileOptions::default();

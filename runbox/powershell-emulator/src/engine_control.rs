@@ -79,6 +79,19 @@ impl PowerShellEmulator {
         self.execute_script(&parser, parser.source(), host, depth)
     }
 
+    pub(crate) fn execute_invoked_source(
+        &mut self,
+        script: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<Value>, PowerShellError> {
+        let output_start = self.emitted_values.len();
+        let result = self.execute_source(script, host, depth)?;
+        Ok((self.emitted_values.len() > output_start)
+            .then_some(result)
+            .flatten())
+    }
+
     pub(crate) fn execute_script(
         &mut self,
         parser: &ParsedSource,
@@ -383,7 +396,7 @@ impl PowerShellEmulator {
         let output_start = self.emitted_values.len();
         let stdout_start = self.stdout.len();
         let value = self.execute_invocation_target(
-            target_text,
+            &target_text,
             evaluated_arguments,
             dot_source,
             host,
@@ -394,13 +407,13 @@ impl PowerShellEmulator {
 
     fn execute_invocation_target(
         &mut self,
-        target_text: String,
+        target_text: &str,
         evaluated_arguments: Vec<String>,
         dot_source: bool,
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
-        if looks_like_script(&target_text) {
+        if looks_like_script(target_text) {
             host.add_artifact(
                 ArtifactKind::Script,
                 "invoked-powershell.ps1",
@@ -409,9 +422,9 @@ impl PowerShellEmulator {
                 depth,
             );
             host.check_analysis_limit()?;
-            return self.execute_source(&target_text, host, depth + 1);
+            return self.execute_invoked_source(target_text, host, depth + 1);
         }
-        let expanded_command = std::iter::once(target_text.clone())
+        let expanded_command = std::iter::once(target_text.to_owned())
             .chain(
                 evaluated_arguments
                     .iter()
@@ -429,8 +442,8 @@ impl PowerShellEmulator {
                 depth + 1,
             );
         }
-        if let Some(bytes) = read_optional_file(host, &target_text, depth)? {
-            return self.execute_source(&decode_utf8(&bytes), host, depth + 1);
+        if let Some(bytes) = read_optional_file(host, target_text, depth)? {
+            return self.execute_invoked_source(&decode_utf8(&bytes), host, depth + 1);
         }
         let origin = if dot_source {
             "PowerShell dot-source operator"
@@ -439,7 +452,7 @@ impl PowerShellEmulator {
         };
         Ok(Some(
             match self.request_process_with_stdin(
-                &target_text,
+                target_text,
                 evaluated_arguments,
                 origin,
                 host,

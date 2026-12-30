@@ -302,7 +302,7 @@ impl PowerShellEmulator {
                     )
                     .with_data("script", limited(&script, 1_024)),
                 );
-                self.execute_source(&script, host, depth + 1)
+                self.execute_invoked_source(&script, host, depth + 1)
             }
             "invoke-webrequest" | "iwr" | "invoke-restmethod" | "irm" => {
                 let uri_expression =

@@ -402,7 +402,8 @@ PowerShell script invocation and `switch -File` also propagate virtual-file
 read resource errors.
 Invoked virtual scripts and `Invoke-Expression` emit their output once,
 including when nested. Output produced while evaluating an invocation target
-or argument does not suppress the invoked command's own result.
+or argument does not suppress the invoked command's own result; assignments
+inside invoked scripts do not create pipeline output.
 PowerShell scripts read from stdin also count their decoded text against it.
 PowerShell `-File` script text shares the budget with inherited stdin.
 PowerShell `-Command` text is also accounted alongside inherited stdin.
