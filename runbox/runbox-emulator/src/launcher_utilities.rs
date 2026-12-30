@@ -275,17 +275,20 @@ impl Runbox {
         {
             let name = file.rsplit('\\').next().unwrap_or(&file);
             let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
-            let bytes = self
-                .host
-                .read_file(&file, Engine::Runbox, intent.depth)
-                .unwrap_or_default();
+            let size = match self.host.virtual_file_size(&file) {
+                Some(size) => size,
+                None => self
+                    .host
+                    .try_read_file(&file, Engine::Runbox, intent.depth)?
+                    .map_or(0, |bytes| bytes.len()),
+            };
             let command = replace_forfiles_variables(
                 command.trim_matches('"'),
                 &file,
                 name,
                 stem,
                 extension,
-                bytes.len(),
+                size,
             );
             self.dispatch_command_line(&command, intent.depth + 1, "forfiles /C")?;
             matched += 1;

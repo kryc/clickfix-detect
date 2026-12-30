@@ -896,6 +896,31 @@ fn forfiles_substitutes_virtual_file_metadata() {
 }
 
 #[test]
+fn forfiles_reads_file_size_without_materializing_contents() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Temp\large.txt", &vec![b'x'; 4096])
+        .unwrap();
+
+    let result = runbox
+        .emulate(RunboxInput::RawCommand(
+            r#"forfiles.exe /P C:\Temp /M *.txt /C "cmd.exe /c echo @fsize""#.into(),
+        ))
+        .unwrap();
+
+    assert!(result
+        .snapshot
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::Output && event.message == "4096"));
+    assert_eq!(result.snapshot.limits_reached, 0);
+}
+
+#[test]
 fn installutil_and_control_only_inspect_virtual_pe_files() {
     let mut runbox = Runbox::default();
     runbox

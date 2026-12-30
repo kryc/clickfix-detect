@@ -375,6 +375,8 @@ Modeled MSBuild propagates project-file read failures instead of reporting them
 as missing files.
 Modeled CMSTP propagates profile-file read failures instead of reporting them
 as missing files.
+Modeled `forfiles` substitutes file sizes from metadata without reading file
+contents.
 The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
 Its `cat` model reads `-` operands from stdin in operand order. Base64 tracks
