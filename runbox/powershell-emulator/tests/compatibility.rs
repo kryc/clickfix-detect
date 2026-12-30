@@ -2858,6 +2858,60 @@ fn byte_concatenation_respects_accounted_memory_limit() {
 }
 
 #[test]
+fn string_padding_respects_accounted_memory_limit() {
+    for (script, limit, expected) in [
+        ("'abc'.PadLeft(5, '.')", 4, None),
+        ("'abc'.PadLeft(5, '.')", 5, Some("..abc")),
+        ("'abc'.PadRight(5, '.')", 4, None),
+        ("'abc'.PadRight(5, '.')", 5, Some("abc..")),
+        ("'a'.PadLeft(3, 'é')", 4, None),
+        ("'a'.PadLeft(3, 'é')", 5, Some("ééa")),
+        ("'abc'.PadRight(2, '.')", 3, Some("abc")),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate(script, &mut host, 0);
+        if let Some(expected) = expected {
+            assert!(matches!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::String(value)) if value == expected
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(powershell_emulator::PowerShellError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+
+        for (width, succeeds) in [(5, true), (6, false), (i64::MAX, false)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_artifact_bytes: 5,
+                ..AnalysisLimits::default()
+            });
+            let result = PowerShellEmulator::new().emulate(
+                &format!("'abc'.PadLeft({width}, '.')"),
+                &mut host,
+                0,
+            );
+            if succeeds {
+                assert!(matches!(
+                    result.unwrap().last_value,
+                    Some(powershell_emulator::Value::String(value)) if value == "..abc"
+                ));
+            } else {
+                assert!(result.is_err());
+                assert!(host.snapshot().limits_reached > 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn string_concatenation_respects_accounted_memory_limit() {
     for (script, limit, succeeds) in [
         ("'abc' + 'def'", 5, false),

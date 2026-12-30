@@ -75,6 +75,8 @@ when the host provides file-size metadata. Access errors honor `-ErrorAction`.
 PowerShell string repetition and string-to-string or byte-array concatenation
 account their result allocations against the shared memory budget; retaining
 resulting values is not yet comprehensively accounted.
+PowerShell string padding also accounts its result allocation and rejects
+growth beyond the configured artifact-byte limit.
 Array concatenation accounts its result element storage and uses fallible growth.
 Array repetition also accounts nested arrays, map entries, strings and bytes;
 map node overhead and retained values remain unaccounted, and standard map node

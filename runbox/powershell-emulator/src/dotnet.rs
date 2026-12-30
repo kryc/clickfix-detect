@@ -13,7 +13,9 @@ use crate::transforms::{
     reverse_bytes, reverse_string, sha1_hash, sha256_hash,
 };
 use crate::{PowerShellEmulator, PowerShellError, Value};
-use emulator_core::{ArtifactKind, Engine, Host, NetworkIntent, NetworkRequest, NetworkResponse};
+use emulator_core::{
+    ArtifactKind, Engine, Host, HostError, NetworkIntent, NetworkRequest, NetworkResponse,
+};
 use regex::Regex;
 use std::collections::BTreeMap;
 
@@ -23,6 +25,56 @@ pub(crate) use filesystem::temporary_path;
 pub(crate) enum DotNetDispatch {
     NotHandled,
     Handled(Value),
+}
+
+fn pad_string(
+    value: &str,
+    width: usize,
+    fill: char,
+    left: bool,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let padding = width.saturating_sub(value.encode_utf16().count());
+    let size = padding
+        .checked_mul(fill.len_utf8())
+        .and_then(|bytes| bytes.checked_add(value.len()));
+    let Some(size) = size.filter(|size| padding == 0 || *size <= host.limits().max_artifact_bytes)
+    else {
+        host.record_resource_limit(Engine::PowerShell, depth, "string padding limit reached");
+        return Err(PowerShellError::Evaluation(
+            "string padding limit reached".into(),
+        ));
+    };
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(size))
+        .transpose();
+    let Ok(_reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string padding exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut output = String::new();
+    if output.try_reserve_exact(size).is_err() {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string padding allocation failed",
+        );
+        return Err(HostError::MemoryLimit.into());
+    }
+    if !left {
+        output.push_str(value);
+    }
+    output.extend(std::iter::repeat_n(fill, padding));
+    if left {
+        output.push_str(value);
+    }
+    Ok(Value::String(output))
 }
 
 pub(crate) fn webclient_response(
@@ -457,13 +509,7 @@ impl PowerShellEmulator {
                 let fill = args
                     .get(1)
                     .map_or(' ', |value| value.as_string().chars().next().unwrap_or(' '));
-                let padding = width.saturating_sub(value.encode_utf16().count());
-                let padding = std::iter::repeat_n(fill, padding).collect::<String>();
-                if method == "padleft" {
-                    Value::String(format!("{padding}{value}"))
-                } else {
-                    Value::String(format!("{value}{padding}"))
-                }
+                pad_string(value, width, fill, method == "padleft", host, depth)?
             }
             (Value::String(value), "reverse") => Value::String(reverse_string(value)),
             (Value::Array(values), "reverse") => {
