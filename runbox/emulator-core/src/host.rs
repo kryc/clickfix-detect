@@ -1,6 +1,6 @@
 use super::{
-    AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, Engine,
-    EnvironmentSnapshot, EventKind, HostError, HostPlatform, NetworkIntent, NetworkRequest,
+    AnalysisLimits, ArtifactKind, CausalEdge, CausalEntity, CausalRelation, CooperativeTask,
+    Engine, EnvironmentSnapshot, EventKind, HostError, HostPlatform, NetworkIntent, NetworkRequest,
     NetworkResponse, Observable, ProcessId, ProcessIntent, ProcessResult, ProcessState,
     ScriptSignatureInspection, TraceEvent, VirtualDirectoryAttributes, VirtualFileAttributes,
     VirtualReadHandle, VirtualReadLease, VirtualTime, VirtualTimestamps, VirtualVolume,
@@ -745,6 +745,22 @@ pub trait Host {
     /// Returns host resource-limit errors when registration fails.
     fn spawn_process(&mut self, intent: ProcessIntent) -> Result<Option<ProcessId>, HostError> {
         self.process_intent(intent)?;
+        Ok(None)
+    }
+
+    /// Spawn a resumable child task in the current execution context.
+    ///
+    /// Returns `None` without scheduling the task if the host or current
+    /// context does not support cooperative children.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource-limit or scheduler-state errors on failure.
+    fn spawn_task(
+        &mut self,
+        _intent: ProcessIntent,
+        _task: Box<dyn CooperativeTask>,
+    ) -> Result<Option<ProcessId>, HostError> {
         Ok(None)
     }
 

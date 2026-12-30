@@ -712,6 +712,14 @@ impl Host for Runbox {
         self.host.spawn_process(intent)
     }
 
+    fn spawn_task(
+        &mut self,
+        intent: ProcessIntent,
+        task: Box<dyn emulator_core::CooperativeTask>,
+    ) -> Result<Option<emulator_core::ProcessId>, HostError> {
+        self.spawn_cooperative_task(intent, task)
+    }
+
     fn process_state(&self, id: emulator_core::ProcessId) -> Option<emulator_core::ProcessState> {
         self.host.process_state(id)
     }
@@ -769,6 +777,7 @@ impl Runbox {
                     | HostError::ChildProcessLimit
                     | HostError::ProcessRecordLimit
                     | HostError::PipeLimit
+                    | HostError::SchedulerState
                     | HostError::EvidenceLimit
                     | HostError::OutputLimit
                     | HostError::MemoryLimit

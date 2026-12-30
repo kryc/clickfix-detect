@@ -423,3 +423,208 @@ fn cooperative_child_spawn_obeys_process_budget() {
     );
     assert!(runbox.run_next_process_slice().unwrap().is_none());
 }
+
+struct FileConsumer {
+    pipe: PipeReader,
+    output: Vec<u8>,
+}
+
+impl CooperativeTask for FileConsumer {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        let mut bytes = [0; 2];
+        match self.pipe.try_read(&mut bytes) {
+            PipeRead::Data(count) => self.output.extend_from_slice(&bytes[..count]),
+            PipeRead::Pending => {}
+            PipeRead::Eof => {
+                host.write_file("/tmp/task-pipe", &self.output, false, Engine::Runbox, 0)?;
+                return Ok(Some(ProcessResult::default()));
+            }
+        }
+        Ok(None)
+    }
+}
+
+struct PipelineParent {
+    children: Vec<ProcessId>,
+}
+
+impl CooperativeTask for PipelineParent {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        if self.children.is_empty() {
+            let (reader, writer) = host.create_pipe(2, Engine::Runbox, 0)?;
+            let producer = Producer {
+                pipe: writer,
+                data: b"a\0bcdef".to_vec(),
+                position: 0,
+            };
+            let consumer = FileConsumer {
+                pipe: reader,
+                output: Vec::new(),
+            };
+            self.children.push(
+                host.spawn_task(intent("producer"), Box::new(producer))?
+                    .unwrap(),
+            );
+            self.children.push(
+                host.spawn_task(intent("consumer"), Box::new(consumer))?
+                    .unwrap(),
+            );
+            return Ok(None);
+        }
+        if self
+            .children
+            .iter()
+            .all(|id| host.process_state(*id) == Some(ProcessState::Exited(0)))
+        {
+            return Ok(Some(ProcessResult {
+                stdout: host
+                    .try_read_file("/tmp/task-pipe", Engine::Runbox, 0)?
+                    .unwrap_or_default(),
+                ..ProcessResult::default()
+            }));
+        }
+        Ok(None)
+    }
+}
+
+#[test]
+fn parent_spawns_cooperative_pipeline_with_bounded_streaming() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        max_accounted_memory_bytes: Some(64),
+        ..AnalysisLimits::default()
+    });
+    let parent = runbox
+        .schedule_task(
+            intent("parent"),
+            PipelineParent {
+                children: Vec::new(),
+            },
+        )
+        .unwrap();
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if slice.id == parent {
+            result = slice.result.or(result);
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"a\0bcdef");
+    assert_eq!(runbox.host().processes().len(), 3);
+    for child in &runbox.host().processes()[1..] {
+        assert_eq!(child.parent, Some(parent));
+        assert_eq!(child.state, ProcessState::Exited(0));
+    }
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn rejected_second_pipeline_child_releases_pipe_and_preserves_first_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_child_processes: 2,
+        max_accounted_memory_bytes: Some(64),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .schedule_task(
+            intent("parent"),
+            PipelineParent {
+                children: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ChildProcessLimit
+        ))
+    ));
+    let child = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(child.result.unwrap().exit_code, 1);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        ProcessState::Interrupted
+    );
+    assert_eq!(runbox.host().processes()[1].state, ProcessState::Exited(1));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}
+
+struct BudgetParent {
+    child: Option<ProcessId>,
+    cancelled: Arc<AtomicUsize>,
+}
+
+impl CooperativeTask for BudgetParent {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        if self.child.is_none() {
+            let (_reader, writer) = host.create_pipe(1, Engine::Runbox, 0)?;
+            self.child = host.spawn_task(
+                intent("waiting-child"),
+                Box::new(Waiting {
+                    pipe: writer,
+                    cancelled: Arc::clone(&self.cancelled),
+                }),
+            )?;
+        }
+        Ok(None)
+    }
+}
+
+#[test]
+fn cooperative_children_share_the_parent_execution_budget() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_execution_steps: Some(3),
+        ..AnalysisLimits::default()
+    });
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    runbox
+        .schedule_task(
+            intent("parent"),
+            BudgetParent {
+                child: None,
+                cancelled: Arc::clone(&cancelled),
+            },
+        )
+        .unwrap();
+    for _ in 0..3 {
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            runbox.run_next_process_slice(),
+            Err(runbox_emulator::RunboxError::Host(
+                HostError::ExecutionStepLimit
+            ))
+        ));
+    }
+    assert_eq!(cancelled.load(Ordering::SeqCst), 1);
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .all(|record| record.state == ProcessState::Interrupted));
+}
+
+#[test]
+fn spawning_a_task_without_an_active_context_is_not_scheduled() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let (reader, writer) = runbox.create_pipe(1, Engine::Runbox, 0).unwrap();
+    assert!(runbox
+        .spawn_task(
+            intent("unsupported-context"),
+            Box::new(Waiting {
+                pipe: writer,
+                cancelled: Arc::new(AtomicUsize::new(0)),
+            }),
+        )
+        .unwrap()
+        .is_none());
+    assert!(runbox.host().processes().is_empty());
+    assert_eq!(reader.try_read(&mut [0; 1]), PipeRead::Eof);
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}

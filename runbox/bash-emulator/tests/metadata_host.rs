@@ -1,7 +1,8 @@
 use bash_emulator::{BashEmulator, BashError};
 use emulator_core::{
-    AnalysisLimits, ArtifactKind, CausalEdge, Engine, Host, HostError, HostPlatform, NetworkIntent,
-    Observable, ProcessIntent, ScriptSignatureInspection, TraceEvent, VirtualHost,
+    AnalysisLimits, ArtifactKind, CausalEdge, CooperativeTask, Engine, Host, HostError,
+    HostPlatform, NetworkIntent, Observable, ProcessIntent, ProcessResult,
+    ScriptSignatureInspection, TraceEvent, VirtualHost,
 };
 
 struct HostWithoutMetadata(VirtualHost);
@@ -84,6 +85,34 @@ fn default_spawn_process_queues_without_fabricating_an_identifier() {
     };
     assert!(host.spawn_process(intent).unwrap().is_none());
     assert_eq!(host.0.pop_process_intent().unwrap().program, "example");
+}
+
+struct UnsupportedTask;
+
+impl CooperativeTask for UnsupportedTask {
+    fn step(&mut self, _host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        unreachable!("unsupported task must not be scheduled")
+    }
+}
+
+#[test]
+fn default_spawn_task_reports_unsupported_without_queueing_a_process() {
+    let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits::default()));
+    let intent = ProcessIntent {
+        program: "example".into(),
+        args: Vec::new(),
+        command_line: "example".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    assert!(host
+        .spawn_task(intent, Box::new(UnsupportedTask))
+        .unwrap()
+        .is_none());
+    assert!(host.0.pop_process_intent().is_none());
 }
 
 #[test]

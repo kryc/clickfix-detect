@@ -65,7 +65,8 @@ pub use paths::{
     display_windows_path, normalize_path_for, normalize_posix_path, normalize_windows_path,
 };
 pub use process::{
-    ProcessHandoff, ProcessId, ProcessIntent, ProcessRecord, ProcessResult, ProcessState,
+    CooperativeTask, ProcessHandoff, ProcessId, ProcessIntent, ProcessRecord, ProcessResult,
+    ProcessState,
 };
 pub use profile::{
     AnalysisLimits, ClockSource, HostPlatform, RandomSource, RunboxProfile, VirtualTime,
@@ -249,6 +250,8 @@ pub enum HostError {
     ProcessRecordLimit,
     #[error("pipe buffer capacity limit reached")]
     PipeLimit,
+    #[error("invalid scheduler process state")]
+    SchedulerState,
     #[error("host randomness unavailable")]
     RandomUnavailable,
     #[error("evidence budget exhausted")]

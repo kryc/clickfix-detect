@@ -78,6 +78,8 @@ producers and consumers connected by these pipes. Tasks run round-robin with
 independent process environments and execution budgets; interruption calls
 their cleanup hook. `Host::spawn_process` returns an identifier when supported,
 allowing a task to observe child process state without blocking.
+`Host::spawn_task` can launch cooperative children within an outermost Runbox
+execution, preserving process parentage and sharing the execution budget.
 The Bash scheduler still executes pipeline stages sequentially; these pipe
 endpoints do not yet provide cooperative pipeline streaming.
 

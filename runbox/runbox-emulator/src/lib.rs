@@ -25,9 +25,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use windows_script_emulator::ScriptError;
 
+pub use emulator_core::CooperativeTask;
 pub use emulator_core::RunboxProfile;
 pub use extensions::CommandHandler;
-pub use scheduler::{CooperativeTask, ProcessSlice};
+pub use scheduler::ProcessSlice;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

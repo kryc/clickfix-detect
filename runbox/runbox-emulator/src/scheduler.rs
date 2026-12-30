@@ -7,23 +7,9 @@ use emulator_core::{
     SuspendedExecution, TraceEvent,
 };
 
-use crate::{BashError, CmdError, PowerShellError, Runbox, RunboxError, ScriptError};
-
-/// A resumable virtual process supplied by an embedder.
-pub trait CooperativeTask: Send {
-    /// Execute one bounded slice. Return `None` to yield.
-    ///
-    /// # Errors
-    ///
-    /// Returns host errors encountered while executing the slice.
-    fn step(
-        &mut self,
-        host: &mut dyn Host,
-    ) -> Result<Option<ProcessResult>, emulator_core::HostError>;
-
-    /// Release virtual resources when execution is interrupted.
-    fn cancel(&mut self, _host: &mut dyn Host) {}
-}
+use crate::{
+    BashError, CmdError, CooperativeTask, PowerShellError, Runbox, RunboxError, ScriptError,
+};
 
 /// The result of one scheduled process slice.
 #[derive(Debug)]
@@ -87,6 +73,34 @@ impl Scheduler {
 }
 
 impl Runbox {
+    pub(crate) fn spawn_cooperative_task(
+        &mut self,
+        intent: ProcessIntent,
+        mut task: Box<dyn CooperativeTask>,
+    ) -> Result<Option<ProcessId>, emulator_core::HostError> {
+        let Some(scope) = self.host.fork_execution_scope() else {
+            return Ok(None);
+        };
+        let id = self.host.register_process_request(&intent)?;
+        if !self.host.begin_process(id) {
+            task.cancel(self);
+            return Err(emulator_core::HostError::SchedulerState);
+        }
+        if !self.host.suspend_process(id) {
+            task.cancel(self);
+            self.host.finish_process(id, None);
+            return Err(emulator_core::HostError::SchedulerState);
+        }
+        self.scheduler.suspended.push_back(SuspendedProcess {
+            id,
+            intent,
+            execution: ScheduledExecution::Task(task),
+            frame: ProcessResult::default(),
+            scope,
+        });
+        Ok(Some(id))
+    }
+
     /// Register a resumable virtual process for round-robin scheduling.
     ///
     /// Tasks can exchange data through host-created byte pipes. Each slice

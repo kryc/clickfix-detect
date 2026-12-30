@@ -5,6 +5,19 @@ use crate::{
     ObservableKind, TraceEvent, VirtualHost,
 };
 
+/// A resumable virtual process supplied by an embedder.
+pub trait CooperativeTask: Send {
+    /// Execute one bounded slice. Return `None` to yield.
+    ///
+    /// # Errors
+    ///
+    /// Returns host errors encountered while executing the slice.
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError>;
+
+    /// Release virtual resources when execution is interrupted.
+    fn cancel(&mut self, _host: &mut dyn Host) {}
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessIntent {
     pub program: String,

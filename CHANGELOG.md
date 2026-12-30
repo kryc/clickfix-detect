@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Let cooperative tasks spawn streaming child tasks in their process tree.
 - Expose child process identifiers for cooperative launches and waits.
 - Propagate pipe-capacity limits through synchronous process dispatch.
 - Schedule resumable virtual tasks that can stream through bounded byte pipes.
