@@ -1,7 +1,77 @@
-use crate::VirtualHost;
+use crate::{
+    display_path_for, normalize_path_for, normalize_posix_path, HostPlatform, VirtualDirectory,
+    VirtualDirectoryAttributes, VirtualFile, VirtualFileId, VirtualHost, VirtualTimestamps,
+};
 use std::collections::BTreeMap;
 
 impl VirtualHost {
+    pub(super) fn baseline_directories(
+        platform: HostPlatform,
+        paths: Vec<&str>,
+        baseline_time: i64,
+    ) -> BTreeMap<String, VirtualDirectory> {
+        paths
+            .into_iter()
+            .map(|path| {
+                (
+                    normalize_path_for(platform, path),
+                    VirtualDirectory {
+                        baseline: true,
+                        display_path: display_path_for(platform, path),
+                        attributes: VirtualDirectoryAttributes::default(),
+                        extended_attributes: BTreeMap::new(),
+                        posix_mode: 0o755,
+                        timestamps: VirtualTimestamps::at(baseline_time),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn baseline_files(
+        platform: HostPlatform,
+        paths: Vec<&str>,
+        baseline_time: i64,
+    ) -> (BTreeMap<String, VirtualFile>, u64) {
+        let mut next_file_id = 1_u64;
+        let mut files: BTreeMap<String, VirtualFile> = paths
+            .into_iter()
+            .map(|path| {
+                let id = VirtualFileId(next_file_id);
+                next_file_id += 1;
+                (
+                    normalize_path_for(platform, path),
+                    VirtualFile::new(
+                        id,
+                        Vec::new(),
+                        true,
+                        true,
+                        display_path_for(platform, path),
+                        baseline_time,
+                    ),
+                )
+            })
+            .collect();
+        if platform == HostPlatform::Linux {
+            for (path, bytes) in Self::linux_baseline_files() {
+                let id = VirtualFileId(next_file_id);
+                next_file_id += 1;
+                files.insert(
+                    normalize_posix_path(path),
+                    VirtualFile::new(
+                        id,
+                        bytes.as_bytes().to_vec(),
+                        false,
+                        true,
+                        path.into(),
+                        baseline_time,
+                    ),
+                );
+            }
+        }
+        (files, next_file_id)
+    }
+
     #[must_use]
     pub fn windows_11_directories() -> Vec<&'static str> {
         vec![

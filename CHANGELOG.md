@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Extract baseline platform file and directory initialization.
+
 - Stream supported Bash pipelines into cat with literal end-of-options arguments.
 
 - Extract virtual execution scope lifecycle into a focused module.

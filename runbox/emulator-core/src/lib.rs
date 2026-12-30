@@ -261,63 +261,13 @@ impl VirtualHost {
             HostPlatform::Linux => Self::linux_executables(),
         };
         let baseline_time = VirtualTime::deterministic().unix_millis;
-        let directories: BTreeMap<String, VirtualDirectory> = directory_paths
-            .into_iter()
-            .map(|path| {
-                (
-                    normalize_path_for(platform, path),
-                    VirtualDirectory {
-                        baseline: true,
-                        display_path: display_path_for(platform, path),
-                        attributes: VirtualDirectoryAttributes::default(),
-                        extended_attributes: BTreeMap::new(),
-                        posix_mode: 0o755,
-                        timestamps: VirtualTimestamps::at(baseline_time),
-                    },
-                )
-            })
-            .collect();
+        let directories = Self::baseline_directories(platform, directory_paths, baseline_time);
         let denied_search_directories: BTreeSet<String> = directories
             .iter()
             .filter(|(_, directory)| directory.posix_mode & 0o100 == 0)
             .map(|(path, _)| path.clone())
             .collect();
-        let mut next_file_id = 1_u64;
-        let mut files: BTreeMap<String, VirtualFile> = executable_paths
-            .into_iter()
-            .map(|path| {
-                let id = VirtualFileId(next_file_id);
-                next_file_id += 1;
-                (
-                    normalize_path_for(platform, path),
-                    VirtualFile::new(
-                        id,
-                        Vec::new(),
-                        true,
-                        true,
-                        display_path_for(platform, path),
-                        baseline_time,
-                    ),
-                )
-            })
-            .collect();
-        if platform == HostPlatform::Linux {
-            for (path, bytes) in Self::linux_baseline_files() {
-                let id = VirtualFileId(next_file_id);
-                next_file_id += 1;
-                files.insert(
-                    normalize_posix_path(path),
-                    VirtualFile::new(
-                        id,
-                        bytes.as_bytes().to_vec(),
-                        false,
-                        true,
-                        path.into(),
-                        baseline_time,
-                    ),
-                );
-            }
-        }
+        let (files, next_file_id) = Self::baseline_files(platform, executable_paths, baseline_time);
 
         let volume_used_bytes = files.values().map(|file| file.content.len()).sum();
         let file_paths_by_id = files
