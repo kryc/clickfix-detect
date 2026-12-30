@@ -114,72 +114,91 @@ fn apply_mode_for_path(current: u16, specification: &str, directory: bool) -> Op
         if classes == 0 {
             classes = 0b111;
         }
-        let operation = *bytes.get(index)?;
-        if !matches!(operation, b'+' | b'-' | b'=') {
+        if index == bytes.len() {
             return None;
         }
-        index += 1;
-        let mut bits = 0;
-        if let [source @ (b'u' | b'g' | b'o')] = &bytes[index..] {
-            let shift = match source {
-                b'u' => 6,
-                b'g' => 3,
-                _ => 0,
+        while index < bytes.len() {
+            let operation = bytes[index];
+            if !matches!(operation, b'+' | b'-' | b'=') {
+                return None;
+            }
+            index += 1;
+            let start = index;
+            while index < bytes.len() && !matches!(bytes[index], b'+' | b'-' | b'=') {
+                index += 1;
+            }
+            let bits = symbolic_bits(mode, classes, &bytes[start..index], conditional_execute)?;
+            let mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
+                | (if classes & 0b010 != 0 { 0o2070 } else { 0 })
+                | (if classes & 0b001 != 0 { 0o1007 } else { 0 });
+            mode = match operation {
+                b'+' => mode | bits,
+                b'-' => mode & !bits,
+                b'=' => (mode & !mask) | bits,
+                _ => unreachable!("operation was validated"),
             };
-            let permissions = (mode >> shift) & 0o7;
-            if classes & 0b100 != 0 {
-                bits |= permissions << 6;
-            }
-            if classes & 0b010 != 0 {
-                bits |= permissions << 3;
-            }
-            if classes & 0b001 != 0 {
-                bits |= permissions;
-            }
-        } else {
-            for &permission in &bytes[index..] {
-                match permission {
-                    b'X' if !conditional_execute => {}
-                    b'r' | b'w' | b'x' | b'X' => {
-                        let bit = match permission {
-                            b'r' => 4,
-                            b'w' => 2,
-                            _ => 1,
-                        };
-                        if classes & 0b100 != 0 {
-                            bits |= bit << 6;
-                        }
-                        if classes & 0b010 != 0 {
-                            bits |= bit << 3;
-                        }
-                        if classes & 0b001 != 0 {
-                            bits |= bit;
-                        }
-                    }
-                    b's' => {
-                        if classes & 0b100 != 0 {
-                            bits |= 0o4000;
-                        }
-                        if classes & 0b010 != 0 {
-                            bits |= 0o2000;
-                        }
-                    }
-                    b't' if classes & 0b001 != 0 => bits |= 0o1000,
-                    _ => return None,
-                }
-            }
         }
-        let mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
-            | (if classes & 0b010 != 0 { 0o2070 } else { 0 })
-            | (if classes & 0b001 != 0 { 0o1007 } else { 0 });
-        mode = match operation {
-            b'+' => mode | bits,
-            b'-' => mode & !bits,
-            b'=' => (mode & !mask) | bits,
-            _ => return None,
-        };
     }
     Some(mode)
+}
+
+fn symbolic_bits(
+    mode: u16,
+    classes: u8,
+    permissions: &[u8],
+    conditional_execute: bool,
+) -> Option<u16> {
+    let mut bits = 0;
+    if let [source @ (b'u' | b'g' | b'o')] = permissions {
+        let shift = match source {
+            b'u' => 6,
+            b'g' => 3,
+            _ => 0,
+        };
+        let permissions = (mode >> shift) & 0o7;
+        if classes & 0b100 != 0 {
+            bits |= permissions << 6;
+        }
+        if classes & 0b010 != 0 {
+            bits |= permissions << 3;
+        }
+        if classes & 0b001 != 0 {
+            bits |= permissions;
+        }
+    } else {
+        for &permission in permissions {
+            match permission {
+                b'X' if !conditional_execute => {}
+                b'r' | b'w' | b'x' | b'X' => {
+                    let bit = match permission {
+                        b'r' => 4,
+                        b'w' => 2,
+                        _ => 1,
+                    };
+                    if classes & 0b100 != 0 {
+                        bits |= bit << 6;
+                    }
+                    if classes & 0b010 != 0 {
+                        bits |= bit << 3;
+                    }
+                    if classes & 0b001 != 0 {
+                        bits |= bit;
+                    }
+                }
+                b's' => {
+                    if classes & 0b100 != 0 {
+                        bits |= 0o4000;
+                    }
+                    if classes & 0b010 != 0 {
+                        bits |= 0o2000;
+                    }
+                }
+                b't' if classes & 0b001 != 0 => bits |= 0o1000,
+                _ => return None,
+            }
+        }
+    }
+    Some(bits)
 }
 
 #[cfg(test)]
@@ -211,6 +230,15 @@ mod tests {
         assert_eq!(apply_mode(0o754, "u-g"), Some(0o254));
         assert_eq!(apply_mode(0o740, "g=u,o=g"), Some(0o777));
         assert_eq!(apply_mode(0o740, "g=ur"), None);
+    }
+
+    #[test]
+    fn symbolic_permissions_allow_multiple_actions_per_class() {
+        assert_eq!(apply_mode(0o640, "u=rw+x"), Some(0o740));
+        assert_eq!(apply_mode(0o640, "g=u-w"), Some(0o640));
+        assert_eq!(apply_mode(0o640, "u+r-w+g"), Some(0o440));
+        assert_eq!(apply_mode(0o640, "u+x+X,g+X"), Some(0o740));
+        assert_eq!(apply_mode(0o640, "u+r+z"), None);
     }
 
     #[test]

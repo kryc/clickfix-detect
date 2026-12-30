@@ -68,6 +68,7 @@ before resolving their entries.
 Symbolic `chmod` supports conditional `X` based on the original mode and
 whether the target is a directory.
 Symbolic permission clauses can also copy `u`, `g`, or `o` permissions.
+Each clause may contain multiple sequential `+`, `-`, and `=` actions.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.
 String length and padding widths also count UTF-16 code units.
 When an operation leaves an unpaired surrogate, the UTF-8 string

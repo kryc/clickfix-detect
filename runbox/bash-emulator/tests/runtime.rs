@@ -821,6 +821,11 @@ fn chmod_updates_numeric_and_symbolic_file_permissions() {
         .unwrap();
     assert_eq!(result.exit_code, 0);
     assert_eq!(host.virtual_file_mode("/tmp/tool"), Some(0o777));
+    let result = emulator
+        .emulate("chmod u=rw+x,g=u-w /tmp/tool", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(host.virtual_file_mode("/tmp/tool"), Some(0o757));
 }
 
 #[test]

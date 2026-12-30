@@ -615,8 +615,8 @@ fn posix_chmod_copies_symbolic_permission_classes() {
             .unwrap();
         let intent = ProcessIntent {
             program: "chmod".into(),
-            args: vec!["g=u,o=g".into(), "/tmp/file".into()],
-            command_line: "chmod g=u,o=g /tmp/file".into(),
+            args: vec!["g=u-w,o=g".into(), "/tmp/file".into()],
+            command_line: "chmod g=u-w,o=g /tmp/file".into(),
             origin: "test".into(),
             depth: 1,
             stdin: Vec::new(),
@@ -635,7 +635,7 @@ fn posix_chmod_copies_symbolic_permission_classes() {
             runbox.process_request(intent).unwrap().unwrap()
         };
         assert_eq!(result.exit_code, 0);
-        assert_eq!(runbox.host().virtual_file_mode("/tmp/file"), Some(0o777));
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/file"), Some(0o755));
     }
 }
 
