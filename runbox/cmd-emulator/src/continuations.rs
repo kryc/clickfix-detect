@@ -2,20 +2,26 @@ use super::{
     ast, batch_call_candidate, emit_group_command, plain_batch_call, render_core, syntax,
     unquote_and_unescape, BatchAction, BatchCallCandidate, BatchCallStart, BatchContinuation,
     BatchForContinuation, BatchRedirect, BatchResume, ChainOperator, CmdEmulator, CmdError,
-    Command, CommandKind, CommandOutput, Engine, EventKind, GroupTrace, Host, ParsedDocument,
-    PendingBatchCall, PipeInput, Program, SecondBatchExpansion, TraceEvent, VecDeque,
+    Command, CommandKind, CommandOutput, Engine, EventKind, GroupTrace, Host, InputRedirect,
+    ParsedDocument, PendingBatchCall, PipeInput, Program, SecondBatchExpansion, TraceEvent,
+    VecDeque,
 };
 
 mod for_loop;
 mod pipeline;
 
-fn literal_redirected_call(document: &ParsedDocument, command: &Command) -> bool {
+fn literal_redirected_call(
+    document: &ParsedDocument,
+    command: &Command,
+    allow_input: bool,
+) -> bool {
     if command.group.is_some()
         || command.redirections.is_empty()
-        || command
-            .redirections
-            .iter()
-            .any(|redirection| redirection.stream == syntax::Stream::Stdin)
+        || !allow_input
+            && command
+                .redirections
+                .iter()
+                .any(|redirection| redirection.stream == syntax::Stream::Stdin)
     {
         return false;
     }
@@ -40,7 +46,14 @@ impl CmdEmulator {
         floor: usize,
     ) -> Result<CommandOutput, CmdError> {
         let previous_loop_variables = self.loop_variables.clone();
+        let input_stack_base = self.redirected_input_stack.len();
         let output = self.run_batch_frames_inner(host, floor);
+        while self.redirected_input_stack.len() > input_stack_base {
+            self.pipe_input = self
+                .redirected_input_stack
+                .pop()
+                .expect("input stack is nonempty");
+        }
         if output.is_err() {
             self.loop_variables = previous_loop_variables;
         }
@@ -378,7 +391,9 @@ impl CmdEmulator {
             return Ok(BatchCallStart::NotHandled);
         };
         let command = &part.command;
-        if part.operator != ChainOperator::Always || !literal_redirected_call(document, command) {
+        if part.operator != ChainOperator::Always
+            || !literal_redirected_call(document, command, true)
+        {
             return Ok(BatchCallStart::NotHandled);
         }
         let raw = render_core(document, command);
@@ -389,6 +404,26 @@ impl CmdEmulator {
         if !self.batch_call_has_label(&call_document, candidate) {
             return Ok(BatchCallStart::NotHandled);
         }
+        let restore_input =
+            match self.prepare_input_redirection(document, &command.redirections, host, depth)? {
+                InputRedirect::Inherited => false,
+                InputRedirect::File(input) => {
+                    self.redirected_input_stack
+                        .push(self.pipe_input.replace(input));
+                    true
+                }
+                InputRedirect::Failed(mut output) => {
+                    self.apply_ast_redirections(
+                        &mut output,
+                        document,
+                        &command.redirections,
+                        host,
+                        depth,
+                    )?;
+                    Self::emit_command_output(&output, host, depth);
+                    return Ok(BatchCallStart::Completed(output));
+                }
+            };
         let stdout_start = result.stdout.len();
         let stderr_start = result.stderr.len();
         let started = self.start_plain_batch_call(
@@ -408,7 +443,13 @@ impl CmdEmulator {
                     stdout_start,
                     stderr_start,
                     depth,
+                    restore_input,
                 }));
+        } else if restore_input {
+            self.pipe_input = self
+                .redirected_input_stack
+                .pop()
+                .expect("input stack is nonempty");
         }
         Ok(started)
     }
@@ -886,6 +927,12 @@ impl CmdEmulator {
                 BatchResume::GroupTraces(traces) => Self::emit_batch_traces(traces, result, host)?,
                 BatchResume::Redirect(redirect) => {
                     self.resume_redirected_batch_call(&redirect, result, host)?;
+                    if redirect.restore_input {
+                        self.pipe_input = self
+                            .redirected_input_stack
+                            .pop()
+                            .expect("input stack is nonempty");
+                    }
                 }
                 BatchResume::For(mut continuation) => {
                     resumed = true;

@@ -105,6 +105,224 @@ fn redirected_literal_batch_calls_do_not_need_native_recursion() {
 }
 
 #[test]
+fn input_redirected_batch_call_preserves_input_and_avoids_native_recursion() {
+    use emulator_core::EventKind::{Command, FileRead, FileWrite, Output, ProcessIntent};
+
+    let script = "call :body < C:\\input.txt > C:\\out.txt 2> C:\\err.txt\n\
+                  tool.exe\n\
+                  goto :eof\n\
+                  :body\n\
+                  tool.exe\n\
+                  exit /b\n";
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\input.txt", b"redirected")
+        .unwrap();
+    let mut emulator = CmdEmulator::new();
+    emulator.set_stdin(b"inherited".to_vec());
+    let result = emulator.emulate_batch(script, &mut host, 0).unwrap();
+    let intents = host.take_process_intents();
+    assert_eq!(intents.len(), 2);
+    assert_eq!(intents[0].stdin, b"redirected");
+    assert_eq!(intents[1].stdin, b"inherited");
+    assert_eq!(result.exit_code, 0);
+    assert!(host.virtual_file(r"C:\out.txt").is_some());
+    assert!(host.virtual_file(r"C:\err.txt").is_some());
+    let snapshot = host.snapshot();
+    let events = snapshot
+        .trace
+        .iter()
+        .map(|event| {
+            (
+                event.depth,
+                event.kind,
+                event
+                    .data
+                    .get("command")
+                    .map_or(event.message.as_str(), String::as_str),
+                event.data.get("stream").map(String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    let not_found = "'tool.exe' is not recognized as an internal or external command,\n\
+                     operable program or batch file.";
+    assert_eq!(
+        events,
+        [
+            (0, FileWrite, r"wrote virtual file c:\input.txt", None),
+            (0, FileRead, r"read virtual file c:\input.txt", None),
+            (0, Command, "call :body", None),
+            (1, Command, "tool.exe", None),
+            (1, ProcessIntent, "requested process launch: tool.exe", None),
+            (1, Output, not_found, Some("stderr")),
+            (1, Command, "exit /b", None),
+            (0, FileWrite, r"wrote virtual file c:\err.txt", None),
+            (0, FileWrite, r"wrote virtual file c:\out.txt", None),
+            (0, Command, "tool.exe", None),
+            (0, ProcessIntent, "requested process launch: tool.exe", None),
+            (0, Output, not_found, Some("stderr")),
+            (0, Command, "goto :eof", None),
+        ]
+    );
+}
+
+#[test]
+fn nested_input_redirected_calls_restore_each_input() {
+    let script = "call :outer < C:\\outer.txt\n\
+                  tool.exe\n\
+                  goto :eof\n\
+                  :outer\n\
+                  tool.exe\n\
+                  call :inner < C:\\inner.txt\n\
+                  tool.exe\n\
+                  exit /b\n\
+                  :inner\n\
+                  tool.exe\n\
+                  exit /b\n";
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\outer.txt", b"outer").unwrap();
+    host.add_virtual_file(r"C:\inner.txt", b"inner").unwrap();
+    let mut emulator = CmdEmulator::new();
+    emulator.set_stdin(b"inherited".to_vec());
+    emulator.emulate_batch(script, &mut host, 0).unwrap();
+    let inputs = host
+        .take_process_intents()
+        .into_iter()
+        .map(|intent| intent.stdin)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        inputs,
+        [b"outer".as_slice(), b"inner", b"outer", b"inherited"]
+    );
+}
+
+#[test]
+fn missing_input_redirect_skips_call_and_redirects_error() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "call :body < C:\\missing.txt 2> C:\\err.txt\n\
+             echo after\n\
+             goto :eof\n\
+             :body\n\
+             tool.exe\n\
+             exit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["after"]);
+    assert!(result.stderr.is_empty());
+    assert!(host.take_process_intents().is_empty());
+    assert_eq!(
+        host.virtual_file(r"C:\err.txt"),
+        Some(&b"Cannot open input file: C:\\missing.txt\r\n"[..])
+    );
+}
+
+#[test]
+fn failed_redirected_call_releases_input_and_restores_emulator() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        max_accounted_memory_bytes: Some(1024),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\input.txt", b"redirected")
+        .unwrap();
+    host.add_virtual_file(r"C:\locked.txt", b"original")
+        .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\locked.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = CmdEmulator::new();
+    emulator.set_stdin(b"inherited".to_vec());
+    assert!(matches!(
+        emulator.emulate_batch(
+            "call :outer < C:\\input.txt\n\
+             goto :eof\n\
+             :outer\n\
+             call :inner < C:\\input.txt > C:\\locked.txt\n\
+             exit /b\n\
+             :inner\n\
+             echo changed\n\
+             exit /b\n",
+            &mut host,
+            0,
+        ),
+        Err(CmdError::Host(HostError::AccessDenied))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    emulator.emulate("tool.exe", &mut host, 0).unwrap();
+    assert_eq!(host.take_process_intents()[0].stdin, b"inherited");
+}
+
+#[test]
+fn deeply_nested_input_redirected_calls_use_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_INPUT_REDIRECTED_NATIVE_LIMIT";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("call :level0 < C:\\input.txt\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\ncall :level{} < C:\\input.txt\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\ntool.exe\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_cmd_native_call_depth: 0,
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                host.add_virtual_file(r"C:\input.txt", b"input").unwrap();
+                CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(host.take_process_intents()[0].stdin, b"input");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "deeply_nested_input_redirected_calls_use_bounded_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
 fn redirected_literal_calls_preserve_streams_arguments_and_expansion() {
     let cases = [
         (

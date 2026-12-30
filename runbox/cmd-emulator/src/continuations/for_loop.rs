@@ -36,7 +36,7 @@ fn single_redirect_target<'a>(
     let [part] = statement.body.parts.as_slice() else {
         return None;
     };
-    if !literal_redirected_call(document, &part.command) {
+    if !literal_redirected_call(document, &part.command, false) {
         return None;
     }
     let [redirection] = part.command.redirections.as_slice() else {

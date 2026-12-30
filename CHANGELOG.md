@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Resume literal Cmd batch calls with input redirection without native recursion.
+
 - Separate virtual registry operations from the host trait implementation.
 
 - Separate PowerShell .NET static and instance dispatch modules.

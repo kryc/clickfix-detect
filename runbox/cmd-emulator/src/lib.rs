@@ -62,6 +62,7 @@ pub struct CmdEmulator {
     native_call_depth: usize,
     loop_variables: BTreeMap<char, String>,
     pipe_input: Option<PipeInput>,
+    redirected_input_stack: Vec<Option<PipeInput>>,
     stdin: Vec<u8>,
     stdin_position: usize,
     stdin_consumption_unknown: bool,
@@ -173,6 +174,7 @@ struct BatchRedirect {
     stdout_start: usize,
     stderr_start: usize,
     depth: usize,
+    restore_input: bool,
 }
 
 enum BatchResume {
