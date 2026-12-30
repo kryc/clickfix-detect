@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate source-read resource errors from Shell.Application archive extraction.
 - Account for PowerShell ZIP creation with a fallible output writer.
 - Account for Runbox TAR creation buffers with fallible staging.
 - Account for Runbox cabinet input and output during fallible staging.

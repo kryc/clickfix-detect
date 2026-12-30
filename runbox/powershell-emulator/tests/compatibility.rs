@@ -782,6 +782,7 @@ fn archive_file_reads_propagate_memory_exhaustion() {
         "Compress-Archive -Path '/tmp/input' -DestinationPath '/tmp/result.zip'",
         "Expand-Archive -Path '/tmp/input' -DestinationPath '/tmp/out'",
         "[IO.Compression.ZipFile]::ExtractToDirectory('/tmp/input', '/tmp/out')",
+        "$shell = New-Object -ComObject Shell.Application; $dir = $shell.Namespace('/tmp/out'); $dir.CopyHere('/tmp/input')",
     ] {
         let mut host = VirtualHost::linux(AnalysisLimits {
             max_accounted_memory_bytes: Some(3),

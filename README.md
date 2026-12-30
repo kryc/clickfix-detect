@@ -418,6 +418,7 @@ uses fallible staging before writing the destination.
 Runbox TAR creation also uses fallible, budgeted staging for the archive and
 each source file.
 PowerShell archive commands propagate resource errors from source-file reads.
+This includes `Shell.Application` archive extraction.
 Runbox archive extraction and cabinet creation likewise propagate source-read
 resource errors instead of reporting those files as missing. TAR creation
 also stops on such errors without writing a partial archive.

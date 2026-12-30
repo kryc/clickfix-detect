@@ -1,4 +1,4 @@
-use crate::archives::{extract_zip, ArchiveError};
+use crate::archives::{extract_zip, read_archive_file, ArchiveError};
 use crate::syntax::{normalize_variable, split_windows_command_line};
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{windows::classify_com_progid, Engine, Host, NetworkRequest};
@@ -144,7 +144,7 @@ impl PowerShellEmulator {
             ("shell.namespace", "copyhere") => {
                 let destination = property(properties, "Path").as_string();
                 let source = args.first().map_or_else(String::new, Value::as_string);
-                if let Some(bytes) = host.read_file(&source, Engine::PowerShell, depth) {
+                if let Some(bytes) = read_archive_file(host, &source, depth)? {
                     match extract_zip(&bytes, host, depth) {
                         Ok(files) => {
                             for (entry, bytes) in files {
