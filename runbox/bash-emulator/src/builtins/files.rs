@@ -143,6 +143,13 @@ pub(super) fn rm(
             }
             continue;
         }
+        if matches!(
+            path.trim_end_matches('/').rsplit('/').next(),
+            Some("." | "..")
+        ) {
+            rm_error(&mut output, path, "cannot remove '.' or '..'");
+            continue;
+        }
         let directory_suffix = path.ends_with('/')
             || matches!(path.rsplit('/').next().unwrap_or_default(), "." | "..");
         let path = emulator.runtime.resolve_access_path(path);

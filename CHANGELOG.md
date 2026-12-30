@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject final `.` and `..` operands in Bash `rm`, including with `-f`.
 - Report non-directory operands correctly when removing virtual directories.
 - Reject virtual directory removal ending in `.` or `..` on POSIX hosts.
 - Preserve platform-specific `rmdir` behavior for links with trailing slashes.
