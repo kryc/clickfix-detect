@@ -4887,6 +4887,43 @@ fn bash_script_from_stdin_respects_memory_budget() {
 }
 
 #[test]
+fn bash_pipeline_memory_limit_propagates_through_dispatch() {
+    let script = "printf hello | wc -c";
+    for scheduled in [false, true] {
+        for spare in [4, 5] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(script.len() + spare),
+                ..AnalysisLimits::default()
+            });
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if spare == 4 {
+                assert!(result.unwrap_err());
+            } else {
+                assert_eq!(result.unwrap().stdout, b"5\n");
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn bash_process_substitution_read_limit_propagates_through_dispatch() {
     let script = "echo abc > >(cat > /tmp/output)";
     for scheduled in [false, true] {

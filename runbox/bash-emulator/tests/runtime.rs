@@ -4,6 +4,78 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn bash_pipeline_buffers_respect_the_memory_budget() {
+    for (script, size) in [
+        ("printf hello | wc -c", 5),
+        ("echo hi | wc -c", 3),
+        ("printf hello | cat | wc -c", 5),
+    ] {
+        for enough in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(size - usize::from(!enough)),
+                ..AnalysisLimits::default()
+            });
+            let result = BashEmulator::new().emulate(script, &mut host, 0);
+            if enough {
+                assert_eq!(
+                    result.unwrap().stdout,
+                    [if size == 3 { "3" } else { "5" }],
+                    "{script}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        result,
+                        Err(bash_emulator::BashError::Host(
+                            emulator_core::HostError::MemoryLimit
+                        ))
+                    ),
+                    "{script}: {result:?}"
+                );
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0, "{script}");
+        }
+    }
+}
+
+#[test]
+fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
+    let source = "{ printf hello | wc -c; } < /tmp/input";
+    for scheduled in [false, true] {
+        for limit in [9, 10] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file("/tmp/input", b"data\n").unwrap();
+            let result = if scheduled {
+                host.begin_execution();
+                let mut execution = BashEmulator::new()
+                    .start_execution(source, "bash", &[] as &[&str], &mut host, 0)
+                    .unwrap();
+                execution.enable_cooperative_background();
+                let result = execution.step(&mut host);
+                host.end_execution();
+                result.map(|result| result.unwrap())
+            } else {
+                BashEmulator::new().emulate(source, &mut host, 0)
+            };
+            if limit == 9 {
+                assert!(matches!(
+                    result,
+                    Err(bash_emulator::BashError::Host(
+                        emulator_core::HostError::MemoryLimit
+                    ))
+                ));
+            } else {
+                assert_eq!(result.unwrap().stdout, ["5"]);
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn expanded_bash_heredoc_accounts_for_both_live_buffers() {
     let source = "value=ab; { read -r value; true; } <<EOF\n$value\nEOF\n";
     for limit in [9, 10] {

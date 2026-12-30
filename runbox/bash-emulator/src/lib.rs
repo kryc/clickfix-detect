@@ -303,6 +303,43 @@ impl CommandOutput {
             .unwrap_or_else(|| lines_to_bytes(&self.stdout))
     }
 
+    fn take_pipeline_input(
+        &mut self,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<InputStream, BashError> {
+        let length = self.raw_stdout.as_ref().map(Vec::len).or_else(|| {
+            self.stdout.iter().try_fold(0_usize, |length, line| {
+                length.checked_add(line.len())?.checked_add(1)
+            })
+        });
+        let memory_error = |host: &mut dyn Host| {
+            host.record_resource_limit(Engine::Bash, depth, "Bash pipeline memory limit reached");
+            BashError::Host(HostError::MemoryLimit)
+        };
+        let length = length.ok_or_else(|| memory_error(host))?;
+        let reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(length))
+            .transpose()
+            .map_err(|_| memory_error(host))?;
+        let bytes = if let Some(bytes) = self.raw_stdout.take() {
+            bytes
+        } else {
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(length)
+                .map_err(|_| memory_error(host))?;
+            for line in &self.stdout {
+                bytes.extend_from_slice(line.as_bytes());
+                bytes.push(b'\n');
+            }
+            bytes
+        };
+        self.stdout.clear();
+        Ok(InputStream::with_reservation(bytes, reservation))
+    }
+
     /// Append another command's stdout, keeping exact bytes when either side
     /// has them.
     pub(crate) fn append_stdout(&mut self, other: &mut CommandOutput) {
@@ -926,9 +963,7 @@ impl BashEmulator {
             };
             aggregate_stderr.append_stderr(&mut output);
             if index + 1 < pipeline.commands.len() {
-                piped = Some(InputStream::new(output.stdout_bytes()));
-                output.stdout.clear();
-                output.raw_stdout = None;
+                piped = Some(output.take_pipeline_input(host, depth)?);
                 self.pipe_causes = std::mem::take(&mut output.causes);
             }
         }

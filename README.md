@@ -431,6 +431,8 @@ Bash here-string and here-document result buffers are also accounted while in
 use. Here-document body staging is fallibly allocated and accounted alongside
 the expanded result; expansion and parsing allocations are not comprehensively
 accounted.
+Bash pipeline input buffers share the budget with live redirected input and
+other accounted allocations; producer output construction is not fully covered.
 Output process substitution propagates virtual-file read resource errors.
 Modeled `xcopy` and `robocopy` also propagate source read resource errors.
 Virtual-file Bash script text shares that budget with inherited stdin.
