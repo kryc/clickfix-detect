@@ -507,6 +507,13 @@ impl PowerShellEmulator {
             .to_ascii_lowercase();
         let argument = named_or_positional(arguments, &["-argumentlist"], 1);
         match normalized.as_str() {
+            "io.filestream" => {
+                let argument = argument
+                    .map(|argument| self.eval_expression(parser, argument, host, depth))
+                    .transpose()?
+                    .unwrap_or(Value::Null);
+                crate::dotnet::construct_file_stream(&[argument], host, depth)
+            }
             "io.memorystream" => {
                 let data = if let Some(argument) = argument {
                     self.eval_expression(parser, argument.trim_start_matches(','), host, depth)?

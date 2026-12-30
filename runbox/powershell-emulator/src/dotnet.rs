@@ -68,7 +68,7 @@ pub(crate) fn webclient_upload(
     })
 }
 
-fn construct_file_stream(
+pub(crate) fn construct_file_stream(
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,

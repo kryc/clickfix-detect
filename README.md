@@ -75,7 +75,8 @@ that identity. Assignments containing shared streams are rejected to prevent
 reference cycles. PowerShell FileStream aliases also share contents and position.
 For existing readable and writable files, FileStream uses stable virtual handles
 for BinaryReader and `ReadByte` reads, writes and resizing, including after moves
-or deletion. MemoryStream also supports `ReadByte`, returning -1 at end of stream.
+or deletion. Static and `New-Object` FileStream constructors share this behavior.
+MemoryStream also supports `ReadByte`, returning -1 at end of stream.
 Hosts without handle support and inaccessible or missing files retain path-based fallback.
 The modeled `Data` property is a snapshot refreshed on writes and resizing.
 Nested single-command cmd groups containing batch calls resume without growing

@@ -374,6 +374,48 @@ fn file_stream_follows_file_identity_after_move() {
 }
 
 #[test]
+fn new_object_file_stream_follows_file_identity_after_move() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = New-Object IO.FileStream -ArgumentList 'C:\Temp\source'
+            Move-Item 'C:\Temp\source' 'C:\Temp\destination'
+            $stream.WriteByte(90)
+            $stream.Position = 0
+            $stream.ReadByte()
+            $stream.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["90"]);
+    assert_eq!(host.virtual_file(r"C:\Temp\source"), None);
+    assert_eq!(host.virtual_file(r"C:\Temp\destination"), Some(&b"ZBC"[..]));
+}
+
+#[test]
+fn new_object_file_stream_propagates_read_resource_errors() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source", b"data").unwrap();
+    let result = PowerShellEmulator::new().emulate(
+        r"$stream = New-Object IO.FileStream -ArgumentList 'C:\source'",
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.virtual_file(r"C:\source"), Some(&b"data"[..]));
+}
+
+#[test]
 fn byte_array_cast_preserves_single_numeric_element() {
     let (stdout, _) = emulate(
         r"
