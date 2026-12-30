@@ -1422,6 +1422,38 @@ fn powershell_surrogate_trimming_works_in_both_execution_modes() {
 }
 
 #[test]
+fn powershell_surrogate_padding_works_in_both_execution_modes() {
+    let command = "$h = '🦀'.Substring(0, 1); \
+                   $v = $h.PadRight(2, [char]56704); $v -eq '🦀'; \
+                   $v = 'a'.PadLeft(2, [char]55358); [int]($v[0])";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell UTF-16 padding test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"True\n55358\n");
+    }
+}
+
+#[test]
 fn powershell_memory_stream_binary_reads_share_runbox_memory_budget() {
     let command = "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3)); \
                    $r = [IO.BinaryReader]::new($s); \

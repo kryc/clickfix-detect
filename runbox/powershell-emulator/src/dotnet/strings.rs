@@ -69,6 +69,10 @@ pub(super) fn eval_instance_string_call(
             let (units, _reservation) = comparison_units(receiver, host, depth)?;
             trim_utf16(&units, args, method, host, depth)?
         }
+        "padleft" | "padright" if args.get(1..).is_some_and(trim_needs_utf16) => {
+            let (units, _reservation) = comparison_units(receiver, host, depth)?;
+            pad_utf16(&units, args, method, host, depth)?
+        }
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
         "insert" => insert_string(value, args, host, depth)?,
         "remove" => {
@@ -258,6 +262,7 @@ fn eval_utf16_string_call(
         }
         "replace" => replace_utf16(units, args, host, depth)?,
         "trim" | "trimstart" | "trimend" => trim_utf16(units, args, method, host, depth)?,
+        "padleft" | "padright" => pad_utf16(units, args, method, host, depth)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -692,6 +697,39 @@ mod utf16_tests {
                 ));
             }
             assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+
+    #[test]
+    fn utf16_padding_respects_memory_and_artifact_limits() {
+        let args = [Value::Number(3), Value::Char(u16::from(b'x'))];
+        for (limit, succeeds) in [(5, false), (6, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = pad_utf16(&[0xd800], &args, "padright", &mut host, 0);
+            if succeeds {
+                assert!(
+                    matches!(result, Ok(Value::Utf16String(units)) if units == [0xd800, 120, 120])
+                );
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+        for (limit, succeeds) in [(4, false), (5, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_artifact_bytes: limit,
+                ..AnalysisLimits::default()
+            });
+            assert_eq!(
+                pad_utf16(&[0xd800], &args, "padright", &mut host, 0).is_ok(),
+                succeeds
+            );
         }
     }
 }
@@ -1743,6 +1781,47 @@ where
             .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER)),
     );
     Ok(Value::String(output))
+}
+
+fn pad_utf16(
+    units: &[u16],
+    args: &[Value],
+    method: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let invalid = || PowerShellError::Evaluation("invalid padding arguments".into());
+    if args.is_empty() || args.len() > 2 {
+        return Err(invalid());
+    }
+    let width = utf16_index(&args[0]).ok_or_else(invalid)?;
+    let fill = match args.get(1) {
+        None => u16::from(b' '),
+        Some(Value::Null) => 0,
+        Some(value) => trim_unit(value).ok_or_else(invalid)?,
+    };
+    let padding = width.saturating_sub(units.len());
+    let limit_error = |host: &mut dyn Host| {
+        host.record_resource_limit(Engine::PowerShell, depth, "string padding limit reached");
+        PowerShellError::Evaluation("string padding limit reached".into())
+    };
+    if padding > 0 && width > host.limits().max_artifact_bytes {
+        return Err(limit_error(host));
+    }
+    let left = method == "padleft";
+    let output = std::iter::repeat(fill)
+        .take(if left { padding } else { 0 })
+        .chain(units.iter().copied())
+        .chain(std::iter::repeat(fill).take(if left { 0 } else { padding }));
+    if padding > 0 {
+        let size = std::char::decode_utf16(output.clone()).try_fold(0usize, |size, unit| {
+            size.checked_add(unit.map_or(3, char::len_utf8))
+        });
+        if size.is_none_or(|size| size > host.limits().max_artifact_bytes) {
+            return Err(limit_error(host));
+        }
+    }
+    string_from_utf16_units(output, host, depth)
 }
 
 pub(super) fn pad_string(
