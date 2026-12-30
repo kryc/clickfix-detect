@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Cooperatively schedule Bash functions with input redirection.
 - Cooperatively schedule Bash function calls with assignment prefixes.
 - Preserve declaration-style argument expansion in cooperative Bash functions.
 - Cooperatively schedule literal unredirected Bash function calls.

@@ -1,7 +1,8 @@
 use super::{
     is_assignment_word, is_declaration_word, parse_assignment, ActiveGroup, BashEmulator,
     BashError, BashExecution, BashFunction, Command, Engine, EventKind, FlowControl,
-    FunctionContinuation, Host, ListItem, Repetition, SimpleCommand, TraceEvent,
+    FunctionContinuation, Host, ListItem, Repetition, SavedFunctionInput, SimpleCommand,
+    TraceEvent,
 };
 
 impl BashExecution {
@@ -16,7 +17,11 @@ impl BashExecution {
         let [Command::Simple(command)] = item.pipeline.commands.as_slice() else {
             return None;
         };
-        if !command.redirections.is_empty() {
+        if command
+            .redirections
+            .iter()
+            .any(|redirection| redirection.fd != 0)
+        {
             return None;
         }
         let assignment_count = command
@@ -55,33 +60,7 @@ impl BashExecution {
                 .iter()
                 .take_while(|word| is_assignment_word(&self.document, word))
                 .count();
-            let mut arguments = Vec::new();
-            let declaration = is_declaration_word(&self.document, &command.words[assignment_count]);
-            for word in &command.words[assignment_count + 1..] {
-                if declaration && is_assignment_word(&self.document, word) {
-                    arguments.push(self.emulator.expand_word(
-                        &self.document,
-                        word,
-                        host,
-                        self.depth,
-                    )?);
-                } else {
-                    arguments.extend(self.emulator.expand_word_values(
-                        &self.document,
-                        word,
-                        host,
-                        self.depth,
-                    )?);
-                }
-            }
-            for word in &command.words[..assignment_count] {
-                let word = self
-                    .emulator
-                    .expand_word(&self.document, word, host, self.depth)?;
-                if let Some((name, value)) = parse_assignment(&word) {
-                    self.emulator.assign_variable(name, value, host, self.depth);
-                }
-            }
+            let arguments = self.expand_function_arguments(command, assignment_count, host)?;
             let name = self
                 .document
                 .source()
@@ -91,6 +70,30 @@ impl BashExecution {
                 )
                 .expect("function name span is valid");
             let pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
+            let prepared = self.emulator.prepare_redirections(
+                &self.document,
+                &command.redirections,
+                host,
+                self.depth,
+            );
+            let (redirected, _) = match prepared {
+                Ok(Ok(prepared)) => prepared,
+                Ok(Err(mut output)) => {
+                    self.emulator.pipe_causes = pipe_causes;
+                    if negated {
+                        output.code = i32::from(output.code == 0);
+                    }
+                    self.accept_output(output);
+                    return Ok(());
+                }
+                Err(error) => {
+                    self.emulator.pipe_causes = pipe_causes;
+                    return Err(error);
+                }
+            };
+            let previous_input = redirected.map_or(SavedFunctionInput::Inherited, |input| {
+                SavedFunctionInput::Redirected(self.emulator.stdin.replace(input))
+            });
             host.emit(
                 TraceEvent::new(
                     self.depth,
@@ -106,6 +109,7 @@ impl BashExecution {
                 "executing Bash command",
             ) {
                 self.emulator.pipe_causes = pipe_causes;
+                previous_input.restore(&mut self.emulator);
                 return Err(error.into());
             }
             let Command::Group { body, .. } = &function.body else {
@@ -125,6 +129,7 @@ impl BashExecution {
                     positional,
                     flow,
                     pipe_causes,
+                    previous_input,
                 })),
             });
             Ok(())
@@ -133,6 +138,42 @@ impl BashExecution {
             self.failed = true;
         }
         result
+    }
+
+    fn expand_function_arguments(
+        &mut self,
+        command: &SimpleCommand,
+        assignment_count: usize,
+        host: &mut dyn Host,
+    ) -> Result<Vec<String>, BashError> {
+        let mut arguments = Vec::new();
+        let declaration = is_declaration_word(&self.document, &command.words[assignment_count]);
+        for word in &command.words[assignment_count + 1..] {
+            if declaration && is_assignment_word(&self.document, word) {
+                arguments.push(self.emulator.expand_word(
+                    &self.document,
+                    word,
+                    host,
+                    self.depth,
+                )?);
+            } else {
+                arguments.extend(self.emulator.expand_word_values(
+                    &self.document,
+                    word,
+                    host,
+                    self.depth,
+                )?);
+            }
+        }
+        for word in &command.words[..assignment_count] {
+            let word = self
+                .emulator
+                .expand_word(&self.document, word, host, self.depth)?;
+            if let Some((name, value)) = parse_assignment(&word) {
+                self.emulator.assign_variable(name, value, host, self.depth);
+            }
+        }
+        Ok(arguments)
     }
 
     pub(super) fn finish_function(
@@ -154,6 +195,7 @@ impl BashExecution {
         }
         execution.emulator.runtime.positional = function.positional;
         execution.emulator.pipe_causes = function.pipe_causes;
+        function.previous_input.restore(&mut execution.emulator);
         let result = (|| {
             host.check_analysis_limit()?;
             execution.emulator.flush_output_process_substitutions(
@@ -180,27 +222,32 @@ mod tests {
 
     #[test]
     fn failed_function_restores_callers_positional_arguments() {
-        let mut host = VirtualHost::linux(AnalysisLimits {
-            max_execution_steps: Some(5),
-            ..AnalysisLimits::default()
-        });
-        host.begin_execution();
-        let mut execution = BashEmulator::new()
-            .start_execution(
-                "f() { echo one; echo two; }; f inner",
-                "bash",
-                &["outer"],
-                &mut host,
-                0,
-            )
-            .unwrap();
-        execution.enable_cooperative_background();
-        assert!(execution.step(&mut host).unwrap().is_none());
-        assert!(execution.step(&mut host).unwrap().is_none());
-        assert!(execution.step(&mut host).is_err());
-        let emulator = execution.into_emulator();
-        assert_eq!(emulator.runtime.positional, ["outer"]);
-        assert_eq!(emulator.runtime.flow, FlowControl::None);
-        host.end_execution();
+        for redirect in ["", " <<< redirected"] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_execution_steps: Some(5),
+                ..AnalysisLimits::default()
+            });
+            host.begin_execution();
+            let mut emulator = BashEmulator::new();
+            emulator.set_stdin(b"original".to_vec());
+            let mut execution = emulator
+                .start_execution(
+                    &format!("f() {{ echo one; echo two; }}; f inner{redirect}"),
+                    "bash",
+                    &["outer"],
+                    &mut host,
+                    0,
+                )
+                .unwrap();
+            execution.enable_cooperative_background();
+            assert!(execution.step(&mut host).unwrap().is_none());
+            assert!(execution.step(&mut host).unwrap().is_none());
+            assert!(execution.step(&mut host).is_err());
+            let emulator = execution.into_emulator();
+            assert_eq!(emulator.runtime.positional, ["outer"]);
+            assert_eq!(emulator.runtime.flow, FlowControl::None);
+            assert_eq!(emulator.stdin.unwrap().remaining(), b"original");
+            host.end_execution();
+        }
     }
 }

@@ -165,6 +165,21 @@ struct FunctionContinuation {
     positional: Vec<String>,
     flow: FlowControl,
     pipe_causes: Vec<CausalEntity>,
+    previous_input: SavedFunctionInput,
+}
+
+#[derive(Debug)]
+enum SavedFunctionInput {
+    Inherited,
+    Redirected(Option<InputStream>),
+}
+
+impl SavedFunctionInput {
+    fn restore(self, emulator: &mut BashEmulator) {
+        if let Self::Redirected(input) = self {
+            emulator.stdin = input;
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -351,9 +366,9 @@ impl BashExecution {
     ///
     /// With cooperative background enabled, unredirected standalone brace
     /// groups, subshell groups, loops, `if`/`case` statements, and literal
-    /// unredirected function calls (including assignment prefixes) can yield
-    /// within their bodies. Other compound commands and individual pipeline
-    /// stages still run to completion.
+    /// function calls without output redirection (including assignment prefixes
+    /// and input redirection) can yield within their bodies. Other compound
+    /// commands and individual pipeline stages still run to completion.
     ///
     /// # Errors
     ///
@@ -575,6 +590,7 @@ impl BashExecution {
                 child.runtime.positional = function.positional;
                 child.runtime.flow = function.flow;
                 child.pipe_causes = function.pipe_causes;
+                function.previous_input.restore(&mut child);
             }
             if group.subshell {
                 self.emulator.stdin = child.stdin;

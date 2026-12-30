@@ -14,6 +14,8 @@ fn cooperative_functions_match_direct_execution_and_keep_defining_source() {
         "f() { echo first; exit 4; echo wrong; }; f; echo wrong",
         "export() { echo \"count:$# first:$1 second:$2\"; }; value='one two'; export name=$value",
         "value='old value'; value='new value' outer \"$value\"; echo \"$value\"",
+        "f() { read -r value; echo \"$value\"; }; f <<< 'hello world'; echo done",
+        "! outer argument < /tmp/missing-function-input; echo \"status:$?\"",
     ] {
         let mut direct_host = VirtualHost::linux(AnalysisLimits::default());
         let mut direct = BashEmulator::new();

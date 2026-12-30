@@ -328,9 +328,10 @@ directories, even when the target file does not exist.
 between top-level pipelines. Callers must preserve one host execution scope
 across all steps. With cooperative background enabled, unredirected standalone
 brace groups, subshell groups, loops, `if`/`case` statements, and literal
-unredirected function calls also yield between their pipelines, including when
-negated. Functions named like declaration builtins retain declaration-style
-assignment argument expansion, and calls can include assignment prefixes.
+function calls without output redirection also yield between their pipelines,
+including when negated. Functions named like declaration builtins retain
+declaration-style assignment argument expansion, and calls can include
+assignment prefixes and input redirection.
 Subshell groups do not yet receive separate process records. Other compound
 commands and pipeline stages remain synchronous.
 The virtual host can suspend and resume process records while preserving the
@@ -1110,8 +1111,8 @@ Hosts can dispatch one queued process at a time with `run_next_process`.
 Alternatively, `run_next_process_slice` cooperatively interleaves queued Bash
 commands, virtual script files, and stdin scripts between top-level pipelines
 and within unredirected standalone brace groups, subshell groups, loops,
-`if`/`case` statements, and literal unredirected function calls, returning
-their completed byte streams and status.
+`if`/`case` statements, and literal function calls without output redirection,
+returning their completed byte streams and status.
 Other process models, other Bash compound commands, and individual pipeline
 stages remain synchronous.
 Each suspended process retains
