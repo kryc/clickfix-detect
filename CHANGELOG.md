@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate internal virtual file and directory storage models.
 - Organize Runbox host, inspection and causal report models.
 - Account PowerShell character-array result allocations.
 - Account PowerShell substring, insert and remove result allocations.
