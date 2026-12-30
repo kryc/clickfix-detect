@@ -8,6 +8,87 @@ use binary_inspector::{inspect as inspect_binary, probe_format, BinaryInspection
 use script_signature_inspector::extension_supported as script_extension_supported;
 
 impl VirtualHost {
+    pub(super) fn reuse_binary_inspection(
+        &mut self,
+        sha256: &str,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> bool {
+        let Some(record) = self.binary_inspections.get_mut(sha256) else {
+            return false;
+        };
+        let source = BinaryInspectionSource {
+            name: name.into(),
+            engine,
+            depth,
+        };
+        if !record.sources.contains(&source) {
+            if record.sources.len() < 32 {
+                record.sources.push(source);
+            } else if !record
+                .inspection
+                .warnings
+                .iter()
+                .any(|warning| warning == "binary inspection source list truncated")
+            {
+                record.inspection.status = InspectionStatus::Partial;
+                record
+                    .inspection
+                    .warnings
+                    .push("binary inspection source list truncated".into());
+            }
+        }
+        let format = format!("{:?}", record.inspection.format).to_ascii_lowercase();
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::Parse,
+                format!("reused cached binary inspection for {name}"),
+            )
+            .with_data("sha256", sha256)
+            .with_data("format", format)
+            .with_data("cached", "true"),
+        );
+        true
+    }
+
+    pub(super) fn reuse_script_inspection(
+        &mut self,
+        sha256: &str,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> bool {
+        let Some((_, extension)) = name.rsplit_once('.') else {
+            return false;
+        };
+        let key = format!("{sha256}:{}", extension.to_ascii_lowercase());
+        let Some(record) = self.script_signatures.get_mut(&key) else {
+            return false;
+        };
+        let source = ScriptSignatureSource {
+            name: name.into(),
+            engine,
+            depth,
+        };
+        if !record.sources.contains(&source) && record.sources.len() < 32 {
+            record.sources.push(source);
+        }
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::Parse,
+                format!("reused cached script signature inspection for {name}"),
+            )
+            .with_data("sha256", sha256)
+            .with_data("cached", "true"),
+        );
+        true
+    }
+
     fn inspection_file_staging(
         &mut self,
         path: &str,
@@ -38,42 +119,14 @@ impl VirtualHost {
     ) -> Option<String> {
         probe_format(bytes)?;
         let sha256 = sha256_hex(bytes);
+        if self.reuse_binary_inspection(&sha256, name, engine, depth) {
+            return Some(sha256);
+        }
         let source = BinaryInspectionSource {
             name: name.into(),
             engine,
             depth,
         };
-        if let Some(record) = self.binary_inspections.get_mut(&sha256) {
-            if !record.sources.contains(&source) {
-                if record.sources.len() < 32 {
-                    record.sources.push(source);
-                } else if !record
-                    .inspection
-                    .warnings
-                    .iter()
-                    .any(|warning| warning == "binary inspection source list truncated")
-                {
-                    record.inspection.status = InspectionStatus::Partial;
-                    record
-                        .inspection
-                        .warnings
-                        .push("binary inspection source list truncated".into());
-                }
-            }
-            let format = format!("{:?}", record.inspection.format).to_ascii_lowercase();
-            self.emit(
-                TraceEvent::new(
-                    depth,
-                    engine,
-                    EventKind::Parse,
-                    format!("reused cached binary inspection for {name}"),
-                )
-                .with_data("sha256", &sha256)
-                .with_data("format", format)
-                .with_data("cached", "true"),
-            );
-            return Some(sha256);
-        }
         if self.binary_inspections.len() >= self.limits.max_binary_inspections {
             if self
                 .retention_limits_reached
@@ -166,28 +219,15 @@ impl VirtualHost {
             return None;
         }
         let sha256 = sha256_hex(bytes);
+        if self.reuse_script_inspection(&sha256, name, engine, depth) {
+            return Some(sha256);
+        }
         let key = format!("{sha256}:{}", extension.to_ascii_lowercase());
         let source = ScriptSignatureSource {
             name: name.into(),
             engine,
             depth,
         };
-        if let Some(record) = self.script_signatures.get_mut(&key) {
-            if !record.sources.contains(&source) && record.sources.len() < 32 {
-                record.sources.push(source);
-            }
-            self.emit(
-                TraceEvent::new(
-                    depth,
-                    engine,
-                    EventKind::Parse,
-                    format!("reused cached script signature inspection for {name}"),
-                )
-                .with_data("sha256", &sha256)
-                .with_data("cached", "true"),
-            );
-            return Some(sha256);
-        }
         if self.script_signatures.len() >= self.limits.max_script_signature_inspections {
             if self
                 .retention_limits_reached

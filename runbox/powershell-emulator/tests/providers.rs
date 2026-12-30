@@ -472,6 +472,26 @@ fn move_item_updates_cached_nested_directory_paths() {
 }
 
 #[test]
+fn move_item_inspected_script_tree_at_full_capacity() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 7,
+        max_total_virtual_file_bytes: 7,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\tree\file.ps1", b"test").unwrap();
+    host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.snapshot().script_signatures.len(), 1);
+    let result = PowerShellEmulator::new().emulate(r"Move-Item C:\tree C:\moved", &mut host, 0);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(host.virtual_file(r"C:\moved\file.ps1"), Some(&b"test"[..]));
+    assert!(host.snapshot().script_signatures[0]
+        .sources
+        .iter()
+        .any(|source| source.name == r"c:\moved\file.ps1"));
+}
+
+#[test]
 fn move_item_tree_with_symbolic_link_at_full_capacity() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_virtual_volume_bytes: 13,
@@ -501,6 +521,7 @@ fn move_item_tree_with_symbolic_link_at_full_capacity() {
 fn move_item_stream_capacity_failure_retains_source_directory() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_total_virtual_file_bytes: 14,
+        max_script_signature_inspections: 0,
         ..AnalysisLimits::default()
     });
     host.add_virtual_file(r"C:\tree\file.ps1", b"x").unwrap();
@@ -623,7 +644,10 @@ fn rename_item_updates_directory_case_without_moving_contents() {
 
 #[test]
 fn host_rejects_unimplemented_distinct_directory_moves_without_mutation() {
-    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_script_signature_inspections: 0,
+        ..AnalysisLimits::default()
+    });
     host.add_virtual_file(r"C:\tree\file.ps1", b"source")
         .unwrap();
     assert!(host
@@ -639,7 +663,10 @@ fn host_rejects_unimplemented_distinct_directory_moves_without_mutation() {
 
 #[test]
 fn host_keeps_inspectable_directory_files_on_existing_fallback() {
-    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_script_signature_inspections: 0,
+        ..AnalysisLimits::default()
+    });
     host.add_virtual_file(r"C:\tree\script.ps1", b"Write-Output ok")
         .unwrap();
     assert!(matches!(

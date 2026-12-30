@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn directory_move_reuses_cached_binary_inspection_for_destination() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let data = minimal_elf64();
+    host.add_virtual_file("/tmp/tree/binary", &data).unwrap();
+    assert_eq!(host.snapshot().binary_inspections.len(), 1);
+    assert!(host
+        .move_directory("/tmp/tree", "/tmp/moved", Engine::Runbox, 0)
+        .unwrap());
+    let snapshot = host.snapshot();
+    assert_eq!(
+        host.virtual_file("/tmp/moved/binary"),
+        Some(data.as_slice())
+    );
+    assert_eq!(snapshot.binary_inspections.len(), 1);
+    assert!(snapshot.binary_inspections[0]
+        .sources
+        .iter()
+        .any(|source| source.name == "/tmp/moved/binary"));
+    assert!(snapshot.virtual_files.iter().any(|file| {
+        file.path == "/tmp/moved/binary"
+            && file.binary_inspection_sha256.as_deref() == Some(sha256_hex(&data).as_str())
+    }));
+}
+
+#[test]
 fn directory_move_promotes_baseline_files_without_copying() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let original = host.virtual_file("/etc/os-release").unwrap().to_vec();

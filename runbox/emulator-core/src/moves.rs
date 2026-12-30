@@ -28,6 +28,8 @@ struct FileMovePath {
     observable: String,
     canonical: Option<(String, String, String)>,
     promote: bool,
+    binary_inspection: bool,
+    script_inspection: bool,
 }
 
 struct LinkMovePath {
@@ -311,6 +313,26 @@ impl VirtualHost {
                 self.files.insert(storage_key, file);
                 self.file_paths_by_id.insert(id, canonical_path);
             }
+            if path.binary_inspection {
+                let sha256 = self
+                    .file_at(&path.observable)
+                    .unwrap()
+                    .binary_inspection_sha256
+                    .clone()
+                    .unwrap();
+                let reused = self.reuse_binary_inspection(&sha256, &path.observable, engine, depth);
+                debug_assert!(reused);
+            }
+            if path.script_inspection {
+                let sha256 = self
+                    .file_at(&path.observable)
+                    .unwrap()
+                    .script_signature_sha256
+                    .clone()
+                    .unwrap();
+                let reused = self.reuse_script_inspection(&sha256, &path.observable, engine, depth);
+                debug_assert!(reused);
+            }
             self.add_observable(Observable {
                 kind: ObservableKind::FilePath,
                 value: path.observable,
@@ -526,11 +548,26 @@ impl VirtualHost {
         for (path, id) in files.clone() {
             let file = &self.files[&self.file_paths_by_id[id]];
             let display = &self.file_display_paths_by_path[path];
-            if probe_format(&file.prefix).is_some()
-                || path
-                    .rsplit_once('.')
-                    .is_some_and(|(_, extension)| script_extension_supported(extension))
-                || !display.starts_with(source_display)
+            let binary = probe_format(&file.prefix).is_some();
+            let script = path
+                .rsplit_once('.')
+                .map(|(_, extension)| extension)
+                .filter(|extension| script_extension_supported(extension));
+            if !display.starts_with(source_display)
+                || binary
+                    && !file
+                        .binary_inspection_sha256
+                        .as_ref()
+                        .is_some_and(|sha256| self.binary_inspections.contains_key(sha256))
+                || script.is_some_and(|extension| {
+                    !file.script_signature_sha256.as_ref().is_some_and(|sha256| {
+                        self.script_signatures.keys().any(|key| {
+                            key.strip_prefix(sha256.as_str())
+                                .and_then(|suffix| suffix.strip_prefix(':'))
+                                .is_some_and(|cached| cached.eq_ignore_ascii_case(extension))
+                        })
+                    })
+                })
             {
                 return Err(HostError::UnsupportedOperation);
             }
@@ -556,7 +593,8 @@ impl VirtualHost {
                 .saturating_add(std::mem::size_of::<FileMovePath>())
                 .saturating_add(path.len())
                 .saturating_add(new_len.saturating_mul(6))
-                .saturating_add(display_len.saturating_mul(2));
+                .saturating_add(display_len.saturating_mul(2))
+                .saturating_add(if binary || script.is_some() { 128 } else { 0 });
         }
         if self
             .retained_virtual_entry_count()
@@ -612,6 +650,11 @@ impl VirtualHost {
                     observable: join_move_path(destination_key, suffix)?,
                     canonical,
                     promote: self.files[&self.file_paths_by_id[id]].baseline,
+                    binary_inspection: probe_format(&self.files[&self.file_paths_by_id[id]].prefix)
+                        .is_some(),
+                    script_inspection: path
+                        .rsplit_once('.')
+                        .is_some_and(|(_, extension)| script_extension_supported(extension)),
                 });
             }
             Ok::<_, std::collections::TryReserveError>(())
