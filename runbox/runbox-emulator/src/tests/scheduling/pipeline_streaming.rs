@@ -350,6 +350,43 @@ fn conditional_pipeline_producers_stream_before_branch_finishes() {
 }
 
 #[test]
+fn arithmetic_and_conditional_expressions_allow_streaming() {
+    for (script, first, expected) in [
+        (
+            "i=0; while ((i<3)); do printf \"$i\"; ((i++)); printf \"$i\" >> /tmp/progress; done | cat > /tmp/streamed",
+            &b"0"[..],
+            &b"012"[..],
+        ),
+        (
+            "for x in A B; do if [[ \"$x\" == A ]]; then printf \"$x\"; fi; printf \"$x\" >> /tmp/progress; done | cat > /tmp/streamed",
+            &b"A"[..],
+            &b"A"[..],
+        ),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox.process_intent(scheduled_bash(script)).unwrap();
+        let mut observed = false;
+        loop {
+            let slice = runbox.run_next_process_slice().unwrap().unwrap();
+            if let Some(result) = slice.result {
+                assert_eq!(result.exit_code, 0, "{script}");
+                break;
+            }
+            if runbox.host().virtual_file("/tmp/streamed") == Some(first)
+                && runbox.host().virtual_file("/tmp/progress").is_none()
+            {
+                observed = true;
+            }
+        }
+        assert!(observed, "{script}");
+        assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(expected));
+    }
+}
+
+#[test]
 fn interrupting_streamed_loop_releases_resources() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 1,

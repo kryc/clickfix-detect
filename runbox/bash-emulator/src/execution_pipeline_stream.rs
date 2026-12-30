@@ -123,6 +123,7 @@ impl BashExecution {
                         }
                     }
                 }
+                Command::Arithmetic { .. } | Command::Conditional { .. } => {}
                 _ => return false,
             }
         }

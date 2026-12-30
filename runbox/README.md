@@ -90,7 +90,7 @@ The Bash scheduler can stream supported unshadowed simple builtins, groups,
 loops into an unshadowed `cat` through a bounded byte pipe. All nested commands
 must be supported. Supported builtins include `grep`, `head`, `tail`, `sort`,
 `uniq`, `wc`, `test`, and `[`; loop bodies may use unshadowed `break` and
-`continue`.
+`continue`. Arithmetic and `[[ ... ]]` conditional expressions are supported.
 `cat` may have one literal `-` argument and an optional output-file
 redirection. Its destination is expanded in the isolated sink stage, except
 that process-substitution targets use the buffered fallback. These stages are
