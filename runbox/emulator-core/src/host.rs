@@ -395,6 +395,13 @@ pub trait Host {
         Ok(source == destination && self.read_file(source, engine, depth).is_some())
     }
 
+    /// Compare directory entries without following their final symbolic links.
+    ///
+    /// Returns `None` when identity cannot be determined safely.
+    fn same_directory_entry(&self, _first: &str, _second: &str) -> Option<bool> {
+        None
+    }
+
     /// Creates a hard link without copying file data.
     ///
     /// Returns false when the source or destination parent is unavailable.

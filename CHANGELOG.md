@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support forced Bash hard-link replacement without unlinking the source.
 - Support forced Bash symbolic-link replacement with retained evidence.
 - Move regular files over symbolic links while retaining displaced link targets.
 - Avoid double-counting symbolic links after virtual file moves.

@@ -3622,6 +3622,96 @@ fn ln_force_symbolic_respects_directory_permissions() {
     assert!(host.deleted_files().is_empty());
 }
 
+#[test]
+fn ln_force_hard_link_replaces_file_without_losing_source() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"new").unwrap();
+    host.add_virtual_file("/tmp/destination", b"old").unwrap();
+    let result = BashEmulator::new()
+        .emulate("ln -f /tmp/source /tmp/destination", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(
+        host.virtual_file_id("/tmp/source"),
+        host.virtual_file_id("/tmp/destination")
+    );
+    assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"old".to_vec()));
+}
+
+#[test]
+fn ln_force_hard_link_never_unlinks_the_source_entry() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.add_virtual_file("/tmp/real/source", b"data").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/view").unwrap();
+    for destination in ["/tmp/real/source", "/tmp/view/source"] {
+        let result = BashEmulator::new()
+            .emulate(
+                &format!("ln -f /tmp/real/source {destination}"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_ne!(result.exit_code, 0, "{destination}");
+        assert_eq!(
+            host.virtual_file("/tmp/real/source"),
+            Some(b"data".as_slice())
+        );
+        assert!(host.deleted_files().is_empty());
+    }
+}
+
+#[test]
+fn ln_force_hard_link_replaces_other_entries_without_following_them() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    host.create_hard_link("/tmp/source", "/tmp/alias").unwrap();
+    host.add_virtual_file("/tmp/referent", b"keep").unwrap();
+    host.create_symbolic_link("/tmp/referent", "/tmp/link")
+        .unwrap();
+    let result = BashEmulator::new()
+        .emulate(
+            "ln -f /tmp/source /tmp/alias; ln --force /tmp/source /tmp/link",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(
+        host.virtual_file_id("/tmp/source"),
+        host.virtual_file_id("/tmp/alias")
+    );
+    assert_eq!(
+        host.virtual_file_id("/tmp/source"),
+        host.virtual_file_id("/tmp/link")
+    );
+    assert_eq!(host.virtual_file("/tmp/referent"), Some(b"keep".as_slice()));
+    assert_eq!(
+        host.deleted_symbolic_link_content(1).unwrap(),
+        Some(b"/tmp/referent".to_vec())
+    );
+}
+
+#[test]
+fn ln_force_hard_link_stops_on_evidence_exhaustion() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/source", b"new").unwrap();
+    host.add_virtual_file("/tmp/destination", b"old").unwrap();
+    let error = BashEmulator::new()
+        .emulate("ln -f /tmp/source /tmp/destination", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        bash_emulator::BashError::Host(emulator_core::HostError::EvidenceLimit)
+    ));
+    assert_eq!(host.virtual_file("/tmp/source"), Some(b"new".as_slice()));
+    assert!(host.virtual_file("/tmp/destination").is_none());
+    assert_eq!(host.deleted_file_content(1).unwrap(), Some(b"old".to_vec()));
+}
+
 fn run_ls(host: &mut VirtualHost, script: &str) -> bash_emulator::BashResult {
     BashEmulator::new().emulate(script, host, 0).unwrap()
 }
@@ -4158,12 +4248,11 @@ fn ln_still_parses_options_after_hard_link_operands() {
     let result = BashEmulator::new()
         .emulate("ln /tmp/source -f /tmp/target", &mut host, 0)
         .unwrap();
-    assert_ne!(result.exit_code, 0);
-    assert!(result
-        .stderr
-        .iter()
-        .any(|line| line.contains("unsupported option: -f")));
-    assert!(host.virtual_file("/tmp/target").is_none());
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(
+        host.virtual_file_id("/tmp/target"),
+        host.virtual_file_id("/tmp/source")
+    );
     assert_eq!(host.virtual_file("/tmp/source"), Some(b"data".as_slice()));
 }
 

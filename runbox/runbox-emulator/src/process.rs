@@ -435,6 +435,10 @@ impl Host for Runbox {
         self.host.move_file(source, destination, engine, depth)
     }
 
+    fn same_directory_entry(&self, first: &str, second: &str) -> Option<bool> {
+        Host::same_directory_entry(&self.host, first, second)
+    }
+
     fn create_hard_link(
         &mut self,
         source: &str,

@@ -312,8 +312,9 @@ toward the entry limit.
 Bash `ls -d` and
 `--directory` list directory operands without reading their contents;
 `ls -F`/`--classify` marks directories, executable files, and symbolic links;
-`ls -L` is not yet modeled. `ln -sf` replaces existing files and links while
-retaining deleted evidence; forced hard-link replacement is not yet modeled.
+`ls -L` is not yet modeled. `ln -f` and `ln -sf` replace existing files and
+links while retaining deleted evidence. Forced hard links are refused when a
+host cannot determine whether source and destination are the same entry.
 Active link targets, path bytes and an estimated fixed-size index entry count
 against the soft memory budget. Index allocation overhead and snapshot copies
 are not yet comprehensively accounted.

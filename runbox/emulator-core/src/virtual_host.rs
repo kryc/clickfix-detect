@@ -697,6 +697,19 @@ impl Host for VirtualHost {
             .unwrap_or(false)
     }
 
+    fn same_directory_entry(&self, first: &str, second: &str) -> Option<bool> {
+        let first = self.resolve_symbolic_link_path(first, false).ok()?;
+        let second = self.resolve_symbolic_link_path(second, false).ok()?;
+        if !self.existing_posix_parents(&first).ok()?
+            || !self.existing_posix_parents(&second).ok()?
+            || self.parent_search_denied(&first)
+            || self.parent_search_denied(&second)
+        {
+            return None;
+        }
+        Some(self.normalize_path(&first) == self.normalize_path(&second))
+    }
+
     fn create_hard_link(
         &mut self,
         source: &str,

@@ -818,12 +818,30 @@ fn create_symbolic_link(
     Ok(())
 }
 
-pub(super) fn hard_link(
-    emulator: &BashEmulator,
-    arguments: &[String],
+fn force_hard_link(
+    source: &str,
+    destination: &str,
     host: &mut dyn Host,
     depth: usize,
-) -> Result<CommandOutput, BashError> {
+) -> Result<Option<bool>, HostError> {
+    match host.same_directory_entry(source, destination) {
+        Some(true) => Ok(None),
+        Some(false) => {
+            let removed = host.try_delete_file(destination, Engine::Bash, depth);
+            host.check_analysis_limit()?;
+            match removed {
+                Ok(true) => host
+                    .create_hard_link(source, destination, Engine::Bash, depth)
+                    .map(Some),
+                Ok(false) => Err(HostError::AccessDenied),
+                Err(error) => Err(error),
+            }
+        }
+        None => Err(HostError::AlreadyExists),
+    }
+}
+
+fn parse_ln_arguments(arguments: &[String]) -> Result<(Vec<&str>, bool, bool), &str> {
     let mut operands = Vec::new();
     let mut options = true;
     let mut symbolic = false;
@@ -841,19 +859,28 @@ pub(super) fn hard_link(
                     symbolic |= argument[1..].contains('s');
                     force |= argument[1..].contains('f');
                 }
-                _ => {
-                    host.unsupported(Engine::Bash, depth, "ln options are not modeled");
-                    return Ok(failure(format!("ln: unsupported option: {argument}")));
-                }
+                _ => return Err(argument),
             }
         } else {
             operands.push(argument.as_str());
         }
-        if force && !symbolic {
-            host.unsupported(Engine::Bash, depth, "forced hard links are not modeled");
-            return Ok(failure("ln: unsupported option: -f"));
-        }
     }
+    Ok((operands, symbolic, force))
+}
+
+pub(super) fn hard_link(
+    emulator: &BashEmulator,
+    arguments: &[String],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, BashError> {
+    let (operands, symbolic, force) = match parse_ln_arguments(arguments) {
+        Ok(options) => options,
+        Err(argument) => {
+            host.unsupported(Engine::Bash, depth, "ln options are not modeled");
+            return Ok(failure(format!("ln: unsupported option: {argument}")));
+        }
+    };
     if operands.is_empty() {
         return Ok(failure("ln: missing file operand"));
     }
@@ -905,7 +932,23 @@ pub(super) fn hard_link(
             errors.push(format!("ln: {source}/: {reason}"));
             continue;
         }
-        let reason = match host.create_hard_link(&source, &destination, Engine::Bash, depth) {
+        let attempt = host.create_hard_link(&source, &destination, Engine::Bash, depth);
+        let attempt = match attempt {
+            Err(HostError::AlreadyExists) if force => {
+                match force_hard_link(&source, &destination, host, depth) {
+                    Ok(None) => {
+                        errors.push(format!(
+                            "ln: {source} and {destination} are the same directory entry"
+                        ));
+                        continue;
+                    }
+                    Ok(Some(success)) => Ok(success),
+                    Err(error) => Err(error),
+                }
+            }
+            result => result,
+        };
+        let reason = match attempt {
             Ok(true) => continue,
             Ok(false) => "No such file or directory",
             Err(HostError::AccessDenied) => "Permission denied",
