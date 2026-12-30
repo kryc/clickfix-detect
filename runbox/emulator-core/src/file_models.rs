@@ -208,3 +208,12 @@ pub struct UnlinkedFileWrite {
     pub size: usize,
     pub sha256: String,
 }
+
+/// Unlinked-write metadata and complete content when it is UTF-8.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlinkedFileWriteSnapshot {
+    #[serde(flatten)]
+    pub metadata: UnlinkedFileWrite,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}

@@ -1995,7 +1995,17 @@ fn unlinked_writes_retain_each_complete_version_at_evidence_limit() {
         host.unlinked_file_write_content_range(2, 1, 1).unwrap(),
         Some(b"y".to_vec())
     );
-    assert!(host.snapshot().limits_reached > 0);
+    let snapshot = host.snapshot();
+    assert!(snapshot.limits_reached > 0);
+    assert_eq!(snapshot.unlinked_file_writes.len(), 2);
+    assert_eq!(
+        snapshot.unlinked_file_writes[0].text.as_deref(),
+        Some("xbc")
+    );
+    assert_eq!(
+        snapshot.unlinked_file_writes[1].text.as_deref(),
+        Some("xyc")
+    );
 }
 
 #[test]

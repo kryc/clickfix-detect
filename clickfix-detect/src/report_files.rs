@@ -162,6 +162,28 @@ impl From<emulator_core::DisplacedFileSnapshot> for ReportDisplacedFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportUnlinkedFileWrite {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl From<emulator_core::UnlinkedFileWriteSnapshot> for ReportUnlinkedFileWrite {
+    fn from(write: emulator_core::UnlinkedFileWriteSnapshot) -> Self {
+        Self {
+            id: write.metadata.id,
+            path: write.metadata.path,
+            size: write.metadata.size,
+            sha256: write.metadata.sha256,
+            text: write.text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportVirtualDirectory {
     pub path: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -235,6 +257,12 @@ pub(crate) fn map_displaced_files(
     files: Vec<emulator_core::DisplacedFileSnapshot>,
 ) -> Vec<ReportDisplacedFile> {
     files.into_iter().map(Into::into).collect()
+}
+
+pub(crate) fn map_unlinked_file_writes(
+    writes: Vec<emulator_core::UnlinkedFileWriteSnapshot>,
+) -> Vec<ReportUnlinkedFileWrite> {
+    writes.into_iter().map(Into::into).collect()
 }
 
 pub(crate) fn map_directories(

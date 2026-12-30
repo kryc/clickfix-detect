@@ -1,8 +1,8 @@
 use crate::{
     content, event_log, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
     DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, HostCheckpoint,
-    HostSnapshot, TraceEvent, UnlinkedFileWrite, VirtualDirectorySnapshot, VirtualFileSnapshot,
-    VirtualHost,
+    HostSnapshot, TraceEvent, UnlinkedFileWrite, UnlinkedFileWriteSnapshot,
+    VirtualDirectorySnapshot, VirtualFileSnapshot, VirtualHost,
 };
 
 impl VirtualHost {
@@ -281,6 +281,17 @@ impl VirtualHost {
             .collect()
     }
 
+    fn snapshot_unlinked_file_writes(&self) -> Vec<UnlinkedFileWriteSnapshot> {
+        self.unlinked_file_writes
+            .iter()
+            .zip(&self.unlinked_file_write_content)
+            .map(|(metadata, content_id)| UnlinkedFileWriteSnapshot {
+                metadata: metadata.clone(),
+                text: self.retained_file_text(*content_id),
+            })
+            .collect()
+    }
+
     /// # Panics
     ///
     /// Panics if a file cannot be decompressed or allocated.
@@ -373,6 +384,7 @@ impl VirtualHost {
             virtual_files,
             deleted_files: self.snapshot_deleted_files(),
             displaced_files: self.snapshot_displaced_files(),
+            unlinked_file_writes: self.snapshot_unlinked_file_writes(),
             virtual_directories,
             virtual_symbolic_links,
             deleted_symbolic_links,

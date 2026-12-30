@@ -31,8 +31,8 @@ pub use report_binary::{
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 pub use report_files::{
     ReportArtifact, ReportArtifactKind, ReportDeletedFile, ReportDeletedSymbolicLink,
-    ReportDisplacedFile, ReportExtendedAttribute, ReportVirtualDirectory, ReportVirtualFile,
-    ReportVirtualSymbolicLink,
+    ReportDisplacedFile, ReportExtendedAttribute, ReportUnlinkedFileWrite, ReportVirtualDirectory,
+    ReportVirtualFile, ReportVirtualSymbolicLink,
 };
 pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
 pub use report_platform::ReportHostPlatform;
@@ -172,6 +172,8 @@ pub struct AnalysisReport {
     pub deleted_files: Vec<ReportDeletedFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub displaced_files: Vec<ReportDisplacedFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlinked_file_writes: Vec<ReportUnlinkedFileWrite>,
     pub virtual_directories: Vec<ReportVirtualDirectory>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub virtual_symbolic_links: Vec<ReportVirtualSymbolicLink>,
@@ -735,12 +737,7 @@ impl Detector {
                 0,
             );
         }
-        let result = runbox.emulate(match kind {
-            InputKind::RawCommand => RunboxInput::RawCommand(content.clone()),
-            InputKind::PowerShellScript => RunboxInput::PowerShellScript(content.clone()),
-            InputKind::BashScript => RunboxInput::BashScript(content.clone()),
-            InputKind::LinuxShellScript => RunboxInput::LinuxShellScript(content.clone()),
-        });
+        let result = runbox.emulate(runbox_input(kind, &content));
         let (analysis_status, snapshot) = match result {
             Ok(result) => (AnalysisStatus::Emulated, result.snapshot),
             Err(error) => (
@@ -775,6 +772,9 @@ impl Detector {
             virtual_files: report_files::map_files(snapshot.virtual_files),
             deleted_files: report_files::map_deleted_files(snapshot.deleted_files),
             displaced_files: report_files::map_displaced_files(snapshot.displaced_files),
+            unlinked_file_writes: report_files::map_unlinked_file_writes(
+                snapshot.unlinked_file_writes,
+            ),
             virtual_directories: report_files::map_directories(snapshot.virtual_directories),
             virtual_symbolic_links: report_files::map_symbolic_links(
                 snapshot.virtual_symbolic_links,
@@ -795,6 +795,15 @@ impl Detector {
             prefilter,
         };
         Ok((report, Some(runbox)))
+    }
+}
+
+fn runbox_input(kind: InputKind, content: &str) -> RunboxInput {
+    match kind {
+        InputKind::RawCommand => RunboxInput::RawCommand(content.into()),
+        InputKind::PowerShellScript => RunboxInput::PowerShellScript(content.into()),
+        InputKind::BashScript => RunboxInput::BashScript(content.into()),
+        InputKind::LinuxShellScript => RunboxInput::LinuxShellScript(content.into()),
     }
 }
 
@@ -1132,6 +1141,7 @@ fn prefilter_benign_report(
         virtual_files: Vec::new(),
         deleted_files: Vec::new(),
         displaced_files: Vec::new(),
+        unlinked_file_writes: Vec::new(),
         virtual_directories: Vec::new(),
         virtual_symbolic_links: Vec::new(),
         deleted_symbolic_links: Vec::new(),

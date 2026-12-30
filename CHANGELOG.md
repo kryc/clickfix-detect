@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Include retained writes to unlinked files in Runbox and ClickFix reports.
 - Include retained deleted and displaced files in Runbox and ClickFix reports.
 - Move Bash directory-listing implementation into a focused module.
 - Retain closed move-replacement targets under the evidence budget.

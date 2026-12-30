@@ -10,8 +10,9 @@ The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 `Host::move_file` retains replaced file content as evidence, including closed
 files and individual hard-link entries; a full evidence budget stops the move.
-Snapshots include deleted and displaced file metadata and complete UTF-8 text;
-binary content remains available through the host's evidence accessors.
+Snapshots include deleted, displaced and unlinked-write file metadata and
+complete UTF-8 text; binary content remains available through the host's
+evidence accessors.
 Snapshot content copies are not yet comprehensively memory-accounted.
 Bash output accumulation updates unfinished lines incrementally, including
 split or invalid UTF-8 chunks, while retaining the exact output bytes.
