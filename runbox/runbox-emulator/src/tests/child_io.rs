@@ -1749,6 +1749,59 @@ fn bash_env_assignments_are_scoped_in_both_execution_modes() {
 }
 
 #[test]
+fn nested_bash_source_files_share_the_process_memory_budget() {
+    let script = "source /tmp/outer; echo after";
+    let outer = b"source /tmp/inner";
+    let inner = b":";
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(
+                    script.len() + outer.len() + inner.len() - usize::from(!enough),
+                ),
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/outer", outer)
+                .unwrap();
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/inner", inner)
+                .unwrap();
+            let intent = scheduled_bash(script);
+            if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let result = runbox.run_next_process_slice();
+                if enough {
+                    assert!(result.unwrap().unwrap().result.is_none());
+                    let result = runbox
+                        .run_next_process_slice()
+                        .unwrap()
+                        .unwrap()
+                        .result
+                        .unwrap();
+                    assert_eq!(result.stdout, b"after\n");
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                    ));
+                }
+            } else {
+                let result = runbox.process_request(intent);
+                if enough {
+                    assert_eq!(result.unwrap().unwrap().stdout, b"after\n");
+                } else {
+                    assert!(matches!(result, Err(emulator_core::HostError::MemoryLimit)));
+                }
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn bash_script_file_and_stdin_share_memory_budget() {
     let script = b"echo first; echo second\n";
     let input = b"input";

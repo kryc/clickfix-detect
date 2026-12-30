@@ -18,6 +18,8 @@ The Bash emulator shares inherited stdin with builtins and passes its bytes to
 text and compression utilities without constructing an intermediate line list.
 Copies passed as stdin to external Bash commands are fallibly allocated and
 accounted against the shared memory budget while the child request runs.
+Sourced Bash script bytes and any lossy UTF-8 conversion are accounted while
+the source executes; parser and other allocations are not fully accounted.
 The Bash `env` builtin forwards inherited stdin to its nested command and
 restores its explicit environment assignments when that command finishes.
 Runbox archive integration tests are grouped in

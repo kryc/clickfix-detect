@@ -2938,6 +2938,56 @@ fn external_command_stdin_copy_respects_shared_memory_budget() {
 }
 
 #[test]
+fn nested_sourced_scripts_share_memory_budget() {
+    let outer = b"source /tmp/inner";
+    let inner = b":";
+    for enough in [false, true] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(outer.len() + inner.len() - usize::from(!enough)),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/outer", outer).unwrap();
+        host.add_virtual_file("/tmp/inner", inner).unwrap();
+        let result = BashEmulator::new().emulate("source /tmp/outer; echo after", &mut host, 0);
+        if enough {
+            assert_eq!(result.unwrap().stdout, ["after"]);
+        } else {
+            assert!(matches!(
+                result,
+                Err(bash_emulator::BashError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let invalid_utf8 = b"#\xff\n:";
+    let decoded_len = "#\u{fffd}\n:".len();
+    for enough in [false, true] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(
+                invalid_utf8.len() + decoded_len - usize::from(!enough),
+            ),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/invalid", invalid_utf8).unwrap();
+        let result = BashEmulator::new().emulate("source /tmp/invalid", &mut host, 0);
+        if enough {
+            assert_eq!(result.unwrap().exit_code, 0);
+        } else {
+            assert!(matches!(
+                result,
+                Err(bash_emulator::BashError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn env_passes_inherited_stdin_to_nested_commands() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut shell = BashEmulator::new();

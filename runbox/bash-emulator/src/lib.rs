@@ -1120,9 +1120,50 @@ impl BashEmulator {
                 });
             }
         };
+        let memory_error = |host: &mut dyn Host| {
+            host.record_resource_limit(
+                Engine::Bash,
+                depth,
+                "Bash sourced script memory limit reached",
+            );
+            BashError::Host(HostError::MemoryLimit)
+        };
+        let _bytes_reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(bytes.len()))
+            .transpose()
+            .map_err(|_| memory_error(host))?;
+        let (source, _source_reservation) = if let Ok(source) = std::str::from_utf8(&bytes) {
+            (std::borrow::Cow::Borrowed(source), None)
+        } else {
+            let length = bytes
+                .utf8_chunks()
+                .try_fold(0usize, |total, chunk| {
+                    total
+                        .checked_add(chunk.valid().len())?
+                        .checked_add(if chunk.invalid().is_empty() { 0 } else { 3 })
+                })
+                .ok_or_else(|| memory_error(host))?;
+            let reservation = host
+                .memory_budget()
+                .map(|budget| budget.reserve(length))
+                .transpose()
+                .map_err(|_| memory_error(host))?;
+            let mut source = String::new();
+            source
+                .try_reserve_exact(length)
+                .map_err(|_| memory_error(host))?;
+            for chunk in bytes.utf8_chunks() {
+                source.push_str(chunk.valid());
+                if !chunk.invalid().is_empty() {
+                    source.push('\u{fffd}');
+                }
+            }
+            (std::borrow::Cow::Owned(source), reservation)
+        };
         let previous_name = std::mem::replace(&mut self.runtime.script_name, path);
         let previous_args = std::mem::replace(&mut self.runtime.positional, arguments.to_vec());
-        let output = self.execute_source(&String::from_utf8_lossy(&bytes), host, depth + 1);
+        let output = self.execute_source(&source, host, depth + 1);
         self.runtime.script_name = previous_name;
         self.runtime.positional = previous_args;
         output

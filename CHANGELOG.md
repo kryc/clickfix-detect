@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account nested Bash source-file staging against the shared memory budget.
 - Update Rust API documentation for cooperative Bash group support.
 - Group Runbox archive integration tests in a dedicated module.
 - Stream redirected Bash groups containing `cd`, `pwd`, and `export`.
