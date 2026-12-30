@@ -461,6 +461,46 @@ fn macos_xattr_recursive_output_obeys_byte_limit() {
 }
 
 #[test]
+fn macos_xattr_multiple_paths_preserve_output_and_continue_after_errors() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox.host_mut().add_virtual_file("/tmp/a", b"").unwrap();
+        runbox.host_mut().add_virtual_file("/tmp/b", b"").unwrap();
+        for (args, stdout, code) in [
+            (vec!["-w", "user.x", "value", "a", "missing", "b"], "", 1),
+            (vec!["-p", "user.x", "a", "b"], "a: value\nb: value\n", 0),
+            (vec!["a", "b"], "a: user.x\nb: user.x\n", 0),
+            (vec!["-d", "user.x", "a", "b"], "", 0),
+        ] {
+            let intent = ProcessIntent {
+                program: "xattr".into(),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                command_line: format!("xattr {}", args.join(" ")),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"unread".to_vec(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, code, "{args:?}");
+            assert_eq!(result.stdout, stdout.as_bytes(), "{args:?}");
+            assert_eq!(result.stdin_consumed, Some(0));
+        }
+    }
+}
+
+#[test]
 fn macos_xattr_round_trips_attributes_on_files_and_directories() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());

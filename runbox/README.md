@@ -11,11 +11,11 @@ The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports
-single-path list, print, write, delete and clear operations, including `-x`
-hexadecimal values, and recursive operations with `-r`. Hex input must contain
-complete byte pairs; symlink-specific options remain unsupported. Recursive
-output is bounded by `max_total_artifact_bytes` and reports a limit error
-instead of truncating.
+list, print, write, delete and clear operations over one or more paths,
+including `-x` hexadecimal values and recursive operations with `-r`. Hex
+input must contain complete byte pairs; symlink-specific options remain
+unsupported. Multi-path and recursive output is bounded by
+`max_total_artifact_bytes` and reports a limit error instead of truncating.
 Recursive traversal accounts its pending stack, but directory-enumeration
 temporary allocations are not yet accounted.
 

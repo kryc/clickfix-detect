@@ -15,12 +15,31 @@ struct XattrOutput {
     reservation: emulator_core::memory::MemoryReservation,
 }
 
+struct XattrExecution<'a> {
+    operation: &'a str,
+    name: &'a str,
+    value: &'a [u8],
+    current_directory: &'a str,
+    hex: bool,
+    recursive: bool,
+    depth: usize,
+}
+
+struct XattrOptions<'a> {
+    operation: &'a str,
+    hex: bool,
+    recursive: bool,
+    name: &'a str,
+    value: &'a str,
+    paths: &'a [String],
+}
+
 static DO_SHELL_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)do\s+shell\s+script\s+["']([^"']+)["']"#)
         .expect("valid AppleScript shell regex")
 });
 
-fn xattr_arguments(args: &[String]) -> Option<(&str, bool, bool, &str, &str, &str)> {
+fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
     let mut operation = "list";
     let mut hex = false;
     let mut recursive = false;
@@ -59,13 +78,22 @@ fn xattr_arguments(args: &[String]) -> Option<(&str, bool, bool, &str, &str, &st
         }
         index += 1;
     }
-    let (name, value, path) = match (operation, &args[index..]) {
-        ("list" | "clear", [path]) => ("", "", path.as_str()),
-        ("print" | "delete", [name, path]) => (name.as_str(), "", path.as_str()),
-        ("write", [name, value, path]) => (name.as_str(), value.as_str(), path.as_str()),
+    let (name, value, paths) = match (operation, &args[index..]) {
+        ("list" | "clear", paths @ [_, ..]) => ("", "", paths),
+        ("print" | "delete", [name, paths @ ..]) if !paths.is_empty() => (name.as_str(), "", paths),
+        ("write", [name, value, paths @ ..]) if !paths.is_empty() => {
+            (name.as_str(), value.as_str(), paths)
+        }
         _ => return None,
     };
-    Some((operation, hex, recursive, name, value, path))
+    Some(XattrOptions {
+        operation,
+        hex,
+        recursive,
+        name,
+        value,
+        paths,
+    })
 }
 
 fn hex_nibble(byte: u8) -> Option<u8> {
@@ -131,14 +159,22 @@ impl Runbox {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(0);
         }
-        let Some((operation, hex, recursive, name, value, path)) = xattr_arguments(&intent.args)
+        let Some(XattrOptions {
+            operation,
+            hex,
+            recursive,
+            name,
+            value,
+            paths,
+        }) = xattr_arguments(&intent.args)
         else {
             self.unsupported_executable(intent.depth, "xattr: options are not modeled");
             return Ok(());
         };
-        if recursive {
-            return self.xattr_recursive(intent, operation, name, value, path, hex);
+        if recursive || paths.len() > 1 {
+            return self.xattr_multiple(intent, operation, name, value, paths, (hex, recursive));
         }
+        let path = &paths[0];
         let resolved = self.resolve_launch_access_path(&intent.current_directory, path);
         let mut stdout = Vec::new();
         let mut _memory_reservation = None;
@@ -294,15 +330,16 @@ impl Runbox {
         Ok(Some((decoded, reservation)))
     }
 
-    fn xattr_recursive(
+    fn xattr_multiple(
         &mut self,
         intent: &ProcessIntent,
         operation: &str,
         name: &str,
         value: &str,
-        path: &str,
-        hex: bool,
+        paths: &[String],
+        flags: (bool, bool),
     ) -> Result<(), RunboxError> {
+        let (hex, recursive) = flags;
         let mut decoded = Vec::new();
         let mut _value_reservation = None;
         if hex && operation == "write" {
@@ -323,41 +360,69 @@ impl Runbox {
         } else {
             value.as_bytes()
         };
-        let root = self.resolve_launch_access_path(&intent.current_directory, path);
         let mut errors = Vec::new();
-        if let Err(error) = self.host.check_path_search(&root) {
-            self.finish_xattr(&[], &[format!("xattr: {path}: {error}")], intent.depth);
-            return Ok(());
-        }
-        let root = emulator_core::normalize_posix_path(&root);
-        let mut pending = Vec::new();
-        self.queue_xattr_node(&mut pending, root.clone(), false, intent.depth)?;
         let mut output = XattrOutput {
             bytes: Vec::new(),
             reservation: self.reserve_xattr_memory(0, intent.depth)?,
         };
+        let execution = XattrExecution {
+            operation,
+            name,
+            value,
+            current_directory: &intent.current_directory,
+            hex,
+            recursive,
+            depth: intent.depth,
+        };
+        for path in paths {
+            self.xattr_run_root(&execution, path, &mut output, &mut errors)?;
+        }
+        self.finish_xattr(&output.bytes, &errors, intent.depth);
+        Ok(())
+    }
+
+    fn xattr_run_root(
+        &mut self,
+        execution: &XattrExecution<'_>,
+        path: &str,
+        output: &mut XattrOutput,
+        errors: &mut Vec<String>,
+    ) -> Result<(), RunboxError> {
+        let root = self.resolve_launch_access_path(execution.current_directory, path);
+        if let Err(error) = self.host.check_path_search(&root) {
+            errors.push(format!("xattr: {path}: {error}"));
+            return Ok(());
+        }
+        let root = emulator_core::normalize_posix_path(&root);
+        let mut pending = Vec::new();
+        self.queue_xattr_node(
+            &mut pending,
+            root.clone(),
+            !execution.recursive,
+            execution.depth,
+        )?;
         while let Some(node) = pending.pop() {
             self.host
-                .consume_step(Engine::Runbox, intent.depth, "traversing recursive xattr")?;
+                .consume_step(Engine::Runbox, execution.depth, "traversing xattr paths")?;
             if !node.visited && self.host.directory_exists(&node.path) {
-                self.xattr_queue_directory(&node.path, &mut pending, &mut errors, intent.depth)?;
+                self.xattr_queue_directory(&node.path, &mut pending, errors, execution.depth)?;
                 continue;
             }
-            let result = match operation {
+            let result = match execution.operation {
                 "write" => self.host.set_extended_attribute(
                     &node.path,
-                    name,
-                    value,
+                    execution.name,
+                    execution.value,
                     Engine::Runbox,
-                    intent.depth,
+                    execution.depth,
                 ),
                 "delete" => self.host.remove_extended_attribute(
                     &node.path,
-                    name,
+                    execution.name,
                     Engine::Runbox,
-                    intent.depth,
+                    execution.depth,
                 ),
-                "clear" => self.clear_xattrs(&node.path, intent.depth),
+                "clear" => self.clear_xattrs(&node.path, execution.depth),
                 "list" | "print" => {
                     let display = if node.path == root {
                         path.to_owned()
@@ -370,13 +435,13 @@ impl Runbox {
                         )
                     };
                     self.xattr_recursive_read(
-                        operation,
+                        execution.operation,
                         &node.path,
                         &display,
-                        name,
-                        hex,
-                        &mut output,
-                        intent.depth,
+                        execution.name,
+                        execution.hex,
+                        output,
+                        execution.depth,
                     )?
                 }
                 _ => unreachable!("recursive xattr operation was parsed"),
@@ -390,7 +455,6 @@ impl Runbox {
             }
             self.host.check_analysis_limit()?;
         }
-        self.finish_xattr(&output.bytes, &errors, intent.depth);
         Ok(())
     }
 
