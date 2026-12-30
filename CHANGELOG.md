@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Capture one launch environment for all cooperative Bash pipeline stages.
 - Isolate cooperative Bash subshell and pipeline environments across slices.
 - Isolate synchronous Bash subshell, pipeline, and substitution environments.
 - Isolate managed process environments across child launches and scheduler slices.

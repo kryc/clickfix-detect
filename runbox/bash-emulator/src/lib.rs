@@ -196,6 +196,7 @@ struct FunctionContinuation {
 struct PipelineContinuation {
     remaining: std::vec::IntoIter<Command>,
     previous_causes: Vec<CausalEntity>,
+    environment: Vec<(String, String)>,
     stderr: CommandOutput,
     stage: usize,
 }

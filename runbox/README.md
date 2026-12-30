@@ -26,8 +26,9 @@ Managed processes inherit an environment snapshot at launch. Their changes
 remain local across child execution and cooperative scheduling; the virtual
 host's environment is unchanged when they exit. Bash subshells, pipeline
 stages, and command/process substitutions isolate their environments;
-cooperative stages retain their own values between slices. Background jobs
-inherit the environment at launch.
+cooperative stages retain their own values between slices and inherit the
+pipeline's launch environment. Background jobs inherit the environment at
+launch.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.

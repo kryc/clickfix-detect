@@ -12,8 +12,9 @@ impl BashExecution {
         let first = remaining.next().expect("pipeline has stages");
         let mut emulator = self.emulator.clone();
         emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
+        let environment = host.environment_entries();
         let mut execution = self.pipeline_stage(emulator, first);
-        execution.environment = Some(host.environment_entries());
+        execution.environment = Some(environment.clone());
         self.group = Some(ActiveGroup {
             execution: Box::new(execution),
             negated: pipeline.negated,
@@ -21,6 +22,7 @@ impl BashExecution {
             repetition: Some(Repetition::Pipeline(PipelineContinuation {
                 remaining,
                 previous_causes,
+                environment,
                 stderr: CommandOutput::default(),
                 stage: 0,
             })),
@@ -73,7 +75,7 @@ impl BashExecution {
             emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
             pipeline.stage += 1;
             let mut execution = self.pipeline_stage(emulator, next);
-            execution.environment = Some(host.environment_entries());
+            execution.environment = Some(pipeline.environment.clone());
             active.execution = Box::new(execution);
             active.repetition = Some(Repetition::Pipeline(pipeline));
             self.group = Some(active);
