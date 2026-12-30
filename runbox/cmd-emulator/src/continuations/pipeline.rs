@@ -24,6 +24,11 @@ impl CmdEmulator {
         {
             return Ok(BatchCallStart::NotHandled);
         }
+        let grouped = self
+            .start_expanded_group_before_pipeline(document, parts, depth, result, pending, host)?;
+        if !matches!(grouped, BatchCallStart::NotHandled) {
+            return Ok(grouped);
+        }
         let Some(candidate) = batch_call_candidate(document, &parts[0].command) else {
             return Ok(BatchCallStart::NotHandled);
         };
@@ -78,6 +83,103 @@ impl CmdEmulator {
                 }));
         }
         Ok(started)
+    }
+
+    fn start_expanded_group_before_pipeline(
+        &mut self,
+        document: &ParsedDocument,
+        parts: &[ast::ChainPart],
+        depth: usize,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        if let Some(call) = Self::single_grouped_call(document, &parts[0].command) {
+            let group = render_core(document, &parts[0].command);
+            let call_text = render_core(document, call);
+            if group.matches(['%', '!']).count() == call_text.matches(['%', '!']).count()
+                && call_text.contains(['%', '!'])
+                && self.safe_pipeline_call_arguments(document, call, host)
+            {
+                let expanded = self.expand(&group, host)?;
+                let expanded_document = ParsedDocument::parse(&expanded);
+                let start = (result.stdout.len(), result.stderr.len());
+                let started = self.start_chained_batch_call(
+                    &expanded_document,
+                    expanded_document.program(),
+                    depth,
+                    result,
+                    pending,
+                    host,
+                )?;
+                if matches!(started, BatchCallStart::Started) {
+                    let pending = pending.last_mut().expect("pending call exists");
+                    pending
+                        .continuations
+                        .push_back(BatchResume::GroupTraces(vec![(depth, start.0, start.1)]));
+                    pending
+                        .continuations
+                        .push_back(BatchResume::Program(BatchContinuation {
+                            document: document.clone(),
+                            program: Program {
+                                parts: parts[1..].to_vec(),
+                            },
+                            depth,
+                        }));
+                    return Ok(started);
+                }
+                if let BatchCallStart::Completed(mut output) = started {
+                    host.check_analysis_limit()?;
+                    Self::emit_command_output(&output, host, depth);
+                    if !output.exited && !self.has_batch_action() {
+                        self.runtime.error_level = output.code;
+                        let remaining = self.execute_program(
+                            document,
+                            &Program {
+                                parts: parts[1..].to_vec(),
+                            },
+                            host,
+                            depth,
+                        )?;
+                        Self::append_command_output(&mut output, remaining);
+                    }
+                    return Ok(BatchCallStart::Completed(output));
+                }
+            }
+        }
+        Ok(BatchCallStart::NotHandled)
+    }
+
+    fn single_grouped_call<'a>(
+        document: &ParsedDocument,
+        command: &'a Command,
+    ) -> Option<&'a Command> {
+        let mut current = command;
+        let mut grouped = false;
+        while let Some(group) = &current.group {
+            if !current.redirections.is_empty() {
+                return None;
+            }
+            let [part] = group.parts.as_slice() else {
+                return None;
+            };
+            if part.operator != ChainOperator::Always {
+                return None;
+            }
+            current = &part.command;
+            grouped = true;
+        }
+        if !grouped || !current.redirections.is_empty() {
+            return None;
+        }
+        match &current.kind {
+            CommandKind::Simple { command, .. }
+                if unquote_and_unescape(document.text(*command)).eq_ignore_ascii_case("call") =>
+            {
+                Some(current)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn start_piped_batch_call(

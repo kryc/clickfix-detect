@@ -108,7 +108,8 @@ also use bounded-stack continuations; complex expansions retain the fallback.
 Supported pipelines can contain multiple literal batch calls.
 Single-command grouped batch calls before supported pipelines also resume
 without growing the native call stack, as do groups with echo preludes and
-supported commands after the call.
+supported commands after the call. Single-call groups also support safe
+positional and environment expansions; other expanded group shapes fall back.
 Cmd `exit` and `exit /b` preserve the current status when no code is supplied.
 Cooperative Bash `wait -n` selects the first completed unwaited child when
 completion order is available.
