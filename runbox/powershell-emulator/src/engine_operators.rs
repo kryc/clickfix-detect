@@ -162,6 +162,31 @@ fn integer_arithmetic(
     })
 }
 
+#[allow(clippy::cast_precision_loss)]
+fn integer_division(left: &Value, right: &Value) -> Option<Value> {
+    let (Value::Number(numerator) | Value::Int64(numerator)) = left else {
+        return None;
+    };
+    let (Value::Number(denominator) | Value::Int64(denominator)) = right else {
+        return None;
+    };
+    if *denominator == 0 {
+        return None;
+    }
+    let numerator = i128::from(*numerator);
+    let denominator = i128::from(*denominator);
+    if numerator % denominator != 0 {
+        return Some(Value::Float(numerator as f64 / denominator as f64));
+    }
+    let quotient = numerator / denominator;
+    let long = left.type_name() == "int64" || right.type_name() == "int64";
+    Some(match i64::try_from(quotient) {
+        Ok(value) if long => Value::Int64(value),
+        Ok(value) if i32::try_from(value).is_ok() => Value::Number(value),
+        _ => Value::Float(quotient as f64),
+    })
+}
+
 impl PowerShellEmulator {
     pub(crate) fn apply_unary(operator: &str, value: Value) -> Value {
         match operator.to_ascii_lowercase().as_str() {
@@ -490,7 +515,9 @@ impl PowerShellEmulator {
                     host.unsupported(Engine::PowerShell, depth, "division by zero");
                     Value::Null
                 } else {
-                    numeric_binary(&left, &right, |left, right| left / right)
+                    integer_division(&left, &right).unwrap_or_else(|| {
+                        numeric_binary(&left, &right, |left, right| left / right)
+                    })
                 }
             }
             "%" => {
@@ -701,6 +728,42 @@ impl PowerShellEmulator {
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn integer_division_preserves_precision_and_promotes_overflow() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let mut emulator = PowerShellEmulator::new();
+        for (left, right, expected) in [
+            (
+                Value::Int64(i64::MAX),
+                Value::Number(1),
+                Value::Int64(i64::MAX),
+            ),
+            (
+                Value::Int64(9_007_199_254_740_993),
+                Value::Number(3),
+                Value::Int64(3_002_399_751_580_331),
+            ),
+            (
+                Value::Number(i64::from(i32::MIN)),
+                Value::Number(-1),
+                Value::Float(2_147_483_648.0),
+            ),
+            (
+                Value::Int64(i64::MIN),
+                Value::Number(-1),
+                Value::Float(9_223_372_036_854_775_808.0),
+            ),
+            (Value::Number(7), Value::Number(2), Value::Float(3.5)),
+        ] {
+            assert_eq!(
+                emulator
+                    .apply_binary(left, "/", right, &mut host, 0)
+                    .unwrap(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn integer_overflow_promotes_after_exact_arithmetic() {

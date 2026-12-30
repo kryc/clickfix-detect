@@ -96,6 +96,10 @@ fn integer_arithmetic_preserves_large_values() {
             powershell_emulator::Value::Int64(9_007_199_254_740_993),
         ),
         (
+            "9007199254740993 / 3",
+            powershell_emulator::Value::Int64(3_002_399_751_580_331),
+        ),
+        (
             "2147483647 * 2",
             powershell_emulator::Value::Float(4_294_967_294.0),
         ),
