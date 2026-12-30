@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Correct default case sensitivity of PowerShell .NET string search methods.
 - Support symbolic Bash umask changes and reusable symbolic output.
 - Model numeric Bash umask changes and propagate them through virtual processes.
 - Apply process umasks when creating POSIX virtual files and directories.

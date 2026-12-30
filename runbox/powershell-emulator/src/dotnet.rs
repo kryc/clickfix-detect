@@ -410,28 +410,13 @@ impl PowerShellEmulator {
                     .collect(),
             ),
             (Value::String(value), "contains") => Value::Bool(
-                value.to_ascii_lowercase().contains(
-                    &args
-                        .first()
-                        .map_or_else(String::new, Value::as_string)
-                        .to_ascii_lowercase(),
-                ),
+                value.contains(&args.first().map_or_else(String::new, Value::as_string)),
             ),
             (Value::String(value), "startswith") => Value::Bool(
-                value.to_ascii_lowercase().starts_with(
-                    &args
-                        .first()
-                        .map_or_else(String::new, Value::as_string)
-                        .to_ascii_lowercase(),
-                ),
+                value.starts_with(&args.first().map_or_else(String::new, Value::as_string)),
             ),
             (Value::String(value), "endswith") => Value::Bool(
-                value.to_ascii_lowercase().ends_with(
-                    &args
-                        .first()
-                        .map_or_else(String::new, Value::as_string)
-                        .to_ascii_lowercase(),
-                ),
+                value.ends_with(&args.first().map_or_else(String::new, Value::as_string)),
             ),
             (Value::String(value), "trimstart") => Value::String(
                 value

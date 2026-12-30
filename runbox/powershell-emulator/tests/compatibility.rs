@@ -45,6 +45,19 @@ fn dotnet_string_length_and_padding_use_utf16_units() {
 }
 
 #[test]
+fn dotnet_string_search_methods_are_case_sensitive_by_default() {
+    let (stdout, _) = emulate(
+        "Write-Output ('AlphaBeta'.Contains('phaB')); \
+         Write-Output ('AlphaBeta'.Contains('PHAB')); \
+         Write-Output ('AlphaBeta'.StartsWith('Alpha')); \
+         Write-Output ('AlphaBeta'.StartsWith('alpha')); \
+         Write-Output ('AlphaBeta'.EndsWith('Beta')); \
+         Write-Output ('AlphaBeta'.EndsWith('beta'))",
+    );
+    assert_eq!(stdout, ["True", "False", "True", "False", "True", "False"]);
+}
+
+#[test]
 fn create_new_existing_file_does_not_read_contents() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),

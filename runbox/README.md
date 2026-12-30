@@ -75,6 +75,8 @@ account their result allocations against the shared memory budget; retaining
 resulting values is not yet comprehensively accounted.
 Array repetition also accounts its element storage and immediate string and byte
 clones; allocations inside nested arrays and maps remain unaccounted.
+PowerShell string `Contains`, `StartsWith` and `EndsWith` use case-sensitive
+matching by default; .NET comparison-mode and culture overloads are not modeled.
 Symbolic `chmod` clauses without a class use the current process umask;
 assignment clears existing permissions before applying the mask. Runbox carries
 the mask in process handoffs and applies it to virtual content and directory

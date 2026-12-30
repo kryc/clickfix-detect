@@ -44,7 +44,7 @@ fn powershell_create_new_existing_file_avoids_file_read_limits() {
 
 #[test]
 fn powershell_string_edits_handle_unicode_in_both_execution_modes() {
-    let script = "Write-Output ('a🦀b'.Remove(1, 2)); Write-Output ('a🦀b'.Substring(1, 2)); Write-Output ('a🦀b'.Length)";
+    let script = "Write-Output ('a🦀b'.Remove(1, 2)); Write-Output ('a🦀b'.Substring(1, 2)); Write-Output ('a🦀b'.Length); Write-Output ('Alpha'.Contains('alpha'))";
     for scheduled in [false, true] {
         let mut runbox = Runbox::default();
         let intent = ProcessIntent {
@@ -68,7 +68,7 @@ fn powershell_string_edits_handle_unicode_in_both_execution_modes() {
         } else {
             runbox.process_request(intent).unwrap().unwrap()
         };
-        assert_eq!(result.stdout, "ab\n🦀\n4\n".as_bytes());
+        assert_eq!(result.stdout, "ab\n🦀\n4\nFalse\n".as_bytes());
     }
 }
 
