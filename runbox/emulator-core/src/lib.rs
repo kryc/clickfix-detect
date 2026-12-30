@@ -761,6 +761,37 @@ impl VirtualHost {
             .any(|(index, _)| self.is_file_path(&self.normalize_path(&spelling[..index])))
     }
 
+    fn existing_posix_read_parents(&self, path: &str) -> Result<bool, HostError> {
+        if self.platform == HostPlatform::Windows || !path.split('/').any(|part| part == "..") {
+            return Ok(true);
+        }
+        let mut current = if path.starts_with('/') { "/" } else { "." }.to_owned();
+        let mut parts = path.split('/').filter(|part| !part.is_empty()).peekable();
+        while let Some(part) = parts.next() {
+            if self
+                .directories
+                .get(&current)
+                .is_some_and(|entry| entry.posix_mode & 0o100 == 0)
+            {
+                return Err(HostError::AccessDenied);
+            }
+            if parts.peek().is_none() {
+                break;
+            }
+            current = normalize_posix_path(&format!("{current}/{part}"));
+            if self.is_file_path(&current) {
+                return Err(HostError::NotDirectory);
+            }
+            if current != "."
+                && !current.split('/').all(|component| component == "..")
+                && !self.directories.contains_key(&current)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn parent_search_denied(&self, path: &str) -> bool {
         if self.parent_is_file(path) {
             return true;

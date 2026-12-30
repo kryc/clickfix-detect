@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject POSIX file reads that traverse a missing directory before `..`.
 - Stream Bash `cat` sinks with both stdout and stderr redirected to files.
 - Compare streamed Bash control producers with synchronous execution.
 - Organize Bash pipeline scheduler tests by behavior.

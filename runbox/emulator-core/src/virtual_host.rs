@@ -507,6 +507,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualReadLease>, HostError> {
+        if !self.existing_posix_read_parents(path)? {
+            return Ok(None);
+        }
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }
@@ -791,6 +794,23 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
         let normalized = self.normalize_path(path);
+        let traversal = self.existing_posix_read_parents(path);
+        if !matches!(traversal, Ok(true)) {
+            let mut event = TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileRead,
+                format!("read virtual file {normalized}"),
+            )
+            .with_data("found", "false");
+            if matches!(traversal, Err(HostError::NotDirectory)) {
+                event = event.with_data("not_directory", "true");
+            } else if matches!(traversal, Err(HostError::AccessDenied)) {
+                event = event.with_data("access_denied", "true");
+            }
+            self.emit(event);
+            return traversal.map(|_| None);
+        }
         let not_directory = self.parent_is_file(path);
         let denied = self.content_read_protected_path(path);
         let bytes = if denied {

@@ -544,6 +544,52 @@ fn posix_search_checks_directories_before_parent_components() {
 }
 
 #[test]
+fn posix_reads_do_not_skip_missing_directories_before_parent_components() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/data", b"evidence").unwrap();
+        let path = "/tmp/missing/../data";
+        assert_eq!(host.try_read_file(path, Engine::Bash, 0).unwrap(), None);
+        assert!(host.open_virtual_file_read(path).unwrap().is_none());
+        for create in [false, true] {
+            assert!(host
+                .lease_virtual_file_read(path, create, Engine::Bash, 0)
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(
+            host.try_read_file("/tmp/./data", Engine::Bash, 0).unwrap(),
+            Some(b"evidence".to_vec())
+        );
+        host.add_virtual_directory("/tmp/present").unwrap();
+        assert_eq!(
+            host.try_read_file("/tmp/present/../data", Engine::Bash, 0)
+                .unwrap(),
+            Some(b"evidence".to_vec())
+        );
+        assert!(matches!(
+            host.try_read_file("/tmp/data/../data", Engine::Bash, 0),
+            Err(HostError::NotDirectory)
+        ));
+        host.set_virtual_directory_mode("/tmp/present", 0o400)
+            .unwrap();
+        assert!(matches!(
+            host.try_read_file("/tmp/present/../data", Engine::Bash, 0),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(matches!(
+            host.open_virtual_file_read("/tmp/present/missing/../data"),
+            Err(HostError::AccessDenied)
+        ));
+        assert_eq!(
+            host.try_read_file("/tmp/missing/../present/../data", Engine::Bash, 0)
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
 fn posix_directory_attribute_writes_require_parent_search_permission() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

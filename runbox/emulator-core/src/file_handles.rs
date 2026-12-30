@@ -15,6 +15,9 @@ impl VirtualHost {
         path: &str,
     ) -> Result<Option<VirtualReadHandle>, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_read_parents(path)? {
+            return Ok(None);
+        }
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }
