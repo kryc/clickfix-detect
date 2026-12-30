@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn directory_move_preserves_typed_and_relative_symbolic_links() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\tree").unwrap();
+    host.create_directory_symbolic_link(r"C:\missing", r"C:\tree\directory")
+        .unwrap();
+    host.create_junction(r"C:\tree", r"C:\tree\junction")
+        .unwrap();
+    let before = host.memory_budget.used();
+    assert!(host
+        .move_directory(r"C:\tree", r"C:\longer", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.is_directory_symbolic_link(r"C:\longer\directory"));
+    assert!(host.is_junction(r"C:\longer\junction"));
+    assert_eq!(
+        host.symbolic_link_target(r"C:\longer\directory"),
+        Some(r"C:\missing")
+    );
+    assert_eq!(
+        host.memory_budget.used(),
+        before + 4 * (r"C:\longer".len() - r"C:\tree".len())
+    );
+    host.try_delete_directory(r"C:\longer\directory", false, Engine::Runbox, 0)
+        .unwrap();
+    host.try_delete_directory(r"C:\longer\junction", false, Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.memory_budget.used(), 0);
+
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/sub/file", b"data")
+        .unwrap();
+    host.create_symbolic_link("file", "/tmp/tree/sub/link")
+        .unwrap();
+    assert!(host
+        .move_directory("/tmp/tree", "/tmp/new", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.symbolic_link_target("/tmp/new/sub/link"), Some("file"));
+    assert_eq!(host.virtual_file("/tmp/new/sub/link"), Some(&b"data"[..]));
+}
+
+#[test]
+fn directory_link_move_memory_failure_preserves_tree() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_directory(r"C:\source").unwrap();
+    host.create_directory_symbolic_link(r"C:\missing", r"C:\source\link")
+        .unwrap();
+    let before = host.memory_budget.used();
+    let held = host.memory_budget.reserve(2048 - before - 240).unwrap();
+    assert!(matches!(
+        host.move_directory(r"C:\source", r"C:\destination", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host.directory_exists(r"C:\source"));
+    assert!(host.is_directory_symbolic_link(r"C:\source\link"));
+    assert!(!host.directory_exists(r"C:\destination"));
+    drop(held);
+    assert_eq!(host.memory_budget.used(), before);
+    assert!(host
+        .move_directory(r"C:\source", r"C:\destination", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.is_directory_symbolic_link(r"C:\destination\link"));
+}
+
+#[test]
 fn symbolic_link_replacement_reclaims_displaced_file_chunks() {
     let mut host = VirtualHost::macos(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", &vec![7; crate::content::CHUNK_SIZE])

@@ -29,6 +29,12 @@ struct FileMovePath {
     canonical: Option<(String, String, String)>,
 }
 
+struct LinkMovePath {
+    old: String,
+    new: String,
+    typed: Option<String>,
+}
+
 fn join_move_path(prefix: &str, suffix: &str) -> Result<String, std::collections::TryReserveError> {
     let mut path = String::new();
     path.try_reserve_exact(prefix.len().saturating_add(suffix.len()))?;
@@ -192,12 +198,7 @@ impl VirtualHost {
         }
         let separator = self.path_separator();
         let prefix = format!("{}{separator}", source_key.trim_end_matches(separator));
-        if destination_key.starts_with(&prefix)
-            || self
-                .symbolic_links
-                .keys()
-                .any(|path| path.starts_with(&prefix))
-        {
+        if destination_key.starts_with(&prefix) {
             return Err(HostError::UnsupportedOperation);
         }
         let (plan, _reservation) = self.stage_directory_tree_move(
@@ -216,6 +217,8 @@ impl VirtualHost {
             engine,
             depth,
         )?;
+        let (links, _link_staging, link_paths) =
+            self.stage_directory_link_move(source_key, destination_key, &prefix, engine, depth)?;
         for path in plan {
             let mut directory = self
                 .directories
@@ -230,6 +233,7 @@ impl VirtualHost {
             }
         }
         self.commit_directory_file_move(files, engine, depth);
+        self.commit_directory_link_move(links, link_paths);
         self.mark_parent_directory_modified(source_key);
         self.mark_parent_directory_modified(destination_key);
         self.emit(
@@ -245,6 +249,33 @@ impl VirtualHost {
             .with_data("destination", destination_key),
         );
         Ok(true)
+    }
+
+    fn commit_directory_link_move(
+        &mut self,
+        links: Vec<LinkMovePath>,
+        link_paths: crate::memory::MemoryReservation,
+    ) {
+        for path in links {
+            let target = self
+                .symbolic_links
+                .remove(&path.old)
+                .expect("source symbolic link exists");
+            self.symbolic_link_index.remove(&path.old);
+            self.symbolic_link_index.insert(&path.new);
+            self.symbolic_links.insert(path.new, target);
+            let old_len = path.old.len();
+            if let Some(typed) = path.typed {
+                let kind = self
+                    .windows_symbolic_link_types
+                    .remove(&path.old)
+                    .expect("source symbolic link type exists");
+                self.windows_symbolic_link_types.insert(typed, kind);
+                self.memory_budget.release_retained(old_len);
+            }
+            self.memory_budget.release_retained(old_len);
+        }
+        self.memory_budget.retain(link_paths);
     }
 
     fn commit_directory_file_move(
@@ -363,6 +394,98 @@ impl VirtualHost {
             return Err(HostError::MemoryLimit);
         }
         Ok((plan, reservation))
+    }
+
+    fn stage_directory_link_move(
+        &mut self,
+        source_key: &str,
+        destination_key: &str,
+        prefix: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<
+        (
+            Vec<LinkMovePath>,
+            crate::memory::MemoryReservation,
+            crate::memory::MemoryReservation,
+        ),
+        HostError,
+    > {
+        let links = self
+            .symbolic_links
+            .keys()
+            .filter(|path| path.starts_with(prefix));
+        if self.platform != crate::HostPlatform::Windows
+            && links.clone().next().is_some()
+            && self.directories.iter().any(|(path, directory)| {
+                (path == source_key || path.starts_with(prefix))
+                    && directory.posix_mode & 0o500 != 0o500
+            })
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
+        let (count, temporary, retained) = links.clone().fold(
+            (0usize, 0usize, 0usize),
+            |(count, temporary, retained), path| {
+                let new_len = destination_key
+                    .len()
+                    .saturating_add(path.len().saturating_sub(source_key.len()));
+                let copies = 1 + usize::from(self.windows_symbolic_link_types.contains_key(path));
+                (
+                    count.saturating_add(1),
+                    temporary
+                        .saturating_add(std::mem::size_of::<LinkMovePath>())
+                        .saturating_add(path.len()),
+                    retained.saturating_add(new_len.saturating_mul(copies)),
+                )
+            },
+        );
+        if count
+            > self
+                .limits
+                .max_loop_iterations
+                .min(self.limits.max_virtual_files)
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
+        let Ok(staging) = self.memory_budget.reserve(temporary) else {
+            self.record_limit(
+                engine,
+                depth,
+                "link move paths exceed accounted memory limit",
+            );
+            return Err(HostError::MemoryLimit);
+        };
+        let Ok(paths) = self.memory_budget.reserve(retained) else {
+            self.record_limit(
+                engine,
+                depth,
+                "link move paths exceed accounted memory limit",
+            );
+            return Err(HostError::MemoryLimit);
+        };
+        let mut plan = Vec::new();
+        let staged = (|| {
+            plan.try_reserve_exact(count)?;
+            for path in links {
+                let suffix = &path[source_key.len()..];
+                plan.push(LinkMovePath {
+                    old: join_move_path(path, "")?,
+                    new: join_move_path(destination_key, suffix)?,
+                    typed: self
+                        .windows_symbolic_link_types
+                        .contains_key(path)
+                        .then(|| join_move_path(destination_key, suffix))
+                        .transpose()?,
+                });
+            }
+            Ok::<_, std::collections::TryReserveError>(())
+        })();
+        if staged.is_err() {
+            self.record_limit(engine, depth, "link move path allocation failed");
+            return Err(HostError::MemoryLimit);
+        }
+        Ok((plan, staging, paths))
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]

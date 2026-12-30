@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve symbolic links and junctions in capacity-safe directory tree moves.
+
 - Move supported virtual file trees without copying contents, preserving hard-link and handle identity.
 
 - Move directory-only trees without copying their named streams or extended attributes.
