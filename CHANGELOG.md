@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream supported Bash pipelines into unredirected `cat` sinks.
 - Stream supported single-builtin Bash pipeline producers.
 - Expand redirected streaming pipeline destinations in the isolated sink.
 - Stream redirected Bash `cat -` pipeline sinks.

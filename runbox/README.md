@@ -86,14 +86,16 @@ queued children before starting another Runbox submission.
 `Host::spawn_task` can launch cooperative children within an outermost Runbox
 execution, preserving process parentage and sharing the execution budget.
 The Bash scheduler can stream a supported, unshadowed simple builtin or a group
-of those builtins into an unshadowed `cat > path` or `cat >> path` through a
-bounded byte pipe. The destination is expanded in the isolated sink stage,
-except that process-substitution targets use the buffered fallback. `cat` may
-have one literal `-` argument but no other arguments or redirections. These
-stages are interleaved within the Bash process, not registered as separate
-child processes. Each producer command still buffers its own output. Other
-Bash pipeline forms remain
-sequential and buffered.
+of those builtins into an unshadowed `cat` through a bounded byte pipe. The
+`cat` may have one literal `-` argument and an optional output-file
+redirection. Its destination is expanded in the isolated sink stage, except
+that process-substitution targets use the buffered fallback. These stages are
+interleaved within the Bash process, not registered as separate child
+processes. Unredirected output is captured until completion; each producer
+command also buffers its own output. An unredirected sink falls back to
+buffered execution if no pipe memory is available or if a completed
+producer's output fits the memory budget only without the pipe. Other Bash
+pipeline forms remain sequential and buffered.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory

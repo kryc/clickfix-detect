@@ -217,12 +217,18 @@ struct PipelineStream {
     pending: Option<InputStream>,
     causes: Vec<CausalEntity>,
     all_causes: Vec<CausalEntity>,
+    pipe_bytes: usize,
     producer_finished: bool,
 }
 
 #[derive(Debug)]
 enum PipelineSink {
     Redirected(OutputRedirections),
+    Captured {
+        bytes: Vec<u8>,
+        reservation: Option<emulator_core::memory::MemoryReservation>,
+        arguments: String,
+    },
     Failed(CommandOutput),
 }
 
@@ -391,10 +397,11 @@ impl BashExecution {
     /// without output redirection can yield within their bodies. Output-
     /// redirected groups containing only supported literal, unshadowed
     /// builtins also yield and write incrementally. A supported simple
-    /// producer builtin or group piped to `cat [-] > path` or
-    /// `cat [-] >> path` streams through a bounded pipe within this execution.
-    /// Other pipelines execute sequentially with buffered output. Individual
-    /// simple commands and other compound commands remain synchronous.
+    /// producer builtin or group piped to `cat [-]`, optionally redirected to
+    /// a file, streams through a bounded pipe within this execution.
+    /// Unredirected output is returned when the pipeline finishes. Other
+    /// pipelines execute sequentially with buffered output. Individual simple
+    /// commands and other compound commands remain synchronous.
     ///
     /// # Errors
     ///

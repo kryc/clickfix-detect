@@ -54,6 +54,100 @@ fn simple_builtin_pipeline_streams_over_multiple_slices() {
 }
 
 #[test]
+fn unredirected_cat_pipeline_streams_and_returns_exact_output() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"a\0bcdef")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("cat /tmp/input | cat -"))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"a\0bcdef");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn unredirected_cat_pipeline_releases_memory_on_budget_exhaustion() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        max_accounted_memory_bytes: Some(32),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("printf ABCDEFG | cat"))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+    ));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn unredirected_cat_falls_back_when_only_buffered_input_fits() {
+    let script = "printf hello | cat";
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(script.len() + 5),
+        ..AnalysisLimits::default()
+    });
+    runbox.process_intent(scheduled_bash(script)).unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"hello");
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    assert_eq!(runbox.host().snapshot().limits_reached, 0);
+}
+
+#[test]
+fn empty_unredirected_pipeline_runs_when_no_pipe_memory_is_available() {
+    let script = "true | cat";
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(script.len()),
+        ..AnalysisLimits::default()
+    });
+    runbox.process_intent(scheduled_bash(script)).unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert!(result.stdout.is_empty());
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(runbox.host().snapshot().limits_reached, 0);
+}
+
+#[test]
 fn simple_cat_pipeline_streams_binary_stdin_and_reports_consumption() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,

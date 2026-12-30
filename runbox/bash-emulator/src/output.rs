@@ -3,6 +3,14 @@ use super::{
 };
 
 impl CommandOutput {
+    pub(super) fn pipeline_input_len(&self) -> Option<usize> {
+        self.raw_stdout.as_ref().map(Vec::len).or_else(|| {
+            self.stdout.iter().try_fold(0_usize, |length, line| {
+                length.checked_add(line.len())?.checked_add(1)
+            })
+        })
+    }
+
     pub(crate) fn stdout_bytes(&self) -> Vec<u8> {
         self.raw_stdout
             .clone()
@@ -14,11 +22,7 @@ impl CommandOutput {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<InputStream, BashError> {
-        let length = self.raw_stdout.as_ref().map(Vec::len).or_else(|| {
-            self.stdout.iter().try_fold(0_usize, |length, line| {
-                length.checked_add(line.len())?.checked_add(1)
-            })
-        });
+        let length = self.pipeline_input_len();
         let memory_error = |host: &mut dyn Host| {
             host.record_resource_limit(Engine::Bash, depth, "Bash pipeline memory limit reached");
             BashError::Host(HostError::MemoryLimit)
