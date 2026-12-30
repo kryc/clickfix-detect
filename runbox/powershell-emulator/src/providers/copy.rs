@@ -320,9 +320,6 @@ impl PowerShellEmulator {
                 }
                 Err(error) => return Err(error.into()),
             }
-            if !move_item {
-                Self::copy_alternate_streams(directory, &target, host, depth)?;
-            }
             self.directories.insert(target.clone(), target);
         }
         for file in &files {

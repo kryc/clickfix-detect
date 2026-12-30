@@ -7,7 +7,7 @@ fn run(emulator: &mut PowerShellEmulator, host: &mut VirtualHost, script: &str) 
 }
 
 #[test]
-fn copy_item_preserves_file_and_directory_alternate_streams() {
+fn copy_item_preserves_file_streams_but_not_directory_streams() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"C:\tree").unwrap();
     host.add_virtual_file(r"C:\tree\file", b"base").unwrap();
@@ -34,10 +34,7 @@ fn copy_item_preserves_file_and_directory_alternate_streams() {
         r"Copy-Item 'C:\tree' 'C:\copy' -Recurse",
     );
     assert_eq!(host.virtual_file(r"C:\copy\file"), Some(&b"base"[..]));
-    assert_eq!(
-        host.read_alternate_stream(r"C:\copy", "dir").unwrap(),
-        Some(b"directory".to_vec())
-    );
+    assert_eq!(host.read_alternate_stream(r"C:\copy", "dir").unwrap(), None);
     assert_eq!(
         host.read_alternate_stream(r"C:\copy\file", "zone.identifier")
             .unwrap(),

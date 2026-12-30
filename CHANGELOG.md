@@ -9,7 +9,7 @@ move the relevant entries into a dated section.
 
 - Preserve Windows alternate streams in modeled .NET File.Copy.
 
-- Preserve Windows alternate streams when copying files and directories with PowerShell Copy-Item.
+- Preserve Windows file alternate streams with PowerShell Copy-Item; directory streams are not copied.
 
 - Reject symbolic links targeting Windows stream paths until stream-aware link resolution is implemented.
 
