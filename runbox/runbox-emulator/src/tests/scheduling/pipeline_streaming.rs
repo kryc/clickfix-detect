@@ -28,6 +28,55 @@ fn pipeline_cat_writes_before_the_producer_group_finishes() {
 }
 
 #[test]
+fn pipeline_cat_streams_with_stdout_and_stderr_file_redirections() {
+    for sink in [
+        "cat > /tmp/streamed 2> /tmp/errors",
+        "cat 2> /tmp/errors > /tmp/streamed",
+        "cat >> /tmp/streamed 2>> /tmp/errors",
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .process_intent(scheduled_bash(&format!(
+                "{{ printf A; printf B; }} | {sink}"
+            )))
+            .unwrap();
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(&b"A"[..]),
+            "{sink}"
+        );
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/errors"),
+            Some(&b""[..]),
+            "{sink}"
+        );
+        let result = loop {
+            if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                break result;
+            }
+        };
+        assert_eq!(result.exit_code, 0, "{sink}");
+        assert!(result.stdout.is_empty(), "{sink}");
+        assert!(result.stderr.is_empty(), "{sink}");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(&b"AB"[..]),
+            "{sink}"
+        );
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    }
+}
+
+#[test]
 fn simple_builtin_pipeline_streams_over_multiple_slices() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,

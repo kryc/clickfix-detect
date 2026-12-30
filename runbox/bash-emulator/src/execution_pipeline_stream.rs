@@ -43,26 +43,33 @@ impl BashExecution {
         if self.document.source().get(span.start..span.end)? != "cat" {
             return None;
         }
-        match sink.redirections.as_slice() {
-            [] => {}
-            [redirection] => {
-                if redirection.fd != 1
-                    || !matches!(
-                        redirection.kind,
-                        RedirectKind::Output | RedirectKind::Append
-                    )
-                {
+        if !sink.redirections.is_empty()
+            && (sink.redirections.len() > 2
+                || sink
+                    .redirections
+                    .iter()
+                    .filter(|redirection| redirection.fd == 1)
+                    .count()
+                    != 1)
+        {
+            return None;
+        }
+        for redirection in &sink.redirections {
+            if !matches!(redirection.fd, 1 | 2)
+                || !matches!(
+                    redirection.kind,
+                    RedirectKind::Output | RedirectKind::Append
+                )
+            {
+                return None;
+            }
+            let target = redirection.target.as_ref()?;
+            for span in &target.fragments {
+                let fragment = self.document.source().get(span.start..span.end)?;
+                if fragment.starts_with("<(") || fragment.starts_with(">(") {
                     return None;
                 }
-                let target = redirection.target.as_ref()?;
-                for span in &target.fragments {
-                    let fragment = self.document.source().get(span.start..span.end)?;
-                    if fragment.starts_with("<(") || fragment.starts_with(">(") {
-                        return None;
-                    }
-                }
             }
-            _ => return None,
         }
         Some((sink.redirections.clone(), arguments))
     }

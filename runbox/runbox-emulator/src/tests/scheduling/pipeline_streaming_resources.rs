@@ -68,6 +68,66 @@ fn interrupting_streamed_pipeline_closes_pipe_and_file() {
 }
 
 #[test]
+fn dual_redirected_streamed_sink_cleans_up_on_interruption() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf ABC; printf Z; } | cat > /tmp/streamed 2> /tmp/errors",
+        ))
+        .unwrap();
+    let slice = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(slice.result.is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b"A"[..]));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(2));
+    assert!(runbox.interrupt_suspended_process(slice.id).unwrap());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn dual_redirected_streamed_sink_reports_redirection_failure() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; printf Z > /tmp/progress; } | cat > /tmp/streamed 2> /tmp",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 1);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Is a directory"));
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b""[..]));
+    assert_eq!(runbox.host().virtual_file("/tmp/progress"), Some(&b"Z"[..]));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn dual_redirected_streamed_sink_respects_error_redirection_order() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("{ printf A; } | cat 2> /tmp/errors > /tmp"))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 1);
+    assert!(result.stderr.is_empty());
+    assert!(
+        String::from_utf8_lossy(runbox.host().virtual_file("/tmp/errors").unwrap())
+            .contains("Is a directory")
+    );
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn input_redirected_streamed_producer_preserves_causes_and_cleans_up() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 1,
