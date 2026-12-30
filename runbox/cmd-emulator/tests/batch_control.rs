@@ -202,6 +202,109 @@ fn nested_input_redirected_calls_restore_each_input() {
 }
 
 #[test]
+fn for_calls_with_dynamic_input_redirection_do_not_use_native_recursion() {
+    use emulator_core::EventKind::{Command, FileRead, FileWrite, Output, ProcessIntent};
+
+    let script = "for %%A in (one two) do call :body < C:\\%%A.txt\n\
+                  goto :eof\n\
+                  :body\n\
+                  tool.exe\n\
+                  exit /b\n";
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\one.txt", b"first").unwrap();
+    host.add_virtual_file(r"C:\two.txt", b"second").unwrap();
+    CmdEmulator::new()
+        .emulate_batch(script, &mut host, 0)
+        .unwrap();
+    let inputs = host
+        .take_process_intents()
+        .into_iter()
+        .map(|intent| intent.stdin)
+        .collect::<Vec<_>>();
+    assert_eq!(inputs, [b"first".as_slice(), b"second"]);
+    let snapshot = host.snapshot();
+    let events = snapshot
+        .trace
+        .iter()
+        .map(|event| {
+            (
+                event.depth,
+                event.kind,
+                event
+                    .data
+                    .get("command")
+                    .map_or(event.message.as_str(), String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    let not_found = "'tool.exe' is not recognized as an internal or external command,\n\
+                     operable program or batch file.";
+    assert_eq!(
+        events,
+        [
+            (0, FileWrite, r"wrote virtual file c:\one.txt"),
+            (0, FileWrite, r"wrote virtual file c:\two.txt"),
+            (0, Command, r"for %A in (one two) do call :body < C:\%A.txt"),
+            (1, FileRead, r"read virtual file c:\one.txt"),
+            (1, Command, "call :body"),
+            (1, Command, "tool.exe"),
+            (1, ProcessIntent, "requested process launch: tool.exe"),
+            (1, Output, not_found),
+            (1, Command, "exit /b"),
+            (1, Output, not_found),
+            (1, Output, not_found),
+            (1, FileRead, r"read virtual file c:\two.txt"),
+            (1, Command, "call :body"),
+            (1, Command, "tool.exe"),
+            (1, ProcessIntent, "requested process launch: tool.exe"),
+            (1, Output, not_found),
+            (1, Command, "exit /b"),
+            (1, Output, not_found),
+            (1, Output, not_found),
+            (0, Output, not_found),
+            (0, Output, not_found),
+            (0, Output, not_found),
+            (0, Output, not_found),
+            (0, Command, "goto :eof"),
+        ]
+    );
+}
+
+#[test]
+fn dynamic_for_input_redirection_skips_missing_files_and_restores_input() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\one.txt", b"first").unwrap();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "for %%A in (one missing) do call :body < C:\\%%A.txt\n\
+             tool.exe\n\
+             goto :eof\n\
+             :body\n\
+             tool.exe\n\
+             exit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line == "Cannot open input file: C:\\missing.txt"));
+    let inputs = host
+        .take_process_intents()
+        .into_iter()
+        .map(|intent| intent.stdin)
+        .collect::<Vec<_>>();
+    assert_eq!(inputs, [b"first".as_slice(), b""]);
+}
+
+#[test]
 fn for_calls_with_static_input_redirection_do_not_use_native_recursion() {
     use emulator_core::EventKind::{Command, FileRead, FileWrite, Output, ProcessIntent};
 
@@ -379,6 +482,60 @@ fn missing_input_redirect_skips_call_and_redirects_error() {
     assert_eq!(
         host.virtual_file(r"C:\err.txt"),
         Some(&b"Cannot open input file: C:\\missing.txt\r\n"[..])
+    );
+}
+
+#[test]
+fn nested_dynamic_for_input_redirection_uses_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_DYNAMIC_FOR_INPUT_STACK";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("call :level0\ngoto :eof\n");
+                for index in 0..20 {
+                    let variable = char::from(b'A' + u8::try_from(index).unwrap());
+                    script.push_str(&format!(
+                        ":level{index}\nfor %%{variable} in (one) do call :level{} < C:\\%%{variable}.txt\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level20\ntool.exe\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_cmd_native_call_depth: 0,
+                    max_depth: 1000,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                host.add_virtual_file(r"C:\one.txt", b"input").unwrap();
+                CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(host.take_process_intents()[0].stdin, b"input");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "nested_dynamic_for_input_redirection_uses_bounded_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 

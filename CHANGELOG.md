@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Resume simple Cmd `FOR` calls with loop-dependent input redirection without native recursion.
+
 - Support PowerShell directory renames while preserving contents and named streams.
 
 - Preserve named file streams in modeled Cmd copy.

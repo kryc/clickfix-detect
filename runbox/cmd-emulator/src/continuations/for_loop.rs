@@ -58,7 +58,7 @@ fn simple_dynamic_redirect(document: &ParsedDocument, statement: &ast::ForComman
     {
         return false;
     }
-    let Some(target) = single_redirect_target(document, statement, false) else {
+    let Some(target) = single_redirect_target(document, statement, true) else {
         return false;
     };
     let Ok(variable) = u8::try_from(u32::from(statement.variable.to_ascii_uppercase())) else {
