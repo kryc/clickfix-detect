@@ -656,6 +656,59 @@ fn direct_virtual_paths_exclude_descendants_and_sibling_prefixes() {
 }
 
 #[test]
+fn direct_virtual_paths_keep_neighbors_after_skipping_large_subtrees() {
+    for (platform, root, separator) in [
+        (HostPlatform::Linux, "/tmp/tree", '/'),
+        (HostPlatform::Windows, r"C:\tree", '\\'),
+    ] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        for index in 0..40 {
+            host.add_virtual_file(&format!("{root}{separator}child{separator}{index:02}"), b"")
+                .unwrap();
+        }
+        for name in ["child!", "child-", "child.", "child0", "child]", "childé"] {
+            host.add_virtual_file(&format!("{root}{separator}{name}"), b"")
+                .unwrap();
+        }
+        let mut expected = ["child!", "child-", "child.", "child0", "child]", "childé"]
+            .into_iter()
+            .map(|name| host.normalize_path(&format!("{root}{separator}{name}")))
+            .collect::<Vec<_>>();
+        expected.sort();
+        assert_eq!(
+            host.direct_virtual_file_paths(root).collect::<Vec<_>>(),
+            expected.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            host.direct_virtual_directory_paths(root)
+                .collect::<Vec<_>>(),
+            [host.normalize_path(&format!("{root}{separator}child"))]
+        );
+    }
+}
+
+#[test]
+fn direct_virtual_paths_keep_direct_children_after_scattered_subtrees() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    for index in 0..140 {
+        host.add_virtual_file(&format!("/tmp/tree/{index:03}/file"), b"")
+            .unwrap();
+    }
+    host.add_virtual_file("/tmp/tree/last", b"").unwrap();
+    host.add_virtual_file("/tmp/tree/last-child/file", b"")
+        .unwrap();
+    assert_eq!(
+        host.direct_virtual_file_paths("/tmp/tree")
+            .collect::<Vec<_>>(),
+        ["/tmp/tree/last"]
+    );
+    assert_eq!(
+        host.direct_virtual_directory_paths("/tmp/tree").count(),
+        141
+    );
+}
+
+#[test]
 fn listings_preserve_raw_prefix_matches_and_order() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     for path in ["/tmp/tree/a/file", "/tmp/tree/ab/file", "/tmp/tree/b/file"] {

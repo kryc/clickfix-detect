@@ -5,21 +5,58 @@ use super::{
 };
 use std::collections::BTreeMap;
 
+const SUBTREE_SKIP_THRESHOLD: usize = 16;
+const SUBTREE_SAMPLE_SIZE: usize = 128;
+
 fn direct_paths<T>(
     entries: &BTreeMap<String, T>,
     prefix: String,
     separator: char,
 ) -> impl Iterator<Item = &str> {
-    let range_prefix = prefix.clone();
-    entries
-        .range(prefix.clone()..)
-        .take_while(move |(path, _)| path.starts_with(&range_prefix))
-        .filter(move |(path, _)| {
-            path.strip_prefix(&prefix).is_some_and(|name| {
-                !name.is_empty() && name != "." && name != ".." && !name.contains(separator)
-            })
-        })
-        .map(|(path, _)| path.as_str())
+    let mut range = entries.range(prefix.clone()..);
+    let mut subtree = None;
+    let mut skipped = 0;
+    let mut examined = 0;
+    let mut skip_subtrees = true;
+    std::iter::from_fn(move || loop {
+        if !skip_subtrees {
+            return range
+                .by_ref()
+                .take_while(|(path, _)| path.starts_with(&prefix))
+                .find(|(path, _)| {
+                    let name = &path[prefix.len()..];
+                    !name.is_empty() && name != "." && name != ".." && !name.contains(separator)
+                })
+                .map(|(path, _)| path.as_str());
+        }
+        let (path, _) = range.next()?;
+        let name = path.strip_prefix(&prefix)?;
+        if let Some(separator_index) = name.find(separator) {
+            let subtree_path = &path[..prefix.len() + separator_index];
+            if subtree == Some(subtree_path) {
+                skipped += 1;
+            } else {
+                subtree = Some(subtree_path);
+                skipped = 1;
+            }
+            if skipped == SUBTREE_SKIP_THRESHOLD {
+                // Skip the rest of this subtree, whose separator is ASCII.
+                let mut upper = subtree_path.to_owned();
+                upper.push(if separator == '/' { '0' } else { ']' });
+                range = entries.range(upper..);
+                subtree = None;
+                skipped = 0;
+                examined = 0;
+            } else {
+                examined += 1;
+                if examined == SUBTREE_SAMPLE_SIZE {
+                    skip_subtrees = false;
+                }
+            }
+        } else if !name.is_empty() && name != "." && name != ".." {
+            return Some(path.as_str());
+        }
+    })
 }
 
 impl VirtualHost {

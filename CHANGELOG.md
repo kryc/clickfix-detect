@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Skip dense descendant subtrees during immediate-child enumeration.
 - Organize Runbox file and artifact models without changing their public exports.
 - Separate the Bash read builtin and its field-splitting helpers.
 - Prevent stack overflow in deeply nested Bash command and builtin wrappers.
