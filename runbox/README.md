@@ -71,6 +71,7 @@ temporary allocations are not yet accounted.
 
 PowerShell string substring, insert and remove operations account for their
 UTF-8 or UTF-16 result allocations against the shared memory budget.
+UTF-16 string operations are organized under `dotnet/strings/utf16.rs`.
 `Substring`, `Insert` and `Remove` reject invalid UTF-16 ranges.
 Stream method dispatch and nested BinaryWriter snapshots account their
 top-level byte-property copies; retained stream values and other allocations
