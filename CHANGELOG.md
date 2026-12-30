@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move PowerShell provider enumeration into a focused module.
 - Support forced Bash hard-link replacement without unlinking the source.
 - Support forced Bash symbolic-link replacement with retained evidence.
 - Move regular files over symbolic links while retaining displaced link targets.

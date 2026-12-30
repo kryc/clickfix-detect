@@ -295,6 +295,8 @@ Directory removal reports regular-file operands as non-directories.
 Bash `rm` also rejects final `.` and `..` operands, even with `-f`.
 Bash directory-listing implementation lives in `bash-emulator/src/builtins/listing.rs`.
 Bash `touch` implementation lives in `bash-emulator/src/builtins/touch.rs`.
+PowerShell provider enumeration lives in
+`powershell-emulator/src/providers/enumeration.rs`.
 Snapshots include live links and deleted targets; deleting a link retains the
 complete target under the evidence budget, including the item that triggers
 exhaustion. Hard links through intermediate symbolic links are supported, but
