@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account PowerShell case-conversion and trim allocations.
 - Account PowerShell string-splitting result allocations.
 - Bound and account PowerShell string replacement allocations.
 - Separate internal virtual file and directory storage models.

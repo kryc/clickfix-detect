@@ -842,13 +842,10 @@ impl PowerShellEmulator {
         let normalized_method = method.to_ascii_lowercase();
         match (&receiver, normalized_method.as_str()) {
             (Value::String(value), "replace") => dotnet::replace_string(value, args, host, depth),
-            (Value::String(value), "tolower" | "tolowerinvariant") => {
-                Ok(Value::String(value.to_ascii_lowercase()))
-            }
-            (Value::String(value), "toupper" | "toupperinvariant") => {
-                Ok(Value::String(value.to_ascii_uppercase()))
-            }
-            (Value::String(value), "trim") => Ok(Value::String(value.trim().into())),
+            (
+                Value::String(value),
+                "tolower" | "tolowerinvariant" | "toupper" | "toupperinvariant" | "trim",
+            ) => dotnet::transform_string(value, &normalized_method, host, depth),
             (Value::String(value), "split") => dotnet::split_string(value, args, host, depth),
             (Value::Object(type_name), "downloadstring")
                 if type_name.to_ascii_lowercase().contains("webclient") =>

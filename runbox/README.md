@@ -35,6 +35,8 @@ still splits Unicode scalar values rather than individual UTF-16 code units.
 Growing string replacement is bounded by the artifact limit, and its complete
 result allocation is accounted against shared memory. String splitting also
 accounts the result elements and their contents.
+The modeled case-conversion and trim results are memory-accounted; case
+conversion currently changes ASCII letters only.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory

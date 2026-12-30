@@ -28,6 +28,46 @@ pub(crate) enum DotNetDispatch {
     Handled(Value),
 }
 
+pub(crate) fn transform_string(
+    text: &str,
+    method: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let text = if method == "trim" { text.trim() } else { text };
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(text.len()))
+        .transpose();
+    let Ok(_reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string transformation exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut output = String::new();
+    if output.try_reserve_exact(text.len()).is_err() {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string transformation allocation failed",
+        );
+        return Err(HostError::MemoryLimit.into());
+    }
+    match method {
+        "tolower" | "tolowerinvariant" => {
+            output.extend(text.chars().map(|character| character.to_ascii_lowercase()));
+        }
+        "toupper" | "toupperinvariant" => {
+            output.extend(text.chars().map(|character| character.to_ascii_uppercase()));
+        }
+        _ => output.push_str(text),
+    }
+    Ok(Value::String(output))
+}
+
 pub(crate) fn replace_string(
     text: &str,
     args: &[Value],
