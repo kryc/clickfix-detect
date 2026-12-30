@@ -1007,6 +1007,51 @@ fn powershell_posix_listing_follows_linked_directory_roots() {
 }
 
 #[test]
+fn powershell_posix_listing_includes_symlinks_without_recursing_through_them() {
+    let mut emulator = PowerShellEmulator::new();
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/local.txt", b"local")
+        .unwrap();
+    host.add_virtual_file("/tmp/outside/secret.txt", b"outside")
+        .unwrap();
+    host.create_symbolic_link("../outside", "/tmp/tree/dir-link")
+        .unwrap();
+    host.create_symbolic_link("local.txt", "/tmp/tree/file-link")
+        .unwrap();
+    host.create_symbolic_link("missing", "/tmp/tree/dangling")
+        .unwrap();
+    host.create_symbolic_link("tree", "/tmp/alias").unwrap();
+    for path in ["/tmp/tree", "/tmp/alias"] {
+        let result = emulator
+            .emulate(
+                &format!("Get-ChildItem '{path}' -Recurse -Name"),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        for name in ["local.txt", "dir-link", "file-link", "dangling"] {
+            assert!(
+                result.stdout.iter().any(|entry| entry == name),
+                "{path}: {name}"
+            );
+        }
+        assert!(!result.stdout.iter().any(|entry| entry == "secret.txt"));
+        emulator.drain_stdout();
+    }
+    host.set_virtual_directory_mode("/tmp/outside", 0o000)
+        .unwrap();
+    let result = emulator
+        .emulate(
+            "Get-ChildItem '/tmp/tree' -Recurse -Directory -Name",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["dir-link"]);
+    assert!(emulator.drain_stderr().is_empty());
+}
+
+#[test]
 fn recursive_get_childitem_skips_unreadable_directories() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

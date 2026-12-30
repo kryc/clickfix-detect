@@ -37,7 +37,8 @@ PowerShell content writes report missing traversed parents through their normal
 error-action handling; copy and move check source and destination parents
 before normalizing paths.
 PowerShell `Get-ChildItem` follows linked directory roots while preserving the
-requested path in returned item names.
+requested path in returned item names. Listings include symbolic-link entries
+without recursively traversing linked directories.
 Legacy `Host::finish_file_move` also checks traversed POSIX parents.
 
 Virtual files and directories support named extended-attribute values; hard

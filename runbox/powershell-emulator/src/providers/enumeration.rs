@@ -18,6 +18,51 @@ fn rebase_child(path: String, physical_root: &str, root: &str, separator: char) 
     ))
 }
 
+fn add_symbolic_link_children(
+    entries: &mut BTreeMap<String, bool>,
+    root: &str,
+    physical_root: &str,
+    recurse: bool,
+    posix: bool,
+    host: &mut dyn Host,
+    depth: usize,
+) {
+    let separator = if posix { '/' } else { '\\' };
+    for link in host.list_symbolic_links(physical_root, Engine::PowerShell, depth) {
+        let directory = host.directory_exists(&link);
+        let Some(link) = rebase_child(link, physical_root, root, separator) else {
+            continue;
+        };
+        add_filesystem_child(entries, root, &link, directory, recurse, posix);
+    }
+}
+
+fn filesystem_roots(
+    path: &str,
+    host: &dyn Host,
+) -> Result<Option<(String, String, bool)>, PowerShellError> {
+    let posix = host.platform() != emulator_core::HostPlatform::Windows && path.starts_with('/');
+    let separator = if posix { '/' } else { '\\' };
+    let normalize = |path: &str| {
+        let value = if posix {
+            emulator_core::normalize_posix_path(path)
+        } else {
+            normalize_windows_path(path)
+        };
+        if value == "/" {
+            value
+        } else {
+            value.trim_end_matches(separator).to_owned()
+        }
+    };
+    let resolved = match host.resolve_symbolic_links(path) {
+        Ok(path) => path,
+        Err(HostError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Some((normalize(path), normalize(&resolved), posix)))
+}
+
 impl PowerShellEmulator {
     pub(super) fn get_provider_children(
         &mut self,
@@ -121,34 +166,10 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Vec<Value>, PowerShellError> {
-        let posix =
-            host.platform() != emulator_core::HostPlatform::Windows && path.starts_with('/');
+        let Some((root, physical_root, posix)) = filesystem_roots(path, host)? else {
+            return Ok(Vec::new());
+        };
         let separator = if posix { '/' } else { '\\' };
-        let normalized = if posix {
-            emulator_core::normalize_posix_path(path)
-        } else {
-            normalize_windows_path(path)
-        };
-        let root = if normalized == "/" {
-            normalized
-        } else {
-            normalized.trim_end_matches(separator).to_owned()
-        };
-        let resolved = match host.resolve_symbolic_links(path) {
-            Ok(path) => path,
-            Err(HostError::NotFound) => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
-        let physical_root = if posix {
-            emulator_core::normalize_posix_path(&resolved)
-        } else {
-            normalize_windows_path(&resolved)
-        };
-        let physical_root = if physical_root == "/" {
-            physical_root
-        } else {
-            physical_root.trim_end_matches(separator).to_owned()
-        };
         let mut entries = BTreeMap::<String, bool>::new();
         for file in host.list_files(&physical_root, Engine::PowerShell, depth) {
             let Some(file) = rebase_child(file, &physical_root, &root, separator) else {
@@ -168,6 +189,15 @@ impl PowerShellEmulator {
             };
             add_filesystem_child(&mut entries, &root, &directory, true, recurse, posix);
         }
+        add_symbolic_link_children(
+            &mut entries,
+            &root,
+            &physical_root,
+            recurse,
+            posix,
+            host,
+            depth,
+        );
         let limit = virtual_traversal_limit(host);
         if entries.len() > limit {
             host.emit(
@@ -186,7 +216,7 @@ impl PowerShellEmulator {
             if has_blocked_ancestor_with_separator(&path, &blocked, separator) {
                 continue;
             }
-            if directory && recurse {
+            if directory && recurse && !host.is_symbolic_link(&path) {
                 match host.access_directory_for_read(&path, true) {
                     Ok(_) => {}
                     Err(HostError::AccessDenied) => {
