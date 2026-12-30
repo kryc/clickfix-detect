@@ -590,9 +590,22 @@ fn call_text_file(
                 }
                 return Ok(value);
             }
-            let bytes = host
-                .read_file(path, runtime.engine(), depth)
-                .unwrap_or_default();
+            let (bytes, _input_reservation) =
+                match host.try_read_file_reserved(path, runtime.engine(), depth) {
+                    Ok(result) => result.unwrap_or_default(),
+                    Err(emulator_core::HostError::UnsupportedOperation) => {
+                        let bytes = host
+                            .try_read_file(path, runtime.engine(), depth)?
+                            .unwrap_or_default();
+                        let reservation = host
+                            .memory_budget()
+                            .map(|budget| budget.reserve(bytes.capacity()))
+                            .transpose()
+                            .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
+                        (bytes, reservation)
+                    }
+                    Err(error) => return Err(error.into()),
+                };
             let start = position.min(bytes.len());
             let (end, next) = if matches!(member, "readline" | "skipline") {
                 let end = bytes[start..]
@@ -617,16 +630,20 @@ fn call_text_file(
             } else {
                 (bytes.len(), bytes.len())
             };
+            let (value, _output_reservation) = if member == "skipline" {
+                (Value::Undefined, None)
+            } else {
+                let (text, reservation) = emulator_core::memory::decode_utf8_lossy_reserved(
+                    &bytes[start..end],
+                    host.memory_budget(),
+                )
+                .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
+                (Value::String(text), reservation)
+            };
             if let Some(ComObject::TextFile { position, .. }) = runtime.com_objects.get_mut(id) {
                 *position = next;
             }
-            if member == "skipline" {
-                Ok(Value::Undefined)
-            } else {
-                Ok(Value::String(
-                    String::from_utf8_lossy(&bytes[start..end]).into_owned(),
-                ))
-            }
+            Ok(value)
         }
         "close" => {
             if read_lease

@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve legacy-host text read errors and account for their decoding buffers.
+
 - Account for Windows Script `ReadLine` input chunks and line buffers.
 
 - Account for lossy Windows Script text-stream decoding and share the decoder with PowerShell.
