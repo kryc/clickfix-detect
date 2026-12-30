@@ -78,6 +78,8 @@ BinaryReader and `ReadByte` reads, writes and resizing, including after moves
 or deletion. Static and `New-Object` FileStream constructors share this behavior.
 StreamReader `ReadToEnd` reads from and advances a shared underlying stream.
 MemoryStream also supports `ReadByte`, returning -1 at end of stream.
+Stream position assignments reject negative and nonnumeric values without
+changing the shared position.
 The static and `New-Object` FileStream constructors model `CreateNew`, `Create`,
 `Open`, `OpenOrCreate`, `Truncate` and `Append` file modes. Append streams are
 write-only and cannot seek or truncate before their original end. FileStream

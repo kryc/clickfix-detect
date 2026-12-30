@@ -1190,6 +1190,28 @@ fn memory_stream_property_updates_are_shared_without_reference_cycles() {
 }
 
 #[test]
+fn stream_position_rejects_invalid_values_without_mutating_aliases() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2))
+            $alias = $stream
+            $stream.Position = 1
+            try { $alias.Position = -1; 'unexpected' } catch { 'negative' }
+            try { $alias.Position = 'bad'; 'unexpected' } catch { 'invalid' }
+            $stream.WriteByte(9)
+            [Convert]::ToBase64String($alias.ToArray())
+            $alias.Position
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["negative", "invalid", "AQk=", "2"]);
+}
+
+#[test]
 fn new_object_memory_stream_identity_survives_function_scope() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

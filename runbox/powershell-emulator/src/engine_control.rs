@@ -38,9 +38,12 @@ fn check_stream_assignment(
     value: &Value,
 ) -> Result<(), PowerShellError> {
     if member.eq_ignore_ascii_case("Position") {
+        let position = value
+            .as_i64()
+            .filter(|position| *position >= 0)
+            .ok_or_else(|| PowerShellError::Evaluation("invalid stream position".into()))?;
         if let Some(start) = stream.append_start() {
-            let position = value.as_i64().and_then(|v| usize::try_from(v).ok());
-            if position.is_none_or(|position| position < start) {
+            if usize::try_from(position).map_or(true, |position| position < start) {
                 return Err(PowerShellError::Evaluation(
                     "cannot seek before append origin".into(),
                 ));

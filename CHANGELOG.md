@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject invalid PowerShell stream position assignments without changing aliases.
 - Make PowerShell StreamReader `ReadToEnd` consume its shared stream position.
 - Reject invalid explicit PowerShell FileStream modes.
 - Enforce PowerShell FileStream access modes using appropriate virtual handles.
