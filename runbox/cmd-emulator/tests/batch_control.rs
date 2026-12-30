@@ -343,6 +343,76 @@ fn grouped_batch_call_resumes_inner_chain_before_group_trace() {
 }
 
 #[test]
+fn conditional_batch_calls_resume_branch_chains_after_return() {
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate_batch(
+            "if 1==1 (call :first & echo first-after)\nif 1==2 (call :wrong) else (call :second & echo second-after)\necho status-%ERRORLEVEL%\ngoto :eof\n:first\necho first\nexit /b 0\n:second\necho second\nexit /b 3\n:wrong\necho wrong\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["first", "first-after", "second", "second-after", "status-0"]
+    );
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
+fn conditional_batch_call_shortcut_matches_expanded_fallback() {
+    let condition = "if %RUN%==yes (echo post-%RANDOM% & call :target %RANDOM%) else (echo skipped-%RANDOM% & call :alternate %RANDOM%)";
+    let tail = "echo status-%STATUS%\necho final-%RANDOM%\nexit /b %STATUS%\ngoto :eof\n:target\necho target-%1\nexit /b 7\n:alternate\necho alternate-%1\nexit /b 4\n";
+
+    for (run, exit_code) in [("yes", 7), ("no", 4)] {
+        let shortcut = format!(
+            "set RUN={run}\necho pre\ncall :noop & {condition}\nset STATUS=%ERRORLEVEL%\necho tail\n{tail}:noop\nexit /b\n"
+        );
+        let fallback = format!(
+            "set RUN={run}\necho pre\ncall :noop & {condition} & set STATUS=%ERRORLEVEL% & echo tail\n{tail}:noop\nexit /b\n"
+        );
+        let mut shortcut_host = host();
+        let mut fallback_host = host();
+        let actual = CmdEmulator::new()
+            .emulate_batch(&shortcut, &mut shortcut_host, 0)
+            .unwrap();
+        let expected = CmdEmulator::new()
+            .emulate_batch(&fallback, &mut fallback_host, 0)
+            .unwrap();
+        assert_eq!(actual, expected, "{run}");
+        assert_eq!(actual.exit_code, exit_code, "{run}");
+
+        let events = |host: &VirtualHost| {
+            host.snapshot()
+                .trace
+                .into_iter()
+                .filter(|event| {
+                    matches!(
+                        event.kind,
+                        emulator_core::EventKind::Command | emulator_core::EventKind::Output
+                    )
+                })
+                .map(|event| (event.depth, event.kind, event.message, event.data))
+                .collect::<Vec<_>>()
+        };
+        let shortcut_events = events(&shortcut_host);
+        let fallback_events = events(&fallback_host);
+        assert_eq!(shortcut_events, fallback_events, "{run}");
+        let if_commands = shortcut_events
+            .iter()
+            .filter(|(_, kind, _, data)| {
+                *kind == emulator_core::EventKind::Command
+                    && data
+                        .get("command")
+                        .is_some_and(|command| command.to_ascii_lowercase().starts_with("if "))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(if_commands.len(), 1, "{run}");
+        assert!(!if_commands[0].3["command"].contains("%RUN%"), "{run}");
+    }
+}
+
+#[test]
 fn grouped_batch_continuations_preserve_short_circuit_and_returns() {
     let mut host = host();
     let result = CmdEmulator::new()
@@ -1096,6 +1166,101 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
             "--exact",
             "deeply_nested_plain_calls_use_bounded_native_stack",
         ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn deeply_nested_resumed_if_calls_use_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_DEEP_RESUMED_IF_CALLS";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("call :level0\necho returned\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\ncall :noop & if 1==1 (call :level{} & echo continued)\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho inner\nexit /b\n:noop\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout.len(), 402);
+                assert_eq!(result.stdout[0], "inner");
+                assert!(result.stdout[1..401].iter().all(|line| line == "continued"));
+                assert_eq!(result.stdout[401], "returned");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "deeply_nested_resumed_if_calls_use_bounded_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn deeply_nested_if_calls_use_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_DEEP_IF_CALLS";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("call :level0\necho returned\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\nif 1==1 (call :level{} & echo continued)\nexit /b\n",
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho inner\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert_eq!(result.stdout.len(), 402);
+                assert_eq!(result.stdout[0], "inner");
+                assert!(result.stdout[1..401].iter().all(|line| line == "continued"));
+                assert_eq!(result.stdout[401], "returned");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "deeply_nested_if_calls_use_bounded_native_stack"])
         .env(CHILD, "1")
         .output()
         .unwrap();

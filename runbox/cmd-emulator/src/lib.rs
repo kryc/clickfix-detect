@@ -726,6 +726,28 @@ impl CmdEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, CmdError> {
+        let selected = if self.evaluate_ast_if_condition(document, statement, host, depth)? {
+            Some(statement.then_program.as_ref())
+        } else {
+            statement.else_program.as_deref()
+        };
+        if let Some(program) = selected {
+            self.execute_program(document, program, host, depth + 1)
+        } else {
+            Ok(CommandOutput {
+                code: self.runtime.error_level,
+                ..CommandOutput::default()
+            })
+        }
+    }
+
+    pub(crate) fn evaluate_ast_if_condition(
+        &mut self,
+        document: &ParsedDocument,
+        statement: &ast::IfCommand,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<bool, CmdError> {
         use std::cmp::Ordering;
         let condition = match statement.condition {
             IfCondition::ErrorLevel(value) => {
@@ -800,19 +822,7 @@ impl CmdEmulator {
         } else {
             condition
         };
-        let selected = if condition {
-            Some(statement.then_program.as_ref())
-        } else {
-            statement.else_program.as_deref()
-        };
-        if let Some(program) = selected {
-            self.execute_program(document, program, host, depth + 1)
-        } else {
-            Ok(CommandOutput {
-                code: self.runtime.error_level,
-                ..CommandOutput::default()
-            })
-        }
+        Ok(condition)
     }
 
     fn execute_ast_for(

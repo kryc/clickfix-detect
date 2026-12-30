@@ -8,6 +8,15 @@ use super::{
 
 mod pipeline;
 
+struct ExpandedIfCall<'a> {
+    source_document: &'a ParsedDocument,
+    source_command: &'a Command,
+    raw: &'a str,
+    expanded: &'a str,
+    active_document: &'a ParsedDocument,
+    active_command: &'a Command,
+}
+
 impl CmdEmulator {
     /// Executes batch lines until the call stack drops below `floor`.
     pub(super) fn run_batch_frames(
@@ -102,6 +111,196 @@ impl CmdEmulator {
         Ok(result)
     }
 
+    fn can_resume_batch_program(&self, document: &ParsedDocument, branch: &Program) -> bool {
+        !branch.parts.is_empty()
+            && !branch
+                .parts
+                .iter()
+                .any(|part| part.operator == ChainOperator::Pipe)
+            && branch
+                .parts
+                .iter()
+                .any(|part| batch_call_candidate(document, &part.command).is_some())
+            && !self.has_unresolved_grouped_call(document, &branch.parts)
+    }
+
+    fn start_if_batch_call(
+        &mut self,
+        document: &ParsedDocument,
+        program: &Program,
+        depth: usize,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        let [part] = program.parts.as_slice() else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        if part.command.group.is_some() || !part.command.redirections.is_empty() {
+            return Ok(BatchCallStart::NotHandled);
+        }
+        let CommandKind::If(statement) = &part.command.kind else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        if !self.can_resume_batch_program(document, &statement.then_program)
+            && !statement
+                .else_program
+                .as_deref()
+                .is_some_and(|branch| self.can_resume_batch_program(document, branch))
+        {
+            return Ok(BatchCallStart::NotHandled);
+        }
+
+        let raw = render_core(document, &part.command);
+        let expanded = self.expand(&raw, host)?;
+        let expanded_document = (expanded != raw).then(|| ParsedDocument::parse(&expanded));
+        let active_document = expanded_document.as_ref().unwrap_or(document);
+        let active_command = if expanded == raw {
+            &part.command
+        } else {
+            let [active_part] = active_document.program().parts.as_slice() else {
+                return self
+                    .execute_expanded_ast_command(
+                        document,
+                        &part.command,
+                        &raw,
+                        &expanded,
+                        host,
+                        depth,
+                    )
+                    .map(BatchCallStart::Completed);
+            };
+            &active_part.command
+        };
+        self.start_expanded_if_batch_call(
+            &ExpandedIfCall {
+                source_document: document,
+                source_command: &part.command,
+                raw: &raw,
+                expanded: &expanded,
+                active_document,
+                active_command,
+            },
+            depth,
+            result,
+            pending,
+            host,
+        )
+    }
+
+    fn start_expanded_if_batch_call(
+        &mut self,
+        call: &ExpandedIfCall<'_>,
+        depth: usize,
+        result: &mut CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        let CommandKind::If(statement) = &call.active_command.kind else {
+            return self.execute_if_fallback(call, host, depth);
+        };
+        let active_raw = render_core(call.active_document, call.active_command);
+        if call.active_command.group.is_some()
+            || !call.active_command.redirections.is_empty()
+            || active_raw.contains(['%', '!'])
+            || (!self.can_resume_batch_program(call.active_document, &statement.then_program)
+                && !statement.else_program.as_deref().is_some_and(|branch| {
+                    self.can_resume_batch_program(call.active_document, branch)
+                }))
+        {
+            return self.execute_if_fallback(call, host, depth);
+        }
+
+        host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
+        let output_layers = 1 + usize::from(call.expanded != call.raw);
+        let command = if call.expanded == call.raw {
+            call.raw
+        } else {
+            active_raw.as_str()
+        };
+        host.emit(
+            TraceEvent::new(
+                depth,
+                Engine::Cmd,
+                EventKind::Command,
+                "emulated cmd command",
+            )
+            .with_data("command", command),
+        );
+        let selected =
+            if self.evaluate_ast_if_condition(call.active_document, statement, host, depth)? {
+                Some(statement.then_program.as_ref())
+            } else {
+                statement.else_program.as_deref()
+            };
+        let Some(branch) = selected else {
+            for _ in 0..output_layers {
+                host.check_analysis_limit()?;
+            }
+            return Ok(BatchCallStart::Completed(CommandOutput {
+                code: self.runtime.error_level,
+                ..CommandOutput::default()
+            }));
+        };
+        if !self.can_resume_batch_program(call.active_document, branch) {
+            let output =
+                self.execute_program(call.active_document, branch, host, depth.saturating_add(1))?;
+            for _ in 0..output_layers {
+                host.check_analysis_limit()?;
+                Self::emit_command_output(&output, host, depth);
+            }
+            return Ok(BatchCallStart::Completed(output));
+        }
+        let output_start = (result.stdout.len(), result.stderr.len());
+        match self.start_chained_batch_call(
+            call.active_document,
+            branch,
+            depth.saturating_add(1),
+            result,
+            pending,
+            host,
+        )? {
+            BatchCallStart::Started => {
+                let call = pending
+                    .last_mut()
+                    .expect("started call has a pending frame");
+                for _ in 0..output_layers {
+                    call.continuations.push_back(BatchResume::GroupTraces(vec![(
+                        depth,
+                        output_start.0,
+                        output_start.1,
+                    )]));
+                }
+                Ok(BatchCallStart::Started)
+            }
+            BatchCallStart::Completed(output) => {
+                for _ in 0..output_layers {
+                    host.check_analysis_limit()?;
+                    Self::emit_command_output(&output, host, depth);
+                }
+                Ok(BatchCallStart::Completed(output))
+            }
+            BatchCallStart::NotHandled => unreachable!("validated IF call must be handled"),
+        }
+    }
+
+    fn execute_if_fallback(
+        &mut self,
+        call: &ExpandedIfCall<'_>,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<BatchCallStart, CmdError> {
+        self.execute_expanded_ast_command(
+            call.source_document,
+            call.source_command,
+            call.raw,
+            call.expanded,
+            host,
+            depth,
+        )
+        .map(BatchCallStart::Completed)
+    }
+
     fn start_continuable_batch_call(
         &mut self,
         document: &ParsedDocument,
@@ -111,6 +310,11 @@ impl CmdEmulator {
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
+        let conditional =
+            self.start_if_batch_call(document, program, depth, result, pending, host)?;
+        if !matches!(conditional, BatchCallStart::NotHandled) {
+            return Ok(conditional);
+        }
         let piped = self.start_piped_batch_call(document, program, depth, result, pending, host)?;
         if !matches!(piped, BatchCallStart::NotHandled) {
             return Ok(piped);

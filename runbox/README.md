@@ -139,8 +139,10 @@ The cmd emulator keeps filesystem command implementations in
 listing and rendering are handled separately.
 Some batch calls still use a recursive fallback. `AnalysisLimits` bounds these
 with `max_cmd_native_call_depth` (default 8), independently of stack-safe
-batch continuations. Reaching the limit stops execution and reports a resource
-limit; increasing it can exhaust the native stack.
+batch continuations. Supported single `IF` commands can resume calls in either
+branch without native recursion; other shapes still use the fallback. Reaching
+the limit stops execution and reports a resource limit; increasing it can
+exhaust the native stack.
 Its `copy` and `move` commands recognize destination directories supplied
 by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.
