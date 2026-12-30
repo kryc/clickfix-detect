@@ -2983,6 +2983,42 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_insert_rejects_invalid_indices_and_arguments() {
+    for expression in [
+        "'abc'.Insert(-1, 'x')",
+        "'abc'.Insert(4, 'x')",
+        "'abc'.Insert(1, $null)",
+        "'abc'.Insert(1)",
+        "'abc'.Insert(1, 'x', 'y')",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        assert!(
+            matches!(
+                PowerShellEmulator::new().emulate(expression, &mut host, 0),
+                Err(PowerShellError::Evaluation(_))
+            ),
+            "{expression}"
+        );
+    }
+
+    for (expression, expected) in [
+        ("'abc'.Insert(3, 'x')", "abcx"),
+        ("'abc'.Insert($null, 'x')", "xabc"),
+        ("'a🦀b'.Insert(3, 'x')", "a🦀xb"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::String(expected.into())),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn dotnet_substring_rejects_out_of_range_arguments() {
     for expression in [
         "'abc'.Substring(-1)",

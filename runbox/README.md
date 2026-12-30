@@ -30,7 +30,8 @@ temporary allocations are not yet accounted.
 
 PowerShell string substring, insert and remove operations account for their
 UTF-8 result allocations against the shared memory budget without staging a
-UTF-16 buffer. `Substring` rejects invalid UTF-16 ranges. `ToCharArray` returns
+UTF-16 buffer. `Substring` and `Insert` reject invalid UTF-16 ranges.
+`ToCharArray` returns
 a typed `char[]` value and accounts its elements and strings, but still splits
 Unicode scalar values rather than
 individual UTF-16 code units.

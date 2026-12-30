@@ -3,6 +3,13 @@ use crate::{PowerShellError, Value};
 use emulator_core::{Engine, Host, HostError};
 use std::borrow::Cow;
 
+fn utf16_index(value: &Value) -> Option<usize> {
+    match value {
+        Value::Null => Some(0),
+        value => value.as_i64().and_then(|value| usize::try_from(value).ok()),
+    }
+}
+
 pub(super) fn eval_instance_string_call(
     receiver: &Value,
     method: &str,
@@ -20,15 +27,11 @@ pub(super) fn eval_instance_string_call(
             if args.is_empty() || args.len() > 2 {
                 return Err(invalid());
             }
-            let index = |value: &Value| match value {
-                Value::Null => Some(0),
-                value => value.as_i64().and_then(|value| usize::try_from(value).ok()),
-            };
-            let start = index(&args[0])
+            let start = utf16_index(&args[0])
                 .filter(|start| *start <= count)
                 .ok_or_else(invalid)?;
             let length = if let Some(length) = args.get(1) {
-                index(length)
+                utf16_index(length)
                     .filter(|length| *length <= count - start)
                     .ok_or_else(invalid)?
             } else {
@@ -48,14 +51,17 @@ pub(super) fn eval_instance_string_call(
         }
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
         "insert" => {
-            let index = args.first().and_then(Value::as_i64).unwrap_or_default();
-            let index = usize::try_from(index.max(0))
-                .unwrap_or_default()
-                .min(value.encode_utf16().count());
-            let insertion = match args.get(1) {
-                Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
-                Some(value) => Cow::Owned(value.as_string()),
-                None => Cow::Borrowed(""),
+            let invalid = || PowerShellError::Evaluation("invalid insert arguments".into());
+            let [index, insertion] = args else {
+                return Err(invalid());
+            };
+            let index = utf16_index(index)
+                .filter(|index| *index <= value.encode_utf16().count())
+                .ok_or_else(invalid)?;
+            let insertion = match insertion {
+                Value::String(text) => Cow::Borrowed(text.as_str()),
+                Value::Null => return Err(invalid()),
+                value => Cow::Owned(value.as_string()),
             };
             string_from_utf16_units(
                 value

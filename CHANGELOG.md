@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject invalid PowerShell `Insert` arguments.
 - Reject out-of-range PowerShell `Substring` arguments.
 - Model macOS `xattr -l` text and hexadecimal long output.
 - Preserve Bash standard input when unsupported gzip compression is requested.
