@@ -287,7 +287,9 @@ Bounded stream reads account for allocated buffer capacity while reading.
 Bash gzip holds it through artifact recording. Other returned buffers and
 longer-lived output values are not yet uniformly accounted.
 PowerShell automatic decode candidates are accounted while their artifacts
-are recorded and candidate bytes are converted.
+are recorded and candidate bytes are converted. Base64 candidate buffers are
+also reserved before decoding, including during decompression; other candidate
+decoding allocations are not yet fully accounted.
 Windows Script restores shadowed function arguments on success and errors.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.

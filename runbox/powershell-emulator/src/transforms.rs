@@ -4,7 +4,9 @@ use crate::Value;
 use aes::{Aes128, Aes192, Aes256};
 use base64::Engine as _;
 use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit as _};
-use emulator_core::memory::{read_bounded, BoundedReadError, MemoryBudget, MemoryReservation};
+use emulator_core::memory::{
+    read_bounded, read_bounded_reserved, BoundedReadError, MemoryBudget, MemoryReservation,
+};
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::write::{GzEncoder, ZlibEncoder};
 use flate2::Compression;
@@ -88,6 +90,7 @@ fn recover_base64_padding(input: &str, recover_padding: bool) -> Cow<'_, str> {
     Cow::Owned(padded)
 }
 
+type AccountedBytes = (Vec<u8>, Option<MemoryReservation>);
 type DecodedCandidate = (&'static str, Vec<u8>, Option<MemoryReservation>);
 
 pub(crate) fn decode_candidate(
@@ -102,13 +105,10 @@ pub(crate) fn decode_candidate(
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
     {
-        if let Ok(bytes) = decode_base64(trimmed) {
+        if let Some((bytes, reservation)) = decode_candidate_base64(trimmed, budget)? {
             if is_meaningful_decoded(&bytes) {
-                return reserve_decoded_candidate(
-                    "base64",
-                    decompress_if_needed(bytes, limit, budget)?,
-                    budget,
-                );
+                let (bytes, reservation) = decompress_if_needed(bytes, reservation, limit, budget)?;
+                return Ok(Some(("base64", bytes, reservation)));
             }
         }
     }
@@ -118,11 +118,9 @@ pub(crate) fn decode_candidate(
     {
         if let Some(bytes) = hex_decode(trimmed) {
             if is_meaningful_decoded(&bytes) {
-                return reserve_decoded_candidate(
-                    "hex",
-                    decompress_if_needed(bytes, limit, budget)?,
-                    budget,
-                );
+                let reservation = reserve_decoded_bytes(bytes.capacity(), budget)?;
+                let (bytes, reservation) = decompress_if_needed(bytes, reservation, limit, budget)?;
+                return Ok(Some(("hex", bytes, reservation)));
             }
         }
     }
@@ -135,38 +133,92 @@ pub(crate) fn decode_candidate(
     Ok(None)
 }
 
+fn decode_candidate_base64(
+    input: &str,
+    budget: Option<&MemoryBudget>,
+) -> Result<Option<AccountedBytes>, DecompressionError> {
+    let padding = input
+        .bytes()
+        .rev()
+        .take_while(|byte| *byte == b'=')
+        .take(2)
+        .count();
+    let capacity = input.len() / 4 * 3 - padding;
+    let mut reservation = budget
+        .map(|budget| budget.reserve(capacity))
+        .transpose()
+        .map_err(|_| DecompressionError::Limit)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| DecompressionError::Allocation)?;
+    if let Some(reservation) = &mut reservation {
+        reservation
+            .grow(bytes.capacity() - capacity)
+            .map_err(|_| DecompressionError::Limit)?;
+    }
+    bytes.resize(capacity, 0);
+    let Ok(length) =
+        base64::engine::general_purpose::STANDARD.decode_slice(input.as_bytes(), &mut bytes)
+    else {
+        return Ok(None);
+    };
+    bytes.truncate(length);
+    Ok(Some((bytes, reservation)))
+}
+
 fn reserve_decoded_candidate(
     label: &'static str,
     bytes: Vec<u8>,
     budget: Option<&MemoryBudget>,
 ) -> Result<Option<DecodedCandidate>, DecompressionError> {
-    let reservation = budget
-        .map(|budget| budget.reserve(bytes.capacity()))
-        .transpose()
-        .map_err(|_| DecompressionError::Limit)?;
+    let reservation = reserve_decoded_bytes(bytes.capacity(), budget)?;
     Ok(Some((label, bytes, reservation)))
+}
+
+fn reserve_decoded_bytes(
+    capacity: usize,
+    budget: Option<&MemoryBudget>,
+) -> Result<Option<MemoryReservation>, DecompressionError> {
+    budget
+        .map(|budget| budget.reserve(capacity))
+        .transpose()
+        .map_err(|_| DecompressionError::Limit)
 }
 
 fn decompress_if_needed(
     bytes: Vec<u8>,
+    reservation: Option<MemoryReservation>,
     limit: usize,
     budget: Option<&MemoryBudget>,
-) -> Result<Vec<u8>, DecompressionError> {
+) -> Result<AccountedBytes, DecompressionError> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
-        match gzip_decompress(&bytes, limit, budget) {
+        match read_candidate_decompressed(GzDecoder::new(bytes.as_slice()), limit, budget) {
             Ok(output) => return Ok(output),
             Err(DecompressionError::Io(_)) => {}
             Err(error) => return Err(error),
         }
     }
     if bytes.first() == Some(&0x78) {
-        match zlib_decompress(&bytes, limit, budget) {
+        match read_candidate_decompressed(ZlibDecoder::new(bytes.as_slice()), limit, budget) {
             Ok(output) => return Ok(output),
             Err(DecompressionError::Io(_)) => {}
             Err(error) => return Err(error),
         }
     }
-    Ok(bytes)
+    Ok((bytes, reservation))
+}
+
+fn read_candidate_decompressed(
+    reader: impl Read,
+    limit: usize,
+    budget: Option<&MemoryBudget>,
+) -> Result<AccountedBytes, DecompressionError> {
+    read_bounded_reserved(reader, limit, budget).map_err(|error| match error {
+        BoundedReadError::Io(error) => DecompressionError::Io(error),
+        BoundedReadError::Limit | BoundedReadError::MemoryLimit => DecompressionError::Limit,
+        BoundedReadError::Allocation => DecompressionError::Allocation,
+    })
 }
 
 fn is_meaningful_decoded(bytes: &[u8]) -> bool {
@@ -561,6 +613,85 @@ mod tests {
         assert!(decode_base64_standard("+/8", false).is_err());
         assert!(decode_base64_url_safe("-_8", false).is_err());
         assert_eq!(decode_base64(" +/8= ").unwrap(), input.as_slice());
+    }
+
+    #[test]
+    fn candidate_base64_staging_respects_memory_before_content_classification() {
+        let budget = MemoryBudget::new(Some(0));
+        assert!(matches!(
+            decode_candidate("/////wAAAAAA", 128, Some(&budget)),
+            Err(DecompressionError::Limit)
+        ));
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(Some(9));
+        assert!(decode_candidate("/////wAAAAAA", 128, Some(&budget))
+            .unwrap()
+            .is_none());
+        assert_eq!(budget.used(), 0);
+        assert!(decode_candidate("AAAA====AAAA", 128, Some(&budget))
+            .unwrap()
+            .is_none());
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(Some(11));
+        let (_, bytes, reservation) = decode_candidate("aGVsbG8gd29ybGQ=", 128, Some(&budget))
+            .unwrap()
+            .unwrap();
+        assert_eq!(bytes, b"hello world");
+        assert_eq!(budget.used(), bytes.capacity());
+        assert!(budget.reserve(1).is_err());
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn compressed_base64_candidate_shares_staging_and_output_budget() {
+        let input = vec![b'a'; 128];
+        let compressed = gzip_compress(&input).unwrap();
+        let encoded = encode_base64_standard(&compressed, true);
+        let staging = compressed.len();
+        let budget = MemoryBudget::new(Some(staging + input.len() - 1));
+        assert!(matches!(
+            decode_candidate(&encoded, input.len(), Some(&budget)),
+            Err(DecompressionError::Limit)
+        ));
+        assert_eq!(budget.used(), 0);
+        let budget = MemoryBudget::new(Some(staging + input.len()));
+        let (_, output, reservation) = decode_candidate(&encoded, input.len(), Some(&budget))
+            .unwrap()
+            .unwrap();
+        assert_eq!(output, input);
+        assert_eq!(budget.used(), output.capacity());
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn candidate_base64_decodes_all_padding_lengths_and_invalid_compression() {
+        for length in 9..=20 {
+            let input = vec![b'a'; length];
+            let encoded = encode_base64_standard(&input, true);
+            let budget = MemoryBudget::new(Some(length));
+            let (label, output, reservation) = decode_candidate(&encoded, 128, Some(&budget))
+                .unwrap()
+                .unwrap();
+            assert_eq!(label, "base64");
+            assert_eq!(output, input);
+            assert_eq!(budget.used(), output.capacity());
+            drop(reservation);
+            assert_eq!(budget.used(), 0);
+        }
+        let malformed = [0x1f, 0x8b, 0, 0, 0, 0, 0, 0, 0];
+        let encoded = encode_base64_standard(&malformed, true);
+        let budget = MemoryBudget::new(Some(64));
+        let (_, output, reservation) = decode_candidate(&encoded, 128, Some(&budget))
+            .unwrap()
+            .unwrap();
+        assert_eq!(output, malformed);
+        assert_eq!(budget.used(), output.capacity());
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
     }
 
     #[test]
