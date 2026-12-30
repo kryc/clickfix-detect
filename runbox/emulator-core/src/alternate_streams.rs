@@ -37,6 +37,15 @@ fn find_stream<'a>(
 }
 
 impl VirtualHost {
+    pub(super) fn reject_stream_path(&self, path: &str) -> Result<(), HostError> {
+        if self.platform == HostPlatform::Windows
+            && crate::windows::split_windows_stream_path(path)?.is_some()
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
+        Ok(())
+    }
+
     pub(super) fn stream_handle_owner<'a>(&self, path: &'a str) -> Result<&'a str, HostError> {
         if self.platform == HostPlatform::Windows {
             if let Some(stream) = crate::windows::split_windows_stream_path(path)? {

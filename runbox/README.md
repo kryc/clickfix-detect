@@ -85,6 +85,8 @@ Exclusive creation checks or creates the named stream without replacing an
 existing stream or creating a literal colon-named file. Other stream commands
 are not yet modeled. Moves involving a stream path are rejected rather than
 moving the owner or creating an unrelated literal path.
+Hard links involving stream paths and symbolic-link destinations using stream
+paths are likewise unsupported.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

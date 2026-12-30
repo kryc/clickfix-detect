@@ -398,6 +398,49 @@ fn posix_moves_preserve_literal_colon_names() {
 }
 
 #[test]
+fn links_cannot_create_windows_stream_paths_as_directory_entries() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    for (source, destination) in [
+        (r"C:\file", r"C:\file:name"),
+        (r"C:\file:name", r"C:\other"),
+        (r"C:\file", r"C:\file::$DATA"),
+    ] {
+        assert!(matches!(
+            host.create_hard_link(source, destination),
+            Err(HostError::UnsupportedOperation)
+        ));
+    }
+    assert!(matches!(
+        host.create_symbolic_link(r"C:\file", r"C:\file:name"),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(matches!(
+        host.create_file_symbolic_link(r"C:\file", r"C:\file::$DATA"),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert!(host.symbolic_link_target(r"C:\file:name").is_none());
+}
+
+#[test]
+fn posix_links_preserve_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file:name", b"base").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/file:name", "/tmp/hard:name")
+        .unwrap());
+    assert!(host
+        .create_symbolic_link("/tmp/file:name", "/tmp/link:name")
+        .unwrap());
+    assert_eq!(host.virtual_file("/tmp/hard:name"), Some(&b"base"[..]));
+    assert_eq!(
+        host.symbolic_link_target("/tmp/link:name"),
+        Some("/tmp/file:name")
+    );
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();

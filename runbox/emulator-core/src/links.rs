@@ -668,6 +668,7 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        self.reject_stream_path(link_path)?;
         if self.platform != HostPlatform::Windows {
             return Ok(false);
         }
@@ -713,6 +714,7 @@ impl VirtualHost {
         link_kind: Option<WindowsSymbolicLinkKind>,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        self.reject_stream_path(link_path)?;
         if self.platform == HostPlatform::Windows {
             // Windows virtual reparse points are modeled here as symbolic links.
         } else if !matches!(self.platform, HostPlatform::Linux | HostPlatform::MacOs) {
@@ -894,6 +896,8 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        self.reject_stream_path(source)?;
+        self.reject_stream_path(destination)?;
         let source = match self.resolve_symbolic_link_path(source, false) {
             Ok(path) => path,
             Err(HostError::NotFound) => return Ok(false),
