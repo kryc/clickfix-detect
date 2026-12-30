@@ -68,7 +68,9 @@ impl PowerShellEmulator {
                     .trim_matches(['\'', '"'])
                     .to_ascii_uppercase();
                 let path = self.eval_expression(parser, path, host, depth)?.as_string();
-                let Some(bytes) = host.read_file(&path, Engine::PowerShell, depth) else {
+                let Some(bytes) =
+                    self.read_content_file("Get-FileHash", &path, arguments, host, depth)?
+                else {
                     return Ok(BuiltinDispatch::Handled(Some(Value::Null)));
                 };
                 let hash = match algorithm.as_str() {

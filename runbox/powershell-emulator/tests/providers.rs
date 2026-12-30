@@ -670,6 +670,22 @@ fn move_item_posix_tree_with_inaccessible_subtree_does_not_partially_move() {
 }
 
 #[test]
+fn get_file_hash_reports_access_denied_for_unreadable_files() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/private.txt", b"private")
+        .unwrap();
+    host.set_virtual_file_mode("/tmp/private.txt", 0).unwrap();
+
+    let result = PowerShellEmulator::new().emulate(
+        "Get-FileHash -Path '/tmp/private.txt' -ErrorAction Stop",
+        &mut host,
+        0,
+    );
+
+    assert!(result.is_err(), "{result:?}");
+}
+
+#[test]
 fn rename_item_moves_directories_and_their_streams() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\tree\nested\file", b"file")
