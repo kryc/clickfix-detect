@@ -19,7 +19,7 @@ move the relevant entries into a dated section.
 
 - Enforce the shared memory limit for Bash `head` and `tail` output buffers.
 
-- Enforce the shared memory limit for Bash `grep` output lines.
+- Enforce the shared memory limit for Bash `grep`, `sort`, and `uniq` line buffers.
 
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 

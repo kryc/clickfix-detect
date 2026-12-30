@@ -4818,6 +4818,38 @@ fn grep_file_output_respects_the_shared_memory_budget() {
 }
 
 #[test]
+fn sort_and_uniq_line_buffers_respect_the_shared_memory_budget() {
+    for (command, contents) in [
+        ("sort /tmp/line-input", b"z\na\n".as_slice()),
+        ("uniq /tmp/line-input", b"same\nsame\n".as_slice()),
+    ] {
+        let mut probe = VirtualHost::linux(AnalysisLimits::default());
+        probe.add_virtual_file("/tmp/line-input", contents).unwrap();
+        let retained = probe.memory_budget().unwrap().used();
+        let (_, reservation) = probe
+            .try_read_file_reserved("/tmp/line-input", emulator_core::Engine::Bash, 0)
+            .unwrap()
+            .unwrap();
+        let input_read = probe.memory_budget().unwrap().used() - retained;
+        drop(reservation);
+
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(retained + input_read),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/line-input", contents).unwrap();
+        assert!(matches!(
+            BashEmulator::new().emulate(command, &mut host, 0),
+            Err(bash_emulator::BashError::Host(
+                emulator_core::HostError::MemoryLimit
+            ))
+        ));
+        assert!(host.snapshot().limits_reached > 0, "{command}");
+        assert_eq!(host.memory_budget().unwrap().used(), retained, "{command}");
+    }
+}
+
+#[test]
 fn binary_stdout_redirected_to_stderr_preserves_bytes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     BashEmulator::new()

@@ -135,7 +135,7 @@ Bash Base64 file encoding and decoding use reserved input reads and fallible,
 budgeted intermediate-buffer and decoded-text allocations.
 Bash `cat` reserves file reads and fallible raw and text output allocations.
 Bash `head` and `tail` reserve selected raw output and decoded lines.
-Bash `grep` reserves each emitted output line.
+Bash `grep`, `sort`, and `uniq` reserve staged and emitted line buffers.
 Windows Script text-stream handling is maintained separately from COM dispatch.
 Leased and unleased text reads have separate implementations behind that dispatch.
 Text-write staging is also separated from stream dispatch.

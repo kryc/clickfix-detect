@@ -16,15 +16,6 @@ struct Source {
     bytes: Vec<u8>,
 }
 
-impl Source {
-    fn lines(&self) -> Vec<String> {
-        String::from_utf8_lossy(&self.bytes)
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-}
-
 /// Operands (non-option arguments) of a command. Options listed in
 /// `with_value` consume the following argument; `-` is an operand.
 fn operands<'a>(arguments: &'a [String], with_value: &[&str]) -> Vec<&'a String> {
@@ -150,12 +141,34 @@ pub(super) fn text_tool(
         )?,
         "head" | "tail" => head_tail(name, arguments, &sources, &mut output, host, depth)?,
         "sort" => {
-            let mut lines = sources.iter().flat_map(Source::lines).collect::<Vec<_>>();
-            lines.sort();
+            let mut lines = Vec::new();
+            let mut lines_reservation = None;
+            for source in &sources {
+                append_lossy_lines(
+                    &source.bytes,
+                    &mut lines,
+                    &mut lines_reservation,
+                    host,
+                    depth,
+                    "sort memory limit reached",
+                )?;
+            }
+            lines.sort_unstable();
             output.stdout = lines;
         }
         "uniq" => {
-            let mut lines = sources.iter().flat_map(Source::lines).collect::<Vec<_>>();
+            let mut lines = Vec::new();
+            let mut lines_reservation = None;
+            for source in &sources {
+                append_lossy_lines(
+                    &source.bytes,
+                    &mut lines,
+                    &mut lines_reservation,
+                    host,
+                    depth,
+                    "uniq memory limit reached",
+                )?;
+            }
             lines.dedup();
             if let Some(target) = uniq_output.as_deref().and_then(<[_]>::first) {
                 let bytes = if lines.is_empty() {
@@ -204,21 +217,26 @@ fn grep(
 ) -> Result<(), BashError> {
     let ignore_case = arguments.iter().any(|argument| argument == "-i");
     let invert = arguments.iter().any(|argument| argument == "-v");
-    let needle = if ignore_case {
-        pattern.to_ascii_lowercase()
-    } else {
-        pattern.to_owned()
-    };
     let mut matched = false;
     let mut output_reservation = None;
     for source in sources {
-        for line in source.lines() {
-            let haystack = if ignore_case {
-                line.to_ascii_lowercase()
+        let mut source_lines = Vec::new();
+        let mut source_reservation = None;
+        append_lossy_lines(
+            &source.bytes,
+            &mut source_lines,
+            &mut source_reservation,
+            host,
+            depth,
+            "grep input memory limit reached",
+        )?;
+        for line in source_lines {
+            let contains = if ignore_case {
+                contains_ascii_case_insensitive(&line, pattern)
             } else {
-                line.clone()
+                line.contains(pattern)
             };
-            if haystack.contains(&needle) == invert {
+            if contains == invert {
                 continue;
             }
             matched = true;
@@ -258,6 +276,18 @@ fn grep(
         i32::from(!matched)
     };
     Ok(())
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.as_bytes().windows(needle.len()).any(|candidate| {
+        candidate
+            .iter()
+            .zip(needle.bytes())
+            .all(|(left, right)| left.eq_ignore_ascii_case(&right))
+    })
 }
 
 fn head_tail(
