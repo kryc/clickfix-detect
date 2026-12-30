@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate service-unit read failures from modeled `systemctl`.
+
 - Propagate local `regsvr32` scriptlet read failures.
 
 - Propagate `certutil` decode-source read failures.

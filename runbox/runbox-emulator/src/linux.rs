@@ -184,7 +184,10 @@ impl Runbox {
                 .is_some_and(|extension| extension == "service" || extension == "timer")
             {
                 let path = resolve_linux_access_path(&intent.current_directory, argument);
-                if let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) {
+                if let Some(bytes) = self
+                    .host
+                    .try_read_file(&path, Engine::Runbox, intent.depth)?
+                {
                     self.host.add_artifact(
                         ArtifactKind::Script,
                         "systemd-unit",

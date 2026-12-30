@@ -42,6 +42,8 @@ enforce missing intermediate directories. Embedders can check this case with
 same check; `Host::check_path_search` reports missing traversed parents.
 Direct virtual-file evidence inspection remains available.
 Cmd `type` reports access denied for files blocked by POSIX read permissions.
+Modeled `systemctl` propagates service-unit read failures instead of silently
+omitting unit artifacts.
 PowerShell `Get-FileHash` and `Get-AuthenticodeSignature` preserve access
 denials and distinguish them from missing files.
 Directory access checks follow symbolic links and update the target directory's
