@@ -126,13 +126,17 @@ input conversion and regex allocations are not yet comprehensively accounted.
 Literal `-split` separators preserve isolated UTF-16 units with Unicode case
 folding; `-csplit` supports Unicode literals. Surrogate `Char` separators also
 match individual UTF-16 units. Other regex separator forms use the lossy fallback.
+Literal UTF-16 separator values containing isolated surrogates are supported
+when their other characters are regex literals: case-sensitively, or
+case-insensitively when those characters are ASCII non-letters.
 The `-replace` operator accounts for literal and capture-reference replacement
 results, including invalid-regex fallback; regex and input-conversion allocations
 are not yet comprehensively accounted. Literal `-creplace` patterns and
 case-folded literal `-replace` patterns preserve isolated UTF-16 string and
 character units when replacements contain no `$`. Other regex replacements
 still use lossy text conversion. Surrogate `Char` patterns match individual
-UTF-16 units when replacements contain no `$`.
+UTF-16 units when replacements contain no `$`. The same literal UTF-16 pattern
+restrictions as splitting apply to replacement.
 `Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple

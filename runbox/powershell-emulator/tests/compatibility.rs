@@ -4512,6 +4512,27 @@ fn replace_operator_matches_surrogate_character_patterns() {
 }
 
 #[test]
+fn operators_match_literal_patterns_with_isolated_surrogates() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $p = $h + '1'; $s = 'before' + $p + $l; \
+         $parts = $s -split $p; $parts.Length; \
+         ($parts[0] + $h + $parts[1]) -eq 'before🦀'; \
+         $parts = $s -csplit $p; $parts.Length; \
+         ($parts[0] + $h + $parts[1]) -eq 'before🦀'; \
+         $r = $s -replace $p, ''; ($r + $h) -eq ('before' + $l + $h); \
+         $r = $s -creplace $p, $h; $r -eq 'before🦀'; \
+         $p = $h + 'É'; $s = $p + $l; \
+         $parts = $s -csplit $p; ($h + $parts[1]) -eq '🦀'; \
+         $r = $s -creplace $p, $h; $r -eq '🦀'",
+    );
+    assert_eq!(
+        stdout,
+        ["2", "True", "2", "True", "True", "True", "True", "True"]
+    );
+}
+
+#[test]
 fn format_operator_preserves_isolated_utf16_units() {
     let (stdout, _) = emulate(
         "$h = [char]55358; $l = [char]56704; \

@@ -503,7 +503,7 @@ pub(crate) fn split_literal_utf16(
     }
 }
 
-pub(crate) fn split_surrogate_character(
+pub(crate) fn split_literal_value_utf16(
     text: &Value,
     separator: &Value,
     host: &mut dyn Host,
@@ -511,6 +511,17 @@ pub(crate) fn split_surrogate_character(
 ) -> Result<Value, PowerShellError> {
     let (units, _reservation) = comparison_units(text, host, depth)?;
     split_literal_utf16(&units, separator, host, depth)
+}
+
+pub(crate) fn replace_literal_value_utf16(
+    text: &Value,
+    pattern: &Value,
+    replacement: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let (units, _reservation) = comparison_units(text, host, depth)?;
+    replace_utf16_parts(&units, pattern, replacement, host, depth)
 }
 
 pub(crate) fn replace_surrogate_character(

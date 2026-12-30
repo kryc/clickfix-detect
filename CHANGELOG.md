@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve literal PowerShell split and replace patterns containing isolated UTF-16 surrogates.
+
 - Separate RFC 3161 timestamp verification from main CMS processing.
 
 - Match surrogate character patterns as UTF-16 units in PowerShell replacement.

@@ -9,6 +9,20 @@ mod repetition;
 
 use repetition::{repeat_array, repeat_string, repeat_utf16_string, reserve_array_concatenation};
 
+fn literal_utf16_pattern(value: &Value, case_sensitive: bool) -> bool {
+    let Value::Utf16String(units) = value else {
+        return false;
+    };
+    !units.is_empty()
+        && std::char::decode_utf16(units.iter().copied()).all(|character| match character {
+            Err(_) => true,
+            Ok(character) => {
+                !".^$|?*+()[]{}\\".contains(character)
+                    && (case_sensitive || character.is_ascii() && !character.is_ascii_alphabetic())
+            }
+        })
+}
+
 #[allow(clippy::cast_precision_loss)]
 fn add_integers(left: i64, right: i64, long: bool) -> Value {
     left.checked_add(right).map_or_else(
@@ -514,6 +528,19 @@ impl PowerShellEmulator {
                     .get(1)
                     .map_or_else(String::new, Value::as_string);
                 let replacement_value = replacement_parts.get(1).unwrap_or(&Value::Null);
+                if let Some(pattern) = replacement_parts.first() {
+                    if literal_utf16_pattern(pattern, normalized == "-creplace")
+                        && !replacement.contains('$')
+                    {
+                        return crate::dotnet::replace_literal_value_utf16(
+                            &left,
+                            pattern,
+                            replacement_value,
+                            host,
+                            depth,
+                        );
+                    }
+                }
                 if let Some(Value::Char(unit)) = replacement_parts.first() {
                     if (0xd800..=0xdfff).contains(unit) && !replacement.contains('$') {
                         return crate::dotnet::replace_surrogate_character(
@@ -606,7 +633,10 @@ impl PowerShellEmulator {
             }
             "-split" | "-isplit" | "-csplit" => {
                 if matches!(&right, Value::Char(unit) if (0xd800..=0xdfff).contains(unit)) {
-                    return crate::dotnet::split_surrogate_character(&left, &right, host, depth);
+                    return crate::dotnet::split_literal_value_utf16(&left, &right, host, depth);
+                }
+                if literal_utf16_pattern(&right, normalized == "-csplit") {
+                    return crate::dotnet::split_literal_value_utf16(&left, &right, host, depth);
                 }
                 let pattern = right.as_string();
                 let units = match &left {
