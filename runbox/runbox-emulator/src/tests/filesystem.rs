@@ -618,6 +618,37 @@ fn posix_redirections_do_not_write_through_missing_parent_components() {
 }
 
 #[test]
+fn posix_listing_commands_do_not_skip_missing_parent_components() {
+    for scheduled in [false, true] {
+        for script in ["ls /tmp/missing/../tree", "find /tmp/missing/../tree"] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/tree/file", b"evidence")
+                .unwrap();
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_ne!(result.exit_code, 0, "{script}");
+            assert!(result.stdout.is_empty(), "{script}");
+            assert!(String::from_utf8_lossy(&result.stderr).contains("No such file or directory"));
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/tree/file"),
+                Some(&b"evidence"[..])
+            );
+        }
+    }
+}
+
+#[test]
 fn posix_mkdir_respects_missing_parent_components() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

@@ -173,6 +173,9 @@ impl PowerShellEmulator {
                         destination.path
                     )
                 }
+                HostError::NotFound => {
+                    format!("{command}: path not found: {}", destination.path)
+                }
                 error => return Err(error.into()),
             };
             self.file_operation_error(message, arguments, host, depth)?;

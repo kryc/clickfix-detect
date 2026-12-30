@@ -546,7 +546,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns an access error or an error for a non-directory path component.
+    /// Returns an access error, a not-found error, or an error for a
+    /// non-directory path component.
     fn check_path_search(&self, path: &str) -> Result<(), HostError> {
         if self.can_search_path(path) {
             Ok(())

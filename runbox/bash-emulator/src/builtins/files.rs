@@ -161,6 +161,12 @@ pub(super) fn rm(
         let path = emulator.runtime.resolve_access_path(path);
         match host.check_path_search(&path) {
             Ok(()) => {}
+            Err(HostError::NotFound) => {
+                if !force {
+                    rm_error(&mut output, &path, "No such file or directory");
+                }
+                continue;
+            }
             Err(HostError::AccessDenied) => {
                 rm_error(&mut output, &path, "Permission denied");
                 continue;
@@ -415,15 +421,9 @@ pub(super) fn touch(
             return Ok(failure("touch: '': No such file or directory"));
         }
         let path = emulator.runtime.resolve_access_path(path);
-        match host.check_path_search(&path) {
-            Ok(()) => {}
-            Err(HostError::NotDirectory) => {
-                return Ok(failure(format!("touch: {path}: Not a directory")));
-            }
-            Err(HostError::AccessDenied) => {
-                return Ok(failure(format!("touch: {path}: Permission denied")));
-            }
-            Err(error) => return Err(error.into()),
+        if let Err(error) = host.check_path_search(&path) {
+            touch_error(&mut output, &path, error)?;
+            return Ok(output);
         }
         let Some(timestamps) = host
             .file_timestamps(&path)
@@ -456,6 +456,9 @@ pub(super) fn touch(
         }
         let path = emulator.runtime.resolve_access_path(path);
         if let Err(error) = host.check_path_search(&path) {
+            if options.no_create && matches!(error, HostError::NotFound) {
+                continue;
+            }
             touch_error(&mut output, &path, error)?;
             continue;
         }
@@ -891,6 +894,7 @@ pub(super) fn ls(
             let message = match error {
                 HostError::NotDirectory => "Not a directory",
                 HostError::AccessDenied => "Permission denied",
+                HostError::NotFound => "No such file or directory",
                 error => return Err(error.into()),
             };
             output

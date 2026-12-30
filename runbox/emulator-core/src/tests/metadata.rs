@@ -747,6 +747,11 @@ fn posix_directory_operations_do_not_skip_missing_parents() {
         host.add_virtual_file("/tmp/tree/file", b"evidence")
             .unwrap();
         let path = "/tmp/missing/../tree";
+        assert!(matches!(
+            host.check_path_search(path),
+            Err(HostError::NotFound)
+        ));
+        assert!(!host.can_search_path(path));
         assert!(!host.directory_exists(path));
         assert!(!host.check_directory_access(path, true, true).unwrap());
         assert!(!host

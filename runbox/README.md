@@ -17,7 +17,8 @@ removal, and executable registration require directories traversed before `..`
 to exist and be searchable. Other filesystem operations do not yet uniformly
 enforce missing intermediate directories. Embedders can check this case with
 `VirtualHost::check_posix_parent_traversal`. Host metadata lookups apply the
-same check; direct virtual-file evidence inspection remains available.
+same check; `Host::check_path_search` reports missing traversed parents.
+Direct virtual-file evidence inspection remains available.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against

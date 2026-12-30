@@ -41,7 +41,11 @@ pub fn apply_to_path_with_umask(
     if umask > 0o777 {
         return Ok(ModeUpdate::Invalid);
     }
-    host.check_path_search(path)?;
+    match host.check_path_search(path) {
+        Ok(()) => {}
+        Err(HostError::NotFound) => return Ok(ModeUpdate::Missing),
+        Err(error) => return Err(error),
+    }
     if host.file_mode(path).is_some() || !host.directory_exists(path) {
         return apply_to_file_with_umask(host, path, specification, umask, engine, depth);
     }
@@ -90,7 +94,11 @@ fn apply_to_file_with_umask(
     engine: Engine,
     depth: usize,
 ) -> Result<ModeUpdate, HostError> {
-    host.check_path_search(path)?;
+    match host.check_path_search(path) {
+        Ok(()) => {}
+        Err(HostError::NotFound) => return Ok(ModeUpdate::Missing),
+        Err(error) => return Err(error),
+    }
     if apply_mode(0, specification).is_none() {
         return Ok(ModeUpdate::Invalid);
     }

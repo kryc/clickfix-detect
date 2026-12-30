@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Check missing POSIX parents before shell and utility path normalization.
 - Reject POSIX host metadata lookups through missing parent components.
 - Reject POSIX directory and executable creation through missing parents.
 - Reject POSIX directory lookups and removals through missing parents.

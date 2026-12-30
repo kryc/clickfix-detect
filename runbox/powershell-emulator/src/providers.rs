@@ -194,7 +194,9 @@ impl PowerShellEmulator {
                 if target.provider == Provider::FileSystem {
                     if let Err(error) = host.check_path_search(&target.path) {
                         match error {
-                            HostError::AccessDenied | HostError::NotDirectory => {
+                            HostError::AccessDenied
+                            | HostError::NotDirectory
+                            | HostError::NotFound => {
                                 self.file_operation_error(
                                     format!("Clear-Content: {error}: {}", target.path),
                                     arguments,

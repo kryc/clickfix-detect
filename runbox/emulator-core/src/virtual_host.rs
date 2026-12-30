@@ -1493,11 +1493,13 @@ impl Host for VirtualHost {
     }
 
     fn can_search_path(&self, path: &str) -> bool {
-        !self.parent_search_denied(path)
+        matches!(self.existing_posix_parents(path), Ok(true)) && !self.parent_search_denied(path)
     }
 
     fn check_path_search(&self, path: &str) -> Result<(), HostError> {
-        if self.parent_is_file(path) {
+        if !self.existing_posix_parents(path)? {
+            Err(HostError::NotFound)
+        } else if self.parent_is_file(path) {
             Err(HostError::NotDirectory)
         } else if self.parent_search_denied(path) {
             Err(HostError::AccessDenied)

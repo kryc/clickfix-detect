@@ -626,6 +626,7 @@ impl Runbox {
             Ok(()) => return Ok(true),
             Err(HostError::NotDirectory) => "Not a directory",
             Err(HostError::AccessDenied) => "Permission denied",
+            Err(HostError::NotFound) => "No such file or directory",
             Err(error) => return Err(error.into()),
         };
         self.emit_linux_output(
