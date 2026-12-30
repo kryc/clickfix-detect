@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate missing and unreadable file errors from modeled .NET assembly loads.
+
 - Preserve access-denied errors from PowerShell `Get-FileHash`.
 
 - Report access-denied rather than missing-file for CMD `type` on

@@ -2,7 +2,7 @@ use super::{
     aes_cbc_decrypt, aes_cbc_encrypt, construct_object, is_reflection_or_evasion, map_property,
     md5_hash, normalize_type, percent_encode, rc4, repeating_key_xor, reverse_bytes_accounted,
     reverse_string, sha1_hash, sha256_hash, strings, ArtifactKind, DotNetDispatch, Engine, Host,
-    PowerShellEmulator, PowerShellError, Value,
+    HostError, PowerShellEmulator, PowerShellError, Value,
 };
 
 impl PowerShellEmulator {
@@ -173,8 +173,8 @@ impl PowerShellEmulator {
                     args.first().map_or_else(Vec::new, Value::as_bytes)
                 } else {
                     let path = args.first().map_or_else(String::new, Value::as_string);
-                    host.read_file(&path, Engine::PowerShell, depth)
-                        .unwrap_or_default()
+                    host.try_read_file(&path, Engine::PowerShell, depth)?
+                        .ok_or(HostError::NotFound)?
                 };
                 host.add_artifact(
                     ArtifactKind::Binary,

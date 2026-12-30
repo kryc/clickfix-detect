@@ -235,6 +235,9 @@ String joins account result and top-level mixed-value staging against the shared
 Their implementation is organized under `dotnet/strings/join.rs`.
 PowerShell .NET static and instance dispatch are organized in separate
 `dotnet/static_dispatch.rs` and `dotnet/instance_dispatch.rs` modules.
+Modeled .NET `Assembly.LoadFile` and `LoadFrom` record only successfully read
+virtual-file bytes; missing and unreadable paths remain errors, and assemblies
+are never executed.
 Mixed-value string concatenation also accounts its result and conversion staging.
 Substring and related string operations retain isolated surrogate units for
 indexing, joining (including separators), string searches, replacement, splitting,

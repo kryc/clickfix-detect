@@ -3599,6 +3599,34 @@ fn dangerous_apis_are_recorded_but_never_executed() {
 }
 
 #[test]
+fn assembly_load_from_does_not_record_missing_or_unreadable_files() {
+    for (path, unreadable) in [("/tmp/missing.dll", false), ("/tmp/private.dll", true)] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        if unreadable {
+            host.add_virtual_file(path, b"private assembly").unwrap();
+            host.set_virtual_file_mode(path, 0).unwrap();
+        }
+
+        let result = PowerShellEmulator::new().emulate(
+            &format!("[Reflection.Assembly]::LoadFrom('{path}')"),
+            &mut host,
+            0,
+        );
+
+        assert!(
+            matches!(
+                result,
+                Err(PowerShellError::Host(
+                    HostError::NotFound | HostError::AccessDenied
+                ))
+            ),
+            "{result:?}"
+        );
+        assert!(host.snapshot().artifacts.is_empty());
+    }
+}
+
+#[test]
 fn models_aes_hashes_and_switch_modes() {
     let (stdout, _) = emulate(
         r#"
