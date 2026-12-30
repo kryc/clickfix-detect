@@ -1603,6 +1603,47 @@ fn joining_preserves_utf16_separator_units() {
 }
 
 #[test]
+fn mixed_string_concatenation_respects_accounted_memory() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    let result = PowerShellEmulator::new().emulate("1 + 'a'", &mut host, 0);
+    assert!(matches!(
+        result,
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    let (stdout, _) = emulate("1 + 'a'; 'a' + 1; $null + 'b'");
+    assert_eq!(stdout, ["1a", "a1", "b"]);
+}
+
+#[test]
+fn mixed_surrogate_concatenation_accounts_conversion_staging() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(512),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate("$h = '🦀'.Substring(0, 1)", &mut host, 0)
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(508).unwrap();
+    for expression in ["$h + 1", "1 + $h"] {
+        assert!(matches!(
+            emulator.emulate(expression, &mut host, 0),
+            Err(PowerShellError::Host(HostError::MemoryLimit))
+        ));
+    }
+    assert_eq!(host.memory_budget().unwrap().used(), 508);
+    drop(held);
+    assert_eq!(
+        emulator.emulate("$h + 1", &mut host, 0).unwrap().last_value,
+        Some(powershell_emulator::Value::Utf16String(vec![55358, 49]))
+    );
+}
+
+#[test]
 fn string_search_distinguishes_isolated_surrogate_code_units() {
     let (stdout, _) = emulate(
         "$high = '🦀'.Substring(0, 1); $low = '🦀'.Substring(1, 1); \

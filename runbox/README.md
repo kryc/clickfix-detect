@@ -92,6 +92,7 @@ Padding validates widths and UTF-16 character arguments.
 characters into UTF-16 code units; surrogate units are represented as
 `Value::Char(u16)`. Joining paired units reconstructs the original text.
 String joins account result and top-level mixed-value staging against the shared budget.
+Mixed-value string concatenation also accounts its result and conversion staging.
 Substring and related string operations retain isolated surrogate units for
 indexing, joining (including separators), string searches, replacement, splitting,
 trimming, padding, reversal, case conversion and selected casts; rendering to Rust strings is lossy,

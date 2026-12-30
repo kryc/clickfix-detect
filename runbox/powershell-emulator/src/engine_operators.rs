@@ -699,14 +699,12 @@ impl PowerShellEmulator {
                     right.insert(0, left);
                     Value::Array(right)
                 }
-                (Value::Utf16String(left), right) => {
-                    let right = right.as_string();
-                    crate::dotnet::string_from_utf16_units(
-                        left.iter().copied().chain(right.encode_utf16()),
-                        host,
-                        depth,
-                    )?
-                }
+                (Value::Utf16String(left), right) => crate::dotnet::join_text_values(
+                    &[Value::Utf16String(left), right],
+                    "",
+                    host,
+                    depth,
+                )?,
                 (Value::Char(left), Value::Utf16String(right)) => {
                     crate::dotnet::string_from_utf16_units(
                         std::iter::once(left).chain(right.iter().copied()),
@@ -714,16 +712,14 @@ impl PowerShellEmulator {
                         depth,
                     )?
                 }
-                (left, Value::Utf16String(right)) => {
-                    let left = left.as_string();
-                    crate::dotnet::string_from_utf16_units(
-                        left.encode_utf16().chain(right.iter().copied()),
-                        host,
-                        depth,
-                    )?
-                }
+                (left, Value::Utf16String(right)) => crate::dotnet::join_text_values(
+                    &[left, Value::Utf16String(right)],
+                    "",
+                    host,
+                    depth,
+                )?,
                 (left, right) => {
-                    Value::String(format!("{}{}", left.as_string(), right.as_string()))
+                    crate::dotnet::join_utf8_text_values(&[left, right], "", host, depth)?
                 }
             },
             "-" => integer_arithmetic(&left, &right, |left, right| left - right)

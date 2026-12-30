@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account mixed-value PowerShell string concatenation staging and output.
+
 - Reclaim displaced live file chunks after symbolic-link replacement.
 
 - Account retained extended-attribute names and estimated entry metadata.
