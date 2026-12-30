@@ -63,7 +63,7 @@ impl PowerShellEmulator {
             if !seen.insert(text.clone()) {
                 break;
             }
-            let Some((label, bytes)) = decode_candidate(
+            let Some((label, bytes, _reservation)) = decode_candidate(
                 &text,
                 host.limits().max_artifact_bytes,
                 host.memory_budget(),

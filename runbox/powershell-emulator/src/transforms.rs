@@ -4,7 +4,7 @@ use crate::Value;
 use aes::{Aes128, Aes192, Aes256};
 use base64::Engine as _;
 use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit as _};
-use emulator_core::memory::{read_bounded, BoundedReadError, MemoryBudget};
+use emulator_core::memory::{read_bounded, BoundedReadError, MemoryBudget, MemoryReservation};
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::write::{GzEncoder, ZlibEncoder};
 use flate2::Compression;
@@ -88,11 +88,13 @@ fn recover_base64_padding(input: &str, recover_padding: bool) -> Cow<'_, str> {
     Cow::Owned(padded)
 }
 
+type DecodedCandidate = (&'static str, Vec<u8>, Option<MemoryReservation>);
+
 pub(crate) fn decode_candidate(
     input: &str,
     limit: usize,
     budget: Option<&MemoryBudget>,
-) -> Result<Option<(&'static str, Vec<u8>)>, DecompressionError> {
+) -> Result<Option<DecodedCandidate>, DecompressionError> {
     let trimmed = input.trim();
     if trimmed.len() >= 12
         && trimmed.len() % 4 == 0
@@ -102,10 +104,11 @@ pub(crate) fn decode_candidate(
     {
         if let Ok(bytes) = decode_base64(trimmed) {
             if is_meaningful_decoded(&bytes) {
-                return Ok(Some((
+                return reserve_decoded_candidate(
                     "base64",
                     decompress_if_needed(bytes, limit, budget)?,
-                )));
+                    budget,
+                );
             }
         }
     }
@@ -115,17 +118,33 @@ pub(crate) fn decode_candidate(
     {
         if let Some(bytes) = hex_decode(trimmed) {
             if is_meaningful_decoded(&bytes) {
-                return Ok(Some(("hex", decompress_if_needed(bytes, limit, budget)?)));
+                return reserve_decoded_candidate(
+                    "hex",
+                    decompress_if_needed(bytes, limit, budget)?,
+                    budget,
+                );
             }
         }
     }
     if trimmed.contains('%') {
         let decoded = percent_decode(trimmed);
         if decoded != trimmed {
-            return Ok(Some(("url", decoded.into_bytes())));
+            return reserve_decoded_candidate("url", decoded.into_bytes(), budget);
         }
     }
     Ok(None)
+}
+
+fn reserve_decoded_candidate(
+    label: &'static str,
+    bytes: Vec<u8>,
+    budget: Option<&MemoryBudget>,
+) -> Result<Option<DecodedCandidate>, DecompressionError> {
+    let reservation = budget
+        .map(|budget| budget.reserve(bytes.capacity()))
+        .transpose()
+        .map_err(|_| DecompressionError::Limit)?;
+    Ok(Some((label, bytes, reservation)))
 }
 
 fn decompress_if_needed(
@@ -494,6 +513,31 @@ pub(crate) fn unescape_powershell(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoded_candidate_remains_accounted_until_it_is_dropped() {
+        for (encoded, expected) in [
+            ("aGVsbG8gd29ybGQh", &b"hello world!"[..]),
+            ("68656c6c6f776f726c", &b"helloworl"[..]),
+            ("hello%20world", &b"hello world"[..]),
+        ] {
+            let budget = MemoryBudget::new(Some(64));
+            let candidate = decode_candidate(encoded, 64, Some(&budget))
+                .unwrap()
+                .unwrap();
+            assert_eq!(candidate.1, expected);
+            assert!(budget.used() >= candidate.1.capacity());
+            drop(candidate);
+            assert_eq!(budget.used(), 0);
+
+            let budget = MemoryBudget::new(Some(0));
+            assert!(matches!(
+                decode_candidate(encoded, 64, Some(&budget)),
+                Err(DecompressionError::Limit)
+            ));
+            assert_eq!(budget.used(), 0);
+        }
+    }
 
     #[test]
     fn base64_supports_standard_url_safe_and_padding_recovery() {

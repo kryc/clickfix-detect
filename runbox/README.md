@@ -212,6 +212,8 @@ Bounded stream reads account for allocated buffer capacity while reading.
 `read_bounded_reserved` can transfer the reservation with the returned bytes;
 Bash gzip holds it through artifact recording. Other returned buffers and
 longer-lived output values are not yet uniformly accounted.
+PowerShell automatic decode candidates are accounted while their artifacts
+are recorded and candidate bytes are converted.
 Windows Script restores shadowed function arguments on success and errors.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
