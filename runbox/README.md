@@ -263,6 +263,7 @@ Virtual hard-link implementation lives in `emulator-core/src/links.rs`.
 Its core regression tests live in `emulator-core/src/tests/hard_links.rs`.
 File-handle and memory-budget regressions are grouped alongside them.
 Metadata, permission, and timestamp regressions also have focused modules.
+The Runbox Windows `attrib` utility lives in `runbox-emulator/src/lolbins/attrib.rs`.
 Runbox POSIX stream and utility integration tests are organized separately.
 Scheduler regression tests are grouped by control flow, redirection, and jobs.
 Bounded Bash pipeline streaming has a separate implementation module and
