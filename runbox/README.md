@@ -36,7 +36,9 @@ individual UTF-16 code units.
 Growing string replacement is bounded by the artifact limit, and its complete
 result allocation is accounted against shared memory. `Split` returns a typed
 `string[]`, accounts its result elements and contents, and uses whitespace
-separators when called without arguments.
+separators when called without arguments. Character arrays, multiple
+character separators and a maximum substring count are supported; other
+overloads remain incomplete.
 The modeled case-conversion and trim results are memory-accounted. Case
 conversion handles single-scalar Unicode mappings; locale-sensitive and
 multi-scalar mappings are not modeled. `Trim`, `TrimStart` and `TrimEnd` accept

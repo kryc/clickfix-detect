@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support PowerShell Split character sets and substring counts.
 - Preserve the `string[]` type returned by PowerShell Split.
 - Support PowerShell Trim character sets and arrays.
 - Honor a single-character PowerShell Trim argument.

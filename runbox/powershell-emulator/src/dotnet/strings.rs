@@ -69,6 +69,16 @@ pub(crate) fn transform_string(
     Ok(Value::String(output))
 }
 
+fn character(value: &Value) -> Option<char> {
+    match value {
+        Value::String(text) if text.encode_utf16().count() == 1 => text.chars().next(),
+        Value::Number(number) | Value::Int64(number) => u16::try_from(*number)
+            .ok()
+            .and_then(|number| char::from_u32(u32::from(number))),
+        _ => None,
+    }
+}
+
 pub(crate) fn trim_string(
     text: &str,
     args: &[Value],
@@ -76,16 +86,6 @@ pub(crate) fn trim_string(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    fn character(value: &Value) -> Option<char> {
-        match value {
-            Value::String(text) if text.encode_utf16().count() == 1 => text.chars().next(),
-            Value::Number(number) | Value::Int64(number) => u16::try_from(*number)
-                .ok()
-                .and_then(|number| char::from_u32(u32::from(number))),
-            _ => None,
-        }
-    }
-
     fn is_valid(value: &Value) -> bool {
         match value {
             Value::String(_) => true,
@@ -257,14 +257,68 @@ pub(crate) fn split_string(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    let Some(value) = args.first() else {
-        return string_array(text.split(char::is_whitespace), "string[]", host, depth);
+    let count = match args.get(1) {
+        Some(Value::Number(count) | Value::Int64(count)) => Some(
+            usize::try_from(*count)
+                .map_err(|_| PowerShellError::Evaluation("invalid string split count".into()))?,
+        ),
+        _ => None,
     };
+    let count_limit = count.unwrap_or(usize::MAX);
+    let Some(value) = args.first() else {
+        return string_array(
+            text.splitn(count_limit, char::is_whitespace),
+            "string[]",
+            host,
+            depth,
+        );
+    };
+    if (count.is_some() && args.len() > 2)
+        || (matches!(value, Value::Array(_) | Value::TypedArray { .. })
+            && count.is_none()
+            && args.len() > 1)
+    {
+        host.unsupported(
+            Engine::PowerShell,
+            depth,
+            "string split options are not modeled",
+        );
+        return Err(PowerShellError::Evaluation(
+            "unsupported string split options".into(),
+        ));
+    }
+    let separators = match value {
+        Value::Array(values) | Value::TypedArray { values, .. } => Some(values.as_slice()),
+        _ if count.is_none() && args.len() > 1 => Some(args),
+        _ => None,
+    };
+    if let Some(separators) = separators {
+        if separators.iter().any(|value| character(value).is_none()) {
+            return Err(PowerShellError::Evaluation(
+                "unsupported split character argument".into(),
+            ));
+        }
+        let matches = |candidate: char| {
+            if separators.is_empty() {
+                candidate.is_whitespace()
+            } else {
+                separators
+                    .iter()
+                    .any(|value| character(value) == Some(candidate))
+            }
+        };
+        return string_array(text.splitn(count_limit, matches), "string[]", host, depth);
+    }
     let separator = match value {
         Value::String(text) => Cow::Borrowed(text.as_str()),
         value => Cow::Owned(value.as_string()),
     };
-    string_array(text.split(separator.as_ref()), "string[]", host, depth)
+    string_array(
+        text.splitn(count_limit, separator.as_ref()),
+        "string[]",
+        host,
+        depth,
+    )
 }
 
 pub(super) fn to_char_array(
