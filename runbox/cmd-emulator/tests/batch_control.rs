@@ -302,6 +302,18 @@ fn dynamic_for_input_redirection_skips_missing_files_and_restores_input() {
         .map(|intent| intent.stdin)
         .collect::<Vec<_>>();
     assert_eq!(inputs, [b"first".as_slice(), b""]);
+    assert_eq!(
+        host.snapshot()
+            .trace
+            .iter()
+            .filter(|event| {
+                event.depth == 1
+                    && event.kind == emulator_core::EventKind::Output
+                    && event.message == "Cannot open input file: C:\\missing.txt"
+            })
+            .count(),
+        2
+    );
 }
 
 #[test]

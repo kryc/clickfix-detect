@@ -276,6 +276,7 @@ containing a literal label call with one static input or output redirection can 
 as well. Simple literal `FOR` sets can also use one input or output target containing
 the loop variable when its path and values have simple safe characters.
 These values may contain periods, as well as letters, digits, `_`, and `-`.
+Missing redirected input skips the call while retaining the usual output traces.
 Other dynamic targets, expanded calls, active nested loop variables and other shapes may
 still use the fallback. `FOR /L` ranges are
 evaluated lazily. `FOR` continuation handling is

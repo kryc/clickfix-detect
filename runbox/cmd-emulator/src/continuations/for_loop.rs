@@ -273,6 +273,10 @@ impl CmdEmulator {
                     result.exited = output.exited;
                     self.runtime.error_level = output.code;
                     Self::restore_loop_variables(&mut self.loop_variables, previous);
+                    if continuation.redirected_expansion {
+                        let trace = (depth.saturating_add(1), stdout_start, stderr_start);
+                        Self::emit_batch_traces([trace], result, host)?;
+                    }
                 }
                 BatchCallStart::NotHandled => {
                     let output = self.execute_program(

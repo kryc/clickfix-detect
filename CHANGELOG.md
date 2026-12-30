@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve Cmd trace output when a loop-dependent redirected input file is missing.
+
 - Resume simple Cmd `FOR` calls with loop-dependent input redirection without native recursion.
 
 - Support PowerShell directory renames while preserving contents and named streams.
