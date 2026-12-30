@@ -1,5 +1,6 @@
 use super::*;
 
+mod alternate_streams;
 mod extended_attributes;
 mod file_handles;
 mod hard_links;

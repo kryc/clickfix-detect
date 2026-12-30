@@ -837,7 +837,7 @@ impl VirtualHost {
             self.file_display_paths_by_path
                 .insert(destination.clone(), destination_display.clone());
             if let Some(destination_file) = self.files.get_mut(&destination) {
-                let old_attributes = destination_file.extended_attribute_bytes();
+                let old_attributes = destination_file.associated_data_bytes();
                 self.memory_budget
                     .release_retained(destination_file.attribute_metadata_bytes());
                 self.volume_used_bytes -= old_attributes;
@@ -849,6 +849,7 @@ impl VirtualHost {
                 destination_file.attributes = file.attributes;
                 destination_file.extended_attributes =
                     std::mem::take(&mut file.extended_attributes);
+                destination_file.alternate_streams = std::mem::take(&mut file.alternate_streams);
                 destination_file.posix_mode = file.posix_mode;
                 destination_file.timestamps = file.timestamps;
             }

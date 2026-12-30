@@ -7,6 +7,7 @@ pub enum ArtifactKind {
     Script,
     VirtualFile,
     ExtendedAttribute,
+    AlternateDataStream,
     Binary,
 }
 
@@ -36,6 +37,13 @@ pub struct VirtualExtendedAttributeSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualAlternateStreamSnapshot {
+    pub name: String,
+    pub size: usize,
+    pub artifact_id: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VirtualFileSnapshot {
     pub path: String,
     pub size: usize,
@@ -48,6 +56,8 @@ pub struct VirtualFileSnapshot {
     pub posix_mode: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extended_attributes: Vec<VirtualExtendedAttributeSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_streams: Vec<VirtualAlternateStreamSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub truncated: bool,
@@ -186,6 +196,8 @@ pub struct VirtualDirectorySnapshot {
     pub posix_mode: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extended_attributes: Vec<VirtualExtendedAttributeSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_streams: Vec<VirtualAlternateStreamSnapshot>,
 }
 
 /// A symbolic-link directory entry and its uninterpreted target text.

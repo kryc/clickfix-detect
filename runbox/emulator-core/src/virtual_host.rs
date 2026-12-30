@@ -58,15 +58,13 @@ impl VirtualHost {
             .directories
             .iter()
             .filter(|(candidate, _)| candidate.starts_with(prefix))
-            .map(|(_, directory)| directory.extended_attribute_bytes())
+            .map(|(_, directory)| directory.associated_data_bytes())
             .sum();
         let removed_metadata: usize = self
             .directories
             .iter()
             .filter(|(candidate, _)| candidate.starts_with(prefix))
-            .map(|(_, directory)| {
-                crate::extended_attributes::attribute_metadata_bytes(&directory.extended_attributes)
-            })
+            .map(|(_, directory)| directory.attribute_metadata_bytes())
             .sum();
         self.directories
             .retain(|candidate, _| !candidate.starts_with(prefix));
@@ -972,6 +970,7 @@ impl Host for VirtualHost {
                 display_path: display,
                 attributes: VirtualDirectoryAttributes::default(),
                 extended_attributes: BTreeMap::new(),
+                alternate_streams: BTreeMap::new(),
                 posix_mode: mode,
                 timestamps: VirtualTimestamps::at(now),
             });
@@ -1234,14 +1233,11 @@ impl Host for VirtualHost {
         let removed = self.directories.remove(&normalized);
         self.denied_search_directories.remove(&normalized);
         if let Some(directory) = &removed {
-            let bytes = directory.extended_attribute_bytes();
+            let bytes = directory.associated_data_bytes();
             self.retained_file_bytes -= bytes;
             self.volume_used_bytes -= bytes;
-            self.memory_budget.release_retained(
-                crate::extended_attributes::attribute_metadata_bytes(
-                    &directory.extended_attributes,
-                ),
-            );
+            self.memory_budget
+                .release_retained(directory.attribute_metadata_bytes());
         }
         let removed = removed.is_some();
         if removed {

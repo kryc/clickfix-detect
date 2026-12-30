@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Weak};
 
+mod alternate_streams;
 pub mod content;
 mod environment;
 mod error;
@@ -39,6 +40,7 @@ mod virtual_file;
 mod virtual_host;
 pub mod windows;
 
+pub use alternate_streams::{AccountedAlternateStreamNames, AccountedAlternateStreamValue};
 pub use binary_inspector::{
     BinaryFormat, BinaryHardening, BinaryImport, BinaryIndicator, BinaryIndicatorKind, BinaryKind,
     BinarySection, InspectionStatus,
@@ -53,9 +55,9 @@ pub use file_models::{
     Artifact, ArtifactKind, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
     DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, DisplacedSymbolicLink,
     DisplacedSymbolicLinkSnapshot, UnlinkedFileWrite, UnlinkedFileWriteSnapshot,
-    VirtualDirectoryAttributes, VirtualDirectorySnapshot, VirtualExtendedAttributeSnapshot,
-    VirtualFileAttributes, VirtualFileSnapshot, VirtualSymbolicLinkSnapshot, VirtualTimestamps,
-    VirtualVolume,
+    VirtualAlternateStreamSnapshot, VirtualDirectoryAttributes, VirtualDirectorySnapshot,
+    VirtualExtendedAttributeSnapshot, VirtualFileAttributes, VirtualFileSnapshot,
+    VirtualSymbolicLinkSnapshot, VirtualTimestamps, VirtualVolume,
 };
 use handle_identity::allocate_virtual_handle_id;
 pub use handle_identity::{
@@ -703,6 +705,7 @@ impl VirtualHost {
                 display_path: current.clone(),
                 attributes: VirtualDirectoryAttributes::default(),
                 extended_attributes: BTreeMap::new(),
+                alternate_streams: BTreeMap::new(),
                 posix_mode: mode,
                 timestamps: VirtualTimestamps::at(now),
             });

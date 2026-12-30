@@ -31,9 +31,10 @@ pub use report_binary::{
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 use report_files::map_displaced_symbolic_links as map_displaced_links;
 pub use report_files::{
-    ReportArtifact, ReportArtifactKind, ReportDeletedFile, ReportDeletedSymbolicLink,
-    ReportDisplacedFile, ReportDisplacedSymbolicLink, ReportExtendedAttribute,
-    ReportUnlinkedFileWrite, ReportVirtualDirectory, ReportVirtualFile, ReportVirtualSymbolicLink,
+    ReportAlternateStream, ReportArtifact, ReportArtifactKind, ReportDeletedFile,
+    ReportDeletedSymbolicLink, ReportDisplacedFile, ReportDisplacedSymbolicLink,
+    ReportExtendedAttribute, ReportUnlinkedFileWrite, ReportVirtualDirectory, ReportVirtualFile,
+    ReportVirtualSymbolicLink,
 };
 pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
 pub use report_platform::ReportHostPlatform;

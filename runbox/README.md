@@ -57,6 +57,15 @@ Modeled external POSIX `ls` includes symbolic links and follows directory-link
 operands.
 Legacy `Host::finish_file_move` also checks traversed POSIX parents.
 
+On Windows, `VirtualHost` exposes named alternate-data-stream operations for
+files and directories. Names preserve their spelling and are matched
+ASCII-case-insensitively; hard links share streams and symbolic links follow
+their targets. Complete stream values are retained as neutral artifacts and
+count against virtual-file, volume, artifact and evidence budgets. Accounted
+list and read variants hold shared-memory reservations until dropped. This is
+an explicit host API: stream path syntax, stream handles and interpreter
+commands are not yet modeled.
+
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values
 are retained as artifacts and count against

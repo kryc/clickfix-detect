@@ -1,0 +1,431 @@
+use super::*;
+
+#[test]
+fn named_streams_preserve_case_and_remain_distinct_from_attributes() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_extended_attribute(r"C:\file", "DATA", b"attribute", Engine::Runbox, 0)
+        .unwrap();
+    host.set_alternate_stream(r"C:\file", "Data", &[0, 0xff], Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.read_alternate_stream(r"c:\FILE", "data").unwrap(),
+        Some(vec![0, 0xff])
+    );
+    assert_eq!(
+        host.read_extended_attribute(r"C:\file", "DATA").unwrap(),
+        Some(b"attribute".to_vec())
+    );
+    host.set_alternate_stream(r"C:\file", "dAtA", b"replacement", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.list_alternate_streams(r"C:\file").unwrap(),
+        Some(vec!["Data".into()])
+    );
+    assert_eq!(
+        host.list_alternate_streams_accounted(r"C:\file", 0)
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        ["Data"]
+    );
+    let snapshot = host.snapshot();
+    let file = snapshot
+        .virtual_files
+        .iter()
+        .find(|file| file.path == r"c:\file")
+        .unwrap();
+    assert_eq!(file.alternate_streams.len(), 1);
+    assert_eq!(file.alternate_streams[0].name, "Data");
+    assert_eq!(file.alternate_streams[0].size, 11);
+    let id = file.alternate_streams[0].artifact_id;
+    assert_eq!(
+        snapshot.artifacts[id - 1].kind,
+        ArtifactKind::AlternateDataStream
+    );
+    assert_eq!(
+        host.artifact_content(id).unwrap(),
+        Some(b"replacement".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert!(host
+        .remove_alternate_stream(r"C:\file", "DATA", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.artifact_content(id).unwrap(),
+        Some(b"replacement".to_vec())
+    );
+    assert!(host
+        .list_alternate_streams(r"C:\file")
+        .unwrap()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn writing_default_stream_preserves_named_streams_and_quota() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_virtual_file_bytes: 6,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(r"C:\file", "stream", b"12", Engine::Runbox, 0)
+        .unwrap();
+    host.write_file(r"C:\file", b"x", false, Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.retained_file_bytes, 3);
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "stream").unwrap(),
+        Some(b"12".to_vec())
+    );
+    assert!(matches!(
+        host.write_file(r"C:\file", b"abcde", false, Engine::Runbox, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"x"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "stream").unwrap(),
+        Some(b"12".to_vec())
+    );
+}
+
+#[test]
+fn named_streams_share_hard_link_identity_and_follow_moves() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"src").unwrap();
+    host.add_virtual_file(r"C:\target", b"dest").unwrap();
+    host.set_alternate_stream(r"C:\source", "source", b"12", Engine::Runbox, 0)
+        .unwrap();
+    host.set_alternate_stream(r"C:\target", "target", b"345", Engine::Runbox, 0)
+        .unwrap();
+    host.create_hard_link(r"C:\source", r"C:\alias").unwrap();
+    let initial_volume = host.virtual_volume().used_bytes;
+    assert!(host
+        .move_file(r"C:\source", r"C:\target", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.retained_file_bytes, 5);
+    assert_eq!(host.virtual_volume().used_bytes, initial_volume - 7);
+    for path in [r"C:\target", r"C:\alias"] {
+        assert_eq!(
+            host.read_alternate_stream(path, "SOURCE").unwrap(),
+            Some(b"12".to_vec())
+        );
+        assert_eq!(host.read_alternate_stream(path, "target").unwrap(), None);
+    }
+    assert_eq!(host.artifact_content(2).unwrap(), Some(b"345".to_vec()));
+    assert!(host.delete_file(r"C:\target", Engine::Runbox, 0));
+    assert_eq!(host.retained_file_bytes, 5);
+    assert!(host.delete_file(r"C:\alias", Engine::Runbox, 0));
+    assert_eq!(host.retained_file_bytes, 0);
+    assert_eq!(host.artifact_content(1).unwrap(), Some(b"12".to_vec()));
+}
+
+#[test]
+fn replacing_hard_linked_file_preserves_other_links_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"src").unwrap();
+    host.add_virtual_file(r"C:\target", b"dst").unwrap();
+    host.set_alternate_stream(r"C:\source", "source", b"12", Engine::Runbox, 0)
+        .unwrap();
+    host.set_alternate_stream(r"C:\target", "target", b"345", Engine::Runbox, 0)
+        .unwrap();
+    host.create_hard_link(r"C:\target", r"C:\alias").unwrap();
+    let volume = host.virtual_volume().used_bytes;
+    let metadata = host.memory_budget().unwrap().used();
+    assert!(host
+        .move_file(r"C:\source", r"C:\target", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.virtual_volume().used_bytes, volume);
+    assert_eq!(host.memory_budget().unwrap().used(), metadata);
+    assert_eq!(
+        host.read_alternate_stream(r"C:\target", "source").unwrap(),
+        Some(b"12".to_vec())
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\alias", "target").unwrap(),
+        Some(b"345".to_vec())
+    );
+    assert!(host.delete_file(r"C:\alias", Engine::Runbox, 0));
+    assert_eq!(host.virtual_volume().used_bytes, volume - 6);
+    assert!(host.delete_file(r"C:\target", Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn cloned_hosts_keep_independent_named_streams_and_accounting() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    host.set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let used = host.memory_budget().unwrap().used();
+    let mut cloned = host.clone();
+    assert!(cloned
+        .remove_alternate_stream(r"C:\file", "name", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(cloned.memory_budget().unwrap().used(), 0);
+    assert_eq!(host.memory_budget().unwrap().used(), used);
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"value".to_vec())
+    );
+}
+
+#[test]
+fn replacing_file_with_symlink_releases_stream_capacity() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    host.set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let metadata = host.memory_budget().unwrap().used();
+    host.create_symbolic_link("missing", r"C:\link").unwrap();
+    let volume = host.virtual_volume().used_bytes;
+    let both = host.memory_budget().unwrap().used();
+    assert!(host
+        .move_file(r"C:\link", r"C:\file", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget().unwrap().used(), both - metadata);
+    assert_eq!(host.virtual_volume().used_bytes, volume - 5);
+    assert_eq!(host.artifact_content(1).unwrap(), Some(b"value".to_vec()));
+}
+
+#[test]
+fn named_streams_follow_windows_file_and_directory_links() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\file", b"data").unwrap();
+    host.create_symbolic_link(r"C:\tree\file", r"C:\file-link")
+        .unwrap();
+    host.create_junction(r"C:\tree", r"C:\tree-link").unwrap();
+    host.set_alternate_stream(r"C:\file-link", "metadata", b"value", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.read_alternate_stream(r"C:\tree-link\file", "METADATA")
+            .unwrap(),
+        Some(b"value".to_vec())
+    );
+    host.set_alternate_stream(r"C:\tree-link", "directory", b"d", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.read_alternate_stream(r"C:\tree", "directory").unwrap(),
+        Some(b"d".to_vec())
+    );
+}
+
+#[test]
+fn directory_streams_release_capacity_on_recursive_removal() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\dir\child").unwrap();
+    host.set_alternate_stream(r"C:\dir", "a", b"12", Engine::Runbox, 0)
+        .unwrap();
+    host.set_alternate_stream(r"C:\dir\child", "b", b"345", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.retained_file_bytes, 5);
+    let snapshot = host.snapshot();
+    assert_eq!(
+        snapshot
+            .virtual_directories
+            .iter()
+            .find(|entry| entry.path == r"c:\dir")
+            .unwrap()
+            .alternate_streams[0]
+            .name,
+        "a"
+    );
+    assert!(host.delete_directory(r"C:\dir", true, Engine::Runbox, 0));
+    assert_eq!(host.retained_file_bytes, 0);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    assert_eq!(host.artifact_content(1).unwrap(), Some(b"12".to_vec()));
+    assert_eq!(host.artifact_content(2).unwrap(), Some(b"345".to_vec()));
+}
+
+#[test]
+fn named_streams_enforce_quotas_and_readonly_without_partial_writes() {
+    let baseline = VirtualHost::new(AnalysisLimits::default())
+        .virtual_volume()
+        .used_bytes;
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_virtual_file_bytes: 6,
+        max_virtual_volume_bytes: baseline + 6,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"data").unwrap();
+    host.set_alternate_stream(r"C:\file", "stream", b"12", Engine::Runbox, 0)
+        .unwrap();
+    assert!(matches!(
+        host.set_alternate_stream(r"C:\file", "stream", b"123", Engine::Runbox, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "stream").unwrap(),
+        Some(b"12".to_vec())
+    );
+    assert_eq!(host.virtual_volume().used_bytes, baseline + 6);
+    host.set_virtual_file_attributes(
+        r"C:\file",
+        VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        host.set_alternate_stream(r"C:\file", "stream", b"x", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert!(matches!(
+        host.remove_alternate_stream(r"C:\file", "stream", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "stream").unwrap(),
+        Some(b"12".to_vec())
+    );
+}
+
+#[test]
+fn named_stream_writes_promote_baseline_files_and_respect_entry_limit() {
+    let path = r"C:\Windows\System32\cmd.exe";
+    let mut limited = VirtualHost::new(AnalysisLimits {
+        max_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        limited.set_alternate_stream(path, "name", b"value", Engine::Runbox, 0),
+        Err(HostError::FileLimit)
+    ));
+    assert!(limited.snapshot().virtual_files.is_empty());
+    assert!(limited.snapshot().artifacts.is_empty());
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.set_alternate_stream(path, "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.retained_file_count, 1);
+    assert_eq!(host.retained_file_bytes, 5);
+    assert_eq!(
+        host.snapshot().virtual_files[0].alternate_streams[0].name,
+        "name"
+    );
+}
+
+#[test]
+fn named_stream_evidence_exhaustion_retains_triggering_value() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    assert!(host
+        .set_alternate_stream(r"C:\file", "data", b"long", Engine::Runbox, 0)
+        .unwrap());
+    assert!(matches!(
+        host.check_analysis_limit(),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert_eq!(host.artifact_content(1).unwrap(), Some(b"long".to_vec()));
+    assert_eq!(
+        host.snapshot().virtual_files[0].alternate_streams[0].size,
+        4
+    );
+}
+
+#[test]
+fn named_stream_names_platform_and_reservations_are_checked() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    for name in ["", "a:b", r"a\b", "a/b", "a\0b"] {
+        assert!(matches!(
+            host.set_alternate_stream(r"C:\file", name, b"value", Engine::Runbox, 0),
+            Err(HostError::InvalidAlternateStreamName)
+        ));
+    }
+    assert!(!host
+        .set_alternate_stream(r"C:\missing", "a", b"value", Engine::Runbox, 0)
+        .unwrap());
+    host.set_alternate_stream(r"C:\file", "Name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let retained = host.memory_budget().unwrap().used();
+    let value = host
+        .read_alternate_stream_accounted(r"C:\file", "name", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(value.as_slice(), b"value");
+    assert_eq!(host.memory_budget().unwrap().used(), retained + 5);
+    drop(value);
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+    assert!(host
+        .remove_alternate_stream(r"C:\file", "NAME", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    let mut linux = VirtualHost::linux(AnalysisLimits::default());
+    assert!(matches!(
+        linux.list_alternate_streams("/tmp/file"),
+        Err(HostError::UnsupportedPlatform)
+    ));
+    assert!(matches!(
+        linux.set_alternate_stream("/tmp/file", "name", b"value", Engine::Runbox, 0),
+        Err(HostError::UnsupportedPlatform)
+    ));
+}
+
+#[test]
+fn named_streams_follow_windows_file_access_rules() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    host.set_virtual_file_mode(r"C:\file", 0).unwrap();
+    host.set_alternate_stream(r"C:\file", "stream", b"data", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "stream").unwrap(),
+        Some(b"data".to_vec())
+    );
+    assert!(host
+        .remove_alternate_stream(r"C:\file", "stream", Engine::Runbox, 0)
+        .unwrap());
+}
+
+#[test]
+fn named_stream_reads_share_and_release_the_memory_budget() {
+    let retained = crate::extended_attributes::ATTRIBUTE_ENTRY_BYTES + "name".len();
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + 5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file", b"").unwrap();
+    host.set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let value = host
+        .read_alternate_stream_accounted(r"C:\file", "NAME", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(host.memory_budget().unwrap().used(), retained + 5);
+    assert!(matches!(
+        host.read_alternate_stream_accounted(r"C:\file", "name", 0),
+        Err(HostError::MemoryLimit)
+    ));
+    drop(value);
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}
+
+#[test]
+fn legacy_finish_move_transfers_named_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"data").unwrap();
+    host.add_virtual_file(r"C:\target", b"data").unwrap();
+    host.set_alternate_stream(r"C:\source", "source", b"12", Engine::Runbox, 0)
+        .unwrap();
+    let source_memory = host.memory_budget().unwrap().used();
+    host.set_alternate_stream(r"C:\target", "target", b"345", Engine::Runbox, 0)
+        .unwrap();
+    let volume = host.virtual_volume().used_bytes;
+    assert!(host.finish_file_move(r"C:\source", r"C:\target", Engine::Runbox, 0));
+    assert_eq!(host.memory_budget().unwrap().used(), source_memory);
+    assert_eq!(host.retained_file_bytes, 6);
+    assert_eq!(host.virtual_volume().used_bytes, volume - 7);
+    assert_eq!(
+        host.read_alternate_stream(r"C:\target", "source").unwrap(),
+        Some(b"12".to_vec())
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\target", "target").unwrap(),
+        None
+    );
+}

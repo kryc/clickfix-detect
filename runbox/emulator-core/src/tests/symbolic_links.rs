@@ -1820,6 +1820,7 @@ fn symbolic_link_resolver_scaling_benchmark() {
                     display_path: current.clone(),
                     attributes: VirtualDirectoryAttributes::default(),
                     extended_attributes: BTreeMap::new(),
+                    alternate_streams: BTreeMap::new(),
                     posix_mode: 0o755,
                     timestamps: VirtualTimestamps::at(now),
                 },

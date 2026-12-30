@@ -402,6 +402,11 @@ impl VirtualHost {
                     .iter()
                     .map(|(name, attribute)| attribute.snapshot(name))
                     .collect(),
+                alternate_streams: file
+                    .alternate_streams
+                    .iter()
+                    .map(|(name, stream)| stream.stream_snapshot(name))
+                    .collect(),
                 text: String::from_utf8(
                     file.content
                         .read()
@@ -427,6 +432,11 @@ impl VirtualHost {
                     .extended_attributes
                     .iter()
                     .map(|(name, attribute)| attribute.snapshot(name))
+                    .collect(),
+                alternate_streams: directory
+                    .alternate_streams
+                    .iter()
+                    .map(|(name, stream)| stream.stream_snapshot(name))
                     .collect(),
             })
             .collect();

@@ -21,6 +21,10 @@ pub enum HostError {
     InvalidFileMode,
     #[error("invalid extended attribute name")]
     InvalidExtendedAttributeName,
+    #[error("invalid alternate data stream name")]
+    InvalidAlternateStreamName,
+    #[error("operation is unsupported on this platform")]
+    UnsupportedPlatform,
     #[error("input exceeds the configured {limit}-byte limit")]
     InputLimit { limit: usize },
     #[error("virtual file handle limit reached")]

@@ -20,6 +20,7 @@ impl VirtualHost {
                         display_path: display_path_for(platform, path),
                         attributes: VirtualDirectoryAttributes::default(),
                         extended_attributes: BTreeMap::new(),
+                        alternate_streams: BTreeMap::new(),
                         posix_mode: 0o755,
                         timestamps: VirtualTimestamps::at(baseline_time),
                     },

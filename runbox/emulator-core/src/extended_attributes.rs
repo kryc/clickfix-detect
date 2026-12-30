@@ -1,6 +1,6 @@
 use crate::{
     content, ArtifactKind, Engine, EventKind, Host, HostError, TraceEvent,
-    VirtualExtendedAttributeSnapshot, VirtualHost,
+    VirtualAlternateStreamSnapshot, VirtualExtendedAttributeSnapshot, VirtualHost,
 };
 use std::collections::BTreeMap;
 
@@ -30,8 +30,8 @@ impl AccountedAttributeNames {
 /// An extended attribute value and its shared-memory reservation.
 #[derive(Debug)]
 pub struct AccountedAttributeValue {
-    value: Vec<u8>,
-    _reservation: crate::memory::MemoryReservation,
+    pub(super) value: Vec<u8>,
+    pub(super) _reservation: crate::memory::MemoryReservation,
 }
 
 impl AccountedAttributeValue {
@@ -43,14 +43,22 @@ impl AccountedAttributeValue {
 
 #[derive(Debug, Clone)]
 pub(super) struct StoredAttribute {
-    artifact_id: usize,
+    pub(super) artifact_id: usize,
     pub(super) size: usize,
-    metadata_bytes: usize,
+    pub(super) metadata_bytes: usize,
 }
 
 impl StoredAttribute {
     pub(super) fn snapshot(&self, name: &str) -> VirtualExtendedAttributeSnapshot {
         VirtualExtendedAttributeSnapshot {
+            name: name.into(),
+            size: self.size,
+            artifact_id: self.artifact_id,
+        }
+    }
+
+    pub(super) fn stream_snapshot(&self, name: &str) -> VirtualAlternateStreamSnapshot {
+        VirtualAlternateStreamSnapshot {
             name: name.into(),
             size: self.size,
             artifact_id: self.artifact_id,
@@ -72,11 +80,26 @@ fn store_attribute(
 }
 
 impl VirtualHost {
-    fn prepare_attribute_name(
+    fn prepare_extended_attribute_name(
         &mut self,
         name: &str,
         engine: Engine,
         depth: usize,
+    ) -> Result<(String, crate::memory::MemoryReservation), HostError> {
+        self.prepare_attribute_name(
+            name,
+            engine,
+            depth,
+            "extended attribute metadata memory limit reached",
+        )
+    }
+
+    pub(super) fn prepare_attribute_name(
+        &mut self,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+        limit_message: &str,
     ) -> Result<(String, crate::memory::MemoryReservation), HostError> {
         let result = (|| {
             let size = name
@@ -97,11 +120,7 @@ impl VirtualHost {
             Ok((key, reservation))
         })();
         if result.is_err() {
-            self.record_limit(
-                engine,
-                depth,
-                "extended attribute metadata memory limit reached",
-            );
+            self.record_limit(engine, depth, limit_message);
         }
         result
     }
@@ -132,35 +151,7 @@ impl VirtualHost {
         let Some(attributes) = attributes else {
             return Ok(None);
         };
-        let allocated = attributes
-            .len()
-            .checked_mul(std::mem::size_of::<String>())
-            .and_then(|bytes| {
-                attributes
-                    .keys()
-                    .try_fold(bytes, |total, name| total.checked_add(name.len()))
-            });
-        let result = (|| {
-            let reservation = self
-                .memory_budget
-                .reserve(allocated.ok_or(HostError::MemoryLimit)?)
-                .map_err(|_| HostError::MemoryLimit)?;
-            let mut names = Vec::new();
-            names
-                .try_reserve_exact(attributes.len())
-                .map_err(|_| HostError::MemoryLimit)?;
-            for name in attributes.keys() {
-                let mut copy = String::new();
-                copy.try_reserve_exact(name.len())
-                    .map_err(|_| HostError::MemoryLimit)?;
-                copy.push_str(name);
-                names.push(copy);
-            }
-            Ok(Some(AccountedAttributeNames {
-                names,
-                _reservation: reservation,
-            }))
-        })();
+        let result = copy_accounted_names(attributes, &self.memory_budget).map(Some);
         if matches!(result, Err(HostError::MemoryLimit)) {
             self.record_limit(
                 Engine::Runbox,
@@ -222,14 +213,25 @@ impl VirtualHost {
         let Some(attribute) = attribute else {
             return Ok(None);
         };
-        let id = self.artifact_content[attribute.artifact_id - 1];
-        let reservation = self.memory_budget.reserve(attribute.size);
+        self.read_accounted_attribute(
+            attribute.artifact_id,
+            attribute.size,
+            depth,
+            "extended attribute read memory limit reached",
+        )
+    }
+
+    pub(super) fn read_accounted_attribute(
+        &mut self,
+        artifact_id: usize,
+        size: usize,
+        depth: usize,
+        limit_message: &str,
+    ) -> Result<Option<AccountedAttributeValue>, HostError> {
+        let id = self.artifact_content[artifact_id - 1];
+        let reservation = self.memory_budget.reserve(size);
         let Ok(mut reservation) = reservation else {
-            self.record_limit(
-                Engine::Runbox,
-                depth,
-                "extended attribute read memory limit reached",
-            );
+            self.record_limit(Engine::Runbox, depth, limit_message);
             return Err(HostError::MemoryLimit);
         };
         match self
@@ -238,14 +240,10 @@ impl VirtualHost {
         {
             Ok(Some(value)) => {
                 if reservation
-                    .grow(value.capacity().saturating_sub(attribute.size))
+                    .grow(value.capacity().saturating_sub(size))
                     .is_err()
                 {
-                    self.record_limit(
-                        Engine::Runbox,
-                        depth,
-                        "extended attribute read memory limit reached",
-                    );
+                    self.record_limit(Engine::Runbox, depth, limit_message);
                     return Err(HostError::MemoryLimit);
                 }
                 Ok(Some(AccountedAttributeValue {
@@ -255,11 +253,7 @@ impl VirtualHost {
             }
             Ok(None) => Ok(None),
             Err(content::ContentStoreError::MemoryLimit) => {
-                self.record_limit(
-                    Engine::Runbox,
-                    depth,
-                    "extended attribute read memory limit reached",
-                );
+                self.record_limit(Engine::Runbox, depth, limit_message);
                 Err(HostError::MemoryLimit)
             }
             Err(error) => Err(error.into()),
@@ -350,7 +344,7 @@ impl VirtualHost {
         let (new_name, name_reservation) = if exists {
             (None, None)
         } else {
-            let (name, reservation) = self.prepare_attribute_name(name, engine, depth)?;
+            let (name, reservation) = self.prepare_extended_attribute_name(name, engine, depth)?;
             (Some(name), Some(reservation))
         };
         let artifact_id = self.add_artifact(
@@ -446,7 +440,7 @@ impl VirtualHost {
         Ok(true)
     }
 
-    fn extended_attribute_key(&self, path: &str) -> Result<Option<String>, HostError> {
+    pub(super) fn extended_attribute_key(&self, path: &str) -> Result<Option<String>, HostError> {
         let resolved = match self.resolve_symbolic_link_path(path, true) {
             Ok(path) => path,
             Err(HostError::NotFound) => return Ok(None),
@@ -472,4 +466,36 @@ impl VirtualHost {
             Ok(())
         }
     }
+}
+
+pub(super) fn copy_accounted_names(
+    attributes: &BTreeMap<String, StoredAttribute>,
+    budget: &crate::memory::MemoryBudget,
+) -> Result<AccountedAttributeNames, HostError> {
+    let allocated = attributes
+        .len()
+        .checked_mul(std::mem::size_of::<String>())
+        .and_then(|bytes| {
+            attributes
+                .keys()
+                .try_fold(bytes, |total, name| total.checked_add(name.len()))
+        });
+    let reservation = budget
+        .reserve(allocated.ok_or(HostError::MemoryLimit)?)
+        .map_err(|_| HostError::MemoryLimit)?;
+    let mut names = Vec::new();
+    names
+        .try_reserve_exact(attributes.len())
+        .map_err(|_| HostError::MemoryLimit)?;
+    for name in attributes.keys() {
+        let mut copy = String::new();
+        copy.try_reserve_exact(name.len())
+            .map_err(|_| HostError::MemoryLimit)?;
+        copy.push_str(name);
+        names.push(copy);
+    }
+    Ok(AccountedAttributeNames {
+        names,
+        _reservation: reservation,
+    })
 }

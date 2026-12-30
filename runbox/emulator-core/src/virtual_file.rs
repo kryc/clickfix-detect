@@ -16,6 +16,7 @@ pub(super) struct VirtualFile {
     pub(super) executable: bool,
     pub(super) attributes: VirtualFileAttributes,
     pub(super) extended_attributes: BTreeMap<String, extended_attributes::StoredAttribute>,
+    pub(super) alternate_streams: BTreeMap<String, extended_attributes::StoredAttribute>,
     pub(super) posix_mode: u16,
     pub(super) timestamps: VirtualTimestamps,
     pub(super) baseline: bool,
@@ -35,6 +36,7 @@ impl Clone for VirtualFile {
             executable: self.executable,
             attributes: self.attributes,
             extended_attributes: self.extended_attributes.clone(),
+            alternate_streams: self.alternate_streams.clone(),
             posix_mode: self.posix_mode,
             timestamps: self.timestamps,
             baseline: self.baseline,
@@ -46,16 +48,18 @@ impl Clone for VirtualFile {
 
 impl VirtualFile {
     pub(super) fn logical_bytes(&self) -> usize {
-        self.content.len() + self.extended_attribute_bytes()
+        self.content.len() + self.associated_data_bytes()
     }
 
     pub(super) fn attribute_metadata_bytes(&self) -> usize {
         extended_attributes::attribute_metadata_bytes(&self.extended_attributes)
+            + extended_attributes::attribute_metadata_bytes(&self.alternate_streams)
     }
 
-    pub(super) fn extended_attribute_bytes(&self) -> usize {
+    pub(super) fn associated_data_bytes(&self) -> usize {
         self.extended_attributes
             .values()
+            .chain(self.alternate_streams.values())
             .map(|attribute| attribute.size)
             .sum()
     }
@@ -80,6 +84,7 @@ impl VirtualFile {
             executable,
             attributes: VirtualFileAttributes::default(),
             extended_attributes: BTreeMap::new(),
+            alternate_streams: BTreeMap::new(),
             posix_mode: if executable { 0o755 } else { 0o644 },
             timestamps: VirtualTimestamps::at(created_millis),
             baseline,
@@ -126,15 +131,22 @@ pub(super) struct VirtualDirectory {
     pub(super) display_path: String,
     pub(super) attributes: VirtualDirectoryAttributes,
     pub(super) extended_attributes: BTreeMap<String, extended_attributes::StoredAttribute>,
+    pub(super) alternate_streams: BTreeMap<String, extended_attributes::StoredAttribute>,
     pub(super) posix_mode: u16,
     pub(super) timestamps: VirtualTimestamps,
 }
 
 impl VirtualDirectory {
-    pub(super) fn extended_attribute_bytes(&self) -> usize {
+    pub(super) fn associated_data_bytes(&self) -> usize {
         self.extended_attributes
             .values()
+            .chain(self.alternate_streams.values())
             .map(|attribute| attribute.size)
             .sum()
+    }
+
+    pub(super) fn attribute_metadata_bytes(&self) -> usize {
+        extended_attributes::attribute_metadata_bytes(&self.extended_attributes)
+            + extended_attributes::attribute_metadata_bytes(&self.alternate_streams)
     }
 }

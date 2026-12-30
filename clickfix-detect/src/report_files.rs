@@ -7,6 +7,7 @@ pub enum ReportArtifactKind {
     Script,
     VirtualFile,
     ExtendedAttribute,
+    AlternateDataStream,
     Binary,
 }
 
@@ -17,6 +18,7 @@ impl From<emulator_core::ArtifactKind> for ReportArtifactKind {
             emulator_core::ArtifactKind::Script => Self::Script,
             emulator_core::ArtifactKind::VirtualFile => Self::VirtualFile,
             emulator_core::ArtifactKind::ExtendedAttribute => Self::ExtendedAttribute,
+            emulator_core::ArtifactKind::AlternateDataStream => Self::AlternateDataStream,
             emulator_core::ArtifactKind::Binary => Self::Binary,
         }
     }
@@ -63,6 +65,23 @@ pub struct ReportExtendedAttribute {
     pub artifact_id: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportAlternateStream {
+    pub name: String,
+    pub size: usize,
+    pub artifact_id: usize,
+}
+
+impl From<emulator_core::VirtualAlternateStreamSnapshot> for ReportAlternateStream {
+    fn from(stream: emulator_core::VirtualAlternateStreamSnapshot) -> Self {
+        Self {
+            name: stream.name,
+            size: stream.size,
+            artifact_id: stream.artifact_id,
+        }
+    }
+}
+
 impl From<emulator_core::VirtualExtendedAttributeSnapshot> for ReportExtendedAttribute {
     fn from(attribute: emulator_core::VirtualExtendedAttributeSnapshot) -> Self {
         Self {
@@ -80,6 +99,8 @@ pub struct ReportVirtualFile {
     pub sha256: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extended_attributes: Vec<ReportExtendedAttribute>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_streams: Vec<ReportAlternateStream>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub truncated: bool,
@@ -102,6 +123,7 @@ impl From<emulator_core::VirtualFileSnapshot> for ReportVirtualFile {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
+            alternate_streams: file.alternate_streams.into_iter().map(Into::into).collect(),
             text: file.text,
             truncated: file.truncated,
             executable: file.executable,
@@ -188,6 +210,8 @@ pub struct ReportVirtualDirectory {
     pub path: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extended_attributes: Vec<ReportExtendedAttribute>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_streams: Vec<ReportAlternateStream>,
 }
 
 impl From<emulator_core::VirtualDirectorySnapshot> for ReportVirtualDirectory {
@@ -196,6 +220,11 @@ impl From<emulator_core::VirtualDirectorySnapshot> for ReportVirtualDirectory {
             path: directory.path,
             extended_attributes: directory
                 .extended_attributes
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            alternate_streams: directory
+                .alternate_streams
                 .into_iter()
                 .map(Into::into)
                 .collect(),
@@ -329,6 +358,7 @@ mod tests {
             attributes: emulator_core::VirtualFileAttributes::default(),
             posix_mode: Some(0o644),
             extended_attributes: Vec::new(),
+            alternate_streams: Vec::new(),
             text: Some("hello".into()),
             truncated: false,
             executable: true,
@@ -357,6 +387,7 @@ mod tests {
             attributes: emulator_core::VirtualDirectoryAttributes::default(),
             posix_mode: Some(0o755),
             extended_attributes: Vec::new(),
+            alternate_streams: Vec::new(),
         };
         let mut before = serde_json::to_value(&directory).unwrap();
         before.as_object_mut().unwrap().remove("timestamps");
@@ -389,6 +420,11 @@ mod tests {
                 size: 2,
                 artifact_id: 1,
             }],
+            alternate_streams: vec![emulator_core::VirtualAlternateStreamSnapshot {
+                name: "Zone.Identifier".into(),
+                size: 4,
+                artifact_id: 3,
+            }],
             text: None,
             truncated: false,
             executable: false,
@@ -405,14 +441,50 @@ mod tests {
                 size: 3,
                 artifact_id: 2,
             }],
+            alternate_streams: vec![emulator_core::VirtualAlternateStreamSnapshot {
+                name: "directory-stream".into(),
+                size: 5,
+                artifact_id: 4,
+            }],
         };
         let file = ReportVirtualFile::from(file);
         assert_eq!(file.extended_attributes[0].name, "user.example");
         assert_eq!(file.extended_attributes[0].size, 2);
         assert_eq!(file.extended_attributes[0].artifact_id, 1);
+        assert_eq!(file.alternate_streams[0].name, "Zone.Identifier");
+        assert_eq!(file.alternate_streams[0].size, 4);
+        assert_eq!(file.alternate_streams[0].artifact_id, 3);
         let directory = ReportVirtualDirectory::from(directory);
         assert_eq!(directory.extended_attributes[0].name, "user.directory");
         assert_eq!(directory.extended_attributes[0].size, 3);
         assert_eq!(directory.extended_attributes[0].artifact_id, 2);
+        assert_eq!(directory.alternate_streams[0].name, "directory-stream");
+        assert_eq!(directory.alternate_streams[0].size, 5);
+        assert_eq!(directory.alternate_streams[0].artifact_id, 4);
+    }
+
+    #[test]
+    fn alternate_stream_evidence_maps_from_virtual_host() {
+        let mut host = emulator_core::VirtualHost::new(emulator_core::AnalysisLimits::default());
+        host.add_virtual_file(r"C:\file", b"base").unwrap();
+        host.set_alternate_stream(
+            r"C:\file",
+            "Zone.Identifier",
+            b"stream",
+            emulator_core::Engine::Runbox,
+            0,
+        )
+        .unwrap();
+        let snapshot = host.snapshot();
+        let file = ReportVirtualFile::from(snapshot.virtual_files[0].clone());
+        let artifact = ReportArtifact::from(snapshot.artifacts[0].clone());
+        assert_eq!(file.alternate_streams[0].name, "Zone.Identifier");
+        assert_eq!(file.alternate_streams[0].artifact_id, artifact.id);
+        assert_eq!(artifact.kind, ReportArtifactKind::AlternateDataStream);
+        assert_eq!(artifact.size, 6);
+        assert_eq!(
+            host.artifact_content(artifact.id).unwrap(),
+            Some(b"stream".to_vec())
+        );
     }
 }
