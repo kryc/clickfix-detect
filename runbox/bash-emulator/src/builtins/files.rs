@@ -46,6 +46,11 @@ pub(super) fn mkdir(
                     Err(HostError::NotDirectory) => {
                         return Ok(failure(format!("mkdir: {current}: Not a directory")));
                     }
+                    Err(HostError::NotFound) => {
+                        return Ok(failure(format!(
+                            "mkdir: {current}: No such file or directory"
+                        )));
+                    }
                     Err(error) => return Err(error.into()),
                 }
             }
@@ -60,6 +65,11 @@ pub(super) fn mkdir(
                 }
                 Err(HostError::NotDirectory) => {
                     return Ok(failure(format!("mkdir: {resolved}: Not a directory")));
+                }
+                Err(HostError::NotFound) => {
+                    return Ok(failure(format!(
+                        "mkdir: {resolved}: No such file or directory"
+                    )));
                 }
                 Err(error) => return Err(error.into()),
             }

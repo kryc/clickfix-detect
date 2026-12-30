@@ -696,6 +696,27 @@ fn posix_metadata_updates_do_not_skip_missing_parents() {
 }
 
 #[test]
+fn posix_creation_does_not_skip_missing_parents() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        assert!(matches!(
+            host.add_virtual_directory("/tmp/missing/../fresh"),
+            Err(HostError::NotFound)
+        ));
+        assert!(matches!(
+            host.create_empty_file_exclusive("/tmp/missing/../fresh", Engine::Runbox, 0),
+            Err(HostError::NotFound)
+        ));
+        assert!(matches!(
+            host.add_virtual_executable("/tmp/missing/../fresh"),
+            Err(HostError::NotFound)
+        ));
+        assert!(!host.directory_exists("/tmp/fresh"));
+        assert!(host.virtual_file("/tmp/fresh").is_none());
+    }
+}
+
+#[test]
 fn posix_directory_operations_do_not_skip_missing_parents() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

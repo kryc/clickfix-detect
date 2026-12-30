@@ -12,10 +12,11 @@ Drive-absolute Windows virtual paths resolve `.` and `..` components while
 preserving path spelling for display.
 
 POSIX file reads, writes, handles, deletions, moves, hard links, metadata,
-extended attributes, directory lookups and removals require directories
-traversed before `..` to exist and be searchable. Other filesystem operations
-do not yet uniformly enforce missing intermediate directories. Embedders can
-check this case with `VirtualHost::check_posix_parent_traversal`.
+extended attributes, directory creation, existence and access checks, directory
+removal, and executable registration require directories traversed before `..`
+to exist and be searchable. Other filesystem operations do not yet uniformly
+enforce missing intermediate directories. Embedders can check this case with
+`VirtualHost::check_posix_parent_traversal`.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against

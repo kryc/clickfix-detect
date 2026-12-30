@@ -780,6 +780,9 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<Option<bool>, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Err(HostError::NotFound);
+        }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
         if self.is_file_path(&normalized) || self.directories.contains_key(&normalized) {
@@ -1408,6 +1411,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Err(HostError::NotFound);
+        }
         let normalized = self.normalize_path(path);
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
@@ -1678,6 +1684,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Err(HostError::NotFound);
+        }
         let normalized = self.normalize_path(path);
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
