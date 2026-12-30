@@ -20,7 +20,9 @@ use std::collections::BTreeMap;
 
 pub(crate) use file_stream::construct_file_stream;
 pub(crate) use filesystem::temporary_path;
-pub(crate) use strings::{replace_string, split_string, transform_string, trim_string};
+pub(crate) use strings::{
+    replace_string, require_string_arity, split_string, transform_string, trim_string,
+};
 
 pub(crate) enum DotNetDispatch {
     NotHandled,

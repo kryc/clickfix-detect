@@ -53,7 +53,9 @@ Unmodeled array overloads are rejected rather than silently ignoring arguments.
 The .NET string instance methods share a focused internal dispatcher.
 The modeled case-conversion and trim results are memory-accounted. Case
 conversion handles single-scalar Unicode mappings; locale-sensitive and
-multi-scalar mappings are not modeled. `Trim`, `TrimStart` and `TrimEnd` accept
+multi-scalar mappings are not modeled. Unsupported comparison, casing and
+`ToCharArray` overloads are reported instead of ignored.
+`Trim`, `TrimStart` and `TrimEnd` accept
 character sets and remove whitespace when called without arguments.
 Shared string allocation and transformation helpers live in
 `powershell-emulator/src/dotnet/strings.rs`.

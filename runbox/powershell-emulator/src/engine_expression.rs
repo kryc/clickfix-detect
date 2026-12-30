@@ -845,7 +845,10 @@ impl PowerShellEmulator {
             (
                 Value::String(value),
                 "tolower" | "tolowerinvariant" | "toupper" | "toupperinvariant",
-            ) => dotnet::transform_string(value, &normalized_method, host, depth),
+            ) => {
+                dotnet::require_string_arity(args, 0, host, depth)?;
+                dotnet::transform_string(value, &normalized_method, host, depth)
+            }
             (Value::String(value), "trim") => dotnet::trim_string(value, args, "trim", host, depth),
             (Value::String(value), "split") => dotnet::split_string(value, args, host, depth),
             (Value::Object(type_name), "downloadstring")

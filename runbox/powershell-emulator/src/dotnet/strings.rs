@@ -47,16 +47,11 @@ pub(super) fn eval_instance_string_call(
             };
             string_from_utf16_units(value.encode_utf16().skip(start).take(length), host, depth)?
         }
-        "tochararray" => to_char_array(value, host, depth)?,
-        "contains" => {
-            Value::Bool(value.contains(&args.first().map_or_else(String::new, Value::as_string)))
+        "tochararray" => {
+            require_string_arity(args, 0, host, depth)?;
+            to_char_array(value, host, depth)?
         }
-        "startswith" => {
-            Value::Bool(value.starts_with(&args.first().map_or_else(String::new, Value::as_string)))
-        }
-        "endswith" => {
-            Value::Bool(value.ends_with(&args.first().map_or_else(String::new, Value::as_string)))
-        }
+        "contains" | "startswith" | "endswith" => compare_string(value, method, args, host, depth)?,
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
         "insert" => {
             let invalid = || PowerShellError::Evaluation("invalid insert arguments".into());
@@ -124,6 +119,39 @@ pub(super) fn eval_instance_string_call(
         _ => return Ok(None),
     };
     Ok(Some(result))
+}
+
+fn compare_string(
+    value: &str,
+    method: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    require_string_arity(args, 1, host, depth)?;
+    let needle = args[0].as_string();
+    Ok(Value::Bool(match method {
+        "contains" => value.contains(&needle),
+        "startswith" => value.starts_with(&needle),
+        _ => value.ends_with(&needle),
+    }))
+}
+
+pub(crate) fn require_string_arity(
+    args: &[Value],
+    expected: usize,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), PowerShellError> {
+    if args.len() > expected {
+        host.unsupported(Engine::PowerShell, depth, "string overload is not modeled");
+    }
+    if args.len() != expected {
+        return Err(PowerShellError::Evaluation(
+            "unsupported string method arguments".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn single_case_mapping(character: char, mut mapping: impl Iterator<Item = char>) -> char {

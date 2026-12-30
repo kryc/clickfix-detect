@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report unsupported PowerShell string comparison and casing overloads.
 - Reject missing or unmodeled PowerShell `Replace` overload arguments.
 - Organize Runbox string and stream behavior documentation.
 - Validate PowerShell padding widths and character arguments.

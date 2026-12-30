@@ -2983,6 +2983,33 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_string_methods_report_unmodeled_overloads() {
+    for expression in [
+        "'abc'.Contains('A', [StringComparison]::OrdinalIgnoreCase)",
+        "'abc'.StartsWith('A', [StringComparison]::OrdinalIgnoreCase)",
+        "'abc'.EndsWith('C', [StringComparison]::OrdinalIgnoreCase)",
+        "'ABC'.ToLower('tr-TR')",
+        "'abc'.ToCharArray(0, 1)",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        assert!(
+            matches!(
+                PowerShellEmulator::new().emulate(expression, &mut host, 0),
+                Err(PowerShellError::Evaluation(_))
+            ),
+            "{expression}"
+        );
+        assert!(host.snapshot().unsupported_operations > 0, "{expression}");
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'abc'.Contains()", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+}
+
+#[test]
 fn dotnet_replace_rejects_missing_or_unmodeled_overloads() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     assert!(matches!(
