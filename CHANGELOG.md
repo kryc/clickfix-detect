@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account for PowerShell automatic URL candidate staging and lossy conversion.
+
 - Account for PowerShell automatic hexadecimal candidate staging before classification.
 
 - Account for PowerShell automatic Base64 candidate staging before classification.

@@ -124,9 +124,8 @@ pub(crate) fn decode_candidate(
         }
     }
     if trimmed.contains('%') {
-        let decoded = percent_decode(trimmed);
-        if decoded != trimmed {
-            return reserve_decoded_candidate("url", decoded.into_bytes(), budget);
+        if let Some((bytes, reservation)) = decode_candidate_url(trimmed, budget)? {
+            return Ok(Some(("url", bytes, reservation)));
         }
     }
     Ok(None)
@@ -164,6 +163,44 @@ fn decode_candidate_hex(
     Ok(Some((bytes, reservation)))
 }
 
+fn decode_candidate_url(
+    input: &str,
+    budget: Option<&MemoryBudget>,
+) -> Result<Option<AccountedBytes>, DecompressionError> {
+    let source = input.as_bytes();
+    let decoded_len = percent_decoded_bytes(input).count();
+    if decoded_len == source.len() {
+        return Ok(None);
+    }
+    let (mut bytes, reservation) = allocate_candidate_bytes(decoded_len, budget)?;
+    for (output, byte) in bytes.iter_mut().zip(percent_decoded_bytes(input)) {
+        *output = byte;
+    }
+    if std::str::from_utf8(&bytes).is_ok() {
+        return Ok((bytes != source).then_some((bytes, reservation)));
+    }
+    let lossy_len = bytes
+        .utf8_chunks()
+        .try_fold(0usize, |total, chunk| {
+            total
+                .checked_add(chunk.valid().len())?
+                .checked_add(usize::from(!chunk.invalid().is_empty()) * 3)
+        })
+        .ok_or(DecompressionError::Limit)?;
+    let (mut output, output_reservation) = allocate_candidate_bytes(lossy_len, budget)?;
+    let mut offset = 0;
+    for chunk in bytes.utf8_chunks() {
+        let valid = chunk.valid().as_bytes();
+        output[offset..offset + valid.len()].copy_from_slice(valid);
+        offset += valid.len();
+        if !chunk.invalid().is_empty() {
+            output[offset..offset + 3].copy_from_slice("\u{fffd}".as_bytes());
+            offset += 3;
+        }
+    }
+    Ok((output != source).then_some((output, output_reservation)))
+}
+
 fn allocate_candidate_bytes(
     capacity: usize,
     budget: Option<&MemoryBudget>,
@@ -183,25 +220,6 @@ fn allocate_candidate_bytes(
     }
     bytes.resize(capacity, 0);
     Ok((bytes, reservation))
-}
-
-fn reserve_decoded_candidate(
-    label: &'static str,
-    bytes: Vec<u8>,
-    budget: Option<&MemoryBudget>,
-) -> Result<Option<DecodedCandidate>, DecompressionError> {
-    let reservation = reserve_decoded_bytes(bytes.capacity(), budget)?;
-    Ok(Some((label, bytes, reservation)))
-}
-
-fn reserve_decoded_bytes(
-    capacity: usize,
-    budget: Option<&MemoryBudget>,
-) -> Result<Option<MemoryReservation>, DecompressionError> {
-    budget
-        .map(|budget| budget.reserve(capacity))
-        .transpose()
-        .map_err(|_| DecompressionError::Limit)
 }
 
 fn decompress_if_needed(
@@ -534,24 +552,28 @@ fn validate_aes_key_and_iv(key: &[u8], iv: &[u8]) -> Result<(), TransformError> 
 }
 
 pub(crate) fn percent_decode(input: &str) -> String {
+    let mut output = Vec::with_capacity(input.len());
+    output.extend(percent_decoded_bytes(input));
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn percent_decoded_bytes(input: &str) -> impl Iterator<Item = u8> + '_ {
     let bytes = input.as_bytes();
-    let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
+    std::iter::from_fn(move || {
+        let byte = *bytes.get(index)?;
+        if byte == b'%' && index + 2 < bytes.len() {
             if let (Some(high), Some(low)) =
                 (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
             {
                 let value = (high << 4) | low;
-                output.push(value);
                 index += 3;
-                continue;
+                return Some(value);
             }
         }
-        output.push(bytes[index]);
         index += 1;
-    }
-    String::from_utf8_lossy(&output).into_owned()
+        Some(byte)
+    })
 }
 
 const fn hex_nibble(byte: u8) -> Option<u8> {
@@ -687,6 +709,67 @@ mod tests {
         assert_eq!(bytes, b"hello world");
         assert_eq!(budget.used(), bytes.capacity());
         drop(reservation);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn candidate_url_lossy_conversion_accounts_for_both_live_buffers() {
+        let encoded = "aaaaaaaaaa%FF";
+        let budget = MemoryBudget::new(Some(23));
+        assert!(matches!(
+            decode_candidate(encoded, 128, Some(&budget)),
+            Err(DecompressionError::Limit)
+        ));
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(Some(24));
+        let (label, output, reservation) = decode_candidate(encoded, 128, Some(&budget))
+            .unwrap()
+            .unwrap();
+        assert_eq!(label, "url");
+        assert_eq!(output, "aaaaaaaaaa\u{fffd}".as_bytes());
+        assert_eq!(budget.used(), output.capacity());
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(Some(1));
+        let (_, output, reservation) = decode_candidate("%41", 128, Some(&budget))
+            .unwrap()
+            .unwrap();
+        assert_eq!(output, b"A");
+        assert_eq!(budget.used(), output.capacity());
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn candidate_url_matches_lossy_percent_decoding() {
+        for prefix in ["", "a", "\u{e9}"] {
+            for suffix in ["", "%41", "%zz", "\u{1f642}"] {
+                for byte in 0..=u8::MAX {
+                    let input = format!("{prefix}%{byte:02X}{suffix}");
+                    let expected = percent_decode(&input);
+                    let (actual, _) = decode_candidate_url(&input, None).unwrap().unwrap();
+                    assert_eq!(actual, expected.as_bytes(), "{input}");
+                }
+            }
+        }
+        for input in [
+            "%E2%28%A1",
+            "%F0%80%80%80",
+            "%ED%A0%80",
+            "%C0%AF",
+            "%E2%82",
+            "%25%32%30",
+        ] {
+            let expected = percent_decode(input);
+            let (actual, _) = decode_candidate_url(input, None).unwrap().unwrap();
+            assert_eq!(actual, expected.as_bytes(), "{input}");
+        }
+        let budget = MemoryBudget::new(Some(0));
+        assert!(decode_candidate_url("a%zz", Some(&budget))
+            .unwrap()
+            .is_none());
         assert_eq!(budget.used(), 0);
     }
 
