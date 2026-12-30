@@ -12,6 +12,16 @@ fn repeated_element_bytes(value: &Value) -> Option<usize> {
         Value::TypedArray { type_name, values } => {
             repeated_array_bytes(values)?.checked_add(type_name.len())
         }
+        Value::Map(values) => {
+            let entries = values
+                .len()
+                .checked_mul(std::mem::size_of::<(String, Value)>())?;
+            values.iter().try_fold(entries, |total, (key, value)| {
+                total
+                    .checked_add(key.len())?
+                    .checked_add(repeated_element_bytes(value)?)
+            })
+        }
         _ => Some(0),
     }
 }
@@ -59,6 +69,16 @@ fn clone_repeated_element(value: &Value) -> Result<Value, std::collections::TryR
                 type_name: cloned_name,
                 values: clone_repeated_array(values)?,
             })
+        }
+        Value::Map(values) => {
+            let mut output = std::collections::BTreeMap::new();
+            for (key, value) in values {
+                let mut cloned_key = String::new();
+                cloned_key.try_reserve_exact(key.len())?;
+                cloned_key.push_str(key);
+                output.insert(cloned_key, clone_repeated_element(value)?);
+            }
+            Ok(Value::Map(output))
         }
         _ => Ok(value.clone()),
     }
@@ -632,6 +652,37 @@ mod tests {
                 type_name: "char[]".into(),
                 values: vec![Value::String("abc".into())],
             }])]);
+            let Value::Array(elements) = &value else {
+                unreachable!()
+            };
+            let expected = vec![elements[0].clone(), elements[0].clone()];
+            let result =
+                PowerShellEmulator::new().apply_binary(value, "*", Value::Number(2), &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::Array(values)) if values == expected));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn array_repetition_accounts_nested_map_contents() {
+        let size =
+            2 * (2 * std::mem::size_of::<Value>() + std::mem::size_of::<(String, Value)>() + 6);
+        for (limit, succeeds) in [(size - 1, false), (size, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let map = std::collections::BTreeMap::from([(
+                "key".into(),
+                Value::Array(vec![Value::String("abc".into())]),
+            )]);
+            let value = Value::Array(vec![Value::Map(map)]);
             let Value::Array(elements) = &value else {
                 unreachable!()
             };

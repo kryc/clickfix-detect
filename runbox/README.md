@@ -73,8 +73,9 @@ when the host provides file-size metadata. Access errors honor `-ErrorAction`.
 PowerShell string repetition and string-to-string or byte-array concatenation
 account their result allocations against the shared memory budget; retaining
 resulting values is not yet comprehensively accounted.
-Array repetition also accounts its element storage and nested array, string and
-byte clones; allocations inside maps and retained values remain unaccounted.
+Array repetition also accounts nested arrays, map entries, strings and bytes;
+map node overhead and retained values remain unaccounted, and standard map node
+allocation is not fallible.
 PowerShell string `Contains`, `StartsWith` and `EndsWith` use case-sensitive
 matching by default; .NET comparison-mode and culture overloads are not modeled.
 Symbolic `chmod` clauses without a class use the current process umask;
