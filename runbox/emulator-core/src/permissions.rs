@@ -32,7 +32,7 @@ pub fn apply_to_path(
     let Some(current) = host.directory_mode(path) else {
         return Ok(ModeUpdate::Unsupported);
     };
-    let Some(mode) = apply_mode(current, specification) else {
+    let Some(mode) = apply_mode_for_path(current, specification, true) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_directory_mode(path, mode, engine, depth)? {
@@ -77,11 +77,15 @@ pub fn apply_to_file(
     })
 }
 
-/// Applies a numeric mode or comma-separated symbolic `rwxst` clauses.
+/// Applies a numeric mode or comma-separated symbolic `rwxXst` clauses to a file.
 ///
 /// An omitted class applies to all classes; an emulated umask is not modeled.
 #[must_use]
 pub fn apply_mode(current: u16, specification: &str) -> Option<u16> {
+    apply_mode_for_path(current, specification, false)
+}
+
+fn apply_mode_for_path(current: u16, specification: &str, directory: bool) -> Option<u16> {
     if specification.is_empty() || current > 0o7777 {
         return None;
     }
@@ -91,6 +95,7 @@ pub fn apply_mode(current: u16, specification: &str) -> Option<u16> {
             .filter(|mode| *mode <= 0o7777);
     }
     let mut mode = current;
+    let conditional_execute = directory || current & 0o111 != 0;
     for clause in specification.split(',') {
         let bytes = clause.as_bytes();
         let mut index = 0;
@@ -117,7 +122,8 @@ pub fn apply_mode(current: u16, specification: &str) -> Option<u16> {
         let mut bits = 0;
         for &permission in &bytes[index..] {
             match permission {
-                b'r' | b'w' | b'x' => {
+                b'X' if !conditional_execute => {}
+                b'r' | b'w' | b'x' | b'X' => {
                     let bit = match permission {
                         b'r' => 4,
                         b'w' => 2,
@@ -160,7 +166,25 @@ pub fn apply_mode(current: u16, specification: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::apply_mode;
+    use super::{apply_mode, apply_to_path, ModeUpdate};
+    use crate::{AnalysisLimits, Engine, VirtualHost};
+
+    #[test]
+    fn conditional_execute_uses_original_mode_and_directory_type() {
+        assert_eq!(apply_mode(0o644, "a+X"), Some(0o644));
+        assert_eq!(apply_mode(0o744, "a+X"), Some(0o755));
+        assert_eq!(apply_mode(0o644, "u+x,g+X"), Some(0o744));
+        assert_eq!(apply_mode(0o744, "a-x,g+X"), Some(0o654));
+
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_directory("/tmp/dir").unwrap();
+        host.set_virtual_directory_mode("/tmp/dir", 0o600).unwrap();
+        assert_eq!(
+            apply_to_path(&mut host, "/tmp/dir", "a+X", Engine::Runbox, 0).unwrap(),
+            ModeUpdate::Applied
+        );
+        assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o711));
+    }
 
     #[test]
     fn applies_numeric_and_symbolic_modes() {

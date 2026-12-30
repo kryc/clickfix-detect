@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support conditional symbolic `chmod` execute permissions.
 - Enforce POSIX parent search permissions when resolving hard-link paths.
 - Clarify virtual file-attribute setter documentation.
 - Enforce POSIX parent search permissions for virtual directory-attribute updates.

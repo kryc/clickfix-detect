@@ -522,7 +522,7 @@ fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
         );
         assert_eq!(runbox.host().virtual_file_mode("/tmp/tool"), Some(0o640));
         assert!(!runbox.host().is_executable("/tmp/tool"));
-        for args in [&["+x", "missing"][..], &["u+X", "tool"][..]] {
+        for args in [&["+x", "missing"][..], &["u+z", "tool"][..]] {
             let result = runbox.process_request(request(args)).unwrap().unwrap();
             assert_ne!(result.exit_code, 0);
             assert!(!result.stderr.is_empty());
@@ -543,6 +543,57 @@ fn posix_chmod_updates_modes_and_reports_errors_on_both_platforms() {
             .unwrap();
         assert_eq!(result.exit_code, 0);
         assert_eq!(runbox.host().virtual_file_mode("/tmp/tool"), Some(0o711));
+    }
+}
+
+#[test]
+fn posix_chmod_conditional_execute_on_files_and_directories() {
+    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = if macos {
+            Runbox::new_macos(AnalysisLimits::default())
+        } else {
+            Runbox::new_linux(AnalysisLimits::default())
+        };
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"x")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/file", 0o644)
+            .unwrap();
+        runbox.host_mut().add_virtual_directory("/tmp/dir").unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/dir", 0o600)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "chmod".into(),
+            args: vec!["a+X".into(), "/tmp/file".into(), "/tmp/dir".into()],
+            command_line: "chmod a+X /tmp/file /tmp/dir".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/file"), Some(0o644));
+        assert_eq!(
+            runbox.host().virtual_directory_mode("/tmp/dir"),
+            Some(0o711)
+        );
     }
 }
 
