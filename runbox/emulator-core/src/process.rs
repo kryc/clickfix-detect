@@ -18,7 +18,7 @@ pub trait CooperativeTask: Send {
     ///
     /// Runbox also calls this if it cannot accept a task for scheduling,
     /// including when cooperative child tasks are unavailable in the current
-    /// context. Other hosts may instead drop an unaccepted task.
+    /// context. The default host implementation also cancels rejected tasks.
     fn cancel(&mut self, _host: &mut dyn Host) {}
 }
 

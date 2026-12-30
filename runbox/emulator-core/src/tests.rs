@@ -1335,6 +1335,42 @@ fn environment_snapshots_isolate_writes_and_normalize_cross_platform_swaps() {
 }
 
 #[test]
+fn rejected_cooperative_tasks_cancel_on_default_host() {
+    struct Task(VirtualReadLease);
+    impl CooperativeTask for Task {
+        fn step(&mut self, _: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+            panic!("rejected task must not run");
+        }
+        fn cancel(&mut self, host: &mut dyn Host) {
+            assert!(host.close_virtual_file_handle(self.0.handle()));
+        }
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\test", b"data").unwrap();
+    let lease = host
+        .lease_virtual_file_read(r"C:\test", false, Engine::Runbox, 0)
+        .unwrap()
+        .unwrap();
+    let intent = ProcessIntent {
+        program: "test".into(),
+        args: Vec::new(),
+        command_line: "test".into(),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    };
+    let dynamic: &mut dyn Host = &mut host;
+    assert!(dynamic
+        .spawn_task(intent, Box::new(Task(lease)))
+        .unwrap()
+        .is_none());
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn process_handoffs_preserve_queued_launch_environments() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.set_environment("TEST", "host");

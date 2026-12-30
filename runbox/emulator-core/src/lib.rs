@@ -59,7 +59,7 @@ pub use file_models::{
     VirtualFileAttributes, VirtualFileSnapshot, VirtualSymbolicLinkSnapshot, VirtualTimestamps,
     VirtualVolume,
 };
-pub use host::{with_execution, Host};
+pub use host::{with_execution, AsDynHost, Host};
 pub use network::{
     NetworkActivity, NetworkIntent, NetworkOutcome, NetworkPolicy, NetworkRequest,
     NetworkResponder, NetworkResponse,

@@ -134,8 +134,8 @@ as a resource-limit error through synchronous and scheduled dispatch.
 Embedders can schedule resumable `CooperativeTask` processes, including
 producers and consumers connected by these pipes. Tasks run round-robin with
 independent process environments and execution budgets; interruption calls
-their cleanup hook. Runbox also invokes that hook when it cannot accept a task;
-other hosts may drop unsupported tasks without invoking it.
+their cleanup hook. Runbox and the default `Host::spawn_task` implementation
+also invoke it when they cannot accept a task; custom overrides must do likewise.
 `Host::spawn_process` returns an identifier when supported,
 allowing a task to observe child process state without blocking. Runbox-managed
 queued children retain their launch execution's step budget, including when

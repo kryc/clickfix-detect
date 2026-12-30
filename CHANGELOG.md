@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Cancel unsupported cooperative tasks in the default host implementation.
+
 - Account mixed-value PowerShell string concatenation staging and output.
 
 - Reclaim displaced live file chunks after symbolic-link replacement.
