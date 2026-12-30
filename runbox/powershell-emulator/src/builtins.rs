@@ -296,6 +296,7 @@ fn value_to_json(value: &Value) -> serde_json::Value {
         Value::Float(value) => serde_json::Number::from_f64(*value)
             .map_or(serde_json::Value::Null, serde_json::Value::Number),
         Value::String(value) | Value::Object(value) => value.clone().into(),
+        Value::Char(_) => value.as_string().into(),
         Value::Bytes(value) => serde_json::Value::Array(
             value
                 .iter()

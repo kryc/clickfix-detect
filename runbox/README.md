@@ -62,9 +62,11 @@ temporary byte buffers without double-charging StreamReader `ReadToEnd`.
 Floating-point indices use PowerShell's nearest-even integer conversion.
 Padding validates widths and UTF-16 character arguments.
 `Insert` converts a PowerShell `$null` string argument to an empty string.
-`ToCharArray` returns a typed `char[]` value and accounts its elements and
-strings, but still splits Unicode scalar values rather than individual UTF-16
-code units.
+`ToCharArray`, `[char[]]` casts and string indexing split supplementary
+characters into UTF-16 code units; surrogate units are represented as
+`Value::Char(u16)`. Joining paired units reconstructs the original text.
+Unpaired surrogates are still replaced when converted to Rust strings, so
+general UTF-16 string fidelity remains incomplete.
 Growing string replacement is bounded by the artifact limit, its complete
 result allocation is accounted against shared memory, and empty search text
 is rejected. Unmodeled replacement overloads are reported instead of ignored.

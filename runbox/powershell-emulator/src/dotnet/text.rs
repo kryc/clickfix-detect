@@ -54,13 +54,6 @@ impl PowerShellEmulator {
                 let radix = u32::try_from(radix).unwrap_or(10);
                 Value::Number(i64::from_str_radix(input.trim(), radix).unwrap_or_default())
             }
-            _ => return Ok(Self::eval_static_text_value(type_name, method, args)),
-        };
-        Ok(Some(value))
-    }
-
-    fn eval_static_text_value(type_name: &str, method: &str, args: &[Value]) -> Option<Value> {
-        let value = match (type_name, method) {
             ("string", "join") => {
                 let separator = args.first().map_or_else(String::new, Value::as_string);
                 let values = args.get(1).cloned().unwrap_or(Value::Null);
@@ -68,15 +61,24 @@ impl PowerShellEmulator {
                     Value::Array(values) | Value::TypedArray { values, .. } => values,
                     value => vec![value],
                 };
-                Value::String(
-                    values
-                        .iter()
-                        .map(Value::as_string)
-                        .collect::<Vec<_>>()
-                        .join(&separator),
-                )
+                super::join_text_values(&values, &separator, host, depth)?
             }
-            ("string", "concat") => Value::String(args.iter().map(Value::as_string).collect()),
+            ("string", "concat") => {
+                let values = match args {
+                    [Value::TypedArray { type_name, values }] if type_name == "char[]" => {
+                        values.as_slice()
+                    }
+                    _ => args,
+                };
+                super::join_text_values(values, "", host, depth)?
+            }
+            _ => return Ok(Self::eval_static_text_value(type_name, method, args)),
+        };
+        Ok(Some(value))
+    }
+
+    fn eval_static_text_value(type_name: &str, method: &str, args: &[Value]) -> Option<Value> {
+        let value = match (type_name, method) {
             ("array", "reverse") => {
                 let mut values = match args.first().cloned().unwrap_or(Value::Null) {
                     Value::Array(values) | Value::TypedArray { values, .. } => values,

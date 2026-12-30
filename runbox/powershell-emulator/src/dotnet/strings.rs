@@ -638,21 +638,186 @@ pub(crate) fn split_string(
     )
 }
 
-pub(super) fn to_char_array(
+pub(crate) fn to_char_array(
     text: &str,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    string_array(
-        text.char_indices()
-            .map(|(index, character)| &text[index..index + character.len_utf8()]),
-        "char[]",
-        host,
-        depth,
-    )
+    if text.chars().all(|character| character.len_utf16() == 1) {
+        return string_array(
+            text.char_indices()
+                .map(|(index, character)| &text[index..index + character.len_utf8()]),
+            "char[]",
+            host,
+            depth,
+        );
+    }
+    let count = text.encode_utf16().count();
+    let string_bytes = text
+        .chars()
+        .filter(|character| character.len_utf16() == 1)
+        .map(char::len_utf8)
+        .try_fold(0usize, usize::checked_add);
+    let size = string_bytes
+        .and_then(|bytes| {
+            count
+                .checked_mul(std::mem::size_of::<Value>())
+                .and_then(|size| size.checked_add(bytes))
+        })
+        .and_then(|size| size.checked_add("char[]".len()));
+    let reservation = size.and_then(|size| {
+        host.memory_budget()
+            .map(|budget| budget.reserve(size))
+            .transpose()
+            .ok()
+    });
+    let Some(_reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut values = Vec::new();
+    values.try_reserve_exact(count).map_err(|_| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array allocation failed",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    })?;
+    for character in text.chars() {
+        if character.len_utf16() == 1 {
+            let mut value = String::new();
+            value.try_reserve_exact(character.len_utf8()).map_err(|_| {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "character array allocation failed",
+                );
+                PowerShellError::Host(HostError::MemoryLimit)
+            })?;
+            value.push(character);
+            values.push(Value::String(value));
+        } else {
+            values.extend(
+                character
+                    .encode_utf16(&mut [0; 2])
+                    .iter()
+                    .copied()
+                    .map(Value::Char),
+            );
+        }
+    }
+    let mut type_name = String::new();
+    type_name.try_reserve_exact("char[]".len()).map_err(|_| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array allocation failed",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    })?;
+    type_name.push_str("char[]");
+    Ok(Value::TypedArray { type_name, values })
 }
 
-pub(super) fn string_from_utf16_units<I>(
+pub(crate) fn join_text_values(
+    values: &[Value],
+    separator: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    if values.iter().any(|value| matches!(value, Value::Char(_)))
+        && values
+            .iter()
+            .all(|value| matches!(value, Value::Char(_) | Value::String(_)))
+    {
+        let units = values.iter().enumerate().flat_map(|(index, value)| {
+            let prefix = if index == 0 { "" } else { separator };
+            let (unit, text) = match value {
+                Value::Char(unit) => (Some(*unit), ""),
+                Value::String(text) => (None, text.as_str()),
+                _ => unreachable!("checked above"),
+            };
+            prefix.encode_utf16().chain(unit).chain(text.encode_utf16())
+        });
+        string_from_utf16_units(units, host, depth)
+    } else if values.iter().any(|value| matches!(value, Value::Char(_))) {
+        let size = values
+            .len()
+            .checked_mul(std::mem::size_of::<(Option<u16>, Cow<'_, str>)>())
+            .ok_or_else(|| {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "character join staging memory limit reached",
+                );
+                PowerShellError::Host(HostError::MemoryLimit)
+            })?;
+        let mut reservation = host
+            .memory_budget()
+            .map(|budget| budget.reserve(size))
+            .transpose()
+            .map_err(|_| {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "character join staging memory limit reached",
+                );
+                PowerShellError::Host(HostError::MemoryLimit)
+            })?;
+        let mut parts = Vec::new();
+        parts.try_reserve_exact(values.len()).map_err(|_| {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "character join allocation failed",
+            );
+            PowerShellError::Host(HostError::MemoryLimit)
+        })?;
+        for value in values {
+            match value {
+                Value::Char(unit) => parts.push((Some(*unit), Cow::Borrowed(""))),
+                Value::String(text) => parts.push((None, Cow::Borrowed(text.as_str()))),
+                other => {
+                    let text = other.as_string();
+                    if let Some(reservation) = &mut reservation {
+                        reservation.grow(text.len()).map_err(|_| {
+                            host.record_resource_limit(
+                                Engine::PowerShell,
+                                depth,
+                                "character join staging memory limit reached",
+                            );
+                            PowerShellError::Host(HostError::MemoryLimit)
+                        })?;
+                    }
+                    parts.push((None, Cow::Owned(text)));
+                }
+            }
+        }
+        let units = parts.iter().enumerate().flat_map(|(index, (unit, text))| {
+            let prefix = if index == 0 { "" } else { separator };
+            prefix
+                .encode_utf16()
+                .chain(*unit)
+                .chain(text.encode_utf16())
+        });
+        string_from_utf16_units(units, host, depth)
+    } else {
+        Ok(Value::String(
+            values
+                .iter()
+                .map(Value::as_string)
+                .collect::<Vec<_>>()
+                .join(separator),
+        ))
+    }
+}
+
+pub(crate) fn string_from_utf16_units<I>(
     units: I,
     host: &mut dyn Host,
     depth: usize,

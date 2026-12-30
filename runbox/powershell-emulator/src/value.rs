@@ -284,6 +284,8 @@ pub enum Value {
     Int64(i64),
     Float(f64),
     String(String),
+    /// A UTF-16 code unit; isolated surrogates become replacement characters in UTF-8 output.
+    Char(u16),
     Bytes(Vec<u8>),
     Array(Vec<Value>),
     TypedArray {
@@ -305,6 +307,7 @@ enum SerializableValue<'a> {
     Int64(i64),
     Float(f64),
     String(&'a str),
+    Char(u16),
     Bytes(&'a [u8]),
     Array(&'a [Value]),
     TypedArray {
@@ -324,6 +327,7 @@ impl Serialize for Value {
             Self::Int64(value) => SerializableValue::Int64(*value).serialize(serializer),
             Self::Float(value) => SerializableValue::Float(*value).serialize(serializer),
             Self::String(value) => SerializableValue::String(value).serialize(serializer),
+            Self::Char(value) => SerializableValue::Char(*value).serialize(serializer),
             Self::Bytes(value) => SerializableValue::Bytes(value).serialize(serializer),
             Self::Array(value) => SerializableValue::Array(value).serialize(serializer),
             Self::TypedArray { type_name, values } => {
@@ -358,6 +362,9 @@ impl Value {
             Self::Number(value) | Self::Int64(value) => value.to_string(),
             Self::Float(value) => value.to_string(),
             Self::String(value) | Self::Object(value) => value.clone(),
+            Self::Char(value) => char::from_u32(u32::from(*value))
+                .unwrap_or(char::REPLACEMENT_CHARACTER)
+                .to_string(),
             Self::Bytes(value) => String::from_utf8_lossy(value).into_owned(),
             Self::Array(values) | Self::TypedArray { values, .. } => values
                 .iter()
@@ -404,7 +411,7 @@ impl Value {
             Self::Bytes(value) => !value.is_empty(),
             Self::Array(value) | Self::TypedArray { values: value, .. } => !value.is_empty(),
             Self::Map(value) => !value.is_empty(),
-            Self::Stream(_) => true,
+            Self::Char(_) | Self::Stream(_) => true,
         }
     }
 
@@ -415,6 +422,7 @@ impl Value {
             Self::Number(value) | Self::Int64(value) => Some(*value),
             Self::Float(value) if value.is_finite() => Some(*value as i64),
             Self::Bool(value) => Some(i64::from(*value)),
+            Self::Char(value) => Some(i64::from(*value)),
             Self::String(value) => parse_integer(value),
             _ => None,
         }
@@ -427,6 +435,7 @@ impl Value {
             Self::Number(value) | Self::Int64(value) => Some(*value as f64),
             Self::Float(value) => Some(*value),
             Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
+            Self::Char(value) => Some(f64::from(*value)),
             Self::String(value) => value.parse().ok(),
             _ => None,
         }
@@ -442,7 +451,7 @@ impl Value {
             Self::Array(value) | Self::TypedArray { values: value, .. } => value.len(),
             Self::Map(value) => value.len(),
             Self::Stream(value) => value.property_count(),
-            Self::Bool(_) | Self::Number(_) | Self::Int64(_) | Self::Float(_) => 1,
+            Self::Char(_) | Self::Bool(_) | Self::Number(_) | Self::Int64(_) | Self::Float(_) => 1,
         }
     }
 
@@ -460,6 +469,7 @@ impl Value {
             Self::Number(_) | Self::Int64(_) => "int64",
             Self::Float(_) => "double",
             Self::String(_) => "string",
+            Self::Char(_) => "char",
             Self::Bytes(_) => "byte[]",
             Self::Array(_) => "object[]",
             Self::TypedArray { type_name, .. } => type_name,

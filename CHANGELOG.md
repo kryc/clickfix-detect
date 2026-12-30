@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Model supplementary PowerShell characters as UTF-16 code units in char arrays.
 - Move the detector's human report renderer into a focused module.
 - Move the detector's safe-source policy into a focused module.
 - Account PowerShell memory-stream binary read buffers.

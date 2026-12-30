@@ -1456,6 +1456,101 @@ fn stream_reader_rejects_closed_and_write_only_streams() {
 }
 
 #[test]
+fn to_char_array_splits_supplementary_characters_into_utf16_units() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "$chars = 'A🦀Z'.ToCharArray(); $chars.Length; \
+             [int]($chars[1]); [int]($chars[2]); \
+             ($chars -join '') -eq 'A🦀Z'; \
+             $cast = [char[]]'🦀'; $cast.Length; \
+             [int]('🦀'[0]); [int]('🦀'[1]); \
+             [string]::Join('', $chars); [string]::Concat($chars); \
+             [int]([char]55358); [string]::Concat([char[]]'ab'); \
+             @($chars[1], $chars[2], 42) -join ''",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "4", "55358", "56704", "True", "2", "55358", "56704", "A🦀Z", "A🦀Z", "55358", "ab",
+            "🦀42"
+        ]
+    );
+}
+
+#[test]
+fn supplementary_char_array_respects_accounted_memory() {
+    let required = 2 * std::mem::size_of::<powershell_emulator::Value>() + "char[]".len();
+    for (expression, limit, succeeds) in [
+        ("'🦀'.ToCharArray()", required - 1, false),
+        ("'🦀'.ToCharArray()", required, true),
+        ("[char[]]'🦀'", required - 1, false),
+        ("[char[]]'🦀'", required, true),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate(expression, &mut host, 0);
+        if succeeds {
+            assert_eq!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::TypedArray {
+                    type_name: "char[]".into(),
+                    values: vec![
+                        powershell_emulator::Value::Char(0xd83e),
+                        powershell_emulator::Value::Char(0xdd80),
+                    ],
+                })
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+
+    let value = powershell_emulator::Value::Char(0xd83e);
+    let encoded = serde_json::to_vec(&value).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<powershell_emulator::Value>(&encoded).unwrap(),
+        value
+    );
+}
+
+#[test]
+fn joining_supplementary_characters_respects_accounted_memory() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(256),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate("$chars = 'A🦀Z'.ToCharArray()", &mut host, 0)
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(251).unwrap();
+    assert!(matches!(
+        emulator.emulate("$chars -join ''", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 251);
+    drop(held);
+    assert_eq!(
+        emulator
+            .emulate("$chars -join ''", &mut host, 0)
+            .unwrap()
+            .last_value,
+        Some(powershell_emulator::Value::String("A🦀Z".into()))
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn stream_property_reads_preserve_case_insensitive_lookup_and_data() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

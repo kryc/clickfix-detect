@@ -1148,6 +1148,37 @@ fn child_memory_limit_is_not_converted_to_process_failure() {
 }
 
 #[test]
+fn powershell_supplementary_char_arrays_round_trip_in_runbox() {
+    let command = "$c = 'A🦀Z'.ToCharArray(); $c.Length; \
+                   [int]($c[1]); [int]($c[2]); $c -join ''";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell UTF-16 test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, "4\n55358\n56704\nA🦀Z\n".as_bytes());
+    }
+}
+
+#[test]
 fn powershell_memory_stream_binary_reads_share_runbox_memory_budget() {
     let command = "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3)); \
                    $r = [IO.BinaryReader]::new($s); \

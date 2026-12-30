@@ -175,6 +175,11 @@ impl PowerShellEmulator {
             ))),
             ExpressionKind::Cast { type_name, value } => {
                 let value = self.eval_parsed_expression(parser, value, host, depth)?;
+                if type_name.eq_ignore_ascii_case("char[]") {
+                    if let Value::String(text) = &value {
+                        return crate::dotnet::to_char_array(text, host, depth);
+                    }
+                }
                 Ok(Self::apply_ast_cast(type_name, value))
             }
             ExpressionKind::TypeLiteral(type_name) => {
@@ -347,14 +352,15 @@ impl PowerShellEmulator {
         match type_name.to_ascii_lowercase().as_str() {
             "char" => {
                 let character = match &value {
-                    Value::String(text) if text.chars().count() == 1 => text.chars().next(),
-                    _ => value
-                        .as_i64()
-                        .and_then(|value| u32::try_from(value).ok())
-                        .and_then(char::from_u32),
+                    Value::String(text) if text.encode_utf16().count() == 1 => {
+                        text.encode_utf16().next()
+                    }
+                    _ => value.as_i64().and_then(|value| u16::try_from(value).ok()),
                 };
                 character.map_or(Value::Null, |character| {
-                    Value::String(character.to_string())
+                    char::from_u32(u32::from(character)).map_or(Value::Char(character), |value| {
+                        Value::String(value.to_string())
+                    })
                 })
             }
             "char[]" => {
@@ -364,8 +370,8 @@ impl PowerShellEmulator {
                         .map(|value| Self::apply_ast_cast("char", value))
                         .collect(),
                     Value::String(value) => value
-                        .chars()
-                        .map(|character| Value::String(character.to_string()))
+                        .encode_utf16()
+                        .map(|unit| Self::apply_ast_cast("char", Value::Number(i64::from(unit))))
                         .collect(),
                     value => vec![Self::apply_ast_cast("char", value)],
                 };

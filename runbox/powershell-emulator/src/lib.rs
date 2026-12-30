@@ -611,8 +611,8 @@ fn index_value(base: Value, index: Value) -> Value {
     }
     let values = match base {
         Value::String(text) => text
-            .chars()
-            .map(|character| Value::String(character.to_string()))
+            .encode_utf16()
+            .map(|unit| PowerShellEmulator::apply_ast_cast("char", Value::Number(i64::from(unit))))
             .collect::<Vec<_>>(),
         Value::Bytes(bytes) => bytes
             .into_iter()

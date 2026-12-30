@@ -405,8 +405,8 @@ impl PowerShellEmulator {
             }
             Value::String(value) if normalized == "chars" => Value::Array(
                 value
-                    .chars()
-                    .map(|character| Value::String(character.to_string()))
+                    .encode_utf16()
+                    .map(|unit| Self::apply_ast_cast("char", Value::Number(i64::from(unit))))
                     .collect(),
             ),
             Value::Bytes(value) if matches!(normalized.as_str(), "length" | "count") => {
@@ -613,13 +613,7 @@ impl PowerShellEmulator {
                     Value::Array(values) | Value::TypedArray { values, .. } => values,
                     other => vec![other],
                 };
-                Value::String(
-                    values
-                        .iter()
-                        .map(Value::as_string)
-                        .collect::<Vec<_>>()
-                        .join(&separator),
-                )
+                crate::dotnet::join_text_values(&values, &separator, host, depth)?
             }
             "-replace" | "-ireplace" | "-creplace" => {
                 let replacement_parts = match right {
