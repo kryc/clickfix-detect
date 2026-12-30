@@ -21,6 +21,8 @@ move the relevant entries into a dated section.
 
 - Enforce the shared memory limit for Bash text-tool inputs, line buffers, and output-file staging.
 
+- Reserve Bash `wc` lossy UTF-8 word-count decoding against the shared memory limit.
+
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
 - Group Runbox process context, stream I/O, and stdin integration tests.

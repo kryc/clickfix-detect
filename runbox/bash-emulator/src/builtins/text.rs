@@ -3,6 +3,7 @@ use super::files::{
     append_lossy_lines, append_output_line_parts, append_reserved_bytes, read_utility_file_reserved,
 };
 use crate::{BashEmulator, BashError, CommandOutput};
+use emulator_core::memory::decode_utf8_lossy_reserved;
 use emulator_core::memory::MemoryReservation;
 use emulator_core::{CausalEntity, Engine, Host, HostError};
 
@@ -246,7 +247,7 @@ pub(super) fn text_tool(
                 output.stdout = lines;
             }
         }
-        _ => wc(arguments, &sources, &mut output),
+        _ => wc(arguments, &sources, &mut output, host, depth)?,
     }
     Ok(output)
 }
@@ -451,7 +452,13 @@ fn line_count(arguments: &[String], default: usize) -> usize {
         .unwrap_or(default)
 }
 
-fn wc(arguments: &[String], sources: &[Source], output: &mut CommandOutput) {
+fn wc(
+    arguments: &[String],
+    sources: &[Source],
+    output: &mut CommandOutput,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), BashError> {
     let selected = ["-l", "-w", "-c"]
         .into_iter()
         .find(|flag| arguments.iter().any(|argument| argument == flag));
@@ -472,11 +479,23 @@ fn wc(arguments: &[String], sources: &[Source], output: &mut CommandOutput) {
     };
     let mut stdout = Vec::new();
     for source in sources {
+        let words = if let Ok(text) = std::str::from_utf8(&source.bytes) {
+            text.split_whitespace().count()
+        } else {
+            let (text, _reservation) =
+                decode_utf8_lossy_reserved(&source.bytes, host.memory_budget()).map_err(|_| {
+                    host.record_resource_limit(
+                        Engine::Bash,
+                        depth,
+                        "wc input memory limit reached",
+                    );
+                    BashError::Host(HostError::MemoryLimit)
+                })?;
+            text.split_whitespace().count()
+        };
         let counts = [
             source.bytes.split(|byte| *byte == b'\n').count() - 1,
-            String::from_utf8_lossy(&source.bytes)
-                .split_whitespace()
-                .count(),
+            words,
             source.bytes.len(),
         ];
         for (total, count) in totals.iter_mut().zip(counts) {
@@ -488,4 +507,5 @@ fn wc(arguments: &[String], sources: &[Source], output: &mut CommandOutput) {
         stdout.push(format(totals, "total"));
     }
     output.stdout = stdout;
+    Ok(())
 }
