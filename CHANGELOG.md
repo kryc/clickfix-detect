@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate virtual hard-link implementation from the core root module.
 - Reclaim cyclic streams inside Windows Script collection loops.
 - Reclaim discarded cyclic Windows Script streams within safe nested blocks.
 - Group Runbox batch-call integration tests in a dedicated module.
