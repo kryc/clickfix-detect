@@ -168,6 +168,13 @@ fn file_lease(value: &Value) -> Option<VirtualWriteLease> {
     }
 }
 
+fn check_stream_open(value: &Value) -> Result<(), PowerShellError> {
+    if matches!(value, Value::Stream(stream) if stream.file_is_closed()) {
+        return Err(PowerShellError::Evaluation("file stream is closed".into()));
+    }
+    Ok(())
+}
+
 fn write_target<'a>(
     receiver: &'a Value,
     values: &'a BTreeMap<String, Value>,
@@ -239,6 +246,34 @@ fn stream_seek_position(
 }
 
 impl PowerShellEmulator {
+    fn read_stream_byte(
+        &mut self,
+        receiver_expression: &str,
+        receiver: &Value,
+        method: &str,
+        host: &mut dyn Host,
+    ) -> Result<Option<Value>, PowerShellError> {
+        let Value::Stream(stream) = receiver else {
+            return Ok(None);
+        };
+        if method != "readbyte"
+            || !map_type(&stream.snapshot()).is_some_and(|value| {
+                matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "memorystream" | "filestream"
+                )
+            })
+        {
+            return Ok(None);
+        }
+        let wrapper = [("Stream".into(), receiver.clone())].into_iter().collect();
+        let bytes = self.binary_reader_read(receiver_expression, &wrapper, 1, host)?;
+        Ok(Some(match bytes {
+            Value::Bytes(bytes) => Value::Number(bytes.first().map_or(-1, |byte| i64::from(*byte))),
+            _ => Value::Number(-1),
+        }))
+    }
+
     fn binary_reader_read(
         &mut self,
         receiver_expression: &str,
@@ -328,10 +363,11 @@ impl PowerShellEmulator {
             _ => None,
         };
         let effective = snapshot.as_ref().unwrap_or(receiver);
-        if let Value::Stream(stream) = receiver {
-            if stream.file_is_closed() && !matches!(method, "close" | "dispose") {
-                return Err(PowerShellError::Evaluation("file stream is closed".into()));
-            }
+        if !matches!(method, "close" | "dispose") {
+            check_stream_open(receiver)?;
+        }
+        if let Some(value) = self.read_stream_byte(receiver_expression, receiver, method, host)? {
+            return Ok(Some(value));
         }
         let value = match (effective, method) {
             (Value::Map(values), "write" | "writebyte")
@@ -344,11 +380,7 @@ impl PowerShellEmulator {
             {
                 let (target, snapshot) = write_target(receiver, values);
                 let values = snapshot.as_ref().unwrap_or(values);
-                if let Value::Stream(stream) = target {
-                    if stream.file_is_closed() {
-                        return Err(PowerShellError::Evaluation("file stream is closed".into()));
-                    }
-                }
+                check_stream_open(target)?;
                 let lease = file_lease(target);
                 let (data, end) =
                     write_stream_data(values, method, args, lease.as_ref(), host, depth)?;

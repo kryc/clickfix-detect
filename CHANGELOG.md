@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support position-aware `ReadByte` on PowerShell memory and file streams.
 - Use stable virtual handles for PowerShell FileStream reads, writes and
   resizing, preserving moved-file identity and unlinked-write evidence.
 - Share PowerShell FileStream contents and positions across aliases and binary

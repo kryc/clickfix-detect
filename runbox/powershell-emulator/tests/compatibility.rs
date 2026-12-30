@@ -374,6 +374,37 @@ fn file_stream_follows_file_identity_after_move() {
 }
 
 #[test]
+fn file_and_memory_stream_readbyte_share_position_and_report_eof() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"AB").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $file = [IO.FileStream]::new('C:\Temp\source')
+            Move-Item 'C:\Temp\source' 'C:\Temp\destination'
+            $alias = $file
+            $file.ReadByte()
+            $alias.ReadByte()
+            $file.ReadByte()
+            $file.Position
+            $file.Close()
+            try { $alias.ReadByte(); 'unexpected' } catch { 'closed' }
+            $memory = [IO.MemoryStream]::new([byte[]](3, 4))
+            $memory.ReadByte()
+            $memory.ReadByte()
+            $memory.ReadByte()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        ["65", "66", "-1", "2", "closed", "3", "4", "-1"]
+    );
+}
+
+#[test]
 fn file_stream_handles_unlinked_writes_and_close_aliases() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
