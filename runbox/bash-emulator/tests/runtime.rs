@@ -62,6 +62,11 @@ fn nested_command_wrappers_use_bounded_native_stack() {
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]

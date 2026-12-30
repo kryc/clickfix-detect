@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Ensure bounded-stack subprocess tests run their intended child test.
+
 - Move PowerShell string joining into a focused module.
 
 - Cancel unsupported cooperative tasks in the default host implementation.

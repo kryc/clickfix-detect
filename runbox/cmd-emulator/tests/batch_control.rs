@@ -995,6 +995,11 @@ fn many_skipped_call_pipelines_use_bounded_native_stack() {
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]
@@ -1031,7 +1036,7 @@ fn deeply_nested_for_calls_use_bounded_native_stack() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "recursive_for_calls_stop_before_exhausting_native_stack",
+            "deeply_nested_for_calls_use_bounded_native_stack",
         ])
         .env(CHILD, "1")
         .output()
@@ -1040,6 +1045,11 @@ fn deeply_nested_for_calls_use_bounded_native_stack() {
         output.status.success(),
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 
@@ -1172,6 +1182,11 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]
@@ -1221,6 +1236,11 @@ fn deeply_nested_resumed_if_calls_use_bounded_native_stack() {
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]
@@ -1266,6 +1286,11 @@ fn deeply_nested_if_calls_use_bounded_native_stack() {
         output.status.success(),
         "child failed: {}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 
