@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid materializing entire PowerShell strings for UTF-16 indexing.
 - Prevent directory creation from shadowing virtual POSIX symbolic links.
 - Model basic Bash `readlink` for virtual POSIX symbolic links.
 - Preserve live and deleted POSIX symbolic-link evidence in detector reports.
