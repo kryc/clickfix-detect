@@ -8213,6 +8213,67 @@ fn cooperative_bash_function_body_yields_between_pipelines() {
 }
 
 #[test]
+fn cooperative_bash_input_redirected_compounds_yield_between_pipelines() {
+    for compound in [
+        "for x in one; do printf A >> /tmp/compound-order; printf B >> /tmp/compound-order; done",
+        "if true; then printf A >> /tmp/compound-order; printf B >> /tmp/compound-order; fi",
+        "case x in x) printf A >> /tmp/compound-order; printf B >> /tmp/compound-order;; esac",
+        "while read -r value; do printf A >> /tmp/compound-order; printf B >> /tmp/compound-order; done",
+        "for ((i=0; i<1; i++)); do printf A >> /tmp/compound-order; printf B >> /tmp/compound-order; done",
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .process_intent(scheduled_bash(&format!("{compound} <<< one")))
+            .unwrap();
+        let mut saw_first = false;
+        let mut complete = false;
+        for _ in 0..32 {
+            let slice = runbox.run_next_process_slice().unwrap().unwrap();
+            if runbox.host().virtual_file("/tmp/compound-order") == Some(&b"A"[..]) {
+                saw_first = true;
+                assert!(slice.result.is_none(), "{compound}");
+            }
+            if slice.result.is_some() {
+                complete = true;
+                break;
+            }
+        }
+        assert!(saw_first && complete, "{compound}");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/compound-order"),
+            Some(&b"AB"[..]),
+            "{compound}"
+        );
+    }
+}
+
+#[test]
+fn cooperative_bash_input_redirected_compound_waits_for_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "for x in one; do false & wait \"$!\"; read -r value; echo \"$value:$?\"; done <<< hello",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    for _ in 0..32 {
+        let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+            break;
+        };
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"hello:0\n");
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .any(|process| process.parent == Some(parent)));
+}
+
+#[test]
 fn cooperative_bash_input_redirected_groups_yield_and_restore_stdin() {
     for (open, close) in [("{", "}"), ("(", ")")] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

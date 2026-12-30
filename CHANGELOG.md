@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Cooperatively schedule Bash loops and `if`/`case` statements with input redirection.
 - Cooperatively schedule Bash brace and subshell groups with input redirection.
 - Cooperatively schedule Bash functions with input redirection.
 - Cooperatively schedule Bash function calls with assignment prefixes.

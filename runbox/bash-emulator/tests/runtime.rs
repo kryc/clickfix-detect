@@ -10,6 +10,11 @@ fn cooperative_input_redirected_groups_match_direct_execution() {
         "(read -r value; echo \"$value\") <<< redirected; read -r value; echo \"$value\"",
         "! { echo wrong; } < /tmp/missing-group-input; echo \"status:$?\"",
         "value=outer; (value=inner; echo \"$value\") <<< ignored; echo \"$value\"",
+        "for x in a b; do read -r value; echo \"$x:$value\"; done <<< hello; echo done",
+        "if read -r value; then echo \"$value\"; fi <<< hello; echo done",
+        "case x in x) read -r value; echo \"$value\";; esac <<< hello; echo done",
+        "while read -r value; do echo \"$value\"; done <<< hello; echo done",
+        "for ((i=0; i<1; i++)); do read -r value; echo \"$value\"; done <<< hello",
     ] {
         let mut direct_host = VirtualHost::linux(AnalysisLimits::default());
         let mut direct = BashEmulator::new();

@@ -121,7 +121,7 @@ enum Repetition {
     Arithmetic(ArithmeticRepetition),
     If(IfContinuation),
     Function(FunctionContinuation),
-    InputGroup(SavedInput),
+    InputCompound(SavedInput),
 }
 
 #[derive(Debug)]
@@ -366,10 +366,9 @@ impl BashExecution {
     /// Run at most one pipeline, returning a result when complete.
     ///
     /// With cooperative background enabled, standalone brace and subshell
-    /// groups without output redirection, unredirected loops and `if`/`case`
-    /// statements, and literal function calls without output redirection can
-    /// yield within their bodies. Other compound commands and individual
-    /// pipeline stages still run to completion.
+    /// groups, loops, `if`/`case` statements, and literal function calls
+    /// without output redirection can yield within their bodies. Other compound
+    /// commands and individual pipeline stages still run to completion.
     ///
     /// # Errors
     ///
@@ -594,7 +593,7 @@ impl BashExecution {
                     child.pipe_causes = function.pipe_causes;
                     function.previous_input.restore(&mut child);
                 }
-                Some(Repetition::InputGroup(input)) => input.restore(&mut child),
+                Some(Repetition::InputCompound(input)) => input.restore(&mut child),
                 _ => {}
             }
             if group.subshell {

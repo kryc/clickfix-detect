@@ -327,9 +327,9 @@ directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield
 between top-level pipelines. Callers must preserve one host execution scope
 across all steps. With cooperative background enabled, standalone brace and
-subshell groups without output redirection, unredirected loops and `if`/`case`
-statements, and literal function calls without output redirection also yield
-between their pipelines, including when negated. Functions named like
+subshell groups, loops and `if`/`case` statements without output redirection,
+and literal function calls without output redirection also yield between their
+pipelines, including when negated. Functions named like
 declaration builtins retain declaration-style assignment argument expansion,
 and calls can include assignment prefixes and input redirection.
 Subshell groups do not yet receive separate process records. Other compound
@@ -1110,9 +1110,9 @@ Runbox snapshots include the process records and their current lifecycle states.
 Hosts can dispatch one queued process at a time with `run_next_process`.
 Alternatively, `run_next_process_slice` cooperatively interleaves queued Bash
 commands, virtual script files, and stdin scripts between top-level pipelines
-and within standalone brace and subshell groups without output redirection,
-unredirected loops and `if`/`case` statements, and literal function calls
-without output redirection, returning their completed byte streams and status.
+and within standalone brace and subshell groups, loops, `if`/`case`
+statements, and literal function calls without output redirection, returning
+their completed byte streams and status.
 Other process models, other Bash compound commands, and individual pipeline
 stages remain synchronous.
 Each suspended process retains
