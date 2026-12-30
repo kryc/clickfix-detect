@@ -132,6 +132,7 @@ impl Runbox {
     }
 
     pub fn host_mut(&mut self) -> &mut VirtualHost {
+        self.scheduler.mark_scopes_dirty();
         &mut self.host
     }
 
@@ -161,6 +162,7 @@ impl Runbox {
     /// Returns an error when a queued child emulator reaches a host resource
     /// limit or cannot complete its modeled execution.
     pub fn drain_pending_processes(&mut self) -> Result<(), RunboxError> {
+        self.scheduler.retain_queued_scopes(&self.host);
         if self.scheduler.is_active() {
             while self.run_next_process_slice()?.is_some() {}
             return Ok(());
@@ -177,6 +179,7 @@ impl Runbox {
     ///
     /// Returns an error when dispatch reaches a host resource limit.
     pub fn run_next_process(&mut self) -> Result<bool, RunboxError> {
+        self.scheduler.retain_queued_scopes(&self.host);
         if self.scheduler.is_active() {
             while let Some(slice) = self.run_next_process_slice()? {
                 if slice.result.is_some() {
@@ -202,8 +205,10 @@ impl Runbox {
     /// # Errors
     ///
     /// Returns an error when a nested emulator fails or a configured host
-    /// resource limit rejects an operation.
+    /// resource limit rejects an operation, or when suspended processes or
+    /// queued children from a previous execution need to be dispatched first.
     pub fn emulate(&mut self, input: RunboxInput) -> Result<RunboxResult, RunboxError> {
+        self.scheduler.retain_queued_scopes(&self.host);
         if self.scheduler.is_active() {
             return Err(RunboxError::SchedulerBusy);
         }
@@ -335,6 +340,7 @@ impl Runbox {
 
     fn dispatch_next_process(&mut self) -> Result<bool, RunboxError> {
         if let Some((id, intent)) = self.host.pop_scheduled_process() {
+            self.scheduler.forget_pending_scope(id);
             let started = self.host.begin_process(id);
             debug_assert!(started);
             self.process_frames.push(ProcessResult::default());

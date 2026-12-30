@@ -160,7 +160,7 @@ impl Runbox {
             .chain(args.iter().map(|argument| quote_argument(argument)))
             .collect::<Vec<_>>()
             .join(" ");
-        self.host.process_intent(ProcessIntent {
+        self.process_intent(ProcessIntent {
             program: program.into(),
             args,
             command_line,
@@ -702,14 +702,19 @@ impl Host for Runbox {
     }
 
     fn process_intent(&mut self, intent: ProcessIntent) -> Result<(), HostError> {
-        self.host.process_intent(intent)
+        self.spawn_process(intent).map(|_| ())
     }
 
     fn spawn_process(
         &mut self,
         intent: ProcessIntent,
     ) -> Result<Option<emulator_core::ProcessId>, HostError> {
-        self.host.spawn_process(intent)
+        let scope = self.host.capture_execution_scope();
+        let id = self.host.spawn_process(intent)?;
+        if let (Some(id), Some(scope)) = (id, scope) {
+            self.scheduler.remember_pending_scope(id, scope);
+        }
+        Ok(id)
     }
 
     fn spawn_task(

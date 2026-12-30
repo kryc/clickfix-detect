@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use bash_emulator::{BashEmulator, BashExecution, BashResult};
 use emulator_core::memory::MemoryReservation;
@@ -22,6 +22,8 @@ pub struct ProcessSlice {
 #[derive(Debug, Default)]
 pub(crate) struct Scheduler {
     suspended: VecDeque<SuspendedProcess>,
+    pending_scopes: BTreeMap<ProcessId, SuspendedExecution>,
+    scopes_dirty: bool,
     prefer_pending: bool,
 }
 
@@ -68,7 +70,27 @@ enum Outcome {
 
 impl Scheduler {
     pub(crate) fn is_active(&self) -> bool {
-        !self.suspended.is_empty()
+        !self.suspended.is_empty() || !self.pending_scopes.is_empty()
+    }
+
+    pub(crate) fn retain_queued_scopes(&mut self, host: &emulator_core::VirtualHost) {
+        if self.scopes_dirty {
+            self.pending_scopes
+                .retain(|id, _| host.process_state(*id) == Some(ProcessState::Queued));
+            self.scopes_dirty = false;
+        }
+    }
+
+    pub(crate) fn mark_scopes_dirty(&mut self) {
+        self.scopes_dirty = true;
+    }
+
+    pub(crate) fn remember_pending_scope(&mut self, id: ProcessId, scope: SuspendedExecution) {
+        self.pending_scopes.insert(id, scope);
+    }
+
+    pub(crate) fn forget_pending_scope(&mut self, id: ProcessId) {
+        self.pending_scopes.remove(&id);
     }
 }
 
@@ -249,6 +271,7 @@ impl Runbox {
         if self.host.execution_context_active() {
             return Err(RunboxError::SchedulerBusy);
         }
+        self.scheduler.retain_queued_scopes(&self.host);
 
         let pending = if self.scheduler.prefer_pending || self.scheduler.suspended.is_empty() {
             self.host.pop_scheduled_process()
@@ -257,7 +280,18 @@ impl Runbox {
         };
         let (id, intent, outcome) = if let Some((id, intent)) = pending {
             self.scheduler.prefer_pending = self.scheduler.suspended.is_empty();
-            self.host.begin_execution();
+            if let Some(scope) = self.scheduler.pending_scopes.remove(&id) {
+                if self.host.resume_execution_scope(scope).is_err() {
+                    self.host.begin_execution();
+                    if self.host.begin_process(id) {
+                        self.host.finish_process(id, None);
+                    }
+                    self.host.end_execution();
+                    return Err(RunboxError::SchedulerState);
+                }
+            } else {
+                self.host.begin_execution();
+            }
             if !self.host.begin_process(id) {
                 self.host.end_execution();
                 return Err(RunboxError::SchedulerState);

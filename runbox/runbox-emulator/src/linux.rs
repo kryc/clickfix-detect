@@ -311,7 +311,7 @@ impl Runbox {
             self.record_urls(&script, &format!("{program} inline script"), intent.depth);
             for captures in SCRIPT_SHELL_RE.captures_iter(&script) {
                 let command = captures.get(1).map_or("", |capture| capture.as_str());
-                self.host.process_intent(ProcessIntent {
+                self.process_intent(ProcessIntent {
                     program: "bash".into(),
                     args: vec!["-c".into(), command.into()],
                     command_line: format!("bash -c {command:?}"),

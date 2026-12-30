@@ -79,7 +79,10 @@ independent process environments and execution budgets; interruption calls
 their cleanup hook. Runbox also invokes that hook when it cannot accept a task;
 other hosts may drop unsupported tasks without invoking it.
 `Host::spawn_process` returns an identifier when supported,
-allowing a task to observe child process state without blocking.
+allowing a task to observe child process state without blocking. Runbox-managed
+queued children retain their launch execution's step budget, including when
+spawned during nested synchronous execution. Dispatch or hand off remaining
+queued children before starting another Runbox submission.
 `Host::spawn_task` can launch cooperative children within an outermost Runbox
 execution, preserving process parentage and sharing the execution budget.
 The Bash scheduler still executes pipeline stages sequentially; these pipe

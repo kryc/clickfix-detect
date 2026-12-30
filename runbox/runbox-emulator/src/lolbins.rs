@@ -190,7 +190,7 @@ impl Runbox {
                     .unwrap_or_default();
                 if !program.is_empty() {
                     let args = nested.cloned().collect::<Vec<_>>();
-                    self.host.process_intent(ProcessIntent {
+                    self.process_intent(ProcessIntent {
                         program: program.clone(),
                         args: args.clone(),
                         command_line: std::iter::once(program.clone())

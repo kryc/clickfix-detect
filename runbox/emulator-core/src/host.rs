@@ -738,7 +738,8 @@ pub trait Host {
     /// Queue a process and return its identifier when the host tracks it.
     ///
     /// Hosts without process identifiers still queue the intent and return
-    /// `None`.
+    /// `None`. Runbox-managed queued children share their launch execution's
+    /// step budget when they are later dispatched by Runbox.
     ///
     /// # Errors
     ///

@@ -1573,6 +1573,7 @@ fn forked_execution_scopes_share_the_parent_budget() {
         .unwrap();
     host.begin_execution();
     assert!(host.fork_execution_scope().is_none());
+    let nested = host.capture_execution_scope().unwrap();
     host.end_execution();
     host.consume_step(Engine::Runbox, 0, "parent two").unwrap();
     let parent = host.suspend_execution_scope().unwrap();
@@ -1582,6 +1583,12 @@ fn forked_execution_scopes_share_the_parent_budget() {
     host.resume_execution_scope(parent).unwrap();
     assert!(matches!(
         host.consume_step(Engine::Runbox, 0, "parent over budget"),
+        Err(HostError::ExecutionStepLimit)
+    ));
+    host.end_execution();
+    host.resume_execution_scope(nested).unwrap();
+    assert!(matches!(
+        host.consume_step(Engine::Runbox, 0, "nested child over budget"),
         Err(HostError::ExecutionStepLimit)
     ));
     host.end_execution();

@@ -525,6 +525,149 @@ fn cooperative_child_spawn_obeys_process_budget() {
     assert!(runbox.run_next_process_slice().unwrap().is_none());
 }
 
+#[test]
+fn queued_child_shares_cooperative_parent_execution_budget() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_execution_steps: Some(2),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .schedule_task(intent("parent"), ParentTask { child: None })
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ExecutionStepLimit
+        ))
+    ));
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        ProcessState::Interrupted
+    );
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ExecutionStepLimit
+        ))
+    ));
+}
+
+struct LaunchAndFinish {
+    nested: bool,
+}
+
+impl CooperativeTask for LaunchAndFinish {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        if self.nested {
+            host.process_request(intent("spawn-bash"))?;
+        } else {
+            let mut child = intent("bash");
+            child.args = vec!["-c".into(), "echo child".into()];
+            host.process_intent(child)?;
+        }
+        Ok(Some(ProcessResult::default()))
+    }
+}
+
+struct SpawnBash;
+
+impl CommandHandler for SpawnBash {
+    fn execute(
+        &self,
+        _intent: &ProcessIntent,
+        host: &mut dyn Host,
+    ) -> Result<ProcessResult, HostError> {
+        let mut child = intent("bash");
+        child.args = vec!["-c".into(), "echo child".into()];
+        host.spawn_process(child)?;
+        Ok(ProcessResult::default())
+    }
+}
+
+#[test]
+fn queued_children_retain_parent_budget_after_parent_exits() {
+    for nested in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_execution_steps: Some(2),
+            ..AnalysisLimits::default()
+        });
+        runbox.register_command("spawn-bash", SpawnBash);
+        runbox
+            .schedule_task(intent("parent"), LaunchAndFinish { nested })
+            .unwrap();
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_some());
+        assert!(matches!(
+            runbox.run_next_process(),
+            Err(runbox_emulator::RunboxError::Host(
+                HostError::ExecutionStepLimit
+            ))
+        ));
+        assert_eq!(
+            runbox.host().processes().last().unwrap().state,
+            ProcessState::Interrupted
+        );
+    }
+}
+
+#[test]
+fn handing_off_queued_child_does_not_leave_scheduler_busy() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .schedule_task(intent("parent"), LaunchAndFinish { nested: false })
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_some());
+    assert_eq!(runbox.host_mut().take_process_intents().len(), 1);
+    assert!(runbox
+        .emulate(runbox_emulator::RunboxInput::LinuxShellScript(
+            "echo independent".into()
+        ))
+        .is_ok());
+}
+
+#[test]
+fn independently_queued_process_keeps_its_own_execution_budget() {
+    struct Complete;
+    impl CooperativeTask for Complete {
+        fn step(&mut self, _host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+            Ok(Some(ProcessResult::default()))
+        }
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_execution_steps: Some(3),
+        ..AnalysisLimits::default()
+    });
+    runbox.schedule_task(intent("parent"), Complete).unwrap();
+    let mut child = intent("bash");
+    child.args = vec!["-c".into(), "echo independent".into()];
+    runbox.process_intent(child).unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_some());
+    let child = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(child.result.unwrap().stdout, b"independent\n");
+    assert_eq!(runbox.host().processes()[1].state, ProcessState::Exited(0));
+}
+
 struct FileConsumer {
     pipe: PipeReader,
     output: Vec<u8>,

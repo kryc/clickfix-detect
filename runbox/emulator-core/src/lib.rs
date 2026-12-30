@@ -405,7 +405,19 @@ impl VirtualHost {
     /// Returns `None` unless exactly one outer execution scope is active.
     #[must_use]
     pub fn fork_execution_scope(&self) -> Option<SuspendedExecution> {
-        (self.execution_depth == 1).then(|| SuspendedExecution {
+        (self.execution_depth == 1)
+            .then(|| self.capture_execution_scope())
+            .flatten()
+    }
+
+    /// Capture the active execution budget for a queued child process.
+    ///
+    /// Unlike [`Self::fork_execution_scope`], this also works within a nested
+    /// synchronous execution. The child can resume only after the active
+    /// execution has yielded or completed.
+    #[must_use]
+    pub fn capture_execution_scope(&self) -> Option<SuspendedExecution> {
+        (self.execution_depth > 0).then(|| SuspendedExecution {
             identity: Arc::clone(&self.execution_identity.0),
             steps: Arc::clone(&self.execution_steps.0),
         })
