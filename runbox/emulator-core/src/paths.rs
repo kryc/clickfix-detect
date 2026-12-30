@@ -95,6 +95,9 @@ fn normalize_unc_path(normalized: String) -> String {
         return normalized;
     }
     let remaining: Vec<_> = components.collect();
+    if remaining.as_slice() == [""] {
+        return normalized[..normalized.len() - 1].to_owned();
+    }
     if !remaining.iter().any(|part| matches!(*part, "." | "..")) {
         return normalized;
     }
@@ -109,11 +112,11 @@ fn normalize_unc_path(normalized: String) -> String {
         }
     }
     let mut result = format!("\\\\{server}\\{share}");
-    for part in parts {
+    for part in &parts {
         result.push('\\');
         result.push_str(part);
     }
-    if normalized.ends_with('\\') {
+    if !parts.is_empty() && normalized.ends_with('\\') {
         result.push('\\');
     }
     result

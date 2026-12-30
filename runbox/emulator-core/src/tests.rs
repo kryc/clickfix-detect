@@ -2191,6 +2191,21 @@ fn windows_unc_paths_preserve_share_roots_and_are_distinct_from_rooted_paths() {
 }
 
 #[test]
+fn windows_unc_share_root_accepts_a_trailing_separator() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"\\Server\Share").unwrap();
+
+    assert_eq!(
+        host.virtual_directory_display_path(r"\\server\share\"),
+        Some(r"\\Server\Share")
+    );
+    assert_eq!(
+        normalize_windows_path(r"\\server\share\folder\..\"),
+        r"\\server\share"
+    );
+}
+
+#[test]
 fn windows_paths_preserve_creation_case_and_parent_spelling() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"C:\MiXeD\Sub").unwrap();
