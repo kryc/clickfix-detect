@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid rebuilding all prior Bash output for each newline-terminated append.
 - Reject missing traversed POSIX parents in legacy virtual file move completion.
 - Move virtual file move implementation into a focused core module.
 - Prevent PowerShell copy and move from skipping missing POSIX parents.

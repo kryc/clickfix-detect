@@ -2,6 +2,41 @@ use super::{
     bytes_to_lines, lines_to_bytes, BashError, CommandOutput, Engine, Host, HostError, InputStream,
 };
 
+fn append_stream(
+    lines: &mut Vec<String>,
+    raw: &mut Option<Vec<u8>>,
+    normalized: &mut bool,
+    other_lines: &mut Vec<String>,
+    other_raw: &mut Option<Vec<u8>>,
+) {
+    if raw.is_none() && other_raw.is_none() {
+        lines.append(other_lines);
+        *normalized = false;
+        return;
+    }
+
+    let had_raw = raw.is_some();
+    let mut bytes = raw.take().unwrap_or_else(|| lines_to_bytes(lines));
+    if !had_raw || !*normalized {
+        *lines = bytes_to_lines(&bytes);
+    }
+    let start = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1);
+    if start < bytes.len() {
+        lines.pop();
+    }
+    let appended = other_raw
+        .take()
+        .unwrap_or_else(|| lines_to_bytes(other_lines));
+    other_lines.clear();
+    bytes.extend_from_slice(&appended);
+    lines.extend(bytes_to_lines(&bytes[start..]));
+    *raw = Some(bytes);
+    *normalized = true;
+}
+
 impl CommandOutput {
     pub(super) fn pipeline_input_len(&self) -> Option<usize> {
         self.raw_stdout.as_ref().map(Vec::len).or_else(|| {
@@ -9,12 +44,6 @@ impl CommandOutput {
                 length.checked_add(line.len())?.checked_add(1)
             })
         })
-    }
-
-    pub(crate) fn stdout_bytes(&self) -> Vec<u8> {
-        self.raw_stdout
-            .clone()
-            .unwrap_or_else(|| lines_to_bytes(&self.stdout))
     }
 
     pub(super) fn take_pipeline_input(
@@ -53,35 +82,106 @@ impl CommandOutput {
     /// Append another command's stdout, keeping exact bytes when either side
     /// has them.
     pub(crate) fn append_stdout(&mut self, other: &mut CommandOutput) {
-        if self.raw_stdout.is_none() && other.raw_stdout.is_none() {
-            self.stdout.append(&mut other.stdout);
-            return;
-        }
-        let mut bytes = self.stdout_bytes();
-        bytes.extend(other.stdout_bytes());
-        other.stdout.clear();
-        other.raw_stdout = None;
-        self.stdout = bytes_to_lines(&bytes);
-        self.raw_stdout = Some(bytes);
+        append_stream(
+            &mut self.stdout,
+            &mut self.raw_stdout,
+            &mut self.stdout_normalized,
+            &mut other.stdout,
+            &mut other.raw_stdout,
+        );
     }
 
     pub(crate) fn append_stderr(&mut self, other: &mut CommandOutput) {
-        if self.raw_stderr.is_none() && other.raw_stderr.is_none() {
-            self.stderr.append(&mut other.stderr);
-            return;
-        }
-        let mut bytes = self
-            .raw_stderr
-            .take()
-            .unwrap_or_else(|| lines_to_bytes(&self.stderr));
-        bytes.extend(
-            other
-                .raw_stderr
-                .take()
-                .unwrap_or_else(|| lines_to_bytes(&other.stderr)),
+        append_stream(
+            &mut self.stderr,
+            &mut self.raw_stderr,
+            &mut self.stderr_normalized,
+            &mut other.stderr,
+            &mut other.raw_stderr,
         );
-        other.stderr.clear();
-        self.stderr = bytes_to_lines(&bytes);
-        self.raw_stderr = Some(bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn old_append(
+        lines: &mut Vec<String>,
+        raw: &mut Option<Vec<u8>>,
+        other_lines: &mut Vec<String>,
+        other_raw: &mut Option<Vec<u8>>,
+    ) {
+        if raw.is_none() && other_raw.is_none() {
+            lines.append(other_lines);
+        } else {
+            let mut bytes = raw.clone().unwrap_or_else(|| lines_to_bytes(lines));
+            bytes.extend(
+                other_raw
+                    .take()
+                    .unwrap_or_else(|| lines_to_bytes(other_lines)),
+            );
+            other_lines.clear();
+            *lines = bytes_to_lines(&bytes);
+            *raw = Some(bytes);
+        }
+    }
+
+    #[test]
+    fn stream_appends_preserve_binary_and_line_boundaries() {
+        let chunks: &[(&[&str], Option<&[u8]>)] = &[
+            (&[], None),
+            (&[""], None),
+            (&["line\r"], None),
+            (&[], Some(b"")),
+            (&["incorrect"], Some(b"a\r")),
+            (&[], Some(b"\n")),
+            (&[], Some(b"\xf0\x9f")),
+            (&[], Some(b"\x98\x80\n")),
+            (&[], Some(b"a\nb\xff")),
+            (&[], Some(b"\x80\r\n")),
+        ];
+        for &(initial_lines, initial_raw) in chunks {
+            for &(first_lines, first_raw) in chunks {
+                for &(second_lines, second_raw) in chunks {
+                    let mut output = CommandOutput {
+                        stdout: initial_lines.iter().map(|line| (*line).into()).collect(),
+                        raw_stdout: initial_raw.map(<[u8]>::to_vec),
+                        stderr: initial_lines.iter().map(|line| (*line).into()).collect(),
+                        raw_stderr: initial_raw.map(<[u8]>::to_vec),
+                        ..CommandOutput::default()
+                    };
+                    let mut expected = output.clone();
+                    for (lines, raw) in [(first_lines, first_raw), (second_lines, second_raw)] {
+                        let mut next = CommandOutput {
+                            stdout: lines.iter().map(|line| (*line).into()).collect(),
+                            raw_stdout: raw.map(<[u8]>::to_vec),
+                            stderr: lines.iter().map(|line| (*line).into()).collect(),
+                            raw_stderr: raw.map(<[u8]>::to_vec),
+                            ..CommandOutput::default()
+                        };
+                        let mut old_next = next.clone();
+                        output.append_stdout(&mut next);
+                        output.append_stderr(&mut next);
+                        old_append(
+                            &mut expected.stdout,
+                            &mut expected.raw_stdout,
+                            &mut old_next.stdout,
+                            &mut old_next.raw_stdout,
+                        );
+                        old_append(
+                            &mut expected.stderr,
+                            &mut expected.raw_stderr,
+                            &mut old_next.stderr,
+                            &mut old_next.raw_stderr,
+                        );
+                        assert_eq!(output.stdout, expected.stdout);
+                        assert_eq!(output.raw_stdout, expected.raw_stdout);
+                        assert_eq!(output.stderr, expected.stderr);
+                        assert_eq!(output.raw_stderr, expected.raw_stderr);
+                    }
+                }
+            }
+        }
     }
 }

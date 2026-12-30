@@ -289,8 +289,10 @@ pub struct BashBackground {
 pub(crate) struct CommandOutput {
     pub stdout: Vec<String>,
     pub raw_stdout: Option<Vec<u8>>,
+    stdout_normalized: bool,
     pub stderr: Vec<String>,
     pub raw_stderr: Option<Vec<u8>>,
+    stderr_normalized: bool,
     pub code: i32,
     pub causes: Vec<CausalEntity>,
 }
@@ -1176,6 +1178,7 @@ impl BashEmulator {
                     raw_stderr: Some(result.stderr),
                     code: result.exit_code,
                     causes: result.causes,
+                    ..CommandOutput::default()
                 })
             }
             None => Ok(CommandOutput {
