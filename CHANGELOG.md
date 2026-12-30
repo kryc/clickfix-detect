@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Report macOS xattr as unsupported rather than falsely reporting success.
 - Prevent PowerShell unary negation overflow and promote signed minimum values.
 - Preserve precision and overflow promotion for exact PowerShell integer division.
 - Round exact PowerShell integer arithmetic results when promoting overflow to floating point.

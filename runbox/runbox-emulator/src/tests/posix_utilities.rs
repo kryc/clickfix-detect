@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"data")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec![
+                "-w".into(),
+                "user.example".into(),
+                "value".into(),
+                "/tmp/file".into(),
+            ],
+            command_line: "xattr -w user.example value /tmp/file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_ne!(result.exit_code, 0);
+        assert!(result
+            .stderr_lines()
+            .iter()
+            .any(|line| line.contains("not modeled")));
+        assert!(runbox.host().snapshot().unsupported_operations > 0);
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/file"),
+            Some(b"data".as_slice())
+        );
+    }
+}
+
+#[test]
 fn posix_utilities_distinguish_unreadable_file_operands() {
     for (mut runbox, program) in [
         (Runbox::new_linux(AnalysisLimits::default()), "base64"),

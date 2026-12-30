@@ -35,6 +35,12 @@ impl Runbox {
                     )
                     .with_data("arguments", intent.args.join(" ")),
                 );
+                if program == "xattr" {
+                    self.unsupported_executable(
+                        intent.depth,
+                        "xattr: extended attributes are not modeled",
+                    );
+                }
             }
             _ => return Ok(false),
         }
