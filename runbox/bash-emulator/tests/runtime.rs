@@ -4,6 +4,35 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn bash_here_input_buffers_share_the_memory_budget() {
+    for source in [
+        "{ read -r value; true; } <<< data",
+        "{ read -r value; true; } <<'EOF'\ndata\nEOF\n",
+    ] {
+        for limit in [4, 5] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            host.begin_execution();
+            let mut execution = BashEmulator::new()
+                .start_execution(source, "bash", &[] as &[&str], &mut host, 0)
+                .unwrap();
+            execution.enable_cooperative_background();
+            if limit == 4 {
+                assert!(execution.step(&mut host).is_err(), "{source}");
+            } else {
+                assert!(execution.step(&mut host).unwrap().is_none(), "{source}");
+                assert_eq!(host.memory_budget().unwrap().used(), 5, "{source}");
+                assert!(execution.step(&mut host).unwrap().is_some(), "{source}");
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0, "{source}");
+            host.end_execution();
+        }
+    }
+}
+
+#[test]
 fn suspended_bash_file_redirection_keeps_its_memory_reservation() {
     for (open, close) in [("{", "}"), ("(", ")")] {
         for cancel in [false, true] {

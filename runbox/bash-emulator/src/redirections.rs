@@ -72,8 +72,19 @@ impl BashEmulator {
                             continue;
                         };
                         let value = self.expand_word(document, target, host, depth)?;
-                        Some(RedirectInput::Bytes(InputStream::new(
-                            format!("{value}\n").into_bytes(),
+                        let length = value
+                            .len()
+                            .checked_add(1)
+                            .ok_or_else(|| Self::redirect_input_memory_error(host, depth))?;
+                        let reservation = Self::reserve_redirect_input(host, length, depth)?;
+                        let mut bytes = value.into_bytes();
+                        bytes
+                            .try_reserve_exact(1)
+                            .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+                        bytes.push(b'\n');
+                        Some(RedirectInput::Bytes(InputStream::with_reservation(
+                            bytes,
+                            reservation,
                         )))
                     }
                     RedirectKind::HereDoc => {
@@ -84,7 +95,11 @@ impl BashEmulator {
                         if here_doc.expand {
                             body = self.expand_text(&body, host, depth)?;
                         }
-                        Some(RedirectInput::Bytes(InputStream::new(body.into_bytes())))
+                        let reservation = Self::reserve_redirect_input(host, body.len(), depth)?;
+                        Some(RedirectInput::Bytes(InputStream::with_reservation(
+                            body.into_bytes(),
+                            reservation,
+                        )))
                     }
                     _ => None,
                 };
@@ -194,6 +209,17 @@ impl BashEmulator {
             "Bash redirected input memory limit reached",
         );
         HostError::MemoryLimit.into()
+    }
+
+    fn reserve_redirect_input(
+        host: &mut dyn Host,
+        length: usize,
+        depth: usize,
+    ) -> Result<Option<emulator_core::memory::MemoryReservation>, BashError> {
+        host.memory_budget()
+            .map(|budget| budget.reserve(length))
+            .transpose()
+            .map_err(|_| Self::redirect_input_memory_error(host, depth))
     }
 
     fn open_input_redirection(
