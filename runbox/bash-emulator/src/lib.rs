@@ -121,6 +121,7 @@ enum Repetition {
     Arithmetic(ArithmeticRepetition),
     If(IfContinuation),
     Function(FunctionContinuation),
+    InputGroup(SavedInput),
 }
 
 #[derive(Debug)]
@@ -165,16 +166,16 @@ struct FunctionContinuation {
     positional: Vec<String>,
     flow: FlowControl,
     pipe_causes: Vec<CausalEntity>,
-    previous_input: SavedFunctionInput,
+    previous_input: SavedInput,
 }
 
 #[derive(Debug)]
-enum SavedFunctionInput {
+enum SavedInput {
     Inherited,
     Redirected(Option<InputStream>),
 }
 
-impl SavedFunctionInput {
+impl SavedInput {
     fn restore(self, emulator: &mut BashEmulator) {
         if let Self::Redirected(input) = self {
             emulator.stdin = input;
@@ -364,11 +365,11 @@ impl BashExecution {
 
     /// Run at most one pipeline, returning a result when complete.
     ///
-    /// With cooperative background enabled, unredirected standalone brace
-    /// groups, subshell groups, loops, `if`/`case` statements, and literal
-    /// function calls without output redirection (including assignment prefixes
-    /// and input redirection) can yield within their bodies. Other compound
-    /// commands and individual pipeline stages still run to completion.
+    /// With cooperative background enabled, standalone brace and subshell
+    /// groups without output redirection, unredirected loops and `if`/`case`
+    /// statements, and literal function calls without output redirection can
+    /// yield within their bodies. Other compound commands and individual
+    /// pipeline stages still run to completion.
     ///
     /// # Errors
     ///
@@ -586,11 +587,15 @@ impl BashExecution {
     pub fn into_emulator(mut self) -> BashEmulator {
         if let Some(group) = self.group.take() {
             let mut child = group.execution.into_emulator();
-            if let Some(Repetition::Function(function)) = group.repetition {
-                child.runtime.positional = function.positional;
-                child.runtime.flow = function.flow;
-                child.pipe_causes = function.pipe_causes;
-                function.previous_input.restore(&mut child);
+            match group.repetition {
+                Some(Repetition::Function(function)) => {
+                    child.runtime.positional = function.positional;
+                    child.runtime.flow = function.flow;
+                    child.pipe_causes = function.pipe_causes;
+                    function.previous_input.restore(&mut child);
+                }
+                Some(Repetition::InputGroup(input)) => input.restore(&mut child),
+                _ => {}
             }
             if group.subshell {
                 self.emulator.stdin = child.stdin;

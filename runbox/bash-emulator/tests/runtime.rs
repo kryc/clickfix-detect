@@ -4,6 +4,60 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn cooperative_input_redirected_groups_match_direct_execution() {
+    for source in [
+        "{ read -r value; echo \"$value\"; } <<< 'hello world'; read -r value; echo \"$value\"",
+        "(read -r value; echo \"$value\") <<< redirected; read -r value; echo \"$value\"",
+        "! { echo wrong; } < /tmp/missing-group-input; echo \"status:$?\"",
+        "value=outer; (value=inner; echo \"$value\") <<< ignored; echo \"$value\"",
+    ] {
+        let mut direct_host = VirtualHost::linux(AnalysisLimits::default());
+        let mut direct = BashEmulator::new();
+        direct.set_stdin(b"original\n".to_vec());
+        let expected = direct.emulate(source, &mut direct_host, 0).unwrap();
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        let mut emulator = BashEmulator::new();
+        emulator.set_stdin(b"original\n".to_vec());
+        host.begin_execution();
+        let mut execution = emulator
+            .start_execution(source, "bash", &[] as &[&str], &mut host, 0)
+            .unwrap();
+        execution.enable_cooperative_background();
+        let actual = loop {
+            if let Some(result) = execution.step(&mut host).unwrap() {
+                break result;
+            }
+        };
+        host.end_execution();
+        assert_eq!(actual, expected, "{source}");
+    }
+}
+
+#[test]
+fn abandoning_input_redirected_groups_restores_inherited_stdin() {
+    for source in [
+        "{ read -r value; echo later; } <<< redirected",
+        "(read -r value; echo later) <<< redirected",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.begin_execution();
+        let mut emulator = BashEmulator::new();
+        emulator.set_stdin(b"original\n".to_vec());
+        let mut execution = emulator
+            .start_execution(source, "bash", &[] as &[&str], &mut host, 0)
+            .unwrap();
+        execution.enable_cooperative_background();
+        assert!(execution.step(&mut host).unwrap().is_none());
+        let mut emulator = execution.into_emulator();
+        let result = emulator
+            .emulate("read -r value; echo \"$value\"", &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["original"], "{source}");
+        host.end_execution();
+    }
+}
+
+#[test]
 fn cooperative_functions_match_direct_execution_and_keep_defining_source() {
     let definition = "inner() { echo \"inner:$1\"; return 3; }; \
         outer() { echo \"before:$1\"; inner nested; echo \"after:$1:$?\"; return 7; }";

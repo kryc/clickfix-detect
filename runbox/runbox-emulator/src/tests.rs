@@ -8213,6 +8213,39 @@ fn cooperative_bash_function_body_yields_between_pipelines() {
 }
 
 #[test]
+fn cooperative_bash_input_redirected_groups_yield_and_restore_stdin() {
+    for (open, close) in [("{", "}"), ("(", ")")] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/group-input", b"redirected\n")
+            .unwrap();
+        let mut intent = scheduled_bash(&format!(
+            "{open} read -r value; printf \"$value\" >> /tmp/group-order; {close} < /tmp/group-input; read -r value; echo \"$value\""
+        ));
+        intent.stdin = b"original\n".to_vec();
+        runbox.process_intent(intent).unwrap();
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+        assert_eq!(runbox.host().virtual_file("/tmp/group-order"), None);
+        let result = loop {
+            if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                break result;
+            }
+        };
+        assert_eq!(result.stdout, b"original\n");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/group-order"),
+            Some(&b"redirected"[..])
+        );
+    }
+}
+
+#[test]
 fn cooperative_bash_function_with_input_redirection_yields_and_restores_stdin() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

@@ -1,8 +1,7 @@
 use super::{
     is_assignment_word, is_declaration_word, parse_assignment, ActiveGroup, BashEmulator,
     BashError, BashExecution, BashFunction, Command, Engine, EventKind, FlowControl,
-    FunctionContinuation, Host, ListItem, Repetition, SavedFunctionInput, SimpleCommand,
-    TraceEvent,
+    FunctionContinuation, Host, ListItem, Repetition, SavedInput, SimpleCommand, TraceEvent,
 };
 
 impl BashExecution {
@@ -91,8 +90,8 @@ impl BashExecution {
                     return Err(error);
                 }
             };
-            let previous_input = redirected.map_or(SavedFunctionInput::Inherited, |input| {
-                SavedFunctionInput::Redirected(self.emulator.stdin.replace(input))
+            let previous_input = redirected.map_or(SavedInput::Inherited, |input| {
+                SavedInput::Redirected(self.emulator.stdin.replace(input))
             });
             host.emit(
                 TraceEvent::new(
