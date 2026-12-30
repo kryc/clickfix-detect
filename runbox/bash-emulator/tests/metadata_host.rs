@@ -37,6 +37,7 @@ impl Host for HostWithoutMetadata {
     }
 
     forward_ref! {
+        fn check_analysis_limit(&self,) -> Result<(), HostError>;
         fn memory_budget(&self,) -> Option<&emulator_core::memory::MemoryBudget>;
         fn directory_exists(&self, path: &str) -> bool;
         fn can_search_path(&self, path: &str) -> bool;
@@ -83,6 +84,23 @@ impl Host for HostWithoutMetadata {
         ARTIFACT_MEMORY.with(|used| used.set(self.0.memory_budget().unwrap().used()));
         self.0.add_artifact(kind, name, media_type, bytes, depth)
     }
+}
+
+#[test]
+fn default_directory_move_honors_evidence_exhaustion() {
+    let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 1,
+        ..AnalysisLimits::default()
+    }));
+    host.add_artifact(ArtifactKind::DecodedText, "item", "text/plain", b"x", 0);
+    assert!(matches!(
+        host.check_analysis_limit(),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert!(matches!(
+        host.move_directory("/tmp/a", "/tmp/b", Engine::Bash, 0),
+        Err(HostError::EvidenceLimit)
+    ));
 }
 
 #[test]

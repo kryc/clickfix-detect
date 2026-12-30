@@ -86,6 +86,7 @@ directory streams before removing their source; this is not atomic and needs
 temporary capacity, unlike a same-volume native directory rename. The exception
 is a case-only Windows directory rename, which updates spelling in place without
 copying contents. `Host::move_directory` currently supports only same-entry moves.
+Its default implementation reports evidence exhaustion before unsupported operations.
 Directory moves
 include their contents without requiring `-Recurse` and reject an existing
 destination entry rather than merging or replacing it. Symbolic links move as

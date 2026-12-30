@@ -515,6 +515,7 @@ pub trait Host: AsDynHost {
         _engine: Engine,
         _depth: usize,
     ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
         Err(HostError::UnsupportedOperation)
     }
 
