@@ -275,11 +275,103 @@ fn moves_refuse_symbolic_link_entries_without_replacing_or_orphaning_them() {
         Err(HostError::AlreadyExists)
     ));
     assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/missing"));
-    assert!(!host
-        .move_file("/tmp/link", "/tmp/moved", Engine::Runbox, 0)
-        .unwrap());
+    assert!(matches!(
+        host.move_file("/tmp/link", "/tmp/source", Engine::Runbox, 0),
+        Err(HostError::AlreadyExists)
+    ));
     assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/missing"));
-    assert!(host.symbolic_link_target("/tmp/moved").is_none());
+    assert_eq!(host.virtual_file("/tmp/source"), Some(b"data".as_slice()));
+}
+
+#[test]
+fn move_symbolic_link_preserves_target_and_resource_accounting() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/from").unwrap();
+    host.add_virtual_directory("/tmp/to").unwrap();
+    host.create_symbolic_link("../missing", "/tmp/from/link")
+        .unwrap();
+    host.create_symbolic_link("/tmp/from", "/tmp/source-parent")
+        .unwrap();
+    host.create_symbolic_link("/tmp/to", "/tmp/destination-parent")
+        .unwrap();
+    let bytes = host.retained_file_bytes;
+    let volume = host.volume_used_bytes;
+    let memory = host.memory_budget.used();
+    assert!(host
+        .move_file(
+            "/tmp/source-parent/link",
+            "/tmp/destination-parent/new",
+            Engine::Runbox,
+            0
+        )
+        .unwrap());
+    assert_eq!(host.symbolic_link_target("/tmp/to/new"), Some("../missing"));
+    assert!(host.symbolic_link_target("/tmp/from/link").is_none());
+    assert_eq!(host.retained_file_bytes, bytes);
+    assert_eq!(host.volume_used_bytes, volume);
+    assert_eq!(host.memory_budget.used(), memory);
+    assert!(host.deleted_symbolic_links().is_empty());
+}
+
+#[test]
+fn move_symbolic_link_checks_destinations_and_permissions() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/locked").unwrap();
+    host.add_virtual_file("/tmp/file", b"data").unwrap();
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    host.create_symbolic_link("other", "/tmp/occupied").unwrap();
+    assert!(host
+        .move_file("/tmp/link", "/tmp/link", Engine::Runbox, 0)
+        .unwrap());
+    for destination in ["/tmp/file", "/tmp/occupied"] {
+        assert!(matches!(
+            host.move_file("/tmp/link", destination, Engine::Runbox, 0),
+            Err(HostError::AlreadyExists)
+        ));
+    }
+    assert!(matches!(
+        host.move_file("/tmp/link", "/tmp/locked", Engine::Runbox, 0),
+        Err(HostError::IsDirectory)
+    ));
+    assert!(!host
+        .move_file("/tmp/link", "/tmp/missing/new", Engine::Runbox, 0)
+        .unwrap());
+    assert!(!host
+        .move_file("/tmp/link", "/tmp/new/", Engine::Runbox, 0)
+        .unwrap());
+    host.set_virtual_directory_mode("/tmp/locked", 0o500)
+        .unwrap();
+    assert!(matches!(
+        host.move_file("/tmp/link", "/tmp/locked/new", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("missing"));
+    assert_eq!(host.symbolic_link_target("/tmp/occupied"), Some("other"));
+    assert_eq!(host.virtual_file("/tmp/file"), Some(b"data".as_slice()));
+}
+
+#[test]
+fn moved_relative_link_resolves_from_its_new_parent() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/from").unwrap();
+    host.add_virtual_directory("/tmp/deeper/to").unwrap();
+    host.add_virtual_file("/tmp/target", b"old").unwrap();
+    host.add_virtual_file("/tmp/deeper/target", b"new").unwrap();
+    host.create_symbolic_link("../target", "/tmp/from/link")
+        .unwrap();
+    assert_eq!(
+        host.try_read_file("/tmp/from/link", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert!(host
+        .move_file("/tmp/from/link", "/tmp/deeper/to/link", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.try_read_file("/tmp/deeper/to/link", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"new".to_vec())
+    );
 }
 
 #[test]

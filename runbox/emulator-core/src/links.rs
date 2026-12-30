@@ -526,7 +526,7 @@ impl VirtualHost {
         Ok(true)
     }
 
-    fn parent_directory_key(&self, path: &str) -> Option<String> {
+    pub(super) fn parent_directory_key(&self, path: &str) -> Option<String> {
         let separator = self.path_separator();
         let (parent, _) = path.rsplit_once(separator)?;
         if self.platform == HostPlatform::Windows && parent.ends_with(':') {

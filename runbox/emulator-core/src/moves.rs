@@ -6,6 +6,51 @@ use crate::{
 };
 
 impl VirtualHost {
+    fn move_symbolic_link_entry(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        if source == destination {
+            return Ok(true);
+        }
+        if self.directories.contains_key(destination) {
+            return Err(HostError::IsDirectory);
+        }
+        if self.is_file_path(destination) || self.symbolic_links.contains_key(destination) {
+            return Err(HostError::AlreadyExists);
+        }
+        if self
+            .parent_directory_key(destination)
+            .is_some_and(|parent| !self.directories.contains_key(&parent))
+        {
+            return Ok(false);
+        }
+        let target = self
+            .symbolic_links
+            .remove(source)
+            .expect("source link exists");
+        self.symbolic_link_index.remove(source);
+        self.symbolic_links.insert(destination.to_owned(), target);
+        self.symbolic_link_index.insert(destination);
+        self.mark_parent_directory_modified(source);
+        self.mark_parent_directory_modified(destination);
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileDelete,
+                format!("moved virtual symbolic link {source}"),
+            )
+            .with_data("found", "true")
+            .with_data("entry_type", "symbolic_link")
+            .with_data("destination", destination),
+        );
+        Ok(true)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn move_linked_entry(
         &mut self,
@@ -330,6 +375,12 @@ impl VirtualHost {
         }
         if self.move_permission_denied(source, destination) {
             return Err(HostError::AccessDenied);
+        }
+        if self.symbolic_links.contains_key(&source_key) {
+            if requested_destination.ends_with('/') {
+                return Ok(false);
+            }
+            return self.move_symbolic_link_entry(&source_key, &destination_key, engine, depth);
         }
         let Some(source_file) = self.file_at(&source_key) else {
             return Ok(false);

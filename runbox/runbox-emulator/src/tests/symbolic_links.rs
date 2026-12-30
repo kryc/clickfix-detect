@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn symbolic_link_moves_work_in_direct_and_scheduled_bash_processes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let script = "mkdir /tmp/to; ln -s ../missing /tmp/link; mv /tmp/link /tmp/to/new; readlink /tmp/to/new";
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), script.into()],
+            command_line: format!("bash -c {script}"),
+            origin: "move-symbolic-link-test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                let slice = runbox.run_next_process_slice().unwrap().unwrap();
+                if let Some(result) = slice.result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "scheduled: {scheduled}");
+        assert_eq!(result.stdout, b"../missing\n", "scheduled: {scheduled}");
+        assert!(runbox.host().symbolic_link_target("/tmp/link").is_none());
+        assert_eq!(
+            runbox.host().symbolic_link_target("/tmp/to/new"),
+            Some("../missing")
+        );
+    }
+}
+
+#[test]
 fn ls_shows_links_in_direct_and_scheduled_bash_processes() {
     let script = "mkdir /tmp/real; ln -s real /tmp/view; ln -s gone /tmp/real/dead; \
                   ls /tmp/view; ls -l /tmp/view/";
