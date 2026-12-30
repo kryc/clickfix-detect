@@ -72,6 +72,18 @@ fn integer_addition_promotes_past_int64_maximum() {
 }
 
 #[test]
+fn integer_addition_promotes_past_int32_maximum() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate("2147483647 + 1", &mut host, 0)
+        .unwrap();
+    assert_eq!(
+        result.last_value,
+        Some(powershell_emulator::Value::Float(2_147_483_648.0))
+    );
+}
+
+#[test]
 fn create_new_existing_file_does_not_read_contents() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),

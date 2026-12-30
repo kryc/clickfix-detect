@@ -132,6 +132,8 @@ fn add_integers(left: i64, right: i64, long: bool) -> Value {
         |sum| {
             if long {
                 Value::Int64(sum)
+            } else if i32::try_from(sum).is_err() {
+                Value::Float(sum as f64)
             } else {
                 Value::Number(sum)
             }
@@ -676,6 +678,23 @@ impl PowerShellEmulator {
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn integer_addition_promotes_on_i32_overflow() {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let mut emulator = PowerShellEmulator::new();
+        for (left, right, expected) in [
+            (i64::from(i32::MAX), 1, 2_147_483_648.0),
+            (i64::from(i32::MIN), -1, -2_147_483_649.0),
+        ] {
+            assert_eq!(
+                emulator
+                    .apply_binary(Value::Number(left), "+", Value::Number(right), &mut host, 0)
+                    .unwrap(),
+                Value::Float(expected)
+            );
+        }
+    }
 
     #[test]
     fn integer_addition_promotes_on_i64_overflow() {

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Match PowerShell floating-point promotion for overflowing 32-bit integer sums.
 - Prevent PowerShell 64-bit integer addition from overflowing or panicking.
 - Account PowerShell array-concatenation result storage against the soft memory budget.
 - Account nested PowerShell map entries and contents during array repetition.

@@ -79,7 +79,8 @@ map node overhead and retained values remain unaccounted, and standard map node
 allocation is not fallible.
 PowerShell string `Contains`, `StartsWith` and `EndsWith` use case-sensitive
 matching by default; .NET comparison-mode and culture overloads are not modeled.
-PowerShell integer addition promotes overflowing 64-bit results to floating point.
+PowerShell integer addition promotes overflowing 32-bit and 64-bit results to
+floating point.
 Symbolic `chmod` clauses without a class use the current process umask;
 assignment clears existing permissions before applying the mask. Runbox carries
 the mask in process handoffs and applies it to virtual content and directory
