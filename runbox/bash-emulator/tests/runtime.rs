@@ -1029,6 +1029,22 @@ fn directory_commands_reject_empty_operands() {
 }
 
 #[test]
+fn rmdir_reports_file_parent_without_stopping_the_shell() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/parent", b"parent").unwrap();
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let result = BashEmulator::new()
+        .emulate("rmdir /tmp/parent/../dir; echo continued", &mut host, 0)
+        .unwrap();
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert_eq!(result.stdout, ["continued"]);
+    assert!(host.directory_exists("/tmp/dir"));
+}
+
+#[test]
 fn chmod_empty_operand_does_not_change_working_directory() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/work").unwrap();

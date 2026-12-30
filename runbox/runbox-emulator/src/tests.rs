@@ -428,6 +428,30 @@ fn host_path_search_reports_non_directory_components() {
 }
 
 #[test]
+fn host_deletion_reports_non_directory_components() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/parent", b"parent")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/file", b"file")
+        .unwrap();
+    runbox.host_mut().add_virtual_directory("/tmp/dir").unwrap();
+    assert!(matches!(
+        runbox.try_delete_file("/tmp/parent/../file", Engine::Runbox, 0),
+        Err(emulator_core::HostError::NotDirectory)
+    ));
+    assert!(matches!(
+        runbox.try_delete_directory("/tmp/parent/../dir", true, Engine::Runbox, 0),
+        Err(emulator_core::HostError::NotDirectory)
+    ));
+    assert_eq!(runbox.host().virtual_file("/tmp/file"), Some(&b"file"[..]));
+    assert!(runbox.host().directory_exists("/tmp/dir"));
+}
+
+#[test]
 fn host_read_errors_are_forwarded_to_interpreters() {
     let mut runbox = Runbox::from_profile(RunboxProfile::linux());
     runbox

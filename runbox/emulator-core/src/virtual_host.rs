@@ -554,6 +554,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.parent_search_denied(path)
             || (self.files.contains_key(&self.normalize_path(path))
                 && self.parent_write_denied(path))
@@ -1149,6 +1152,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        if self.parent_is_file(path) {
+            return Err(HostError::NotDirectory);
+        }
         if self.directory_removal_denied(path, recurse) {
             return Err(HostError::AccessDenied);
         }

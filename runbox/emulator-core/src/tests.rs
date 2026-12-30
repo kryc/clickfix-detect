@@ -3833,6 +3833,45 @@ fn timestamp_setters_reject_file_parent_components() {
 }
 
 #[test]
+fn file_and_directory_deletion_report_file_parent_components() {
+    for (mut host, parent, file, directory, invalid_file, invalid_directory) in [
+        (
+            VirtualHost::linux(AnalysisLimits::default()),
+            "/tmp/parent",
+            "/tmp/file",
+            "/tmp/dir",
+            "/tmp/parent/../file",
+            "/tmp/parent/../dir",
+        ),
+        (
+            VirtualHost::new(AnalysisLimits::default()),
+            r"C:\Temp\parent",
+            r"C:\Temp\file",
+            r"C:\Temp\dir",
+            r"C:\Temp\parent\..\file",
+            r"C:\Temp\parent\..\dir",
+        ),
+    ] {
+        host.add_virtual_file(parent, b"parent").unwrap();
+        host.add_virtual_file(file, b"file").unwrap();
+        host.add_virtual_directory(directory).unwrap();
+        assert!(matches!(
+            host.try_delete_file(invalid_file, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(!host.delete_file(invalid_file, Engine::Runbox, 0));
+        assert!(!host.delete_file_force(invalid_file, Engine::Runbox, 0));
+        assert!(matches!(
+            host.try_delete_directory(invalid_directory, true, Engine::Runbox, 0),
+            Err(HostError::NotDirectory)
+        ));
+        assert!(!host.delete_directory(invalid_directory, true, Engine::Runbox, 0));
+        assert_eq!(host.virtual_file(file), Some(&b"file"[..]));
+        assert!(host.directory_exists(directory));
+    }
+}
+
+#[test]
 fn file_timestamps_follow_reads_writes_and_moves() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/clock", b"first").unwrap();

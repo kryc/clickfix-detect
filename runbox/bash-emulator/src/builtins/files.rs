@@ -91,6 +91,9 @@ pub(super) fn rmdir(
             Err(HostError::AccessDenied) => {
                 return Ok(failure(format!("rmdir: {path}: Permission denied")));
             }
+            Err(HostError::NotDirectory) => {
+                return Ok(failure(format!("rmdir: {path}: Not a directory")));
+            }
             Err(error) => return Err(error.into()),
         };
         host.check_analysis_limit()?;
