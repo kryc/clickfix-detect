@@ -414,7 +414,9 @@ fn call_fso(
                 _ => TextFileMode::Read,
             };
             let exists = host.virtual_file_size(&path).is_some()
-                || host.read_file(&path, runtime.engine(), depth).is_some();
+                || host
+                    .try_read_file(&path, runtime.engine(), depth)?
+                    .is_some();
             if !exists && !argument(arguments, 2).truthy() {
                 return Err(ScriptError::Runtime("text file not found".into()));
             }

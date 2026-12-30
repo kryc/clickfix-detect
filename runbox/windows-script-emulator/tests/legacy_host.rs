@@ -4,7 +4,7 @@ use emulator_core::{
 };
 use windows_script_emulator::{ScriptError, ScriptHost, ScriptLanguage, WindowsScriptEmulator};
 
-struct LegacyHost(VirtualHost);
+struct LegacyHost(VirtualHost, bool);
 
 macro_rules! forward_mut {
     ($(fn $name:ident(&mut self, $($arg:ident: $arg_type:ty),*) $(-> $ret:ty)?;)*) => {
@@ -29,11 +29,18 @@ impl Host for LegacyHost {
 
     forward_ref! {
         fn memory_budget(&self,) -> Option<&emulator_core::memory::MemoryBudget>;
-        fn virtual_file_size(&self, path: &str) -> Option<usize>;
         fn directory_exists(&self, path: &str) -> bool;
         fn is_executable(&self, path: &str) -> bool;
         fn environment(&self, name: &str) -> Option<&str>;
         fn environment_entries(&self,) -> Vec<(String, String)>;
+    }
+
+    fn virtual_file_size(&self, path: &str) -> Option<usize> {
+        if self.1 {
+            None
+        } else {
+            self.0.virtual_file_size(path)
+        }
     }
 
     forward_mut! {
@@ -67,10 +74,13 @@ impl Host for LegacyHost {
 
 #[test]
 fn legacy_text_reads_propagate_memory_exhaustion() {
-    let mut host = LegacyHost(VirtualHost::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(2),
-        ..AnalysisLimits::default()
-    }));
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
     host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
     let mut emulator = WindowsScriptEmulator::new();
     emulator.emulate(
@@ -94,10 +104,13 @@ fn legacy_text_reads_propagate_memory_exhaustion() {
 #[test]
 fn legacy_text_reads_account_for_decoding_and_preserve_position_on_failure() {
     for (limit, succeeds) in [(5, false), (6, true)] {
-        let mut host = LegacyHost(VirtualHost::new(AnalysisLimits {
-            max_accounted_memory_bytes: Some(limit),
-            ..AnalysisLimits::default()
-        }));
+        let mut host = LegacyHost(
+            VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            }),
+            false,
+        );
         host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
         let mut emulator = WindowsScriptEmulator::new();
         emulator.emulate(
@@ -138,10 +151,13 @@ fn legacy_text_reads_account_for_decoding_and_preserve_position_on_failure() {
 
 #[test]
 fn legacy_positioned_write_preserves_file_on_read_failure() {
-    let mut host = LegacyHost(VirtualHost::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(6),
-        ..AnalysisLimits::default()
-    }));
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(6),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
     let mut emulator = WindowsScriptEmulator::new();
     emulator.emulate(
         r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var output = f.CreateTextFile("C:\\file.txt"); output.Write("abc");"#,
@@ -182,10 +198,13 @@ fn legacy_positioned_write_preserves_file_on_read_failure() {
 
 #[test]
 fn legacy_positioned_write_preserves_file_on_staging_limit() {
-    let mut host = LegacyHost(VirtualHost::new(AnalysisLimits {
-        max_accounted_memory_bytes: Some(3),
-        ..AnalysisLimits::default()
-    }));
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(3),
+            ..AnalysisLimits::default()
+        }),
+        false,
+    );
     let mut emulator = WindowsScriptEmulator::new();
     emulator.emulate(
         r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var output = f.CreateTextFile("C:\\file.txt"); output.Write("abc");"#,
@@ -207,4 +226,43 @@ fn legacy_positioned_write_preserves_file_on_staging_limit() {
     ));
     assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"Q"[..]));
     assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn legacy_open_with_unknown_size_preserves_existing_file_on_read_error() {
+    let mut host = LegacyHost(
+        VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(2),
+            ..AnalysisLimits::default()
+        }),
+        true,
+    );
+    host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    assert!(matches!(
+        emulator.emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); f.OpenTextFile("C:\\file.txt", 1, true);"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        ),
+        Err(ScriptError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"ABC"[..]));
+}
+
+#[test]
+fn legacy_open_with_unknown_size_distinguishes_existing_and_missing_files() {
+    let mut host = LegacyHost(VirtualHost::new(AnalysisLimits::default()), true);
+    host.0.add_virtual_file(r"C:\file.txt", b"ABC").unwrap();
+    let mut emulator = WindowsScriptEmulator::new();
+    let result = emulator.emulate(
+        r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\file.txt", 1, true); WScript.Echo(input.ReadAll()); f.OpenTextFile("C:\\new.txt", 1, true);"#,
+        ScriptLanguage::JScript, ScriptHost::CScript, &[] as &[&str], &mut host, 0,
+    ).unwrap();
+    assert_eq!(result.stdout, ["ABC"]);
+    assert_eq!(host.0.virtual_file(r"C:\file.txt"), Some(&b"ABC"[..]));
+    assert_eq!(host.0.virtual_file(r"C:\new.txt"), Some(&b""[..]));
 }
