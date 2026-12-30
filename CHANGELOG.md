@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Extract shared host error definitions into a focused module.
+
 - Extract virtual handle identity and lease definitions into a focused module.
 
 - Account PowerShell byte-array reversal results against the shared memory budget.

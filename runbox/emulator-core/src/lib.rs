@@ -4,10 +4,10 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
-use thiserror::Error;
 
 pub mod content;
 mod environment;
+mod error;
 pub mod event_log;
 mod events;
 pub mod evidence;
@@ -42,6 +42,7 @@ pub use binary_inspector::{
     BinarySection, InspectionStatus,
 };
 pub use environment::EnvironmentSnapshot;
+pub use error::HostError;
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use extended_attributes::AccountedAttributeNames;
 pub use file_models::{
@@ -121,64 +122,6 @@ enum RetentionLimit {
     BinaryInspection,
     ScriptSignature,
     CausalEdge,
-}
-
-#[derive(Debug, Error)]
-pub enum HostError {
-    #[error("analysis step limit reached")]
-    StepLimit,
-    #[error("execution step limit reached")]
-    ExecutionStepLimit,
-    #[error("analysis depth {depth} exceeds limit {limit}")]
-    DepthLimit { depth: usize, limit: usize },
-    #[error("cmd native batch call depth exceeds limit {limit}")]
-    CmdNativeCallLimit { limit: usize },
-    #[error("virtual file limit reached")]
-    FileLimit,
-    #[error("artifact limit reached")]
-    ArtifactLimit,
-    #[error("virtual hard-link limit reached")]
-    HardLinkLimit,
-    #[error("invalid POSIX file mode")]
-    InvalidFileMode,
-    #[error("invalid extended attribute name")]
-    InvalidExtendedAttributeName,
-    #[error("input exceeds the configured {limit}-byte limit")]
-    InputLimit { limit: usize },
-    #[error("virtual file handle limit reached")]
-    FileHandleLimit,
-    #[error("virtual disk full")]
-    DiskFull,
-    #[error("access denied")]
-    AccessDenied,
-    #[error("path is a directory")]
-    IsDirectory,
-    #[error("path already exists")]
-    AlreadyExists,
-    #[error("path component is not a directory")]
-    NotDirectory,
-    #[error("path does not exist")]
-    NotFound,
-    #[error("too many levels of symbolic links")]
-    TooManySymbolicLinks,
-    #[error("child process limit reached")]
-    ChildProcessLimit,
-    #[error("process record limit reached")]
-    ProcessRecordLimit,
-    #[error("pipe buffer capacity limit reached")]
-    PipeLimit,
-    #[error("invalid scheduler process state")]
-    SchedulerState,
-    #[error("host randomness unavailable")]
-    RandomUnavailable,
-    #[error("evidence budget exhausted")]
-    EvidenceLimit,
-    #[error("accounted memory limit reached")]
-    MemoryLimit,
-    #[error("output byte limit reached")]
-    OutputLimit,
-    #[error(transparent)]
-    ContentStorage(#[from] content::ContentStoreError),
 }
 
 #[derive(Clone)]
