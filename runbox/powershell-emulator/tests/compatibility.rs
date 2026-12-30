@@ -1970,6 +1970,23 @@ fn invoked_virtual_scripts_do_not_duplicate_output() {
 }
 
 #[test]
+fn invocation_keeps_result_when_argument_writes_to_host() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\file", b"x").unwrap();
+    for script in [
+        r"& 'Get-Item' $(Write-Host marker; 'C:\Temp\file')",
+        r"& $(Write-Host marker; 'Get-Item') 'C:\Temp\file'",
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout.len(), 2, "{script}");
+        assert_eq!(result.stdout[0], "marker");
+        assert!(result.stdout[1].contains("FullName=c:\\temp\\file"));
+    }
+}
+
+#[test]
 fn invoke_expression_does_not_duplicate_output() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     for script in [

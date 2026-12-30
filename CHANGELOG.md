@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve invoked command results when target or argument evaluation writes output.
 - Propagate source read resource errors from modeled copy utilities.
 - Propagate Bash output process-substitution read resource errors.
 - Avoid full PowerShell byte-stream snapshots when reading shared streams.

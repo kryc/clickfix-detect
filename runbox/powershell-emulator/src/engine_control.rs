@@ -104,9 +104,29 @@ impl PowerShellEmulator {
                 ),
                 _ => false,
             };
-            let output_start = self.emitted_values.len();
-            let stdout_start = self.stdout.len();
-            let value = self.execute_parsed_statement(parser, statement, host, depth)?;
+            let mut output_start = self.emitted_values.len();
+            let mut stdout_start = self.stdout.len();
+            let value = if let StatementKind::Invocation {
+                target,
+                arguments,
+                dot_source,
+            } = &statement.kind
+            {
+                let (value, invocation_output_start, invocation_stdout_start) = self
+                    .execute_ast_invocation_with_boundaries(
+                        parser,
+                        target,
+                        arguments,
+                        *dot_source,
+                        host,
+                        depth,
+                    )?;
+                output_start = invocation_output_start;
+                stdout_start = invocation_stdout_start;
+                value
+            } else {
+                self.execute_parsed_statement(parser, statement, host, depth)?
+            };
             host.check_analysis_limit()?;
             if let Some(value) = value {
                 last = Some(value.clone());
@@ -336,6 +356,21 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
+        self.execute_ast_invocation_with_boundaries(
+            parser, target, arguments, dot_source, host, depth,
+        )
+        .map(|(value, _, _)| value)
+    }
+
+    fn execute_ast_invocation_with_boundaries(
+        &mut self,
+        parser: &ParsedSource,
+        target: &crate::ast::Expression,
+        arguments: &[crate::ast::Expression],
+        dot_source: bool,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(Option<Value>, usize, usize), PowerShellError> {
         let target = self.eval_expression(parser, parser.text(target.range), host, depth)?;
         let target_text = target.as_string();
         let evaluated_arguments = arguments
@@ -345,6 +380,26 @@ impl PowerShellEmulator {
                     .map(|value| value.as_string())
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let output_start = self.emitted_values.len();
+        let stdout_start = self.stdout.len();
+        let value = self.execute_invocation_target(
+            target_text,
+            evaluated_arguments,
+            dot_source,
+            host,
+            depth,
+        )?;
+        Ok((value, output_start, stdout_start))
+    }
+
+    fn execute_invocation_target(
+        &mut self,
+        target_text: String,
+        evaluated_arguments: Vec<String>,
+        dot_source: bool,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Option<Value>, PowerShellError> {
         if looks_like_script(&target_text) {
             host.add_artifact(
                 ArtifactKind::Script,
