@@ -211,6 +211,61 @@ pub trait Host: AsDynHost {
         Ok(self.read_file(path, engine, depth))
     }
 
+    /// List named streams on a file or directory, or return `None` if it is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, platform, access, or resource error.
+    fn list_alternate_streams(&mut self, _path: &str) -> Result<Option<Vec<String>>, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
+    /// Read a complete named stream, or return `None` if it or its owner is absent.
+    ///
+    /// Returned bytes do not retain a shared-memory reservation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, platform, name, access, or resource error.
+    fn read_alternate_stream(
+        &mut self,
+        _path: &str,
+        _name: &str,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
+    /// Replace a named stream, returning `false` if its owner is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, platform, name, access, or resource error.
+    fn set_alternate_stream(
+        &mut self,
+        _path: &str,
+        _name: &str,
+        _value: &[u8],
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
+    /// Remove a named stream, returning `false` if it or its owner is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, platform, name, access, or resource error.
+    fn remove_alternate_stream(
+        &mut self,
+        _path: &str,
+        _name: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
     /// Open a stable read handle, or return `None` if unavailable.
     ///
     /// # Errors

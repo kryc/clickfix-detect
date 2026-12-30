@@ -25,6 +25,8 @@ pub enum HostError {
     InvalidAlternateStreamName,
     #[error("operation is unsupported on this platform")]
     UnsupportedPlatform,
+    #[error("operation is unsupported by this host")]
+    UnsupportedOperation,
     #[error("input exceeds the configured {limit}-byte limit")]
     InputLimit { limit: usize },
     #[error("virtual file handle limit reached")]

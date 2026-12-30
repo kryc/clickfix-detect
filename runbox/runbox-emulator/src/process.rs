@@ -397,6 +397,40 @@ impl Host for Runbox {
         self.host.try_read_file(path, engine, depth)
     }
 
+    fn list_alternate_streams(&mut self, path: &str) -> Result<Option<Vec<String>>, HostError> {
+        self.host.list_alternate_streams(path)
+    }
+
+    fn read_alternate_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        self.host.read_alternate_stream(path, name)
+    }
+
+    fn set_alternate_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+        value: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host
+            .set_alternate_stream(path, name, value, engine, depth)
+    }
+
+    fn remove_alternate_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host.remove_alternate_stream(path, name, engine, depth)
+    }
+
     fn inspect_script_signature(
         &mut self,
         name: &str,

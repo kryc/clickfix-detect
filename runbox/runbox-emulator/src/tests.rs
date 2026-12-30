@@ -13,6 +13,27 @@ use crate::{Runbox, RunboxError, RunboxInput, RunboxProfile};
 
 mod profiles;
 
+#[test]
+fn host_trait_named_stream_operations_reach_virtual_host() {
+    let mut runbox = Runbox::default();
+    runbox.host_mut().add_virtual_file(r"C:\file", b"").unwrap();
+    let host: &mut dyn Host = &mut runbox;
+    assert!(host
+        .set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.list_alternate_streams(r"C:\file").unwrap(),
+        Some(vec!["name".into()])
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "NAME").unwrap(),
+        Some(b"value".to_vec())
+    );
+    assert!(host
+        .remove_alternate_stream(r"C:\file", "name", Engine::Runbox, 0)
+        .unwrap());
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

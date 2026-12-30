@@ -565,6 +565,39 @@ impl Host for VirtualHost {
         self.try_read_file(path, engine, depth).ok().flatten()
     }
 
+    fn list_alternate_streams(&mut self, path: &str) -> Result<Option<Vec<String>>, HostError> {
+        VirtualHost::list_alternate_streams(self, path)
+    }
+
+    fn read_alternate_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        VirtualHost::read_alternate_stream(self, path, name)
+    }
+
+    fn set_alternate_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+        value: &[u8],
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        VirtualHost::set_alternate_stream(self, path, name, value, engine, depth)
+    }
+
+    fn remove_alternate_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        VirtualHost::remove_alternate_stream(self, path, name, engine, depth)
+    }
+
     fn try_read_file(
         &mut self,
         path: &str,

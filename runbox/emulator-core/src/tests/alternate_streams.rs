@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn named_stream_operations_are_available_through_host_trait_objects() {
+    let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
+    virtual_host.add_virtual_file(r"C:\file", b"").unwrap();
+    let host: &mut dyn Host = &mut virtual_host;
+    assert!(host
+        .set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.list_alternate_streams(r"C:\file").unwrap(),
+        Some(vec!["name".into()])
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "NAME").unwrap(),
+        Some(b"value".to_vec())
+    );
+    assert!(host
+        .remove_alternate_stream(r"C:\file", "name", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        None
+    );
+    let mut linux = VirtualHost::linux(AnalysisLimits::default());
+    let host: &mut dyn Host = &mut linux;
+    assert!(matches!(
+        host.list_alternate_streams("/tmp"),
+        Err(HostError::UnsupportedPlatform)
+    ));
+}
+
+#[test]
 fn named_streams_preserve_case_and_remain_distinct_from_attributes() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\file", b"base").unwrap();

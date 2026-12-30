@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Expose named-stream operations to interpreter hosts through the Host trait.
+
 - Add a Windows named-stream host API with retained stream evidence.
 
 - Account for PowerShell automatic URL candidate staging and lossy conversion.

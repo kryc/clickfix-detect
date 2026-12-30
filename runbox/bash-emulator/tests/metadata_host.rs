@@ -86,6 +86,15 @@ impl Host for HostWithoutMetadata {
 }
 
 #[test]
+fn hosts_without_named_stream_support_report_unsupported_operation() {
+    let mut host = HostWithoutMetadata(VirtualHost::linux(AnalysisLimits::default()));
+    assert!(matches!(
+        host.list_alternate_streams("/tmp"),
+        Err(HostError::UnsupportedOperation)
+    ));
+}
+
+#[test]
 fn gzip_output_stays_accounted_while_its_artifact_is_recorded() {
     use flate2::{write::GzEncoder, Compression};
     use std::io::Write;
