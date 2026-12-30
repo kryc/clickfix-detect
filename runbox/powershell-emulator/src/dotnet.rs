@@ -660,7 +660,7 @@ impl PowerShellEmulator {
                 let fill = args
                     .get(1)
                     .map_or(' ', |value| value.as_string().chars().next().unwrap_or(' '));
-                let padding = width.saturating_sub(value.chars().count());
+                let padding = width.saturating_sub(value.encode_utf16().count());
                 let padding = std::iter::repeat_n(fill, padding).collect::<String>();
                 if method == "padleft" {
                     Value::String(format!("{padding}{value}"))

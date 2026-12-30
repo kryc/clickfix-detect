@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Count UTF-16 code units for PowerShell string length and padding.
 - Use UTF-16 indices for PowerShell `Substring`.
 - Prevent Unicode string edit panics in the PowerShell emulator.
 - Account nested Bash source-file staging against the shared memory budget.

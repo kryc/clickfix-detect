@@ -40,7 +40,7 @@ impl PowerShellEmulator {
                 .find(|(key, _)| key.eq_ignore_ascii_case(member))
                 .map_or(Value::Null, |(_, value)| value),
             Value::String(value) if matches!(normalized.as_str(), "length" | "count") => {
-                Value::Number(i64::try_from(value.chars().count()).unwrap_or(i64::MAX))
+                Value::Number(i64::try_from(value.encode_utf16().count()).unwrap_or(i64::MAX))
             }
             Value::String(value) if normalized == "chars" => Value::Array(
                 value

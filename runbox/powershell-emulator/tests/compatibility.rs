@@ -35,6 +35,16 @@ fn dotnet_substring_uses_utf16_indices() {
 }
 
 #[test]
+fn dotnet_string_length_and_padding_use_utf16_units() {
+    let (stdout, _) = emulate(
+        "Write-Output ('a🦀b'.Length); \
+         Write-Output ('a🦀b'.PadLeft(5, '.')); \
+         Write-Output ('a🦀b'.PadRight(5, '.'))",
+    );
+    assert_eq!(stdout, ["4", ".a🦀b", "a🦀b."]);
+}
+
+#[test]
 fn native_command_stdin_tracks_deferred_and_pipeline_inputs() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

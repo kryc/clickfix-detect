@@ -25,6 +25,7 @@ restores its explicit environment assignments when that command finishes.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.
+String length and padding widths also count UTF-16 code units.
 When an operation leaves an unpaired surrogate, the UTF-8 string
 representation uses U+FFFD.
 

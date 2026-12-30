@@ -345,7 +345,8 @@ impl Value {
     pub fn len(&self) -> usize {
         match self {
             Self::Null => 0,
-            Self::String(value) | Self::Object(value) => value.chars().count(),
+            Self::String(value) => value.encode_utf16().count(),
+            Self::Object(value) => value.chars().count(),
             Self::Bytes(value) => value.len(),
             Self::Array(value) | Self::TypedArray { values: value, .. } => value.len(),
             Self::Map(value) => value.len(),
