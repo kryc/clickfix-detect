@@ -351,6 +351,7 @@ pub(super) fn copy(
         return Ok(failure("The system cannot find the file specified."));
     };
     host.write_file(&target, &bytes, false, Engine::Cmd, depth)?;
+    emulator_core::copy_file_alternate_streams(host, &source, &target, Engine::Cmd, depth)?;
     Ok(output("        1 file(s) copied."))
 }
 

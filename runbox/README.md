@@ -98,7 +98,7 @@ Hard links and symbolic links involving stream paths are likewise unsupported.
 Creating a directory at a Windows stream path is unsupported.
 Executable registration accepts the default-stream path as its owner and
 rejects named-stream paths.
-Modeled Xcopy and Robocopy copy file streams by default; Robocopy
+Modeled Cmd `copy`, Xcopy and Robocopy copy file streams by default; Robocopy
 `/COPY:...X` skips them unless `/B` or `/ZB` is supplied. The shared
 `copy_file_alternate_streams` helper is also available to embedders and used
 by the modeled Windows Script file-copy operations.

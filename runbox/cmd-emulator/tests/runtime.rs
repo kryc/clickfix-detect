@@ -6,6 +6,23 @@ fn host() -> VirtualHost {
 }
 
 #[test]
+fn copy_preserves_named_file_streams() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\source", b"base").unwrap();
+    host.set_alternate_stream(r"C:\source", "named", b"stream", Engine::Runbox, 0)
+        .unwrap();
+    let result = CmdEmulator::new()
+        .emulate(r"copy C:\source C:\dest", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(host.virtual_file(r"C:\dest"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\dest", "named").unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
 fn readonly_deletion_requires_force() {
     let mut host = host();
     host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
