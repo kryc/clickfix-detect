@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream `cat` output in supported redirected Bash groups.
 - Separate cmd directory listing rendering from enumeration.
 - Avoid phantom cmd directories when virtual directory creation fails.
 - Recognize host-created directory destinations in cmd `copy` and `move`.

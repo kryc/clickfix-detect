@@ -152,6 +152,60 @@ fn redirected_group_reads_prior_output_in_direct_and_scheduled_runs() {
 }
 
 #[test]
+fn redirected_group_streams_cat_output_before_later_commands() {
+    let script = r#"{ cat /tmp/input; printf "$(cat /tmp/out)"; } > /tmp/out"#;
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/input", b"A")
+            .unwrap();
+        let intent = scheduled_bash(script);
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            let first = runbox.run_next_process_slice().unwrap().unwrap();
+            assert!(first.result.is_none());
+            assert_eq!(runbox.host().virtual_file("/tmp/out"), Some(&b"A"[..]));
+            while runbox.run_next_process_slice().unwrap().is_some() {}
+        } else {
+            runbox.process_request(intent).unwrap().unwrap();
+        }
+        assert_eq!(runbox.host().virtual_file("/tmp/out"), Some(&b"AA"[..]));
+    }
+}
+
+#[test]
+fn redirected_group_with_cat_restores_input_and_handles_errors() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let mut intent = scheduled_bash(
+            "{ cat; cat /tmp/missing; } < /tmp/input > /tmp/out 2>&1; /usr/bin/base64",
+        );
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/input", b"data")
+            .unwrap();
+        intent.stdin = b"abc".to_vec();
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"YWJj\n");
+        let written = runbox.host().virtual_file("/tmp/out").unwrap();
+        assert!(written.starts_with(b"data"));
+        assert!(written
+            .windows(b"No such file".len())
+            .any(|w| w == b"No such file"));
+    }
+}
+
+#[test]
 fn redirected_empty_bash_group_preserves_file_write_trace() {
     let script = "{ printf ''; printf ''; } > /tmp/empty";
     let mut direct = Runbox::new_linux(AnalysisLimits::default());
