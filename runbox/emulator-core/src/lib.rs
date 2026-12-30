@@ -33,6 +33,7 @@ mod network_runtime;
 mod paths;
 pub mod pattern;
 pub mod permissions;
+pub mod pipe;
 mod platform_defaults;
 pub mod process;
 mod profile;

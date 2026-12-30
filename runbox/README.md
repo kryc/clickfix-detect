@@ -68,6 +68,11 @@ share paths instead of prefixing the current drive; PowerShell filesystem
 provider paths also treat UNC paths as absolute and keep parent navigation
 within the share root.
 
+Runbox core exposes bounded, nonblocking byte-pipe endpoints with backpressure,
+EOF, broken-pipe detection, and logical buffered-byte memory accounting.
+The Bash scheduler still executes pipeline stages sequentially; these pipe
+endpoints do not yet provide cooperative pipeline streaming.
+
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
 listing and rendering are handled separately.

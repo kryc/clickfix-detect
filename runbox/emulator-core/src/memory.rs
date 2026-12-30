@@ -127,6 +127,12 @@ impl MemoryReservation {
         self.bytes = total;
         Ok(())
     }
+
+    pub(crate) fn shrink(&mut self, bytes: usize) {
+        assert!(bytes <= self.bytes);
+        self.bytes -= bytes;
+        self.used.fetch_sub(bytes, Ordering::Relaxed);
+    }
 }
 
 impl Drop for MemoryReservation {
