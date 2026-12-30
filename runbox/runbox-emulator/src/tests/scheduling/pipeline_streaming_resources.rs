@@ -243,6 +243,43 @@ fn input_redirected_streamed_producer_preserves_causes_and_cleans_up() {
 }
 
 #[test]
+fn stderr_redirected_streamed_producer_cleans_up_and_keeps_causes() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"ABC")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "{ cat /tmp/input; printf Z; } 2> /tmp/errors | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        assert!(slice.result.is_none());
+        if runbox.host().virtual_file("/tmp/streamed") == Some(&b"A"[..]) {
+            assert!(runbox.interrupt_suspended_process(slice.id).unwrap());
+            break;
+        }
+    }
+    assert!(runbox.host().snapshot().causal_edges.iter().any(|edge| {
+        edge.from
+            == emulator_core::CausalEntity::VirtualFile {
+                path: "/tmp/input".into(),
+            }
+            && edge.to
+                == emulator_core::CausalEntity::VirtualFile {
+                    path: "/tmp/streamed".into(),
+                }
+    }));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn redirected_file_input_preserves_provenance() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

@@ -93,7 +93,8 @@ must be supported. Supported builtins include `base64`, `gzip`, `gunzip`, `ls`,
 bodies may use unshadowed `break` and `continue`. Assignments, arithmetic, and
 `[[ ... ]]` conditional expressions are supported, as are input redirections
 on supported compound producers. Redirected file input retains its causal
-source; later input redirections replace that source.
+source; later input redirections replace that source. Supported simple-command
+groups can also stream with stderr redirected to a file.
 `cat` may have one literal `-` argument and an optional output-file
 redirection. Its destination is expanded in the isolated sink stage, except
 that process-substitution targets use the buffered fallback. These stages are

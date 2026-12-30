@@ -126,6 +126,12 @@ impl BashExecution {
                 Command::Redirected {
                     command,
                     redirections,
+                } if self.can_stream_stderr_group(command, redirections) => {
+                    pending.push((command, in_loop));
+                }
+                Command::Redirected {
+                    command,
+                    redirections,
                 } if matches!(
                     command.as_ref(),
                     Command::Group { .. }
@@ -149,6 +155,25 @@ impl BashExecution {
             }
         }
         true
+    }
+
+    fn can_stream_stderr_group(&self, command: &Command, redirections: &[Redirection]) -> bool {
+        matches!(
+            command,
+            Command::Group { body, .. }
+                if self.emulator.can_stream_output_group(&self.document, body)
+        ) && redirections.iter().any(|redirection| redirection.fd == 2)
+            && redirections.iter().all(|redirection| match redirection.fd {
+                0 => matches!(
+                    redirection.kind,
+                    RedirectKind::Input | RedirectKind::HereDoc | RedirectKind::HereString
+                ),
+                2 => matches!(
+                    redirection.kind,
+                    RedirectKind::Output | RedirectKind::Append
+                ),
+                _ => false,
+            })
     }
 
     fn can_stream_loop_control(&self, command: &super::SimpleCommand) -> bool {
@@ -264,6 +289,7 @@ impl BashExecution {
                 Some(Repetition::While(repetition)) => Some(&mut repetition.output),
                 Some(Repetition::Arithmetic(repetition)) => Some(&mut repetition.output),
                 Some(Repetition::If(continuation)) => Some(&mut continuation.output),
+                Some(Repetition::OutputGroup(output)) => Some(&mut output.output),
                 _ => None,
             };
             if let Some(completed) = completed {

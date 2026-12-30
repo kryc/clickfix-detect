@@ -229,6 +229,42 @@ fn input_redirected_compound_producer_streams_and_restores_stdin() {
 }
 
 #[test]
+fn stderr_redirected_group_producer_streams_stdout() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A; cat /tmp/missing; printf B; } 2> /tmp/errors | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(&b"A"[..]));
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert!(result.stderr.is_empty());
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    assert!(
+        String::from_utf8_lossy(runbox.host().virtual_file("/tmp/errors").unwrap())
+            .contains("No such file")
+    );
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn for_loop_pipeline_producers_stream_before_completion() {
     for (script, expected) in [
         (

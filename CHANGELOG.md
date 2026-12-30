@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream supported Bash group producers with file-redirected stderr.
 - Stream supported input-redirected Bash compound pipeline producers.
 - Stream supported Bash pipeline producers containing variable assignments.
 - Stream supported Bash file-utility pipeline producers into `cat` sinks.
