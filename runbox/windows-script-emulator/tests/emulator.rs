@@ -179,6 +179,75 @@ fn text_stream_readall_accounts_for_lossy_decoding() {
 }
 
 #[test]
+fn text_stream_readline_accounts_for_input_and_decoding() {
+    for (bytes, expected, threshold) in [(&b"A\n"[..], "A", 3), (&b"\xff\n"[..], "\u{fffd}", 4)] {
+        for succeeds in [false, true] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(threshold - usize::from(!succeeds)),
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file(r"C:\file.txt", bytes).unwrap();
+            let result = WindowsScriptEmulator::new().emulate(
+                r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.ReadLine());"#,
+                ScriptLanguage::JScript,
+                ScriptHost::CScript,
+                &[] as &[&str],
+                &mut host,
+                0,
+            );
+            if succeeds {
+                assert_eq!(result.unwrap().stdout, [expected]);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ScriptError::Host(emulator_core::HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
+fn text_stream_readline_accounts_for_split_crlf() {
+    let mut state = 0x1234_5678_u32;
+    let mut bytes = (0..4095)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            32 + u8::try_from(state % 95).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let expected = String::from_utf8(bytes.clone()).unwrap();
+    bytes.extend_from_slice(b"\r\nZ");
+    for succeeds in [false, true] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(8192 - usize::from(!succeeds)),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\file.txt", &bytes).unwrap();
+        let result = WindowsScriptEmulator::new().emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject"); var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.ReadLine()); WScript.Echo(input.ReadLine());"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[&str],
+            &mut host,
+            0,
+        );
+        if succeeds {
+            assert_eq!(result.unwrap().stdout, [expected.as_str(), "Z"]);
+        } else {
+            assert!(matches!(
+                result,
+                Err(ScriptError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn failed_lossy_text_read_preserves_position() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(5),

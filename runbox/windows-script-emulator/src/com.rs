@@ -700,75 +700,115 @@ fn read_leased_text_file(
         } else {
             usize::MAX
         };
-        let (mut bytes, _input_reservation) = match host
-            .read_virtual_file_handle_reserved(handle, count.saturating_mul(4))
-        {
-            Ok(result) => result
-                .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?,
-            Err(emulator_core::HostError::UnsupportedOperation) => {
-                let bytes = host
-                    .read_virtual_file_handle(handle, count.saturating_mul(4))?
-                    .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
-                let reservation = host
-                    .memory_budget()
-                    .map(|budget| budget.reserve(bytes.capacity()))
-                    .transpose()
-                    .map_err(|_| {
-                        host.record_resource_limit(
-                            engine,
-                            depth,
-                            "text stream memory limit reached",
-                        );
-                        emulator_core::HostError::MemoryLimit
-                    })?;
-                (bytes, reservation)
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let (mut bytes, _input_reservation) =
+            read_reserved_text_chunk(host, handle, count.saturating_mul(4), engine, depth)?;
         let end = if member == "read" {
             utf8_prefix_bytes(&bytes, count)
         } else {
             bytes.len()
         };
         bytes.truncate(end);
-        let (text, _output_reservation) = match String::from_utf8(bytes) {
-            Ok(text) => (text, None),
-            Err(error) => {
-                let bytes = error.into_bytes();
-                let output =
-                    emulator_core::memory::decode_utf8_lossy_reserved(&bytes, host.memory_budget())
-                        .map_err(|_| {
-                            host.record_resource_limit(
-                                engine,
-                                depth,
-                                "text stream memory limit reached",
-                            );
-                            emulator_core::HostError::MemoryLimit
-                        })?;
-                drop(bytes);
-                output
-            }
-        };
+        let (text, _output_reservation) = decode_text_chunk(bytes, host, engine, depth)?;
         return Ok((Value::String(text), start + end));
     }
 
+    read_leased_text_line(handle, start, member, host, engine, depth)
+}
+
+fn text_stream_memory_error(
+    host: &mut dyn Host,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> emulator_core::HostError {
+    host.record_resource_limit(engine, depth, "text stream memory limit reached");
+    emulator_core::HostError::MemoryLimit
+}
+
+fn read_reserved_text_chunk(
+    host: &mut dyn Host,
+    handle: emulator_core::VirtualReadHandle,
+    length: usize,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> Result<emulator_core::ReservedFileHandleRead, ScriptError> {
+    let invalid = || ScriptError::Runtime("text stream handle is invalid".into());
+    match host.read_virtual_file_handle_reserved(handle, length) {
+        Ok(result) => result.ok_or_else(invalid),
+        Err(emulator_core::HostError::UnsupportedOperation) => {
+            let bytes = host
+                .read_virtual_file_handle(handle, length)?
+                .ok_or_else(invalid)?;
+            let reservation = host
+                .memory_budget()
+                .map(|budget| budget.reserve(bytes.capacity()))
+                .transpose()
+                .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            Ok((bytes, reservation))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn decode_text_chunk(
+    bytes: Vec<u8>,
+    host: &mut dyn Host,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), ScriptError> {
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok((text, None)),
+        Err(error) => {
+            let bytes = error.into_bytes();
+            let output =
+                emulator_core::memory::decode_utf8_lossy_reserved(&bytes, host.memory_budget())
+                    .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            drop(bytes);
+            Ok(output)
+        }
+    }
+}
+
+fn read_leased_text_line(
+    handle: emulator_core::VirtualReadHandle,
+    start: usize,
+    member: &str,
+    host: &mut dyn Host,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> Result<(Value, usize), ScriptError> {
     let mut line = Vec::new();
+    let mut line_reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(0))
+        .transpose()
+        .map_err(|_| text_stream_memory_error(host, engine, depth))?;
     let mut next = start;
     loop {
-        let bytes = host
-            .read_virtual_file_handle(handle, 4096)?
-            .ok_or_else(|| ScriptError::Runtime("text stream handle is invalid".into()))?;
+        let (bytes, _chunk_reservation) =
+            read_reserved_text_chunk(host, handle, 4096, engine, depth)?;
         if bytes.is_empty() {
             break;
         }
         let end = bytes.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
         let line_end = end.unwrap_or(bytes.len());
         if member != "skipline" {
-            line.try_reserve(line_end).map_err(|_| {
+            let capacity = line.capacity();
+            let growth = line.len().saturating_add(line_end).saturating_sub(capacity);
+            if let Some(reservation) = &mut line_reservation {
+                reservation
+                    .grow(growth)
+                    .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            }
+            line.try_reserve_exact(line_end).map_err(|_| {
                 emulator_core::HostError::ContentStorage(
                     emulator_core::content::ContentStoreError::Allocation,
                 )
             })?;
+            if let Some(reservation) = &mut line_reservation {
+                reservation
+                    .grow(line.capacity().saturating_sub(capacity + growth))
+                    .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            }
             line.extend_from_slice(&bytes[..line_end]);
         }
         next += line_end;
@@ -778,10 +818,8 @@ fn read_leased_text_file(
                 let following = if let Some(byte) = bytes.get(end + 1) {
                     Some(*byte)
                 } else {
-                    host.read_virtual_file_handle(handle, 1)?
-                        .ok_or_else(|| {
-                            ScriptError::Runtime("text stream handle is invalid".into())
-                        })?
+                    read_reserved_text_chunk(host, handle, 1, engine, depth)?
+                        .0
                         .first()
                         .copied()
                 };
@@ -795,7 +833,8 @@ fn read_leased_text_file(
     let value = if member == "skipline" {
         Value::Undefined
     } else {
-        Value::String(String::from_utf8_lossy(&line).into_owned())
+        let (text, _reservation) = decode_text_chunk(line, host, engine, depth)?;
+        Value::String(text)
     };
     Ok((value, next))
 }
