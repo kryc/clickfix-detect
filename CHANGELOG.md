@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Restore Windows Script function arguments after execution errors.
 - Account Windows Script collection-loop staging against the shared memory budget.
 - Separate virtual hard-link implementation from the core root module.
 - Reclaim cyclic streams inside Windows Script collection loops.

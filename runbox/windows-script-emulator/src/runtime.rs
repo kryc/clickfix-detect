@@ -567,14 +567,16 @@ impl Runtime {
         if function.language == ScriptLanguage::VBScript {
             self.set_variable(name, Value::Undefined, host, depth);
         }
-        let flow = execute_source(&function.body, function.language, self, host, depth)?;
-        let value = match flow {
-            Flow::Return(value) => value,
-            _ if function.language == ScriptLanguage::VBScript && !function.is_sub => {
-                self.get_variable(name)
-            }
-            _ => Value::Undefined,
-        };
+        let result =
+            execute_source(&function.body, function.language, self, host, depth).map(|flow| {
+                match flow {
+                    Flow::Return(value) => value,
+                    _ if function.language == ScriptLanguage::VBScript && !function.is_sub => {
+                        self.get_variable(name)
+                    }
+                    _ => Value::Undefined,
+                }
+            });
         for (key, previous) in saved {
             if let Some(previous) = previous {
                 self.variables.insert(key, previous);
@@ -582,7 +584,7 @@ impl Runtime {
                 self.variables.remove(&key);
             }
         }
-        Ok(value)
+        result
     }
 
     fn eval_script(

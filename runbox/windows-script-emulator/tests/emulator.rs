@@ -400,6 +400,61 @@ input.Close"#,
 }
 
 #[test]
+fn function_errors_restore_shadowed_arguments_between_submissions() {
+    let scripts = [
+        (
+            ScriptLanguage::JScript,
+            r#"var input = "outer"; function fail(input, missing) { while (true) {} } fail("inner", "new");"#,
+            "WScript.Echo(input);",
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"input = "outer"
+Function fail(input, missing)
+While True
+Wend
+End Function
+value = fail("inner", "new")"#,
+            "WScript.Echo input",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (language, failing, check) in scripts {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_loop_iterations: 1,
+            ..AnalysisLimits::default()
+        });
+        let mut emulator = WindowsScriptEmulator::new();
+        assert!(matches!(
+            emulator.emulate(
+                failing,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            ),
+            Err(ScriptError::LoopLimit { limit: 1 })
+        ));
+        let result = emulator
+            .emulate(
+                check,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        if result.stdout != ["outer"] {
+            failures.push(format!("{language:?}: {:?}", result.stdout));
+        }
+        assert!(!result.variables.contains_key("missing"));
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn collection_loop_staging_obeys_shared_memory_budget() {
     let mut failures = Vec::new();
     for (language, script) in [

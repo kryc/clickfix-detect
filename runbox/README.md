@@ -44,6 +44,7 @@ collection values; nested function/eval execution remains conservative.
 Windows Script collection-loop staging uses fallible allocation and shares the
 accounted-memory budget while the loop runs. Other allocations, including
 expression parsing and collection construction, are not fully accounted.
+Windows Script restores shadowed function arguments on success and errors.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 Filesystem integration tests are grouped in
