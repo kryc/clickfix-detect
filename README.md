@@ -349,9 +349,10 @@ output and do not yet have separate process records. Functions named like
 declaration builtins retain declaration-style assignment argument expansion,
 and calls can include assignment prefixes and input redirection.
 Output-redirected groups containing only literal, unshadowed `echo` and
-`printf` commands yield and write incrementally, emitting file-write events
-for their individual writes. Subshell groups do not yet receive separate
-process records. Simple commands and other output-redirected compound
+`printf` commands write incrementally in direct and cooperative execution,
+emitting file-write events for their individual writes. They also yield
+between commands when cooperative execution is enabled. Subshell groups do
+not yet receive separate process records. Simple commands and other output-redirected compound
 commands remain synchronous.
 The virtual host can suspend and resume process records while preserving the
 active process context for child launches.

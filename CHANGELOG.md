@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Make direct execution expose supported redirected-group writes to later commands.
 - Model cmd `mklink /H` with shared virtual-file identity.
 - Model basic Bash `ln` hard links using shared virtual-file identity.
 - Cooperatively execute supported output-redirected Bash groups with incremental file writes.

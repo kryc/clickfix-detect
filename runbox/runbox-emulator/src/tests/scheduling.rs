@@ -136,6 +136,22 @@ fn redirected_bash_group_preserves_command_trace_depths() {
 }
 
 #[test]
+fn redirected_group_reads_prior_output_in_direct_and_scheduled_runs() {
+    let script = r#"{ printf A; printf "$(cat /tmp/out)"; } > /tmp/out"#;
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let intent = scheduled_bash(script);
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            while runbox.run_next_process_slice().unwrap().is_some() {}
+        } else {
+            runbox.process_request(intent).unwrap().unwrap();
+        }
+        assert_eq!(runbox.host().virtual_file("/tmp/out"), Some(&b"AA"[..]));
+    }
+}
+
+#[test]
 fn redirected_empty_bash_group_preserves_file_write_trace() {
     let script = "{ printf ''; printf ''; } > /tmp/empty";
     let mut direct = Runbox::new_linux(AnalysisLimits::default());
@@ -163,47 +179,60 @@ fn redirected_bash_groups_preserve_descriptor_order() {
         ("2>&1 > /tmp/redirect", &b"B"[..], &b"A"[..]),
     ] {
         let script = format!("{{ printf A >&2; printf B; }} {redirection}");
-        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
-        runbox.process_intent(scheduled_bash(&script)).unwrap();
-        let first = runbox.run_next_process_slice().unwrap().unwrap();
-        assert!(first.result.is_none());
-        let result = runbox
-            .run_next_process_slice()
-            .unwrap()
-            .unwrap()
-            .result
-            .unwrap();
-        assert_eq!(result.stdout, expected_stdout);
-        assert!(result.stderr.is_empty());
-        assert_eq!(
-            runbox.host().virtual_file("/tmp/redirect"),
-            Some(expected_file)
-        );
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let intent = scheduled_bash(&script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                let first = runbox.run_next_process_slice().unwrap().unwrap();
+                assert!(first.result.is_none());
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected_stdout);
+            assert!(result.stderr.is_empty());
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/redirect"),
+                Some(expected_file)
+            );
+        }
     }
 }
 
 #[test]
 fn redirected_bash_group_restores_inherited_stdin() {
-    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
-    runbox
-        .host_mut()
-        .add_virtual_file("/tmp/input", b"other")
-        .unwrap();
-    let mut intent =
-        scheduled_bash("{ printf A; printf B; } < /tmp/input > /tmp/redirect; /usr/bin/base64");
-    intent.stdin = b"abc".to_vec();
-    runbox.process_intent(intent).unwrap();
-    let result = loop {
-        let slice = runbox.run_next_process_slice().unwrap().unwrap();
-        if let Some(result) = slice.result {
-            break result;
-        }
-    };
-    assert_eq!(result.stdout, b"YWJj\n");
-    assert_eq!(
-        runbox.host().virtual_file("/tmp/redirect"),
-        Some(&b"AB"[..])
-    );
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/input", b"other")
+            .unwrap();
+        let mut intent =
+            scheduled_bash("{ printf A; printf B; } < /tmp/input > /tmp/redirect; /usr/bin/base64");
+        intent.stdin = b"abc".to_vec();
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                let slice = runbox.run_next_process_slice().unwrap().unwrap();
+                if let Some(result) = slice.result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"YWJj\n");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/redirect"),
+            Some(&b"AB"[..])
+        );
+    }
 }
 
 #[test]
@@ -256,39 +285,44 @@ fn interrupted_redirected_bash_group_keeps_written_bytes_and_releases_handle() {
 
 #[test]
 fn redirected_bash_group_stops_and_closes_handle_on_write_failure() {
-    let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_total_virtual_file_bytes: 1,
-        max_open_virtual_files: 1,
-        ..AnalysisLimits::default()
-    });
-    runbox
-        .process_intent(scheduled_bash(
-            "{ printf A; printf B; } > /tmp/redirect; echo after",
-        ))
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_total_virtual_file_bytes: 1,
+            max_open_virtual_files: 1,
+            ..AnalysisLimits::default()
+        });
+        let intent = scheduled_bash("{ printf A; printf B; } > /tmp/redirect; echo after");
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .is_none());
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::DiskFull))
+            ));
+        } else {
+            let result = runbox.process_request(intent).unwrap().unwrap();
+            assert_ne!(result.exit_code, 0);
+            assert!(!result.stdout.windows(b"after".len()).any(|w| w == b"after"));
+        }
+        assert_eq!(runbox.host().virtual_file("/tmp/redirect"), Some(&b"A"[..]));
+        let lease = Host::lease_virtual_file_write(
+            &mut runbox,
+            "/tmp/redirect",
+            true,
+            false,
+            false,
+            Engine::Bash,
+            0,
+        )
+        .unwrap()
         .unwrap();
-    assert!(runbox
-        .run_next_process_slice()
-        .unwrap()
-        .unwrap()
-        .result
-        .is_none());
-    assert!(matches!(
-        runbox.run_next_process_slice(),
-        Err(RunboxError::Host(emulator_core::HostError::DiskFull))
-    ));
-    assert_eq!(runbox.host().virtual_file("/tmp/redirect"), Some(&b"A"[..]));
-    let lease = Host::lease_virtual_file_write(
-        &mut runbox,
-        "/tmp/redirect",
-        true,
-        false,
-        false,
-        Engine::Bash,
-        0,
-    )
-    .unwrap()
-    .unwrap();
-    Host::close_virtual_file_write_handle(&mut runbox, lease.handle());
+        Host::close_virtual_file_write_handle(&mut runbox, lease.handle());
+    }
 }
 
 #[test]

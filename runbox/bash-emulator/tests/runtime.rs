@@ -2900,6 +2900,19 @@ fn output_process_substitution_propagates_read_limits() {
 }
 
 #[test]
+fn redirected_group_output_is_visible_to_later_commands() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    BashEmulator::new()
+        .emulate(
+            r#"{ printf A; printf "$(cat /tmp/out)"; } > /tmp/out"#,
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/out"), Some(&b"AA"[..]));
+}
+
+#[test]
 fn ln_creates_shared_hard_links_without_copying_content() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_virtual_files: 1,

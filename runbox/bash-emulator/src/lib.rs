@@ -864,6 +864,17 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
+        self.execute_program_with_redirections(document, program, host, depth, None)
+    }
+
+    fn execute_program_with_redirections(
+        &mut self,
+        document: &ParsedDocument,
+        program: &Program,
+        host: &mut dyn Host,
+        depth: usize,
+        mut redirections: Option<(&mut OutputRedirections, usize)>,
+    ) -> Result<CommandOutput, BashError> {
         let mut aggregate = CommandOutput {
             code: self.runtime.last_status,
             ..CommandOutput::default()
@@ -888,6 +899,15 @@ impl BashEmulator {
                 continue;
             }
             let mut output = self.execute_pipeline(document, &item.pipeline, host, depth)?;
+            if let Some((prepared, redirect_depth)) = &mut redirections {
+                Self::write_output_redirections(
+                    prepared,
+                    &mut output,
+                    host,
+                    *redirect_depth,
+                    false,
+                )?;
+            }
             aggregate.append_stdout(&mut output);
             aggregate.append_stderr(&mut output);
             aggregate.causes.append(&mut output.causes);

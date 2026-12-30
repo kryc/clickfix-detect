@@ -137,13 +137,49 @@ impl BashEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<CommandOutput, BashError> {
-        let (redirected, output_redirections) =
+        let (redirected, mut output_redirections) =
             match self.prepare_redirections(document, redirections, host, depth)? {
                 Ok(redirections) => redirections,
                 Err(output) => return Ok(output),
             };
         let previous_input = redirected.map(|input| self.stdin.replace(input));
-        let result = self.execute_command(document, command, host, depth + 1);
+        let mut streamed = false;
+        let result = if let Command::Group { body, subshell } = command {
+            if output_redirections.redirected && self.can_stream_output_group(document, body) {
+                streamed = true;
+                (|| {
+                    host.consume_step(
+                        Engine::Bash,
+                        depth.saturating_add(1),
+                        "executing Bash command",
+                    )?;
+                    if *subshell {
+                        let mut nested = self.clone();
+                        let result = nested.execute_program_with_redirections(
+                            document,
+                            body,
+                            host,
+                            depth.saturating_add(2),
+                            Some((&mut output_redirections, depth)),
+                        );
+                        self.stdin = nested.stdin;
+                        result
+                    } else {
+                        self.execute_program_with_redirections(
+                            document,
+                            body,
+                            host,
+                            depth.saturating_add(2),
+                            Some((&mut output_redirections, depth)),
+                        )
+                    }
+                })()
+            } else {
+                self.execute_command(document, command, host, depth + 1)
+            }
+        } else {
+            self.execute_command(document, command, host, depth + 1)
+        };
         if let Some(previous_input) = previous_input {
             self.stdin = previous_input;
         }
@@ -154,7 +190,23 @@ impl BashEmulator {
                 return Err(error);
             }
         };
-        Self::apply_output_redirections(output_redirections, &mut output, host, depth)?;
+        if streamed {
+            let mut empty = CommandOutput {
+                causes: output.causes.clone(),
+                ..CommandOutput::default()
+            };
+            let result = Self::write_output_redirections(
+                &mut output_redirections,
+                &mut empty,
+                host,
+                depth,
+                true,
+            );
+            output_redirections.close(host);
+            result?;
+        } else {
+            Self::apply_output_redirections(output_redirections, &mut output, host, depth)?;
+        }
         Ok(output)
     }
 

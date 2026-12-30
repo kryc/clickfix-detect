@@ -124,20 +124,7 @@ impl BashExecution {
         let Command::Group { body, subshell } = command.as_ref() else {
             return None;
         };
-        if body.items.iter().any(|item| {
-            let [Command::Simple(command)] = item.pipeline.commands.as_slice() else {
-                return true;
-            };
-            let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
-                return true;
-            };
-            let Some(name) = self.document.source().get(span.start..span.end) else {
-                return true;
-            };
-            item.background
-                || !matches!(name, "echo" | "printf")
-                || self.emulator.runtime.functions.contains_key(name)
-        }) {
+        if !self.emulator.can_stream_output_group(&self.document, body) {
             return None;
         }
         Some((
@@ -502,5 +489,28 @@ impl BashExecution {
             output.code = i32::from(output.code == 0);
         }
         self.accept_output(output);
+    }
+}
+
+impl BashEmulator {
+    pub(super) fn can_stream_output_group(
+        &self,
+        document: &super::ParsedDocument,
+        body: &Program,
+    ) -> bool {
+        body.items.iter().all(|item| {
+            let [Command::Simple(command)] = item.pipeline.commands.as_slice() else {
+                return false;
+            };
+            let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
+                return false;
+            };
+            let Some(name) = document.source().get(span.start..span.end) else {
+                return false;
+            };
+            !item.background
+                && matches!(name, "echo" | "printf")
+                && !self.runtime.functions.contains_key(name)
+        })
     }
 }
