@@ -820,7 +820,7 @@ impl Runbox {
                 .rev()
                 .find(|argument| extension_is(argument, "sct"))
             {
-                if let Some(bytes) = self.host.read_file(path, Engine::Regsvr32, depth) {
+                if let Some(bytes) = self.host.try_read_file(path, Engine::Regsvr32, depth)? {
                     self.emulate_scriptlet(
                         &String::from_utf8_lossy(&bytes),
                         ScriptLanguage::JScript,

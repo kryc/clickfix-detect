@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate local `regsvr32` scriptlet read failures.
+
 - Propagate `certutil` decode-source read failures.
 
 - Propagate resource and access errors while inspecting PE files.
