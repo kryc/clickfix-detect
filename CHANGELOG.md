@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account PowerShell stream byte-property copies in member expressions.
 - Avoid copying unrelated stream data when reading PowerShell stream properties.
 - Account byte-property copies in PowerShell stream method snapshots.
 - Append split or invalid UTF-8 output without rescanning unfinished Bash lines.

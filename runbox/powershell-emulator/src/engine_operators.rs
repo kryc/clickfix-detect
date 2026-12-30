@@ -342,6 +342,53 @@ impl PowerShellEmulator {
         }
     }
 
+    pub(crate) fn read_member_accounted(
+        receiver: Value,
+        member: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Value, PowerShellError> {
+        fn read(
+            receiver: Value,
+            member: &str,
+            budget: Option<&emulator_core::memory::MemoryBudget>,
+            reservation: &mut Option<emulator_core::memory::MemoryReservation>,
+        ) -> Result<Value, ()> {
+            if member.eq_ignore_ascii_case("result") {
+                return Ok(receiver);
+            }
+            match receiver {
+                Value::Stream(stream) => Ok(stream
+                    .member_accounted(member, budget, reservation)?
+                    .unwrap_or(Value::Null)),
+                Value::Array(values) | Value::TypedArray { values, .. }
+                    if !member.eq_ignore_ascii_case("length")
+                        && !member.eq_ignore_ascii_case("count") =>
+                {
+                    let mut result = Vec::new();
+                    for value in values {
+                        let value = read(value, member, budget, reservation)?;
+                        if !matches!(value, Value::Null) {
+                            result.push(value);
+                        }
+                    }
+                    Ok(Value::Array(result))
+                }
+                other => Ok(PowerShellEmulator::read_member(other, member)),
+            }
+        }
+
+        let result = read(receiver, member, host.memory_budget(), &mut None);
+        result.map_err(|()| {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "stream property staging memory limit reached",
+            );
+            HostError::MemoryLimit.into()
+        })
+    }
+
     pub(crate) fn read_member(receiver: Value, member: &str) -> Value {
         let normalized = member.to_ascii_lowercase();
         if normalized == "result" {

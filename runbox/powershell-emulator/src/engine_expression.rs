@@ -313,7 +313,7 @@ impl PowerShellEmulator {
                 if *null_conditional && matches!(receiver, Value::Null) {
                     return Ok(Value::Null);
                 }
-                Ok(Self::read_member(receiver, parser.text(*member)))
+                Self::read_member_accounted(receiver, parser.text(*member), host, depth)
             }
             ExpressionKind::NewObject { arguments } => {
                 self.eval_new_object_spans(parser, arguments, host, depth)

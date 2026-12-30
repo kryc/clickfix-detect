@@ -1476,6 +1476,73 @@ fn stream_property_reads_preserve_case_insensitive_lookup_and_data() {
 }
 
 #[test]
+fn stream_byte_property_reads_respect_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate(
+            "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3))",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        emulator.emulate("$s.Data", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.snapshot().limits_reached, 1);
+    assert_eq!(host.memory_budget().unwrap().used(), 1);
+    drop(held);
+    assert_eq!(
+        emulator
+            .emulate("[Convert]::ToBase64String($s.dAtA)", &mut host, 0)
+            .unwrap()
+            .stdout
+            .last()
+            .map(String::as_str),
+        Some("AQID")
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn stream_byte_property_enumeration_accounts_all_staged_values() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate(
+            "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3)); $a = @($s, $s)",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert!(matches!(
+        emulator.emulate("$a.Data", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.snapshot().limits_reached, 1);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+    let held = host.memory_budget().unwrap().reserve(5).unwrap();
+    assert_eq!(
+        emulator
+            .emulate("$s.Position", &mut host, 0)
+            .unwrap()
+            .stdout
+            .last()
+            .map(String::as_str),
+        Some("0")
+    );
+    drop(held);
+}
+
+#[test]
 fn shared_stream_method_snapshots_respect_memory_budget() {
     for operation in [
         "$s.Seek(0, 0)",

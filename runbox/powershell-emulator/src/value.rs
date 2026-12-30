@@ -94,6 +94,40 @@ impl SharedStream {
             .map(|(_, value)| value.clone())
     }
 
+    pub(crate) fn member_accounted(
+        &self,
+        name: &str,
+        budget: Option<&MemoryBudget>,
+        reservation: &mut Option<MemoryReservation>,
+    ) -> Result<Option<Value>, ()> {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((_, value)) = state
+            .properties
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        else {
+            return Ok(None);
+        };
+        if let Value::Bytes(bytes) = value {
+            if let Some(budget) = budget {
+                if let Some(reservation) = reservation {
+                    reservation.grow(bytes.len()).map_err(|_| ())?;
+                } else {
+                    *reservation = Some(budget.reserve(bytes.len()).map_err(|_| ())?);
+                }
+            }
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(bytes.len()).map_err(|_| ())?;
+            copy.extend_from_slice(bytes);
+            Ok(Some(Value::Bytes(copy)))
+        } else {
+            Ok(Some(value.clone()))
+        }
+    }
+
     pub(crate) fn byte_data_len(&self) -> Option<usize> {
         let state = self
             .0
