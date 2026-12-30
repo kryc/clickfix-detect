@@ -7,6 +7,7 @@ mod execution_for;
 mod execution_function;
 mod execution_group;
 mod execution_if;
+mod execution_pipeline;
 mod execution_wait;
 mod execution_while;
 mod expansion;
@@ -124,6 +125,7 @@ enum Repetition {
     If(IfContinuation),
     Function(FunctionContinuation),
     InputCompound(SavedInput),
+    Pipeline(PipelineContinuation),
 }
 
 #[derive(Debug)]
@@ -169,6 +171,14 @@ struct FunctionContinuation {
     flow: FlowControl,
     pipe_causes: Vec<CausalEntity>,
     previous_input: SavedInput,
+}
+
+#[derive(Debug)]
+struct PipelineContinuation {
+    remaining: std::vec::IntoIter<Command>,
+    previous_causes: Vec<CausalEntity>,
+    stderr: CommandOutput,
+    stage: usize,
 }
 
 #[derive(Debug)]
@@ -322,12 +332,15 @@ impl BashExecution {
         self.emulator.runtime.background_jobs.push(pid);
     }
 
-    /// Run at most one pipeline, returning a result when complete.
+    /// Run at most one pipeline stage or nested pipeline, returning a result
+    /// when complete.
     ///
     /// With cooperative background enabled, standalone brace and subshell
     /// groups, loops, `if`/`case` statements, and literal function calls
-    /// without output redirection can yield within their bodies. Other compound
-    /// commands and individual pipeline stages still run to completion.
+    /// without output redirection can yield within their bodies. Multi-stage
+    /// pipelines execute sequentially with buffered output and can yield
+    /// between stages. Simple commands and other compound commands remain
+    /// synchronous.
     ///
     /// # Errors
     ///
@@ -371,6 +384,14 @@ impl BashExecution {
             };
             if !should_run {
                 continue;
+            }
+            if self.cooperative_background && item.pipeline.commands.len() > 1 {
+                let pipeline = item.pipeline.clone();
+                self.start_cooperative_pipeline(pipeline);
+                if !self.step_started_control(host)? {
+                    return Ok(None);
+                }
+                break;
             }
             if let Some(control) = self.cooperative_control(item) {
                 self.start_control(control, host)?;
@@ -553,6 +574,13 @@ impl BashExecution {
                     function.previous_input.restore(&mut child);
                 }
                 Some(Repetition::InputCompound(input)) => input.restore(&mut child),
+                Some(Repetition::Pipeline(pipeline)) => {
+                    if pipeline.stage == 0 {
+                        self.emulator.stdin = child.stdin;
+                    }
+                    self.emulator.pipe_causes = pipeline.previous_causes;
+                    return self.emulator;
+                }
                 _ => {}
             }
             if group.subshell {

@@ -329,11 +329,13 @@ between top-level pipelines. Callers must preserve one host execution scope
 across all steps. With cooperative background enabled, standalone brace and
 subshell groups, loops and `if`/`case` statements without output redirection,
 and literal function calls without output redirection also yield between their
-pipelines, including when negated. Functions named like
+pipelines, including when negated. Multi-stage pipelines yield between stages
+and within supported compound stages; stages run sequentially with buffered
+output and do not yet have separate process records. Functions named like
 declaration builtins retain declaration-style assignment argument expansion,
 and calls can include assignment prefixes and input redirection.
-Subshell groups do not yet receive separate process records. Other compound
-commands and pipeline stages remain synchronous.
+Subshell groups do not yet receive separate process records. Simple commands
+and output-redirected compound commands remain synchronous.
 The virtual host can suspend and resume process records while preserving the
 active process context for child launches.
 Its outer execution scopes can also be suspended and resumed without resetting
@@ -1120,11 +1122,11 @@ Runbox snapshots include the process records and their current lifecycle states.
 Hosts can dispatch one queued process at a time with `run_next_process`.
 Alternatively, `run_next_process_slice` cooperatively interleaves queued Bash
 commands, virtual script files, and stdin scripts between top-level pipelines
-and within standalone brace and subshell groups, loops, `if`/`case`
-statements, and literal function calls without output redirection, returning
-their completed byte streams and status.
-Other process models, other Bash compound commands, and individual pipeline
-stages remain synchronous.
+within standalone brace and subshell groups, loops, `if`/`case` statements,
+and literal function calls without output redirection, and between pipeline
+stages, returning completed byte streams and status. Pipeline stages run
+sequentially with buffered output. Other process models, simple Bash commands,
+and output-redirected compound commands remain synchronous.
 Each suspended process retains
 its own execution budget and parent context. New submissions through `emulate`
 are rejected while cooperative processes remain suspended; finish them with
@@ -1134,8 +1136,9 @@ An embedding can interrupt a suspended process with
 The cooperative API runs top-level Bash background pipelines and conditional
 lists as separate children with isolated shell state and a shared execution
 budget; their output is returned with the child's result. Nested background
-commands and non-cooperative execution remain synchronous
-and produce an unsupported observation. Plain cooperative top-level `wait`
+commands in supported cooperative forms also run as children; unsupported
+forms and non-cooperative execution remain synchronous and produce an
+unsupported observation. Plain cooperative `wait`
 and `wait [-f] [--] PID...` suspend until the specified background jobs finish.
 `wait -n` returns after one unwaited child finishes, optionally restricted to
 specified PIDs; `-f` can be combined with `-n`. Other wait options, pipelines,

@@ -4898,15 +4898,22 @@ fn bash_pipeline_memory_limit_propagates_through_dispatch() {
             let intent = scheduled_bash(script);
             let result = if scheduled {
                 runbox.process_intent(intent).unwrap();
-                runbox
-                    .run_next_process_slice()
-                    .map(|slice| slice.unwrap().result.unwrap())
-                    .map_err(|error| {
-                        matches!(
-                            error,
-                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
-                        )
-                    })
+                loop {
+                    match runbox.run_next_process_slice() {
+                        Ok(Some(slice)) => {
+                            if let Some(result) = slice.result {
+                                break Ok(result);
+                            }
+                        }
+                        Ok(None) => panic!("pipeline stopped without a result"),
+                        Err(error) => {
+                            break Err(matches!(
+                                error,
+                                RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                            ));
+                        }
+                    }
+                }
             } else {
                 runbox
                     .process_request(intent)
@@ -8245,6 +8252,76 @@ fn cooperative_bash_function_body_yields_between_pipelines() {
     assert_eq!(result.stdout, b"done\n");
     assert_eq!(
         runbox.host().virtual_file("/tmp/function-order"),
+        Some(&b"AB"[..])
+    );
+}
+
+#[test]
+fn cooperative_bash_pipeline_stage_waits_for_background_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ false & wait \"$!\"; echo \"status:$?\"; } | cat",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    for _ in 0..32 {
+        let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+            break;
+        };
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"status:1\n");
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .any(|process| process.parent == Some(parent)));
+}
+
+#[test]
+fn interrupted_bash_pipeline_releases_its_input_buffer() {
+    let script = "printf hello | cat";
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(script.len() + 5),
+        ..AnalysisLimits::default()
+    });
+    runbox.process_intent(scheduled_bash(script)).unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox.host().memory_budget().unwrap().used(),
+        script.len() + 5
+    );
+    assert!(runbox.interrupt_suspended_process(first.id).unwrap());
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn cooperative_bash_pipeline_yields_within_stages() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "{ printf A >> /tmp/pipeline-order; printf B >> /tmp/pipeline-order; printf done; } | cat",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/pipeline-order"),
+        Some(&b"A"[..])
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"done");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/pipeline-order"),
         Some(&b"AB"[..])
     );
 }

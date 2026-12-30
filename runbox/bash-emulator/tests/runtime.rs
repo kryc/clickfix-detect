@@ -4,6 +4,93 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn cooperative_pipelines_match_synchronous_results_and_isolate_stage_state() {
+    for source in [
+        "printf abc | wc -c",
+        "printf hello | cat | wc -c",
+        "echo error 1>&2 | cat",
+        "! true | false; echo \"$?\"",
+        "value=outer; { value=inner; echo \"$value\"; } | cat; echo \"$value\"",
+        "f() { echo \"$1\"; echo again; }; f 'two words' | cat; echo \"$1\"",
+        "{ read -r value; echo \"$value\"; } | cat; read -r value; echo \"$value\"",
+        "printf 'abc\\n' | { read -r value; echo \"$value\"; }",
+        "exit 7 | cat; echo still-running",
+    ] {
+        let mut direct_host = VirtualHost::linux(AnalysisLimits::default());
+        let mut direct = BashEmulator::new();
+        direct.set_stdin(b"first\nsecond\n".to_vec());
+        let expected = direct
+            .emulate_with_args(source, "bash", &["original"], &mut direct_host, 0)
+            .unwrap();
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        let mut emulator = BashEmulator::new();
+        emulator.set_stdin(b"first\nsecond\n".to_vec());
+        host.begin_execution();
+        let mut execution = emulator
+            .start_execution(source, "bash", &["original"], &mut host, 0)
+            .unwrap();
+        execution.enable_cooperative_background();
+        let actual = loop {
+            if let Some(result) = execution.step(&mut host).unwrap() {
+                break result;
+            }
+        };
+        host.end_execution();
+        assert_eq!(actual, expected, "{source}");
+        let events = |host: &VirtualHost| {
+            host.trace_events()
+                .iter()
+                .map(|event| {
+                    (
+                        event.depth,
+                        event.engine,
+                        event.kind,
+                        event.message.clone(),
+                        event.data.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(events(&host), events(&direct_host), "{source}");
+    }
+}
+
+#[test]
+fn abandoning_a_pipeline_preserves_caller_state_and_consumed_stdin() {
+    for steps in [1, 2] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.begin_execution();
+        let mut emulator = BashEmulator::new();
+        emulator.set_stdin(b"first\nsecond\n".to_vec());
+        let mut execution = emulator
+            .start_execution(
+                "value=original; { value=stage; read -r line; echo \"$line\"; } | cat",
+                "bash",
+                &[] as &[&str],
+                &mut host,
+                0,
+            )
+            .unwrap();
+        execution.enable_cooperative_background();
+        assert!(execution.step(&mut host).unwrap().is_none());
+        for _ in 0..steps {
+            assert!(execution.step(&mut host).unwrap().is_none());
+        }
+        let mut emulator = execution.into_emulator();
+        let result = emulator
+            .emulate("read -r line; echo \"$value:$line\"", &mut host, 0)
+            .unwrap();
+        let expected = if steps == 1 {
+            "original:first"
+        } else {
+            "original:second"
+        };
+        assert_eq!(result.stdout, [expected]);
+        host.end_execution();
+    }
+}
+
+#[test]
 fn bash_pipeline_buffers_respect_the_memory_budget() {
     for (script, size) in [
         ("printf hello | wc -c", 5),
@@ -54,9 +141,15 @@ fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
                     .start_execution(source, "bash", &[] as &[&str], &mut host, 0)
                     .unwrap();
                 execution.enable_cooperative_background();
-                let result = execution.step(&mut host);
+                let result = loop {
+                    match execution.step(&mut host) {
+                        Ok(Some(result)) => break Ok(result),
+                        Ok(None) => {}
+                        Err(error) => break Err(error),
+                    }
+                };
                 host.end_execution();
-                result.map(|result| result.unwrap())
+                result
             } else {
                 BashEmulator::new().emulate(source, &mut host, 0)
             };

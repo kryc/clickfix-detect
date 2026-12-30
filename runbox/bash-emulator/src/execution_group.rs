@@ -265,7 +265,9 @@ impl BashExecution {
         let group = self.group.as_mut().expect("group is active");
         let result = group.execution.step(host);
         let background = group.execution.take_background();
-        let defer_subshell_completion = group.subshell && !background.is_empty();
+        let defer_subshell_completion = (group.subshell
+            || matches!(group.repetition, Some(Repetition::Pipeline(_))))
+            && !background.is_empty();
         self.background.extend(background);
         let result = match result {
             Ok(result) => result,
@@ -286,6 +288,7 @@ impl BashExecution {
             }
             Some(Repetition::If(_)) => return Ok(self.finish_if_phase(active)),
             Some(Repetition::Function(_)) => return self.finish_function(active, host),
+            Some(Repetition::Pipeline(_)) => return self.finish_pipeline_stage(active, host),
             Some(Repetition::InputCompound(_)) => {
                 let mut active = active;
                 let Some(Repetition::InputCompound(input)) = active.repetition.take() else {
