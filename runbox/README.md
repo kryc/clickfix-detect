@@ -38,8 +38,8 @@ result allocation is accounted against shared memory, and empty search text
 is rejected. `Split` returns a typed
 `string[]`, accounts its result elements and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple
-character separators and a maximum substring count are supported; other
-overloads remain incomplete.
+character separators, a maximum substring count, and `RemoveEmptyEntries` and
+`TrimEntries` options are supported; other overloads remain incomplete.
 The modeled case-conversion and trim results are memory-accounted. Case
 conversion handles single-scalar Unicode mappings; locale-sensitive and
 multi-scalar mappings are not modeled. `Trim`, `TrimStart` and `TrimEnd` accept

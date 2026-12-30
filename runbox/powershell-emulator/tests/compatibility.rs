@@ -2983,6 +2983,49 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_split_supports_options_with_count() {
+    let mut failures = Vec::new();
+    for (expression, expected) in [
+        (
+            "'a,,b,c'.Split(',', 2, [StringSplitOptions]::RemoveEmptyEntries) -join '|'",
+            "a|b,c",
+        ),
+        (
+            "'  a  , , b  '.Split(',', [StringSplitOptions]::TrimEntries) -join '|'",
+            "a||b",
+        ),
+        ("' a, , b,c'.Split(',', 3, 3) -join '|'", "a|b|c"),
+        (
+            "'a,,b'.Split([char[]]',', [StringSplitOptions]::RemoveEmptyEntries) -join '|'",
+            "a|b",
+        ),
+        ("'  , ,  '.Split(',', 1, 3) -join '|'", ", ,"),
+        ("' a b '.Split('') -join '|'", " a b "),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        match PowerShellEmulator::new().emulate(expression, &mut host, 0) {
+            Ok(result)
+                if result.last_value
+                    == Some(powershell_emulator::Value::String(expected.into())) => {}
+            _ => failures.push(expression),
+        }
+    }
+    assert!(failures.is_empty(), "incorrect split results: {failures:?}");
+
+    let required =
+        2 * std::mem::size_of::<powershell_emulator::Value>() + "ab,c".len() + "string[]".len();
+    for (limit, succeeds) in [(required - 1, false), (required, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate("'a,,b,c'.Split(',', 2, 1)", &mut host, 0);
+        assert_eq!(result.is_ok(), succeeds);
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn dotnet_split_supports_character_sets_and_count() {
     let mut failures = Vec::new();
     for (expression, expected) in [
@@ -3027,10 +3070,9 @@ fn dotnet_split_supports_character_sets_and_count() {
 
     let mut host = VirtualHost::new(AnalysisLimits::default());
     assert!(matches!(
-        PowerShellEmulator::new().emulate("'a,b'.Split(',', 2, 1)", &mut host, 0),
+        PowerShellEmulator::new().emulate("'a,b'.Split(',', 2, 4)", &mut host, 0),
         Err(PowerShellError::Evaluation(_))
     ));
-    assert!(host.snapshot().unsupported_operations > 0);
 
     let required =
         2 * std::mem::size_of::<powershell_emulator::Value>() + "ab,c".len() + "string[]".len();

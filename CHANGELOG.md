@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support PowerShell Split trimming and empty-entry options.
 - Reject empty PowerShell string replacement search text.
 - Support PowerShell Split character sets and substring counts.
 - Preserve the `string[]` type returned by PowerShell Split.

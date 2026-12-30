@@ -256,6 +256,113 @@ fn string_array<'a>(
     })
 }
 
+#[derive(Clone)]
+struct SplitParts<'a, I: Iterator<Item = (usize, usize)>> {
+    text: &'a str,
+    separators: std::iter::Peekable<I>,
+    position: usize,
+    emitted: usize,
+    limit: usize,
+    trim: bool,
+    remove_empty: bool,
+    finished: bool,
+}
+
+impl<'a, I: Iterator<Item = (usize, usize)>> Iterator for SplitParts<'a, I> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.finished || self.emitted >= self.limit {
+            return None;
+        }
+        loop {
+            let last = self.emitted == self.limit - 1;
+            if last && self.remove_empty && self.limit > 1 {
+                while let Some(&(index, length)) = self.separators.peek() {
+                    let part = &self.text[self.position..index];
+                    let part = if self.trim { part.trim() } else { part };
+                    if !part.is_empty() {
+                        break;
+                    }
+                    self.separators.next();
+                    self.position = index + length;
+                }
+            }
+            let part = if last {
+                self.finished = true;
+                &self.text[self.position..]
+            } else if let Some((index, length)) = self.separators.next() {
+                let part = &self.text[self.position..index];
+                self.position = index + length;
+                part
+            } else {
+                self.finished = true;
+                &self.text[self.position..]
+            };
+            let part = if self.trim { part.trim() } else { part };
+            if self.remove_empty && part.is_empty() {
+                if self.finished {
+                    return None;
+                }
+                continue;
+            }
+            self.emitted += 1;
+            return Some(part);
+        }
+    }
+}
+
+fn split_array(
+    text: &str,
+    separators: impl Iterator<Item = (usize, usize)> + Clone,
+    count: usize,
+    options: u8,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    string_array(
+        SplitParts {
+            text,
+            separators: separators.peekable(),
+            position: 0,
+            emitted: 0,
+            limit: count,
+            trim: options & 2 != 0,
+            remove_empty: options & 1 != 0,
+            finished: false,
+        },
+        "string[]",
+        host,
+        depth,
+    )
+}
+
+fn split_options(value: &Value) -> Option<u8> {
+    match value {
+        Value::Number(number) | Value::Int64(number) => {
+            u8::try_from(*number).ok().filter(|value| *value <= 3)
+        }
+        Value::Object(name) => {
+            let (type_name, member) = name.split_once("::")?;
+            if !type_name.eq_ignore_ascii_case("[stringsplitoptions]")
+                && !type_name.eq_ignore_ascii_case("[system.stringsplitoptions]")
+            {
+                return None;
+            }
+            if member.eq_ignore_ascii_case("none") {
+                Some(0)
+            } else if member.eq_ignore_ascii_case("removeemptyentries") {
+                Some(1)
+            } else if member.eq_ignore_ascii_case("trimentries") {
+                Some(2)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn split_string(
     text: &str,
     args: &[Value],
@@ -269,19 +376,33 @@ pub(crate) fn split_string(
         ),
         _ => None,
     };
+    let options = if count.is_some() {
+        args.get(2).map_or(Some(0), split_options)
+    } else if let Some(value @ Value::Object(_)) = args.get(1) {
+        split_options(value)
+    } else {
+        Some(0)
+    };
+    let Some(options) = options else {
+        return Err(PowerShellError::Evaluation(
+            "invalid string split options".into(),
+        ));
+    };
     let count_limit = count.unwrap_or(usize::MAX);
     let Some(value) = args.first() else {
-        return string_array(
-            text.splitn(count_limit, char::is_whitespace),
-            "string[]",
+        return split_array(
+            text,
+            text.char_indices()
+                .filter(|(_, character)| character.is_whitespace())
+                .map(|(index, character)| (index, character.len_utf8())),
+            count_limit,
+            options,
             host,
             depth,
         );
     };
-    if (count.is_some() && args.len() > 2)
-        || (matches!(value, Value::Array(_) | Value::TypedArray { .. })
-            && count.is_none()
-            && args.len() > 1)
+    if (count.is_some() && args.len() > 3)
+        || (matches!(args.get(1), Some(Value::Object(_))) && args.len() > 2)
     {
         host.unsupported(
             Engine::PowerShell,
@@ -294,7 +415,12 @@ pub(crate) fn split_string(
     }
     let separators = match value {
         Value::Array(values) | Value::TypedArray { values, .. } => Some(values.as_slice()),
-        _ if count.is_none() && args.len() > 1 => Some(args),
+        _ if count.is_none()
+            && args.len() > 1
+            && !matches!(args.get(1), Some(Value::Object(_))) =>
+        {
+            Some(args)
+        }
         _ => None,
     };
     if let Some(separators) = separators {
@@ -312,15 +438,30 @@ pub(crate) fn split_string(
                     .any(|value| character(value) == Some(candidate))
             }
         };
-        return string_array(text.splitn(count_limit, matches), "string[]", host, depth);
+        return split_array(
+            text,
+            text.char_indices()
+                .filter(move |(_, character)| matches(*character))
+                .map(|(index, character)| (index, character.len_utf8())),
+            count_limit,
+            options,
+            host,
+            depth,
+        );
     }
     let separator = match value {
         Value::String(text) => Cow::Borrowed(text.as_str()),
         value => Cow::Owned(value.as_string()),
     };
-    string_array(
-        text.splitn(count_limit, separator.as_ref()),
-        "string[]",
+    if separator.is_empty() {
+        return split_array(text, std::iter::empty(), count_limit, options, host, depth);
+    }
+    split_array(
+        text,
+        text.match_indices(separator.as_ref())
+            .map(|(index, separator)| (index, separator.len())),
+        count_limit,
+        options,
         host,
         depth,
     )
