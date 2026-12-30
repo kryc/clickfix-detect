@@ -421,7 +421,7 @@ pub trait Host {
         Ok(false)
     }
 
-    /// Create a POSIX symbolic link whose target is retained as written.
+    /// Create a symbolic link whose target is retained as written.
     ///
     /// Relative targets are resolved from the link's parent when followed.
     /// Returns false when the host does not support symbolic links or the

@@ -381,15 +381,14 @@ pub(super) fn mklink(
     depth: usize,
 ) -> Result<CommandOutput, CmdError> {
     let words = split_words(rest);
-    if !words
+    let junction = words
         .first()
-        .is_some_and(|word| word.eq_ignore_ascii_case("/h"))
-    {
-        host.unsupported(
-            Engine::Cmd,
-            depth,
-            "symbolic links and junctions are not modeled",
-        );
+        .is_some_and(|word| word.eq_ignore_ascii_case("/j"));
+    let hard_link = words
+        .first()
+        .is_some_and(|word| word.eq_ignore_ascii_case("/h"));
+    if !junction && !hard_link {
+        host.unsupported(Engine::Cmd, depth, "symbolic links are not modeled");
         return Ok(failure("The requested link type is not modeled."));
     }
     let [_, link, target] = words.as_slice() else {
@@ -398,12 +397,20 @@ pub(super) fn mklink(
     if link.is_empty() || target.is_empty() {
         return Ok(failure("The syntax of the command is incorrect."));
     }
-    if link.ends_with(['\\', '/']) || target.ends_with(['\\', '/']) {
+    if link.ends_with(['\\', '/']) || (!junction && target.ends_with(['\\', '/'])) {
         return Ok(failure("The directory name is invalid."));
     }
     let link = emulator.runtime.resolve_path(link);
     let target = emulator.runtime.resolve_path(target);
-    match host.create_hard_link(&target, &link, Engine::Cmd, depth) {
+    let result = if junction {
+        host.create_junction(&target, &link, Engine::Cmd, depth)
+    } else {
+        host.create_hard_link(&target, &link, Engine::Cmd, depth)
+    };
+    match result {
+        Ok(true) if junction => Ok(output(format!(
+            "Junction created for {link} <<===>> {target}"
+        ))),
         Ok(true) => Ok(output(format!(
             "Hardlink created for {link} <<===>> {target}"
         ))),

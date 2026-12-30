@@ -374,6 +374,86 @@ fn mklink_h_creates_a_shared_file_identity() {
 }
 
 #[test]
+fn mklink_j_creates_a_junction_without_deleting_its_target() {
+    let mut host = host();
+    host.add_virtual_directory(r"C:\Temp\real").unwrap();
+    host.add_virtual_file(r"C:\Temp\real\payload.txt", b"content")
+        .unwrap();
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate(
+            r"mklink /J C:\Temp\alias C:\Temp\real & type C:\Temp\alias\payload.txt",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(result.stdout.iter().any(|line| line == "content"));
+    assert!(host.is_junction(r"C:\Temp\alias"));
+
+    let result = emulator
+        .emulate(r"rmdir C:\Temp\alias", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(!host.is_junction(r"C:\Temp\alias"));
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\real\payload.txt"),
+        Some(&b"content"[..])
+    );
+}
+
+#[test]
+fn mklink_j_rejects_missing_and_file_targets() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\Temp\file", b"content").unwrap();
+    for target in [r"C:\Temp\missing", r"C:\Temp\file"] {
+        let result = CmdEmulator::new()
+            .emulate(&format!(r"mklink /J C:\Temp\alias {target}"), &mut host, 0)
+            .unwrap();
+        assert_ne!(result.exit_code, 0, "{target}");
+        assert!(!host.is_junction(r"C:\Temp\alias"));
+    }
+}
+
+#[test]
+fn mklink_j_resolves_relative_targets_from_current_directory() {
+    let mut host = host();
+    host.add_virtual_directory(r"C:\Temp").unwrap();
+    host.add_virtual_directory(r"C:\Users\analysis\real")
+        .unwrap();
+    host.add_virtual_file(r"C:\Users\analysis\real\item", b"value")
+        .unwrap();
+    assert!(host.directory_exists(r"C:\Users\analysis\real"));
+    let result = CmdEmulator::new()
+        .emulate(
+            r"mklink /j C:\Temp\alias real\ & type C:\Temp\alias\item",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    assert!(result.stdout.iter().any(|line| line == "value"));
+}
+
+#[test]
+fn mklink_j_propagates_virtual_file_limits() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_files: 0,
+        ..AnalysisLimits::default()
+    });
+    let result = CmdEmulator::new().emulate(
+        r"mklink /J C:\Users\analysis\alias C:\Users\analysis & echo continued",
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(cmd_emulator::CmdError::Host(HostError::FileLimit))
+    ));
+    assert!(!host.is_junction(r"C:\Users\analysis\alias"));
+}
+
+#[test]
 fn mklink_does_not_fake_unmodeled_symbolic_links() {
     let mut host = host();
     host.add_virtual_file(r"C:\Temp\source", b"data").unwrap();

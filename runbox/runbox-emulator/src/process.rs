@@ -459,8 +459,22 @@ impl Host for Runbox {
         Host::create_symbolic_link(&mut self.host, target, link_path, engine, depth)
     }
 
+    fn create_junction(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Host::create_junction(&mut self.host, target, link_path, engine, depth)
+    }
+
     fn is_symbolic_link(&self, path: &str) -> bool {
         Host::is_symbolic_link(&self.host, path)
+    }
+
+    fn is_junction(&self, path: &str) -> bool {
+        Host::is_junction(&self.host, path)
     }
 
     fn symbolic_link_target(&self, path: &str) -> Option<&str> {

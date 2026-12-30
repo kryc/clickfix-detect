@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Support Cmd `mklink /J` using virtual directory junctions.
+
 - Restore string methods, repetition and array concatenation for isolated surrogates.
 
 - Model Windows virtual symbolic links and directory junctions in the host API.

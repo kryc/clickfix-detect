@@ -413,10 +413,11 @@ impl VirtualHost {
         self.check_symbolic_link_component_parent(&current_path, components, absolute, false)
     }
 
-    /// Creates a POSIX symbolic link, retaining its target verbatim.
+    /// Creates a virtual symbolic link, retaining its target verbatim.
     ///
     /// The target may be absent and may be relative to the link's parent.
-    /// Symbolic links are available on Linux and macOS virtual hosts.
+    /// Symbolic links are available on Windows, Linux, and macOS virtual hosts.
+    /// Windows directory symbolic-link types are not yet modeled separately.
     ///
     /// # Errors
     ///

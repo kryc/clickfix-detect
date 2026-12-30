@@ -352,4 +352,4 @@ The host API also models Windows symbolic links and directory junctions,
 including link traversal, junction target anchoring, and deletion without
 deleting the target. Windows directory symbolic-link types and junction
 bookkeeping memory are not yet fully modeled. Cmd `mklink /H` creates hard
-links; its symbolic-link and junction forms are not yet modeled.
+links and `mklink /J` creates junctions; symbolic-link forms are not yet modeled.
