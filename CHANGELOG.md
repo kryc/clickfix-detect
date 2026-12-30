@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Prevent stack overflow in deeply nested Bash command and builtin wrappers.
 - Clean up externally finished Bash processes during interruption requests.
 - Release redirected Bash handles if a suspended process was externally finished.
 - Separate PowerShell archive builtins from the extended command dispatcher.

@@ -41,6 +41,7 @@ text and compression utilities without constructing an intermediate line list.
 Bash signed integer division and remainder wrap the minimum integer divided
 by -1, including compound assignments.
 Synchronous Bash pipelines restore inherited causal context on failure.
+Nested Bash `command` and `builtin` wrappers dispatch with bounded native stack use.
 PowerShell session and archive builtins have separate dispatchers.
 Copies passed as stdin to external Bash commands are fallibly allocated and
 accounted against the shared memory budget while the child request runs.

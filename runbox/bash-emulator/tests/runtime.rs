@@ -28,6 +28,43 @@ fn arithmetic_division_and_remainder_wrap_signed_minimum() {
 }
 
 #[test]
+fn nested_command_wrappers_use_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_NESTED_COMMAND_WRAPPERS";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut host = VirtualHost::linux(AnalysisLimits {
+                    max_trace_events: 0,
+                    ..AnalysisLimits::default()
+                });
+                let command = format!("{}echo ok", "command builtin ".repeat(1_000));
+                let result = BashEmulator::new().emulate(&command, &mut host, 0).unwrap();
+                assert_eq!(result.stdout, ["ok"]);
+                assert_eq!(result.exit_code, 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "nested_command_wrappers_use_bounded_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn cooperative_pipeline_stages_inherit_the_launch_environment() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.set_environment("TEST", "original");

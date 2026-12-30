@@ -134,27 +134,29 @@ fn chmod_omitted_classes_obey_default_umask_through_dispatch() {
 #[test]
 fn bash_child_inherits_stdin_bytes_and_newline_fidelity() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
-    for input in [&b"abc"[..], &b"abc\n"[..], &b"\0\xff\n"[..], &b""[..]] {
-        let result = runbox
-            .process_request(ProcessIntent {
-                program: "bash".into(),
-                args: vec!["-c".into(), "command /usr/bin/base64".into()],
-                command_line: "bash -c 'command /usr/bin/base64'".into(),
-                origin: "test".into(),
-                depth: 0,
-                stdin: input.to_vec(),
-                current_directory: "/".into(),
-                causes: Vec::new(),
-            })
-            .unwrap()
-            .unwrap();
-        if input.is_empty() {
-            assert!(result.stdout.is_empty());
-        } else {
-            assert_eq!(
-                result.stdout_lines(),
-                [base64::engine::general_purpose::STANDARD.encode(input)]
-            );
+    for command in ["command /usr/bin/base64", "command builtin /usr/bin/base64"] {
+        for input in [&b"abc"[..], &b"abc\n"[..], &b"\0\xff\n"[..], &b""[..]] {
+            let result = runbox
+                .process_request(ProcessIntent {
+                    program: "bash".into(),
+                    args: vec!["-c".into(), command.into()],
+                    command_line: format!("bash -c '{command}'"),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: input.to_vec(),
+                    current_directory: "/".into(),
+                    causes: Vec::new(),
+                })
+                .unwrap()
+                .unwrap();
+            if input.is_empty() {
+                assert!(result.stdout.is_empty());
+            } else {
+                assert_eq!(
+                    result.stdout_lines(),
+                    [base64::engine::general_purpose::STANDARD.encode(input)]
+                );
+            }
         }
     }
 }

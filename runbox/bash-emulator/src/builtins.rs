@@ -21,6 +21,17 @@ pub(crate) fn execute(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Option<CommandOutput>, BashError> {
+    let mut name = name;
+    let mut arguments = arguments;
+    let mut wrapped = false;
+    while matches!(name, "command" | "builtin") {
+        let Some((nested, remaining)) = arguments.split_first() else {
+            return Ok(Some(success()));
+        };
+        name = nested;
+        arguments = remaining;
+        wrapped = true;
+    }
     let output = match name {
         ":" | "true" => success(),
         "false" => status(1),
@@ -94,24 +105,10 @@ pub(crate) fn execute(
         "local" | "declare" | "typeset" | "readonly" => {
             assign_shell_variables(emulator, arguments, host, depth)
         }
-        "command" | "builtin" => {
-            let Some((nested, arguments)) = arguments.split_first() else {
-                return Ok(Some(success()));
-            };
-            if let Some(output) = execute(
-                emulator,
-                nested,
-                arguments,
-                raw_input,
-                input_causes,
-                host,
-                depth,
-            )? {
-                return Ok(Some(output));
-            }
+        _ if wrapped => {
             return emulator
                 .execute_external(
-                    nested,
+                    name,
                     arguments,
                     raw_input.unwrap_or_default(),
                     input_causes.to_vec(),
