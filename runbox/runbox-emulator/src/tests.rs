@@ -5056,6 +5056,50 @@ fn bash_script_from_stdin_respects_memory_budget() {
 }
 
 #[test]
+fn bash_gzip_memory_limit_stops_direct_and_scheduled_execution() {
+    let data = vec![b'a'; 9_000];
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&data).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let script = "gzip -dc; echo continued > /tmp/continued";
+    for scheduled in [false, true] {
+        for enough in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(
+                    script.len() + compressed.len() * 2 + data.len() - usize::from(!enough),
+                ),
+                ..AnalysisLimits::default()
+            });
+            let mut intent = scheduled_bash(script);
+            intent.stdin.clone_from(&compressed);
+            let failed = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    match runbox.run_next_process_slice() {
+                        Ok(Some(slice)) if slice.result.is_none() => {}
+                        Err(RunboxError::Host(emulator_core::HostError::MemoryLimit)) => {
+                            break true
+                        }
+                        _ => break false,
+                    }
+                }
+            } else {
+                matches!(
+                    runbox.process_request(intent),
+                    Err(emulator_core::HostError::MemoryLimit)
+                )
+            };
+            assert_eq!(failed, !enough, "scheduled={scheduled}");
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/continued").is_some(),
+                enough
+            );
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn bash_pipeline_memory_limit_propagates_through_dispatch() {
     let script = "printf hello | wc -c";
     for scheduled in [false, true] {

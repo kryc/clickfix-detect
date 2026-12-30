@@ -289,7 +289,7 @@ fn read_decompressed(
         .map_err(|_| DecompressionError::Limit)?;
     read_bounded(reader, limit, budget).map_err(|error| match error {
         BoundedReadError::Io(error) => DecompressionError::Io(error),
-        BoundedReadError::Limit => DecompressionError::Limit,
+        BoundedReadError::Limit | BoundedReadError::MemoryLimit => DecompressionError::Limit,
         BoundedReadError::Allocation => DecompressionError::Allocation,
     })
 }

@@ -8,6 +8,8 @@ pub enum BoundedReadError {
     Io(#[from] std::io::Error),
     #[error("bounded read limit reached")]
     Limit,
+    #[error("accounted memory limit reached")]
+    MemoryLimit,
     #[error("unable to allocate bounded read buffer")]
     Allocation,
 }
@@ -28,7 +30,7 @@ pub fn read_bounded(
     let mut reservation = budget
         .map(|budget| budget.reserve(0))
         .transpose()
-        .map_err(|_| BoundedReadError::Limit)?;
+        .map_err(|_| BoundedReadError::MemoryLimit)?;
     loop {
         let count = reader.read(&mut buffer)?;
         if count == 0 {
@@ -40,7 +42,7 @@ pub fn read_bounded(
         if let Some(reservation) = &mut reservation {
             reservation
                 .grow(count)
-                .map_err(|_| BoundedReadError::Limit)?;
+                .map_err(|_| BoundedReadError::MemoryLimit)?;
         }
         output
             .try_reserve(count)
@@ -155,6 +157,20 @@ mod tests {
         assert!(matches!(
             read_bounded(FailingReader(false), 4, Some(&budget)),
             Err(BoundedReadError::Io(_))
+        ));
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn bounded_read_distinguishes_output_and_memory_limits() {
+        let budget = MemoryBudget::new(Some(2));
+        assert!(matches!(
+            read_bounded(&b"abc"[..], 2, Some(&budget)),
+            Err(BoundedReadError::Limit)
+        ));
+        assert!(matches!(
+            read_bounded(&b"abc"[..], 3, Some(&budget)),
+            Err(BoundedReadError::MemoryLimit)
         ));
         assert_eq!(budget.used(), 0);
     }

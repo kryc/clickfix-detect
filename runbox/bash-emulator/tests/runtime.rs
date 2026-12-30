@@ -2900,6 +2900,49 @@ fn output_process_substitution_propagates_read_limits() {
 }
 
 #[test]
+fn gzip_memory_exhaustion_stops_following_commands() {
+    let data = vec![b'a'; 9_000];
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&data).unwrap();
+    let compressed = encoder.finish().unwrap();
+    for budget in [compressed.len() - 1, compressed.len() + data.len() - 1] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(budget),
+            ..AnalysisLimits::default()
+        });
+        let mut emulator = BashEmulator::new();
+        emulator.set_stdin(compressed.clone());
+        let result = emulator.emulate("gzip -dc; echo continued > /tmp/continued", &mut host, 0);
+        assert!(matches!(
+            result,
+            Err(bash_emulator::BashError::Host(
+                emulator_core::HostError::MemoryLimit
+            ))
+        ));
+        assert!(host.virtual_file("/tmp/continued").is_none());
+        assert_eq!(host.snapshot().limits_reached, 1);
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
+fn gzip_artifact_limit_remains_a_command_failure() {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(b"12345").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator.set_stdin(encoder.finish().unwrap());
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_artifact_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let result = emulator
+        .emulate("gzip -dc; echo continued", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["continued"]);
+    assert_eq!(host.snapshot().limits_reached, 1);
+}
+
+#[test]
 fn gzip_expansion_uses_shared_memory_budget() {
     let data = vec![b'a'; 9_000];
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -2912,11 +2955,13 @@ fn gzip_expansion_uses_shared_memory_budget() {
     });
     host.add_virtual_file("/tmp/input.gz", &compressed).unwrap();
     let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
-    let result = BashEmulator::new()
-        .emulate("gzip -dc /tmp/input.gz", &mut host, 0)
-        .unwrap();
-    assert_ne!(result.exit_code, 0);
-    assert!(result.stdout.is_empty());
+    let result = BashEmulator::new().emulate("gzip -dc /tmp/input.gz", &mut host, 0);
+    assert!(matches!(
+        result,
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
     assert!(host.snapshot().limits_reached > 0);
     assert_eq!(host.memory_budget().unwrap().used(), 1);
 
@@ -2952,12 +2997,18 @@ fn gzip_input_and_decoded_output_share_memory_budget() {
                 emulator.set_stdin(compressed.clone());
                 "gzip -dc"
             };
-            let result = emulator.emulate(command, &mut host, 0).unwrap();
-            assert_eq!(result.exit_code == 0, expected_success);
+            let result = emulator.emulate(command, &mut host, 0);
             if expected_success {
+                let result = result.unwrap();
+                assert_eq!(result.exit_code, 0);
                 assert_eq!(result.stdout_bytes.as_deref(), Some(data.as_slice()));
             } else {
-                assert!(result.stdout.is_empty());
+                assert!(matches!(
+                    result,
+                    Err(bash_emulator::BashError::Host(
+                        emulator_core::HostError::MemoryLimit
+                    ))
+                ));
                 assert!(host.snapshot().limits_reached > 0);
             }
             assert_eq!(host.memory_budget().unwrap().used(), 0);
@@ -2970,8 +3021,13 @@ fn gzip_input_and_decoded_output_share_memory_budget() {
     });
     let mut emulator = BashEmulator::new();
     emulator.set_stdin(compressed);
-    let result = emulator.emulate("gzip -dc", &mut host, 0).unwrap();
-    assert_ne!(result.exit_code, 0);
+    let result = emulator.emulate("gzip -dc", &mut host, 0);
+    assert!(matches!(
+        result,
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
     assert!(host.snapshot().limits_reached > 0);
     assert_eq!(host.memory_budget().unwrap().used(), 0);
 }

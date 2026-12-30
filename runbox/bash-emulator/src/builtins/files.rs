@@ -681,7 +681,7 @@ pub(super) fn gzip_command(
     let Ok((compressed, _compressed_reservation)) =
         stage_gzip_input(file_bytes, raw_input, input, host, depth)
     else {
-        return Ok(failure("gzip: input exceeded analysis limits"));
+        return Err(BashError::Host(HostError::MemoryLimit));
     };
     let limit = host.limits().max_artifact_bytes;
     let decoded = match read_bounded(
@@ -690,10 +690,14 @@ pub(super) fn gzip_command(
         host.memory_budget(),
     ) {
         Ok(decoded) => decoded,
-        Err(BoundedReadError::Limit | BoundedReadError::Allocation) => {
+        Err(BoundedReadError::MemoryLimit | BoundedReadError::Allocation) => {
+            host.record_resource_limit(Engine::Bash, depth, "gzip expansion memory limit reached");
+            return Err(BashError::Host(HostError::MemoryLimit));
+        }
+        Err(BoundedReadError::Limit) => {
             host.record_resource_limit(Engine::Bash, depth, "gzip expansion limit reached");
             host.warning(format!(
-                "gzip expansion exceeded a resource limit or could not allocate (artifact limit: {limit} bytes)"
+                "gzip expansion exceeded artifact limit: {limit} bytes"
             ));
             return Ok(failure(
                 "gzip: decompressed output exceeded analysis limits",

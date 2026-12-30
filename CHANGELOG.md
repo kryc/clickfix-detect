@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate Bash gzip memory exhaustion instead of continuing with later commands.
 - Organize Runbox cooperative scheduler integration tests in a dedicated module.
 - Avoid native-stack growth for supported cmd pipeline calls with expanded values containing underscores, hyphens, or periods.
 - Report file-valued parents when opening direct virtual-file handles.

@@ -506,7 +506,9 @@ inspection, read buffers and decompressed chunks use this budget, including
 unlinked files and live-file range reads. Fallible recursive deletion reports a
 memory limit when staging a child fails; earlier deletions remain in evidence.
 Bash gzip and PowerShell gzip/zlib account for compressed input alongside
-decompressed output during expansion.
+decompressed output during expansion. Bash gzip propagates memory exhaustion
+and stops subsequent commands; exceeding its artifact-byte limit remains a
+command failure.
 PowerShell ZIP extraction also accounts for its source archive while extracted
 files are staged and written.
 PowerShell ZIP creation uses a fallible, budgeted writer and accounts for its
