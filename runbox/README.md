@@ -302,8 +302,9 @@ targets, including dangling targets; canonicalization and other options are
 not modeled. Its output is bounded by the artifact limit and its staging is
 charged against the soft memory budget. Bash `ls` lists dangling and live
 links, displays targets in long format and follows linked directory operands.
-Symbolic links can be moved to unoccupied paths without following their targets;
-replacement of existing entries is not yet modeled. Bash `ls -d` and
+Symbolic links can be moved without following their targets, including over
+regular files whose displaced content is retained as evidence. Replacing a
+symbolic-link destination remains unsupported. Bash `ls -d` and
 `--directory` list directory operands without reading their contents;
 `ls -F`/`--classify` marks directories, executable files, and symbolic links;
 `ls -L` and `ln -f` are not yet modeled.

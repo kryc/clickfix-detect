@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move symbolic links over regular files while retaining displaced evidence.
 - Preserve tight-memory buffered fallback for stderr-redirected Bash pipelines.
 - Stream supported Bash pipelines into `cat` with stderr-only file redirection.
 - Retain closed destination evidence when finishing a virtual file move.

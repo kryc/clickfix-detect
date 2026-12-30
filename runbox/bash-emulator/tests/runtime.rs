@@ -3878,19 +3878,28 @@ fn mv_unsupported_link_replacement_does_not_stop_the_shell() {
     host.create_symbolic_link("missing", "/tmp/link").unwrap();
     let mut bash = BashEmulator::new();
     let result = bash
-        .emulate("mv /tmp/link /tmp/file; echo continued", &mut host, 0)
-        .unwrap();
-    assert_eq!(result.stdout, ["continued"]);
-    assert_eq!(result.stderr.len(), 1);
-    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("missing"));
-    assert_eq!(host.virtual_file("/tmp/file"), Some(b"data".as_slice()));
-    let result = bash
         .emulate("mv /tmp/file /tmp/link; echo continued", &mut host, 0)
         .unwrap();
     assert_eq!(result.stdout, ["continued"]);
     assert_eq!(result.stderr.len(), 1);
     assert_eq!(host.symbolic_link_target("/tmp/link"), Some("missing"));
     assert_eq!(host.virtual_file("/tmp/file"), Some(b"data".as_slice()));
+}
+
+#[test]
+fn mv_symbolic_link_replaces_file_and_retains_displaced_evidence() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"data").unwrap();
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    let result = BashEmulator::new()
+        .emulate("mv /tmp/link /tmp/file; readlink /tmp/file", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(result.stdout, ["missing"]);
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(b"data".to_vec())
+    );
 }
 
 #[test]

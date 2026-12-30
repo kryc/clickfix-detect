@@ -65,7 +65,7 @@ impl VirtualHost {
         if self.directories.contains_key(destination) {
             return Err(HostError::IsDirectory);
         }
-        if self.is_file_path(destination) || self.symbolic_links.contains_key(destination) {
+        if self.symbolic_links.contains_key(destination) {
             return Err(HostError::AlreadyExists);
         }
         if self
@@ -88,6 +88,12 @@ impl VirtualHost {
             return Err(HostError::MemoryLimit);
         }
         stored_path.push_str(destination);
+        let displacement = self.retain_move_destination(destination, engine, depth)?;
+        if let Some(displaced) = displacement {
+            self.remove_displaced_file_entry(destination, &displaced);
+            self.displaced_files.push(displaced.metadata);
+            self.displaced_file_content.push(displaced.content_id);
+        }
         let target = self
             .symbolic_links
             .remove(source)
@@ -111,6 +117,52 @@ impl VirtualHost {
             .with_data("destination", destination),
         );
         Ok(true)
+    }
+
+    fn remove_displaced_file_entry(&mut self, destination: &str, displaced: &PendingDisplacement) {
+        let id = displaced.file_id;
+        let canonical = self.file_paths_by_id[&id].clone();
+        let file = &self.files[&canonical];
+        let target_len = file.content.len() + file.extended_attribute_bytes();
+        let baseline = file.baseline;
+        let prune = file.content.has_shared_chunks();
+        let paths = self
+            .file_links_by_id
+            .get_mut(&id)
+            .expect("target has links");
+        paths.remove(destination);
+        if paths.is_empty() {
+            self.file_links_by_id.remove(&id);
+            self.file_paths_by_id.remove(&id);
+            self.files.remove(&canonical).expect("target data exists");
+            if self.open_file_counts.contains_key(&id) {
+                self.orphaned_file_content.insert(
+                    id,
+                    OrphanedFile {
+                        content_id: displaced.content_id,
+                        path: destination.to_owned(),
+                        size: displaced.size,
+                    },
+                );
+            }
+            self.volume_used_bytes -= target_len;
+            if !baseline {
+                self.retained_file_count -= 1;
+                self.retained_file_bytes -= target_len;
+            }
+            if prune {
+                self.live_chunks.prune();
+            }
+        } else if canonical == destination {
+            let new_canonical = paths.iter().next().expect("remaining target link").clone();
+            let mut file = self.files.remove(destination).expect("target data exists");
+            file.display_path
+                .clone_from(&self.file_display_paths_by_path[&new_canonical]);
+            self.files.insert(new_canonical.clone(), file);
+            self.file_paths_by_id.insert(id, new_canonical);
+        }
+        self.file_ids_by_path.remove(destination);
+        self.file_display_paths_by_path.remove(destination);
     }
 
     #[allow(clippy::too_many_lines)]
