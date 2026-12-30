@@ -50,6 +50,7 @@ Direct virtual-file evidence inspection remains available.
 Cmd `type` reports access denied for files blocked by POSIX read permissions.
 Cmd `dir` propagates file-size fallback read errors when metadata is unavailable.
 PowerShell provider item lookups and `Get-ChildItem` propagate file-size fallback read errors when metadata is unavailable.
+PowerShell `Test-Path` and `Rename-Item` propagate path-existence fallback read errors.
 Modeled `systemctl` propagates service-unit read failures instead of silently
 omitting unit artifacts.
 PowerShell `Get-FileHash` and `Get-AuthenticodeSignature` preserve access

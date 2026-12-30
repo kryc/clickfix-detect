@@ -2690,6 +2690,48 @@ fn get_item_propagates_size_fallback_read_errors() {
 }
 
 #[test]
+fn test_path_propagates_size_fallback_read_errors() {
+    let mut inner = VirtualHost::new(AnalysisLimits::default());
+    inner
+        .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
+        .unwrap();
+    let mut host = HostWithoutFileSize(inner);
+    assert_eq!(host.virtual_file_size(r"C:\Temp\listed.txt"), None);
+    assert!(!host.directory_exists(r"C:\Temp\listed.txt"));
+    assert_eq!(
+        host.read_file(r"C:\Temp\listed.txt", emulator_core::Engine::PowerShell, 0),
+        None
+    );
+    let error = PowerShellEmulator::new()
+        .emulate(r"Test-Path 'C:\Temp\listed.txt'", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Host(emulator_core::HostError::MemoryLimit)
+    ));
+}
+
+#[test]
+fn rename_item_propagates_size_fallback_read_errors() {
+    let mut inner = VirtualHost::new(AnalysisLimits::default());
+    inner
+        .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
+        .unwrap();
+    let mut host = HostWithoutFileSize(inner);
+    let error = PowerShellEmulator::new()
+        .emulate(
+            r"Rename-Item 'C:\Temp\listed.txt' renamed.txt",
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Host(emulator_core::HostError::MemoryLimit)
+    ));
+}
+
+#[test]
 fn filesystem_metadata_commands_do_not_read_file_contents() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::linux(AnalysisLimits::default());

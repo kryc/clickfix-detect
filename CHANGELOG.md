@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 - Propagate PowerShell provider size fallback read errors.
 
+- Propagate PowerShell path-existence fallback read errors.
+
 - Propagate CMD directory size fallback read errors.
 
 - Extract PowerShell HTTP command handling into a focused module.
