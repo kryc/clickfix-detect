@@ -261,6 +261,8 @@ Virtual-file moves avoid decompressing source contents unless the destination
 requires inspection; displaced open files still retain their contents.
 PowerShell output-command dispatch lives in
 `runbox/powershell-emulator/src/builtins/output.rs`.
+PowerShell control-flow handlers live in
+`runbox/powershell-emulator/src/engine_control/flow.rs`.
 PowerShell path-command dispatch lives in
 `runbox/powershell-emulator/src/builtins/paths.rs`.
 PowerShell .NET text and encoding dispatch lives in

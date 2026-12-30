@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate PowerShell control-flow handlers from statement dispatch.
 - Keep assignment-only invoked PowerShell scripts silent.
 - Propagate Bash metadata fallback read limits from custom hosts.
 - Preserve invoked command results when target or argument evaluation writes output.
