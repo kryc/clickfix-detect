@@ -503,6 +503,16 @@ pub(crate) fn split_literal_utf16(
     }
 }
 
+pub(crate) fn split_surrogate_character(
+    text: &Value,
+    separator: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let (units, _reservation) = comparison_units(text, host, depth)?;
+    split_literal_utf16(&units, separator, host, depth)
+}
+
 pub(crate) fn split_case_insensitive_literal_utf16(
     units: &[u16],
     regex: &regex::Regex,

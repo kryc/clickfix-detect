@@ -124,8 +124,8 @@ conversion of non-string format values is not yet comprehensively accounted.
 The `-split` operator accounts for its result array and string contents; its
 input conversion and regex allocations are not yet comprehensively accounted.
 Literal `-split` separators preserve isolated UTF-16 units with Unicode case
-folding; `-csplit` supports Unicode literals. Other regex separator forms use
-the lossy fallback.
+folding; `-csplit` supports Unicode literals. Surrogate `Char` separators also
+match individual UTF-16 units. Other regex separator forms use the lossy fallback.
 The `-replace` operator accounts for literal and capture-reference replacement
 results, including invalid-regex fallback; regex and input-conversion allocations
 are not yet comprehensively accounted. Literal `-creplace` patterns and

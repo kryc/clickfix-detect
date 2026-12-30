@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Match surrogate character separators as UTF-16 units in PowerShell splitting.
+
 - Preserve isolated UTF-16 units for case-folded literal split and replace patterns without marker exceptions.
 
 - Centralize virtual-file accounting helpers used by deletion and moves.

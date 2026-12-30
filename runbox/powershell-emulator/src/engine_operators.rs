@@ -594,6 +594,9 @@ impl PowerShellEmulator {
                 }
             }
             "-split" | "-isplit" | "-csplit" => {
+                if matches!(&right, Value::Char(unit) if (0xd800..=0xdfff).contains(unit)) {
+                    return crate::dotnet::split_surrogate_character(&left, &right, host, depth);
+                }
                 let pattern = right.as_string();
                 let units = match &left {
                     Value::Utf16String(units) => Some(units.as_slice()),
