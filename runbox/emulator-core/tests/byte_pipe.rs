@@ -1,5 +1,6 @@
 use emulator_core::memory::MemoryBudget;
 use emulator_core::pipe::{byte_pipe, PipeError, PipeRead, PipeWrite};
+use emulator_core::{AnalysisLimits, Engine, Host, HostError, VirtualHost};
 
 #[test]
 fn bounded_pipe_streams_bytes_with_backpressure_and_eof() {
@@ -70,4 +71,30 @@ fn pipe_allocation_remains_accounted_after_partial_consumption() {
     assert!(budget.reserve(1).is_err());
     drop(reader);
     assert_eq!(budget.used(), 0);
+}
+
+#[test]
+fn host_pipes_obey_profile_and_shared_memory_limits() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_pipe_buffer_bytes: 4,
+        max_accounted_memory_bytes: Some(4),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        host.create_pipe(5, Engine::Bash, 0),
+        Err(HostError::PipeLimit)
+    ));
+    assert!(matches!(
+        host.create_pipe(0, Engine::Bash, 0),
+        Err(HostError::PipeLimit)
+    ));
+    let (reader, writer) = host.create_pipe(4, Engine::Bash, 0).unwrap();
+    assert!(matches!(
+        host.create_pipe(1, Engine::Bash, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(writer.try_write(b"data"), PipeWrite::Written(4));
+    drop(reader);
+    assert!(host.create_pipe(4, Engine::Bash, 0).is_ok());
+    assert_eq!(host.snapshot().limits_reached, 3);
 }

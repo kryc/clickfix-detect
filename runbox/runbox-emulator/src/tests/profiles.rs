@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn host_pipe_limits_follow_deserialized_profiles() {
+    let profile: RunboxProfile = serde_json::from_str(
+        r#"{"limits":{"max_pipe_buffer_bytes":4,"max_accounted_memory_bytes":4}}"#,
+    )
+    .unwrap();
+    let mut runbox = Runbox::from_profile(profile);
+    let (reader, writer) = runbox.create_pipe(4, Engine::Bash, 0).unwrap();
+    assert!(matches!(
+        runbox.create_pipe(1, Engine::Bash, 0),
+        Err(emulator_core::HostError::MemoryLimit)
+    ));
+    drop(reader);
+    assert!(runbox.create_pipe(4, Engine::Bash, 0).is_ok());
+    assert_eq!(
+        writer.try_write(b"x"),
+        emulator_core::pipe::PipeWrite::Broken
+    );
+    assert_eq!(runbox.host().snapshot().limits_reached, 1);
+}
+
+#[test]
 fn profiles_select_platform_and_deserialize_limit_overrides() {
     let profile: RunboxProfile = serde_json::from_str(
         r#"{"platform":"linux","limits":{"max_steps":12,"max_virtual_volume_bytes":4096,"max_accounted_memory_bytes":8192}}"#,

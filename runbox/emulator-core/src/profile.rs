@@ -14,6 +14,8 @@ pub struct AnalysisLimits {
     pub max_decode_passes: usize,
     pub max_child_processes: usize,
     pub max_process_records: usize,
+    /// Maximum allocation requested for one cooperative byte pipe.
+    pub max_pipe_buffer_bytes: usize,
     pub max_artifact_bytes: usize,
     pub max_artifacts: usize,
     pub max_total_artifact_bytes: usize,
@@ -52,6 +54,7 @@ impl Default for AnalysisLimits {
             max_decode_passes: 12,
             max_child_processes: 64,
             max_process_records: 4_096,
+            max_pipe_buffer_bytes: 64 * 1024,
             max_artifact_bytes: 4 * 1024 * 1024,
             max_artifacts: 256,
             max_total_artifact_bytes: 16 * 1024 * 1024,

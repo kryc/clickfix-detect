@@ -247,6 +247,8 @@ pub enum HostError {
     ChildProcessLimit,
     #[error("process record limit reached")]
     ProcessRecordLimit,
+    #[error("pipe buffer capacity limit reached")]
+    PipeLimit,
     #[error("host randomness unavailable")]
     RandomUnavailable,
     #[error("evidence budget exhausted")]

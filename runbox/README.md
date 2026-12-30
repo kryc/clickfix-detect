@@ -70,6 +70,8 @@ within the share root.
 
 Runbox core exposes bounded, nonblocking byte-pipe endpoints with backpressure,
 EOF, broken-pipe detection, and allocated-buffer capacity accounting.
+`Host::create_pipe` enforces the profile's per-pipe capacity and shared memory
+budget and records rejected allocations.
 The Bash scheduler still executes pipeline stages sequentially; these pipe
 endpoints do not yet provide cooperative pipeline streaming.
 

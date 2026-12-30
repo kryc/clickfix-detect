@@ -15,6 +15,30 @@ pub trait Host {
         None
     }
 
+    /// Create a byte pipe subject to the profile's per-pipe capacity and the
+    /// host's shared accounted-memory limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::PipeLimit`] for zero or excessive capacity, or
+    /// [`HostError::MemoryLimit`] when its buffer cannot be allocated.
+    fn create_pipe(
+        &mut self,
+        capacity: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(crate::pipe::PipeReader, crate::pipe::PipeWriter), HostError> {
+        self.check_analysis_limit()?;
+        if capacity == 0 || capacity > self.limits().max_pipe_buffer_bytes {
+            self.record_resource_limit(engine, depth, "pipe buffer capacity limit reached");
+            return Err(HostError::PipeLimit);
+        }
+        crate::pipe::byte_pipe(capacity, self.memory_budget()).map_err(|_| {
+            self.record_resource_limit(engine, depth, "pipe buffer memory limit reached");
+            HostError::MemoryLimit
+        })
+    }
+
     /// Platform whose virtual filesystem semantics this host models.
     fn platform(&self) -> HostPlatform {
         HostPlatform::Windows
