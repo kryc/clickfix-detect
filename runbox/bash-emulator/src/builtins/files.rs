@@ -95,12 +95,11 @@ pub(super) fn rmdir(
         if path.is_empty() {
             return Ok(failure("rmdir: '': No such file or directory"));
         }
-        let removed = match host.try_delete_directory(
-            &emulator.runtime.resolve_access_path(path),
-            false,
-            Engine::Bash,
-            depth,
-        ) {
+        let mut access = emulator.runtime.resolve_access_path(path);
+        if path.ends_with('/') && !access.ends_with('/') {
+            access.push('/');
+        }
+        let removed = match host.try_delete_directory(&access, false, Engine::Bash, depth) {
             Ok(removed) => removed,
             Err(HostError::AccessDenied) => {
                 return Ok(failure(format!("rmdir: {path}: Permission denied")));

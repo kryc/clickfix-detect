@@ -1085,6 +1085,11 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        let linux_link_with_separator = self.platform == HostPlatform::Linux
+            && path.ends_with('/')
+            && self
+                .symbolic_link_target(path.trim_end_matches('/'))
+                .is_some();
         let resolved = match self.resolve_symbolic_link_path(path, false) {
             Ok(path) => path,
             Err(HostError::NotFound) => return Ok(false),
@@ -1105,7 +1110,7 @@ impl Host for VirtualHost {
             return Ok(false);
         }
         let normalized = self.normalize_path(path);
-        if self.symbolic_links.contains_key(&normalized) {
+        if self.symbolic_links.contains_key(&normalized) || linux_link_with_separator {
             return Err(HostError::NotDirectory);
         }
         let separator = self.path_separator();

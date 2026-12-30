@@ -3739,6 +3739,22 @@ fn rmdir_follows_linked_parents_but_rejects_the_link_itself() {
     assert!(result.stderr[0].ends_with("Not a directory"));
     assert!(host.directory_exists("/tmp/real"));
     assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+    let result = bash.emulate("rmdir /tmp/link/", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result.stderr[0].ends_with("Not a directory"));
+    assert!(host.directory_exists("/tmp/real"));
+}
+
+#[test]
+fn rmdir_preserves_a_trailing_separator_on_a_symbolic_link() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
+    let mut bash = BashEmulator::new();
+    let result = bash.emulate("rmdir /tmp/link/", &mut host, 0).unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(!host.directory_exists("/tmp/real"));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
 }
 
 #[test]

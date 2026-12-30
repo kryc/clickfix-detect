@@ -19,6 +19,19 @@ fn directory_removal_follows_linked_parents_but_not_final_links() {
     assert!(!host.directory_exists("/tmp/real/child"));
     assert!(host.directory_exists("/tmp/real"));
     assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+    assert!(matches!(
+        host.try_delete_directory("/tmp/link/", false, Engine::Bash, 0),
+        Err(HostError::NotDirectory)
+    ));
+    assert!(host.directory_exists("/tmp/real"));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+}
+
+#[test]
+fn macos_directory_removal_follows_final_link_with_trailing_separator() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
     assert!(host
         .try_delete_directory("/tmp/link/", false, Engine::Bash, 0)
         .unwrap());
