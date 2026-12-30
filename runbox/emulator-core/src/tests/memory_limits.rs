@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn empty_directory_move_respects_memory_limit_without_mutation() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_directory(r"C:\source").unwrap();
+    assert!(matches!(
+        host.move_directory(r"C:\source", r"C:\destination", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host.directory_exists(r"C:\source"));
+    assert!(!host.directory_exists(r"C:\destination"));
+}
+
+#[test]
 fn virtual_inspection_staging_respects_memory_budget() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(2048),

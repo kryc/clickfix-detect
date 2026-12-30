@@ -12,6 +12,18 @@ struct PendingDisplacement {
     metadata: DisplacedFile,
 }
 
+fn windows_volume(path: &str) -> Option<&str> {
+    if let Some(unc) = path.strip_prefix("\\\\") {
+        let server_end = unc.find('\\')?;
+        let share = &unc[server_end + 1..];
+        let share_end = share.find('\\').unwrap_or(share.len());
+        return path.get(..2 + server_end + 1 + share_end);
+    }
+    (path.as_bytes().get(1) == Some(&b':'))
+        .then(|| path.get(..2))
+        .flatten()
+}
+
 impl VirtualHost {
     pub(super) fn move_directory_impl(
         &mut self,
@@ -26,8 +38,16 @@ impl VirtualHost {
         let source = self.resolve_symbolic_link_path(source, false)?;
         let destination = self.resolve_symbolic_link_path(destination, false)?;
         let key = self.normalize_path(&source);
-        if key != self.normalize_path(&destination) {
-            return Err(HostError::UnsupportedOperation);
+        let destination_key = self.normalize_path(&destination);
+        if key != destination_key {
+            return self.move_empty_directory(
+                &source,
+                &key,
+                &destination,
+                &destination_key,
+                engine,
+                depth,
+            );
         }
         if self.move_permission_denied(&source, &destination) {
             return Err(HostError::AccessDenied);
@@ -98,6 +118,108 @@ impl VirtualHost {
             .with_data("found", "true")
             .with_data("entry_type", "directory")
             .with_data("destination", new_display),
+        );
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn move_empty_directory(
+        &mut self,
+        source: &str,
+        source_key: &str,
+        destination: &str,
+        destination_key: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        if self.platform == crate::HostPlatform::Windows
+            && (windows_volume(source_key).is_none()
+                || windows_volume(source_key) != windows_volume(destination_key))
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
+        if !self.existing_posix_parents(source)? || !self.existing_posix_parents(destination)? {
+            return Ok(false);
+        }
+        if self.parent_is_file(source) || self.parent_is_file(destination) {
+            return Err(HostError::NotDirectory);
+        }
+        if self.move_permission_denied(source, destination) {
+            return Err(HostError::AccessDenied);
+        }
+        if !self.directories.contains_key(source_key) {
+            return Ok(false);
+        }
+        if self.parent_directory_key(source_key).as_deref() == Some(source_key) {
+            return Ok(false);
+        }
+        if self.directories.contains_key(destination_key)
+            || self.is_file_path(destination_key)
+            || self.symbolic_links.contains_key(destination_key)
+        {
+            return Err(HostError::AlreadyExists);
+        }
+        let Some(parent) = self.parent_directory_key(destination_key) else {
+            return Err(HostError::UnsupportedOperation);
+        };
+        if !self.directories.contains_key(&parent) {
+            return Ok(false);
+        }
+        let separator = self.path_separator();
+        let prefix = format!("{}{separator}", source_key.trim_end_matches(separator));
+        if destination_key.starts_with(&prefix)
+            || self
+                .directories
+                .keys()
+                .any(|path| path.starts_with(&prefix))
+            || self
+                .file_ids_by_path
+                .keys()
+                .any(|path| path.starts_with(&prefix))
+            || self
+                .symbolic_links
+                .keys()
+                .any(|path| path.starts_with(&prefix))
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
+        let _reservation = self
+            .memory_budget
+            .reserve(destination_key.len().saturating_mul(2))
+            .map_err(|_| {
+                self.record_limit(
+                    engine,
+                    depth,
+                    "directory move exceeds accounted memory limit",
+                );
+                HostError::MemoryLimit
+            })?;
+        let display = self.display_path(destination);
+        let mut directory = self
+            .directories
+            .remove(source_key)
+            .expect("source directory exists");
+        directory.display_path = display;
+        directory.baseline = false;
+        self.directories
+            .insert(destination_key.to_owned(), directory);
+        if self.denied_search_directories.remove(source_key) {
+            self.denied_search_directories
+                .insert(destination_key.to_owned());
+        }
+        self.mark_parent_directory_modified(source_key);
+        self.mark_parent_directory_modified(destination_key);
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileDelete,
+                "moved virtual directory",
+            )
+            .with_data("path", source_key)
+            .with_data("found", "true")
+            .with_data("entry_type", "directory")
+            .with_data("destination", destination_key),
         );
         Ok(true)
     }

@@ -333,12 +333,38 @@ fn move_item_directory_rejects_file_and_dangling_link_destinations() {
 }
 
 #[test]
-fn move_item_stream_capacity_failure_retains_source_directory() {
+fn move_item_directory_at_full_capacity_preserves_contents_and_streams() {
     let mut host = VirtualHost::new(AnalysisLimits {
-        max_total_virtual_file_bytes: 3,
+        max_virtual_volume_bytes: 6,
+        max_total_virtual_file_bytes: 6,
         ..AnalysisLimits::default()
     });
     host.add_virtual_directory(r"C:\tree").unwrap();
+    host.set_alternate_stream(
+        r"C:\tree",
+        "name",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new().emulate(r"Move-Item 'C:\tree' 'C:\moved'", &mut host, 0);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!host.directory_exists(r"C:\tree"));
+    assert!(host.directory_exists(r"C:\moved"));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\moved", "name").unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
+fn move_item_stream_capacity_failure_retains_source_directory() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_virtual_file_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\tree\file", b"x").unwrap();
     host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
         .unwrap();
     let result =
@@ -463,6 +489,23 @@ fn host_rejects_unimplemented_distinct_directory_moves_without_mutation() {
     ));
     assert_eq!(host.virtual_file(r"C:\tree\file"), Some(&b"source"[..]));
     assert!(!host.directory_exists(r"C:\other"));
+}
+
+#[test]
+fn empty_directory_move_checks_destination_and_volume() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\source").unwrap();
+    host.add_virtual_file(r"C:\target", b"keep").unwrap();
+    assert!(matches!(
+        host.move_directory(r"C:\source", r"C:\target", emulator_core::Engine::Runbox, 0),
+        Err(emulator_core::HostError::AlreadyExists)
+    ));
+    assert!(matches!(
+        host.move_directory(r"C:\source", r"D:\target", emulator_core::Engine::Runbox, 0),
+        Err(emulator_core::HostError::UnsupportedOperation)
+    ));
+    assert!(host.directory_exists(r"C:\source"));
+    assert_eq!(host.virtual_file(r"C:\target"), Some(&b"keep"[..]));
 }
 
 #[test]

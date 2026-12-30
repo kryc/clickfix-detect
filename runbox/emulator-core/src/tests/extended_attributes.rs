@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn empty_directory_move_preserves_posix_metadata_and_attributes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/source").unwrap();
+    host.set_virtual_directory_mode("/tmp/source", 0o710)
+        .unwrap();
+    host.set_extended_attribute("/tmp/source", "user.name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let timestamps = host.virtual_directory_timestamps("/tmp/source");
+    assert!(host
+        .move_directory("/tmp/source", "/tmp/destination", Engine::Runbox, 0)
+        .unwrap());
+    assert!(!host.directory_exists("/tmp/source"));
+    assert_eq!(host.virtual_directory_mode("/tmp/destination"), Some(0o710));
+    assert_eq!(
+        host.virtual_directory_timestamps("/tmp/destination"),
+        timestamps
+    );
+    assert_eq!(
+        host.read_extended_attribute("/tmp/destination", "user.name")
+            .unwrap(),
+        Some(b"value".to_vec())
+    );
+}
+
+#[test]
 fn extended_attributes_do_not_traverse_missing_posix_parents() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

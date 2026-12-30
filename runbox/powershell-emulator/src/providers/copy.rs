@@ -247,6 +247,18 @@ impl PowerShellEmulator {
             )?;
             return Ok(Some(Value::Null));
         }
+        if move_item {
+            match host.move_directory(&source.path, &destination_root, Engine::PowerShell, depth) {
+                Ok(true) => {
+                    self.directories.remove(&source_root);
+                    self.directories
+                        .insert(normalized_destination.clone(), normalized_destination);
+                    return Ok(Some(Value::String(destination_root)));
+                }
+                Ok(false) | Err(HostError::UnsupportedOperation) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         let limit = virtual_traversal_limit(host);
         let mut files_incomplete = all_files.len() > limit;
         if files_incomplete {

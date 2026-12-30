@@ -1654,6 +1654,36 @@ fn powershell_renames_directories_through_dispatch() {
 }
 
 #[test]
+fn powershell_moves_streamed_empty_directory_at_full_capacity() {
+    let mut runbox = Runbox::new(AnalysisLimits {
+        max_virtual_volume_bytes: 3,
+        max_total_virtual_file_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_directory(r"C:\source")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\source", "name", b"one", Engine::Runbox, 0)
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Move-Item 'C:\source' 'C:\destination'".into(),
+        ))
+        .unwrap();
+    assert!(!runbox.host().directory_exists(r"C:\source"));
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_alternate_stream(r"C:\destination", "name")
+            .unwrap(),
+        Some(b"one".to_vec())
+    );
+}
+
+#[test]
 fn powershell_case_only_directory_rename_through_dispatch() {
     let mut runbox = Runbox::default();
     runbox
