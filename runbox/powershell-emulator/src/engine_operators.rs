@@ -4,12 +4,32 @@ use super::{
 };
 use crate::value::{normalize_type_name, value_is_type};
 
-fn repeated_element_bytes(value: &Value) -> usize {
+fn repeated_element_bytes(value: &Value) -> Option<usize> {
     match value {
-        Value::String(value) | Value::Object(value) => value.len(),
-        Value::Bytes(value) => value.len(),
-        _ => 0,
+        Value::String(value) | Value::Object(value) => Some(value.len()),
+        Value::Bytes(value) => Some(value.len()),
+        Value::Array(values) => repeated_array_bytes(values),
+        Value::TypedArray { type_name, values } => {
+            repeated_array_bytes(values)?.checked_add(type_name.len())
+        }
+        _ => Some(0),
     }
+}
+
+fn repeated_array_bytes(values: &[Value]) -> Option<usize> {
+    let bytes = values.len().checked_mul(std::mem::size_of::<Value>())?;
+    values.iter().try_fold(bytes, |total, value| {
+        total.checked_add(repeated_element_bytes(value)?)
+    })
+}
+
+fn clone_repeated_array(values: &[Value]) -> Result<Vec<Value>, std::collections::TryReserveError> {
+    let mut output = Vec::new();
+    output.try_reserve_exact(values.len())?;
+    for value in values {
+        output.push(clone_repeated_element(value)?);
+    }
+    Ok(output)
 }
 
 fn clone_repeated_element(value: &Value) -> Result<Value, std::collections::TryReserveError> {
@@ -29,6 +49,16 @@ fn clone_repeated_element(value: &Value) -> Result<Value, std::collections::TryR
             output.try_reserve_exact(bytes.len())?;
             output.extend_from_slice(bytes);
             Ok(Value::Bytes(output))
+        }
+        Value::Array(values) => Ok(Value::Array(clone_repeated_array(values)?)),
+        Value::TypedArray { type_name, values } => {
+            let mut cloned_name = String::new();
+            cloned_name.try_reserve_exact(type_name.len())?;
+            cloned_name.push_str(type_name);
+            Ok(Value::TypedArray {
+                type_name: cloned_name,
+                values: clone_repeated_array(values)?,
+            })
         }
         _ => Ok(value.clone()),
     }
@@ -292,9 +322,13 @@ impl PowerShellEmulator {
                     }
                     let size = values.len().checked_mul(accepted).and_then(|count| {
                         let element_bytes = count.checked_mul(std::mem::size_of::<Value>())?;
-                        let nested_bytes = values.iter().try_fold(0_usize, |total, value| {
-                            total.checked_add(repeated_element_bytes(value))
-                        })?;
+                        let nested_bytes = if accepted == 0 {
+                            0
+                        } else {
+                            values.iter().try_fold(0_usize, |total, value| {
+                                total.checked_add(repeated_element_bytes(value)?)
+                            })?
+                        };
                         let bytes = nested_bytes
                             .checked_mul(accepted)?
                             .checked_add(element_bytes)?;
@@ -577,6 +611,35 @@ mod tests {
                 PowerShellEmulator::new().apply_binary(value, "*", Value::Number(2), &mut host, 0);
             if succeeds {
                 assert!(matches!(result, Ok(Value::Array(values)) if values.len() == 4));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn array_repetition_accounts_nested_array_allocations() {
+        let size = 6 * std::mem::size_of::<Value>() + 18;
+        for (limit, succeeds) in [(size - 1, false), (size, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let value = Value::Array(vec![Value::Array(vec![Value::TypedArray {
+                type_name: "char[]".into(),
+                values: vec![Value::String("abc".into())],
+            }])]);
+            let Value::Array(elements) = &value else {
+                unreachable!()
+            };
+            let expected = vec![elements[0].clone(), elements[0].clone()];
+            let result =
+                PowerShellEmulator::new().apply_binary(value, "*", Value::Number(2), &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::Array(values)) if values == expected));
             } else {
                 assert!(matches!(
                     result,
