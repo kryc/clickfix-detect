@@ -18,6 +18,7 @@ input must contain complete byte pairs; symlink-specific options remain
 unsupported. Each output stream is bounded by `max_total_artifact_bytes` and
 reports a limit error instead of truncating.
 The `-v` flag does not change single-path write, delete or clear behavior.
+Single-path verbose reads do not allocate a recursive traversal stack.
 Modeled listing and clearing account for staged attribute names against the
 shared memory budget.
 Recursive traversal iterates immediate children without staging descendant

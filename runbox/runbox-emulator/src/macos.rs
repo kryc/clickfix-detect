@@ -198,7 +198,7 @@ impl Runbox {
             self.unsupported_executable(intent.depth, "xattr: options are not modeled");
             return Ok(());
         };
-        if recursive || paths.len() > 1 || (verbose && matches!(operation, "list" | "print")) {
+        if recursive || paths.len() > 1 {
             return self.xattr_multiple(intent, operation, name, value, paths, (hex, recursive));
         }
         let path = &paths[0];
@@ -209,6 +209,15 @@ impl Runbox {
         };
         let mut _memory_reservation = None;
         let result = match operation {
+            "list" | "print" if verbose => self.xattr_recursive_read(
+                operation,
+                &resolved,
+                path,
+                name,
+                hex,
+                &mut output,
+                intent.depth,
+            )?,
             "list" => self.xattr_single_list(&resolved, &mut output, intent.depth)?,
             "print" => match self.host.read_extended_attribute(&resolved, name) {
                 Ok(Some(value)) => {
@@ -256,25 +265,37 @@ impl Runbox {
             "clear" => self.clear_xattrs(&resolved, intent.depth),
             _ => unreachable!("xattr operation was parsed"),
         };
+        self.finish_single_xattr(&output.bytes, result, path, intent.depth)
+    }
+
+    fn finish_single_xattr(
+        &mut self,
+        output: &[u8],
+        result: Result<bool, HostError>,
+        path: &str,
+        depth: usize,
+    ) -> Result<(), RunboxError> {
         let mut errors = XattrOutput {
             bytes: Vec::new(),
-            reservation: self.reserve_xattr_memory(0, intent.depth)?,
+            reservation: self.reserve_xattr_memory(0, depth)?,
         };
         match result {
             Ok(true) => {}
             Ok(false) => self.append_xattr_error(
                 &mut errors,
                 format_args!("xattr: {path}: file or attribute not found"),
-                intent.depth,
+                depth,
             )?,
             Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
-            Err(error) => self.append_xattr_error(
-                &mut errors,
-                format_args!("xattr: {path}: {error}"),
-                intent.depth,
-            )?,
+            Err(error) => {
+                self.append_xattr_error(
+                    &mut errors,
+                    format_args!("xattr: {path}: {error}"),
+                    depth,
+                )?;
+            }
         }
-        self.finish_xattr(&output.bytes, &errors.bytes, intent.depth);
+        self.finish_xattr(output, &errors.bytes, depth);
         self.host.check_analysis_limit()?;
         Ok(())
     }

@@ -714,6 +714,7 @@ recursive operation. Each output stream is bounded by
 `max_total_artifact_bytes` and fails rather than truncating. Symlink-specific
 options are not modeled. Hex input must contain complete byte pairs.
 The `-v` flag does not change single-path write, delete or clear behavior.
+Single-path verbose reads do not allocate a recursive traversal stack.
 Attribute-name staging for modeled listing and clearing counts against the
 shared memory budget. Recursive traversal avoids staging descendant lists and
 accounts for pending paths.

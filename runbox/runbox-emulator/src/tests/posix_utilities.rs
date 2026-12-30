@@ -761,6 +761,46 @@ fn macos_xattr_verbose_prefixes_single_path_output() {
 }
 
 #[test]
+fn macos_xattr_verbose_print_needs_no_traversal_stack() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits {
+            max_accounted_memory_bytes: Some(17),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_extended_attribute("/tmp/file", "x", b"A", Engine::Runbox, 0)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["-pv".into(), "x".into(), "file".into()],
+            command_line: "xattr -pv x file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"file: A\n");
+    }
+}
+
+#[test]
 fn macos_xattr_verbose_write_does_not_require_traversal_memory() {
     let mut runbox = Runbox::new_macos(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),
