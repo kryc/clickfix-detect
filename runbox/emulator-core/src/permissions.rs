@@ -77,7 +77,7 @@ pub fn apply_to_file(
     })
 }
 
-/// Applies a numeric mode or comma-separated symbolic `rwxXst` clauses to a file.
+/// Applies a numeric mode or comma-separated symbolic permission clauses to a file.
 ///
 /// An omitted class applies to all classes; an emulated umask is not modeled.
 #[must_use]
@@ -120,35 +120,53 @@ fn apply_mode_for_path(current: u16, specification: &str, directory: bool) -> Op
         }
         index += 1;
         let mut bits = 0;
-        for &permission in &bytes[index..] {
-            match permission {
-                b'X' if !conditional_execute => {}
-                b'r' | b'w' | b'x' | b'X' => {
-                    let bit = match permission {
-                        b'r' => 4,
-                        b'w' => 2,
-                        _ => 1,
-                    };
-                    if classes & 0b100 != 0 {
-                        bits |= bit << 6;
+        if let [source @ (b'u' | b'g' | b'o')] = &bytes[index..] {
+            let shift = match source {
+                b'u' => 6,
+                b'g' => 3,
+                _ => 0,
+            };
+            let permissions = (mode >> shift) & 0o7;
+            if classes & 0b100 != 0 {
+                bits |= permissions << 6;
+            }
+            if classes & 0b010 != 0 {
+                bits |= permissions << 3;
+            }
+            if classes & 0b001 != 0 {
+                bits |= permissions;
+            }
+        } else {
+            for &permission in &bytes[index..] {
+                match permission {
+                    b'X' if !conditional_execute => {}
+                    b'r' | b'w' | b'x' | b'X' => {
+                        let bit = match permission {
+                            b'r' => 4,
+                            b'w' => 2,
+                            _ => 1,
+                        };
+                        if classes & 0b100 != 0 {
+                            bits |= bit << 6;
+                        }
+                        if classes & 0b010 != 0 {
+                            bits |= bit << 3;
+                        }
+                        if classes & 0b001 != 0 {
+                            bits |= bit;
+                        }
                     }
-                    if classes & 0b010 != 0 {
-                        bits |= bit << 3;
+                    b's' => {
+                        if classes & 0b100 != 0 {
+                            bits |= 0o4000;
+                        }
+                        if classes & 0b010 != 0 {
+                            bits |= 0o2000;
+                        }
                     }
-                    if classes & 0b001 != 0 {
-                        bits |= bit;
-                    }
+                    b't' if classes & 0b001 != 0 => bits |= 0o1000,
+                    _ => return None,
                 }
-                b's' => {
-                    if classes & 0b100 != 0 {
-                        bits |= 0o4000;
-                    }
-                    if classes & 0b010 != 0 {
-                        bits |= 0o2000;
-                    }
-                }
-                b't' if classes & 0b001 != 0 => bits |= 0o1000,
-                _ => return None,
             }
         }
         let mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
@@ -184,6 +202,15 @@ mod tests {
             ModeUpdate::Applied
         );
         assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o711));
+    }
+
+    #[test]
+    fn symbolic_permissions_copy_selected_classes_between_clauses() {
+        assert_eq!(apply_mode(0o740, "g=u"), Some(0o770));
+        assert_eq!(apply_mode(0o740, "o+g"), Some(0o744));
+        assert_eq!(apply_mode(0o754, "u-g"), Some(0o254));
+        assert_eq!(apply_mode(0o740, "g=u,o=g"), Some(0o777));
+        assert_eq!(apply_mode(0o740, "g=ur"), None);
     }
 
     #[test]

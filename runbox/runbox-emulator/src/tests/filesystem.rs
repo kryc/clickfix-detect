@@ -598,6 +598,48 @@ fn posix_chmod_conditional_execute_on_files_and_directories() {
 }
 
 #[test]
+fn posix_chmod_copies_symbolic_permission_classes() {
+    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = if macos {
+            Runbox::new_macos(AnalysisLimits::default())
+        } else {
+            Runbox::new_linux(AnalysisLimits::default())
+        };
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"x")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/file", 0o740)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "chmod".into(),
+            args: vec!["g=u,o=g".into(), "/tmp/file".into()],
+            command_line: "chmod g=u,o=g /tmp/file".into(),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(runbox.host().virtual_file_mode("/tmp/file"), Some(0o777));
+    }
+}
+
+#[test]
 fn posix_chmod_updates_directory_modes_on_both_platforms() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),
