@@ -54,6 +54,7 @@ Stream method dispatch and nested BinaryWriter snapshots account their
 top-level byte-property copies; retained stream values and other allocations
 are not yet comprehensively accounted.
 Stream property lookup copies only the requested value, not the entire stream.
+Value length and type checks likewise avoid copying unrelated stream contents.
 Byte-property copies in member expressions, including enumerated streams, are
 staged against the shared memory budget; other property lookup paths are not.
 Floating-point indices use PowerShell's nearest-even integer conversion.

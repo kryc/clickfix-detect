@@ -84,6 +84,14 @@ impl SharedStream {
             .cloned()
     }
 
+    fn property_count(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .properties
+            .len()
+    }
+
     pub(crate) fn member(&self, name: &str) -> Option<Value> {
         self.0
             .lock()
@@ -427,7 +435,7 @@ impl Value {
             Self::Bytes(value) => value.len(),
             Self::Array(value) | Self::TypedArray { values: value, .. } => value.len(),
             Self::Map(value) => value.len(),
-            Self::Stream(value) => value.snapshot().len(),
+            Self::Stream(value) => value.property_count(),
             Self::Bool(_) | Self::Number(_) | Self::Int64(_) | Self::Float(_) => 1,
         }
     }
@@ -495,8 +503,7 @@ pub(crate) fn value_is_type(value: &Value, type_name: &str) -> bool {
             .get("__type")
             .is_some_and(|name| normalize_type_name(&name.as_string()) == type_name),
         (_, Value::Stream(stream)) if type_name != "hashtable" => stream
-            .snapshot()
-            .get("__type")
+            .property("__type")
             .is_some_and(|name| normalize_type_name(&name.as_string()) == type_name),
         _ => match type_name.strip_suffix("[]") {
             Some(element) => match value {
@@ -525,5 +532,34 @@ fn parse_integer(value: &str) -> Option<i64> {
         i64::from_str_radix(binary, 2).ok()
     } else {
         value.parse().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{value_is_type, SharedStream, Value};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn stream_metadata_uses_current_shared_properties() {
+        let stream = SharedStream::new(BTreeMap::from([
+            ("Data".into(), Value::Bytes(vec![1, 2, 3])),
+            (
+                "__type".into(),
+                Value::String("System.IO.MemoryStream".into()),
+            ),
+        ]));
+        let value = Value::Stream(stream.clone());
+        assert_eq!(value.len(), 2);
+        assert!(value_is_type(&value, "io.memorystream"));
+        assert!(!value_is_type(&value, "io.filestream"));
+
+        stream.update([("Extra".into(), Value::Bool(true))]);
+        assert_eq!(value.len(), 3);
+        assert!(value_is_type(&value, "hashtable"));
+        assert!(!value_is_type(
+            &Value::Stream(SharedStream::new(BTreeMap::new())),
+            "io.memorystream"
+        ));
     }
 }
