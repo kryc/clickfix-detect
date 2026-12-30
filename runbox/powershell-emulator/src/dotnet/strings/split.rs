@@ -19,7 +19,7 @@ enum Separators<'a> {
 }
 
 #[derive(Clone)]
-struct FoldedMatches<'a> {
+pub(super) struct FoldedMatches<'a> {
     regex: &'a regex::Regex,
     text: &'a str,
     units: std::char::DecodeUtf16<std::iter::Copied<std::slice::Iter<'a, u16>>>,
@@ -76,11 +76,37 @@ pub(super) fn split_case_insensitive_literal(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
+    with_case_insensitive_literal(
+        units,
+        regex,
+        host,
+        depth,
+        |matches, host| match parts_array(
+            units,
+            Separators::Folded(matches),
+            usize::MAX,
+            0,
+            host,
+            depth,
+        )? {
+            Value::TypedArray { values, .. } => Ok(Value::Array(values)),
+            _ => unreachable!("UTF-16 split returns a typed array"),
+        },
+    )
+}
+
+pub(super) fn with_case_insensitive_literal<T>(
+    units: &[u16],
+    regex: &regex::Regex,
+    host: &mut dyn Host,
+    depth: usize,
+    action: impl FnOnce(FoldedMatches<'_>, &mut dyn Host) -> Result<T, PowerShellError>,
+) -> Result<T, PowerShellError> {
     let error = |host: &mut dyn Host| {
         host.record_resource_limit(
             Engine::PowerShell,
             depth,
-            "string split staging memory limit reached",
+            "string matching staging memory limit reached",
         );
         PowerShellError::Host(HostError::MemoryLimit)
     };
@@ -112,17 +138,7 @@ pub(super) fn split_case_insensitive_literal(
         byte_position: 0,
         unit_position: 0,
     };
-    match parts_array(
-        units,
-        Separators::Folded(matches),
-        usize::MAX,
-        0,
-        host,
-        depth,
-    )? {
-        Value::TypedArray { values, .. } => Ok(Value::Array(values)),
-        _ => unreachable!("UTF-16 split returns a typed array"),
-    }
+    action(matches, host)
 }
 
 #[derive(Clone)]

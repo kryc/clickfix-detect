@@ -597,18 +597,35 @@ pub(super) fn replace_utf16_parts(
     } else {
         units
     };
-    let matches = Utf16Matches::new(search, &from, prefix_slice);
-    let (count, end) = matches.clone().fold((0usize, 0usize), |(count, _), index| {
-        (count + 1, index + from.len())
+    let matches = Utf16Matches::new(search, &from, prefix_slice).map(|index| (index, from.len()));
+    replace_utf16_matches(units, &to, matches, host, depth)
+}
+
+pub(super) fn replace_utf16_matches(
+    units: &[u16],
+    to: &[u16],
+    matches: impl Iterator<Item = (usize, usize)> + Clone,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let (count, removed, end) = matches
+        .clone()
+        .try_fold(
+            (0usize, 0usize, 0usize),
+            |(count, removed, _), (index, length)| {
+                Some((
+                    count.checked_add(1)?,
+                    removed.checked_add(length)?,
+                    index.checked_add(length)?,
+                ))
+            },
+        )
+        .ok_or_else(|| replacement_limit(host, depth))?;
+    let length = units.len().checked_sub(removed).and_then(|remaining| {
+        count
+            .checked_mul(to.len())
+            .and_then(|added| remaining.checked_add(added))
     });
-    let length = count
-        .checked_mul(from.len())
-        .and_then(|removed| units.len().checked_sub(removed))
-        .and_then(|remaining| {
-            count
-                .checked_mul(to.len())
-                .and_then(|added| remaining.checked_add(added))
-        });
     let Some(length) = length else {
         return Err(replacement_limit(host, depth));
     };
@@ -623,9 +640,9 @@ pub(super) fn replace_utf16_parts(
         return Err(replacement_limit(host, depth));
     }
     let output = matches
-        .scan(0, |position, index| {
+        .scan(0, |position, (index, length)| {
             let part = &units[*position..index];
-            *position = index + from.len();
+            *position = index + length;
             Some(part.iter().copied().chain(to.iter().copied()))
         })
         .flatten()

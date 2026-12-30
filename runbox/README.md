@@ -128,10 +128,10 @@ folding, except those containing U+FFFD; `-csplit` supports Unicode literals.
 Other regex separator forms still use the lossy text fallback.
 The `-replace` operator accounts for literal and capture-reference replacement
 results, including invalid-regex fallback; regex and input-conversion allocations
-are not yet comprehensively accounted. Literal `-creplace` patterns, and ASCII
-non-letter literal `-replace` patterns, preserve isolated UTF-16 string and
-character units when replacements contain no `$`. Other regex replacements
-still use lossy text conversion.
+are not yet comprehensively accounted. Literal `-creplace` patterns and
+case-folded literal `-replace` patterns without U+FFFD preserve isolated UTF-16
+string and character units when replacements contain no `$`. Other regex
+replacements still use lossy text conversion.
 `Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple

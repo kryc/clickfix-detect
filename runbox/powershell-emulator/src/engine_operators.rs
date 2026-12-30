@@ -547,6 +547,30 @@ impl PowerShellEmulator {
                         depth,
                     );
                 }
+                if normalized != "-creplace"
+                    && (has_surrogate(&left)
+                        || matches!(left, Value::String(_)) && has_surrogate(replacement_value))
+                    && matches!(replacement_parts.first(), Some(Value::String(_)))
+                    && !pattern.is_empty()
+                    && pattern.chars().all(|character| {
+                        character != char::REPLACEMENT_CHARACTER
+                            && !".^$|?*+()[]{}\\".contains(character)
+                    })
+                    && !replacement.contains('$')
+                {
+                    if let Ok(regex) = regex::RegexBuilder::new(&pattern)
+                        .case_insensitive(true)
+                        .build()
+                    {
+                        return crate::dotnet::replace_case_insensitive_literal_utf16(
+                            &left,
+                            &regex,
+                            replacement_value,
+                            host,
+                            depth,
+                        );
+                    }
+                }
                 let mut builder = regex::RegexBuilder::new(&pattern);
                 builder.case_insensitive(normalized != "-creplace");
                 let text = left.as_string();

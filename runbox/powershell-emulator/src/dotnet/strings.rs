@@ -512,6 +512,20 @@ pub(crate) fn split_case_insensitive_literal_utf16(
     split::split_case_insensitive_literal(units, regex, host, depth)
 }
 
+pub(crate) fn replace_case_insensitive_literal_utf16(
+    text: &Value,
+    regex: &regex::Regex,
+    replacement: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let (units, _units_reservation) = comparison_units(text, host, depth)?;
+    let (replacement, _replacement_reservation) = comparison_units(replacement, host, depth)?;
+    split::with_case_insensitive_literal(&units, regex, host, depth, |matches, host| {
+        utf16::replace_utf16_matches(&units, &replacement, matches, host, depth)
+    })
+}
+
 fn string_array<'a>(
     parts: &(impl Iterator<Item = &'a str> + Clone),
     type_name: &str,

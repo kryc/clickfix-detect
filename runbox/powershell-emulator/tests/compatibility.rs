@@ -4411,6 +4411,41 @@ fn case_insensitive_nonletter_literal_replace_preserves_utf16_units() {
 }
 
 #[test]
+fn case_insensitive_literal_replace_preserves_utf16_units_and_unicode_folding() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $r = ($h + '\u{212a}' + $l) -replace 'k', ''; $r -eq '🦀'; \
+         $r = ($h + 'ſ' + $l) -ireplace 'S', ''; $r -eq '🦀'; \
+         $r = ($h + 'É' + $l) -replace 'é', ''; $r -eq '🦀'; \
+         $r = 'aKb' -replace 'k', $h; ($r[1] + $l) -eq '🦀'; \
+         $r = ($h + 'K' + $l + 'k') -replace 'k', ''; $r -eq '🦀'; \
+         $r = ($h + 'A' + $l) -replace 'k', ''; [int]($r[0]); \
+         $r = ($h + 'K' + $l) -replace '�', ''; $r -eq 'K'",
+    );
+    assert_eq!(
+        stdout,
+        ["True", "True", "True", "True", "True", "55358", "True"]
+    );
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(1024),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate("$s = '🦀'.Substring(0, 1)", &mut host, 0)
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1024).unwrap();
+    assert!(matches!(
+        emulator.emulate("$s -replace 'k', ''", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+    drop(held);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn format_operator_preserves_isolated_utf16_units() {
     let (stdout, _) = emulate(
         "$h = [char]55358; $l = [char]56704; \
