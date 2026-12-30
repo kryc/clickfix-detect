@@ -67,7 +67,7 @@ impl Runtime {
 
     pub fn resolve_path(&self, path: &str) -> String {
         let path = path.trim().replace('/', "\\");
-        let absolute = if path.len() >= 2 && path.as_bytes()[1] == b':' {
+        let absolute = if path.starts_with("\\\\") || path.as_bytes().get(1) == Some(&b':') {
             path
         } else if path.starts_with('\\') {
             format!("{}{}", &self.current_directory[..2], path)
@@ -85,6 +85,9 @@ impl Runtime {
 }
 
 fn collapse_path(path: &str) -> String {
+    if path.starts_with("\\\\") {
+        return emulator_core::display_windows_path(path);
+    }
     let drive = path.get(..2).unwrap_or("C:");
     let mut parts = Vec::new();
     for part in path.get(2..).unwrap_or_default().split('\\') {

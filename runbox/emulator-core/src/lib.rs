@@ -60,7 +60,9 @@ pub use network::{
     NetworkResponder, NetworkResponse,
 };
 use paths::display_path_for;
-pub use paths::{normalize_path_for, normalize_posix_path, normalize_windows_path};
+pub use paths::{
+    display_windows_path, normalize_path_for, normalize_posix_path, normalize_windows_path,
+};
 pub use process::{
     ProcessHandoff, ProcessId, ProcessIntent, ProcessRecord, ProcessResult, ProcessState,
 };

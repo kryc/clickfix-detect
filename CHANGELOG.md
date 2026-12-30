@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve UNC paths in cmd file operations.
 - Treat a trailing separator on a UNC share root as optional.
 - Preserve UNC share identity and resolve its virtual path dot components.
 - Report unsupported PowerShell string comparison and casing overloads.

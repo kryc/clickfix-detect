@@ -50,7 +50,9 @@ pub(crate) fn display_path_for(platform: HostPlatform, path: &str) -> String {
     }
 }
 
-fn display_windows_path(path: &str) -> String {
+/// Normalize a Windows virtual path while preserving its display case.
+#[must_use]
+pub fn display_windows_path(path: &str) -> String {
     let mut normalized = path.trim().trim_matches('"').replace('/', "\\");
     let unc = normalized.starts_with("\\\\");
     while normalized.contains("\\\\") {

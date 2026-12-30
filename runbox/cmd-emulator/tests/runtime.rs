@@ -80,6 +80,28 @@ fn readonly_deletion_blocks_recursive_directory_removal_and_wildcards() {
 }
 
 #[test]
+fn unc_paths_reach_the_virtual_share_without_a_drive_prefix() {
+    let mut host = host();
+    host.add_virtual_directory(r"\\Server\Share\Folder")
+        .unwrap();
+    let mut emulator = CmdEmulator::new();
+    let result = emulator
+        .emulate(
+            r"echo data>\\Server\Share\Folder\..\Note.txt & type \\Server\Share\Note.txt",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, ["data"]);
+    assert_eq!(
+        host.virtual_file(r"\\server\share\note.txt"),
+        Some(&b"data\r\n"[..])
+    );
+    assert_eq!(host.virtual_file(r"C:\server\share\note.txt"), None);
+}
+
+#[test]
 fn explicitly_set_starting_directory_is_used_for_paths_and_cd() {
     let mut host = host();
     host.add_virtual_file(r"D:\work\data", b"from work")
