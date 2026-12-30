@@ -2669,6 +2669,36 @@ fn models_aes_hashes_and_switch_modes() {
 }
 
 #[test]
+fn array_repetition_accounts_cloned_string_elements() {
+    let elements = 6 * std::mem::size_of::<powershell_emulator::Value>();
+    let cloned_bytes = 15;
+    for (limit, succeeds) in [
+        (elements + cloned_bytes - 1, false),
+        (elements + cloned_bytes, true),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new().emulate("('abc', 'de') * 3", &mut host, 0);
+        if succeeds {
+            assert!(matches!(
+                result.unwrap().last_value,
+                Some(powershell_emulator::Value::Array(values)) if values.len() == 6
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(powershell_emulator::PowerShellError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ));
+            assert!(host.snapshot().limits_reached > 0);
+        }
+    }
+}
+
+#[test]
 fn array_repetition_respects_accounted_element_storage_limit() {
     let bytes = 6 * std::mem::size_of::<powershell_emulator::Value>();
     for (limit, succeeds) in [(bytes - 1, false), (bytes, true)] {

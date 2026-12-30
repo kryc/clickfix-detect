@@ -73,7 +73,8 @@ when the host provides file-size metadata. Access errors honor `-ErrorAction`.
 PowerShell string repetition and string-to-string or byte-array concatenation
 account their result allocations against the shared memory budget; retaining
 resulting values is not yet comprehensively accounted.
-Array repetition accounts its element storage, but not cloned nested allocations.
+Array repetition also accounts its element storage and immediate string and byte
+clones; allocations inside nested arrays and maps remain unaccounted.
 Symbolic `chmod` clauses without a class use the modeled default umask `0022`;
 changing the process umask is not yet modeled.
 On POSIX profiles, file and directory attribute updates require search

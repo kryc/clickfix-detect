@@ -4,6 +4,36 @@ use super::{
 };
 use crate::value::{normalize_type_name, value_is_type};
 
+fn repeated_element_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(value) | Value::Object(value) => value.len(),
+        Value::Bytes(value) => value.len(),
+        _ => 0,
+    }
+}
+
+fn clone_repeated_element(value: &Value) -> Result<Value, std::collections::TryReserveError> {
+    match value {
+        Value::String(text) | Value::Object(text) => {
+            let mut output = String::new();
+            output.try_reserve_exact(text.len())?;
+            output.push_str(text);
+            Ok(if matches!(value, Value::String(_)) {
+                Value::String(output)
+            } else {
+                Value::Object(output)
+            })
+        }
+        Value::Bytes(bytes) => {
+            let mut output = Vec::new();
+            output.try_reserve_exact(bytes.len())?;
+            output.extend_from_slice(bytes);
+            Ok(Value::Bytes(output))
+        }
+        _ => Ok(value.clone()),
+    }
+}
+
 impl PowerShellEmulator {
     pub(crate) fn apply_unary(operator: &str, value: Value) -> Value {
         match operator.to_ascii_lowercase().as_str() {
@@ -261,9 +291,14 @@ impl PowerShellEmulator {
                         ));
                     }
                     let size = values.len().checked_mul(accepted).and_then(|count| {
-                        count
-                            .checked_mul(std::mem::size_of::<Value>())
-                            .map(|bytes| (count, bytes))
+                        let element_bytes = count.checked_mul(std::mem::size_of::<Value>())?;
+                        let nested_bytes = values.iter().try_fold(0_usize, |total, value| {
+                            total.checked_add(repeated_element_bytes(value))
+                        })?;
+                        let bytes = nested_bytes
+                            .checked_mul(accepted)?
+                            .checked_add(element_bytes)?;
+                        Some((count, bytes))
                     });
                     let Some((count, bytes)) = size else {
                         host.record_resource_limit(
@@ -295,7 +330,18 @@ impl PowerShellEmulator {
                         return Err(HostError::MemoryLimit.into());
                     }
                     for _ in 0..accepted {
-                        output.extend(values.iter().cloned());
+                        for value in values {
+                            if let Ok(value) = clone_repeated_element(value) {
+                                output.push(value);
+                            } else {
+                                host.record_resource_limit(
+                                    Engine::PowerShell,
+                                    depth,
+                                    "array repetition could not clone its elements",
+                                );
+                                return Err(HostError::MemoryLimit.into());
+                            }
+                        }
                     }
                     Value::Array(output)
                 }
@@ -510,5 +556,33 @@ impl PowerShellEmulator {
                 Value::Null
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn array_repetition_accounts_byte_and_object_clones() {
+        let size = 4 * std::mem::size_of::<Value>() + 10;
+        for (limit, succeeds) in [(size - 1, false), (size, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let value = Value::Array(vec![Value::Bytes(vec![1, 2]), Value::Object("abc".into())]);
+            let result =
+                PowerShellEmulator::new().apply_binary(value, "*", Value::Number(2), &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::Array(values)) if values.len() == 4));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+        }
     }
 }
