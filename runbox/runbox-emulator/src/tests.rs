@@ -8182,6 +8182,31 @@ fn cooperative_slices_yield_inside_bash_brace_groups() {
 }
 
 #[test]
+fn cooperative_bash_negated_groups_yield_and_invert_status() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "! { printf A >> /tmp/negated; printf B >> /tmp/negated; false; }; echo $?",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/negated", Engine::Runbox, 0),
+        Some(b"A".to_vec())
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"0\n");
+    assert_eq!(runbox.host().virtual_file("/tmp/negated"), Some(&b"AB"[..]));
+}
+
+#[test]
 fn cooperative_bash_groups_preserve_shell_state_and_wait_for_children() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
@@ -8218,6 +8243,8 @@ fn cooperative_bash_groups_preserve_status_and_stdin() {
             0,
         ),
         ("false && { echo wrong; }; echo done", b"", b"done\n", 0),
+        ("! { true; }; echo $?", b"", b"1\n", 0),
+        ("! { false; } && echo inverted", b"", b"inverted\n", 0),
         (
             r#"{ read -r value; printf '<%s>' "$value"; }; printf end"#,
             b"one\nrest\n",

@@ -327,8 +327,8 @@ directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield
 between top-level pipelines. Callers must preserve one host execution scope
 across all steps. With cooperative background enabled, unredirected standalone
-brace groups also yield between their pipelines. Other compound commands and
-pipeline stages remain synchronous.
+brace groups, including negated groups, also yield between their pipelines.
+Other compound commands and pipeline stages remain synchronous.
 The virtual host can suspend and resume process records while preserving the
 active process context for child launches.
 Its outer execution scopes can also be suspended and resumed without resetting

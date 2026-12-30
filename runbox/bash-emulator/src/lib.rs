@@ -93,6 +93,7 @@ pub struct BashExecution {
     cooperative_background: bool,
     background: Vec<BashBackground>,
     group: Option<Box<BashExecution>>,
+    group_negated: bool,
     waiting: Option<WaitRequest>,
     wait_variable: Option<String>,
     wait_input: Option<RedirectInput>,
@@ -338,8 +339,8 @@ impl BashExecution {
             if !should_run {
                 continue;
             }
-            if let Some(group) = self.cooperative_group(item) {
-                self.start_group(group, host)?;
+            if let Some((group, negated)) = self.cooperative_group(item) {
+                self.start_group(group, negated, host)?;
                 if !self.step_group(host)?
                     || (self.next_item < self.document.program().items.len()
                         && matches!(self.emulator.runtime.flow, FlowControl::None))
@@ -497,6 +498,7 @@ impl BashExecution {
                 cooperative_background: true,
                 background: Vec::new(),
                 group: None,
+                group_negated: false,
                 waiting: None,
                 wait_variable: None,
                 wait_input: None,
@@ -598,6 +600,7 @@ impl BashEmulator {
             cooperative_background: false,
             background: Vec::new(),
             group: None,
+            group_negated: false,
             waiting: None,
             wait_variable: None,
             wait_input: None,

@@ -4,15 +4,15 @@ use super::{
 use std::sync::Arc;
 
 impl BashExecution {
-    pub(super) fn cooperative_group(&self, item: &ListItem) -> Option<Arc<Program>> {
-        if !self.cooperative_background || item.pipeline.negated || item.background {
+    pub(super) fn cooperative_group(&self, item: &ListItem) -> Option<(Arc<Program>, bool)> {
+        if !self.cooperative_background || item.background {
             return None;
         }
         match item.pipeline.commands.as_slice() {
             [Command::Group {
                 body,
                 subshell: false,
-            }] => Some(body.clone()),
+            }] => Some((body.clone(), item.pipeline.negated)),
             _ => None,
         }
     }
@@ -31,6 +31,7 @@ impl BashExecution {
     pub(super) fn start_group(
         &mut self,
         body: Arc<Program>,
+        negated: bool,
         host: &mut dyn Host,
     ) -> Result<(), BashError> {
         if let Err(error) = host.consume_step(Engine::Bash, self.depth, "executing Bash command") {
@@ -58,11 +59,13 @@ impl BashExecution {
             cooperative_background: self.cooperative_background,
             background: Vec::new(),
             group: None,
+            group_negated: false,
             waiting: None,
             wait_variable: None,
             wait_input: None,
             wait_redirections: None,
         }));
+        self.group_negated = negated;
         Ok(())
     }
 
@@ -83,6 +86,9 @@ impl BashExecution {
         let group = *self.group.take().expect("group is active");
         self.emulator = group.emulator;
         let mut output = group.aggregate;
+        if std::mem::take(&mut self.group_negated) {
+            output.code = i32::from(output.code == 0);
+        }
         self.aggregate.append_stdout(&mut output);
         self.aggregate.append_stderr(&mut output);
         self.aggregate.causes.append(&mut output.causes);
