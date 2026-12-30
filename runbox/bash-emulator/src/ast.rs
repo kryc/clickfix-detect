@@ -47,7 +47,7 @@ pub(crate) enum Command {
         initializer: String,
         condition: String,
         update: String,
-        body: Program,
+        body: Arc<Program>,
     },
     While {
         condition: Arc<Program>,

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Cooperatively schedule Bash arithmetic `for` loops.
 - Cooperatively schedule Bash `while` and `until` conditions and bodies.
 - Cooperatively schedule ordinary Bash `for` loop iterations.
 - Cooperatively schedule standalone Bash subshell groups with isolated state.

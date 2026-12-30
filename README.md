@@ -327,7 +327,7 @@ directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield
 between top-level pipelines. Callers must preserve one host execution scope
 across all steps. With cooperative background enabled, unredirected standalone
-brace groups, subshell groups, ordinary `for` loops, and `while`/`until` loops
+brace groups, subshell groups, `for` loops, and `while`/`until` loops
 also yield between their pipelines, including when negated. Subshell groups do
 not yet receive separate process records. Other compound commands and pipeline
 stages remain synchronous.
@@ -1107,10 +1107,10 @@ Runbox snapshots include the process records and their current lifecycle states.
 Hosts can dispatch one queued process at a time with `run_next_process`.
 Alternatively, `run_next_process_slice` cooperatively interleaves queued Bash
 commands, virtual script files, and stdin scripts between top-level pipelines
-and within unredirected standalone brace groups, subshell groups, ordinary
-`for` loops, and `while`/`until` loops, returning their completed byte streams
-and status. Other process models, other Bash compound commands, and individual
-pipeline stages remain synchronous.
+and within unredirected standalone brace groups, subshell groups, `for` loops,
+and `while`/`until` loops, returning their completed byte streams and status.
+Other process models, other Bash compound commands, and individual pipeline
+stages remain synchronous.
 Each suspended process retains
 its own execution budget and parent context. New submissions through `emulate`
 are rejected while cooperative processes remain suspended; finish them with

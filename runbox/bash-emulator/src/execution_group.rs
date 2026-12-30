@@ -1,10 +1,55 @@
 use super::{
-    ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
+    ast::Word, ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
     FlowControl, Host, ListItem, Program, Repetition,
 };
 use std::sync::Arc;
 
+pub(super) enum CooperativeControl {
+    Group(Arc<Program>, bool, bool),
+    For(String, Vec<Word>, Arc<Program>, bool),
+    While(Arc<Program>, Arc<Program>, bool, bool),
+    Arithmetic(String, String, String, Arc<Program>, bool),
+}
+
 impl BashExecution {
+    pub(super) fn cooperative_control(&self, item: &ListItem) -> Option<CooperativeControl> {
+        if let Some((body, negated, subshell)) = self.cooperative_group(item) {
+            return Some(CooperativeControl::Group(body, negated, subshell));
+        }
+        if let Some((name, words, body, negated)) = self.cooperative_for(item) {
+            return Some(CooperativeControl::For(name, words, body, negated));
+        }
+        if let Some((condition, body, until, negated)) = self.cooperative_while(item) {
+            return Some(CooperativeControl::While(condition, body, until, negated));
+        }
+        self.cooperative_arithmetic(item)
+            .map(|(initializer, condition, update, body, negated)| {
+                CooperativeControl::Arithmetic(initializer, condition, update, body, negated)
+            })
+    }
+
+    pub(super) fn start_control(
+        &mut self,
+        control: CooperativeControl,
+        host: &mut dyn Host,
+    ) -> Result<(), BashError> {
+        match control {
+            CooperativeControl::Group(body, negated, subshell) => {
+                self.start_group(body, negated, subshell, host)
+            }
+            CooperativeControl::For(name, words, body, negated) => {
+                self.start_for(name, &words, body, negated, host)?;
+                Ok(())
+            }
+            CooperativeControl::While(condition, body, until, negated) => {
+                self.start_while(condition, body, until, negated, host)
+            }
+            CooperativeControl::Arithmetic(initializer, condition, update, body, negated) => {
+                self.start_arithmetic(&initializer, condition, update, body, negated, host)
+            }
+        }
+    }
+
     pub(super) fn cooperative_group(&self, item: &ListItem) -> Option<(Arc<Program>, bool, bool)> {
         if !self.cooperative_background || item.background {
             return None;
@@ -105,6 +150,9 @@ impl BashExecution {
         match active.repetition {
             Some(Repetition::For(_)) => return self.finish_for_iteration(active, host),
             Some(Repetition::While(_)) => return self.finish_while_phase(active, host),
+            Some(Repetition::Arithmetic(_)) => {
+                return self.finish_arithmetic_iteration(active, host);
+            }
             None => {}
         }
         self.finish_group(active);

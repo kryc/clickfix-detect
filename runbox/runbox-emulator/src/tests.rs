@@ -8182,6 +8182,137 @@ fn cooperative_slices_yield_inside_bash_brace_groups() {
 }
 
 #[test]
+fn cooperative_arithmetic_for_loop_yields_between_iterations() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "for ((i=0; i<2; i++)); do printf \"$i\" >> /tmp/arithmetic-order; done; echo \"$i\"",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/arithmetic-order", Engine::Runbox, 0),
+        Some(b"0".to_vec())
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"2\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/arithmetic-order"),
+        Some(&b"01"[..])
+    );
+}
+
+#[test]
+fn cooperative_arithmetic_for_loops_preserve_flow_and_limits() {
+    for (script, limit, expected, status) in [
+        (
+            "for ((i=0; i<2; i++)); do echo \"$i\"; continue; done; echo \"$i\"",
+            8,
+            "0\n1\n2\n",
+            0,
+        ),
+        (
+            "for ((i=0; i<2; i++)); do break; done; echo \"$i\"",
+            8,
+            "0\n",
+            0,
+        ),
+        (
+            "for ((i=0; ; i++)); do break; done; echo \"$i\"",
+            8,
+            "0\n",
+            0,
+        ),
+        (
+            "for ((i=9; i<0; i++)); do echo wrong; done; echo \"$i\"",
+            8,
+            "9\n",
+            0,
+        ),
+        (
+            "! for ((i=0; i<0; i++)); do echo wrong; done; echo $?",
+            8,
+            "1\n",
+            0,
+        ),
+        (
+            "for ((i=0; i<2; i++)); do exit 7; done; echo wrong",
+            8,
+            "",
+            7,
+        ),
+        (
+            "for ((i=3; i<5; i++)); do echo wrong; done; echo \"$i\"",
+            0,
+            "3\n",
+            0,
+        ),
+        ("for ((i=0; i<1; i++)); do true; done; echo wrong", 1, "", 1),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_loop_iterations: limit,
+                ..AnalysisLimits::default()
+            });
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(
+                result.stdout,
+                expected.as_bytes(),
+                "{script}, scheduled={scheduled}"
+            );
+            assert_eq!(result.exit_code, status, "{script}, scheduled={scheduled}");
+        }
+    }
+}
+
+#[test]
+fn cooperative_arithmetic_for_waits_for_background_jobs() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "for ((i=0; i<2; i++)); do true & wait \"$!\"; echo \"$i:$?\"; done",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    for _ in 0..64 {
+        let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+            break;
+        };
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"0:0\n1:0\n");
+    assert_eq!(
+        runbox
+            .host()
+            .processes()
+            .iter()
+            .filter(|process| process.parent == Some(parent))
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn cooperative_bash_while_conditions_yield_between_pipelines() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
@@ -8680,6 +8811,7 @@ fn interrupted_bash_group_releases_nested_wait_redirection() {
         "{ true && true && true && true & wait > /tmp/group-wait; }",
         "(true && true && true && true & wait > /tmp/group-wait)",
         "while true && true && true && true & wait > /tmp/group-wait; do break; done",
+        "for ((i=0; i<1; i++)); do true && true && true && true & wait > /tmp/group-wait; done",
     ] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());
         runbox.process_intent(scheduled_bash(script)).unwrap();

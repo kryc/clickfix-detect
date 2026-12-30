@@ -1,6 +1,7 @@
 mod ast;
 mod builtins;
 mod compound;
+mod execution_arithmetic;
 mod execution_for;
 mod execution_group;
 mod execution_wait;
@@ -114,6 +115,7 @@ struct ActiveGroup {
 enum Repetition {
     For(ForRepetition),
     While(WhileRepetition),
+    Arithmetic(ArithmeticRepetition),
 }
 
 #[derive(Debug)]
@@ -131,6 +133,15 @@ struct WhileRepetition {
     body: Arc<Program>,
     until: bool,
     in_condition: bool,
+    iterations: usize,
+    output: CommandOutput,
+}
+
+#[derive(Debug)]
+struct ArithmeticRepetition {
+    condition: String,
+    update: String,
+    body: Arc<Program>,
     iterations: usize,
     output: CommandOutput,
 }
@@ -318,7 +329,7 @@ impl BashExecution {
     /// Run at most one pipeline, returning a result when complete.
     ///
     /// With cooperative background enabled, unredirected standalone brace
-    /// groups, subshell groups, ordinary `for` loops, and `while`/`until` loops
+    /// groups, subshell groups, `for` loops, and `while`/`until` loops
     /// can yield within their bodies. Other compound commands and individual
     /// pipeline stages still run to completion.
     ///
@@ -365,22 +376,8 @@ impl BashExecution {
             if !should_run {
                 continue;
             }
-            if let Some((group, negated, subshell)) = self.cooperative_group(item) {
-                self.start_group(group, negated, subshell, host)?;
-                if !self.step_started_control(host)? {
-                    return Ok(None);
-                }
-                break;
-            }
-            if let Some((name, words, body, negated)) = self.cooperative_for(item) {
-                self.start_for(name, &words, body, negated, host)?;
-                if !self.step_started_control(host)? {
-                    return Ok(None);
-                }
-                break;
-            }
-            if let Some((condition, body, until, negated)) = self.cooperative_while(item) {
-                self.start_while(condition, body, until, negated, host)?;
+            if let Some(control) = self.cooperative_control(item) {
+                self.start_control(control, host)?;
                 if !self.step_started_control(host)? {
                     return Ok(None);
                 }

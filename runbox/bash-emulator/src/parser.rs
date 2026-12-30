@@ -417,7 +417,7 @@ impl<'a> Parser<'a> {
                 initializer,
                 condition,
                 update,
-                body,
+                body: Arc::new(body),
             };
         }
         let name = self
