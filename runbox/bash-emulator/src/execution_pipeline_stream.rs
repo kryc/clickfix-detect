@@ -68,29 +68,33 @@ impl BashExecution {
     }
 
     fn can_stream_pipeline_producer(&self, producer: &Command) -> bool {
-        let mut pending = vec![producer];
-        while let Some(command) = pending.pop() {
+        let mut pending = vec![(producer, false)];
+        while let Some((command, in_loop)) = pending.pop() {
             match command {
                 Command::Simple(command) => {
-                    if !self
+                    if !(self
                         .emulator
                         .can_stream_output_simple(&self.document, command)
+                        || in_loop && self.can_stream_loop_control(command))
                     {
                         return false;
                     }
                 }
-                Command::Group { body, .. }
-                | Command::For { body, .. }
-                | Command::ForArithmetic { body, .. } => {
-                    if !Self::push_stream_program(&mut pending, body) {
+                Command::Group { body, .. } => {
+                    if !Self::push_stream_program(&mut pending, body, in_loop) {
+                        return false;
+                    }
+                }
+                Command::For { body, .. } | Command::ForArithmetic { body, .. } => {
+                    if !Self::push_stream_program(&mut pending, body, true) {
                         return false;
                     }
                 }
                 Command::While {
                     condition, body, ..
                 } => {
-                    if !Self::push_stream_program(&mut pending, condition)
-                        || !Self::push_stream_program(&mut pending, body)
+                    if !Self::push_stream_program(&mut pending, condition, false)
+                        || !Self::push_stream_program(&mut pending, body, true)
                     {
                         return false;
                     }
@@ -100,21 +104,21 @@ impl BashExecution {
                     else_body,
                 } => {
                     for (condition, body) in branches {
-                        if !Self::push_stream_program(&mut pending, condition)
-                            || !Self::push_stream_program(&mut pending, body)
+                        if !Self::push_stream_program(&mut pending, condition, false)
+                            || !Self::push_stream_program(&mut pending, body, in_loop)
                         {
                             return false;
                         }
                     }
                     if let Some(body) = else_body {
-                        if !Self::push_stream_program(&mut pending, body) {
+                        if !Self::push_stream_program(&mut pending, body, in_loop) {
                             return false;
                         }
                     }
                 }
                 Command::Case { arms, .. } => {
                     for arm in arms {
-                        if !Self::push_stream_program(&mut pending, &arm.body) {
+                        if !Self::push_stream_program(&mut pending, &arm.body, in_loop) {
                             return false;
                         }
                     }
@@ -125,7 +129,21 @@ impl BashExecution {
         true
     }
 
-    fn push_stream_program<'a>(pending: &mut Vec<&'a Command>, body: &'a Program) -> bool {
+    fn can_stream_loop_control(&self, command: &super::SimpleCommand) -> bool {
+        let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
+            return false;
+        };
+        let Some(name) = self.document.source().get(span.start..span.end) else {
+            return false;
+        };
+        matches!(name, "break" | "continue") && !self.emulator.runtime.functions.contains_key(name)
+    }
+
+    fn push_stream_program<'a>(
+        pending: &mut Vec<(&'a Command, bool)>,
+        body: &'a Program,
+        in_loop: bool,
+    ) -> bool {
         for item in &body.items {
             let [command] = item.pipeline.commands.as_slice() else {
                 return false;
@@ -133,7 +151,7 @@ impl BashExecution {
             if item.background {
                 return false;
             }
-            pending.push(command);
+            pending.push((command, in_loop));
         }
         true
     }

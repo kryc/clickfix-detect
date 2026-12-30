@@ -321,6 +321,33 @@ fn shadowed_loop_command_uses_buffered_fallback() {
 }
 
 #[test]
+fn shadowed_loop_control_uses_buffered_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "break() { printf custom; }; for x in A B; do break; printf \"$x\" >> /tmp/progress; done | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    let mut observed_buffered = false;
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        if slice.result.is_some() {
+            break;
+        }
+        if runbox.host().virtual_file("/tmp/progress") == Some(&b"AB"[..])
+            && runbox.host().virtual_file("/tmp/streamed").is_none()
+        {
+            observed_buffered = true;
+        }
+    }
+    assert!(observed_buffered);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"customcustom"[..])
+    );
+}
+
+#[test]
 fn streamed_pipeline_adapts_pipe_size_to_a_small_memory_budget() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_accounted_memory_bytes: Some(100),

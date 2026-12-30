@@ -226,6 +226,60 @@ fn while_and_arithmetic_pipeline_producers_stream_between_iterations() {
 }
 
 #[test]
+fn loop_control_pipeline_producers_stream_incrementally() {
+    for (script, expected) in [
+        (
+            "for x in A B; do printf \"$x\"; continue; printf wrong; done | cat > /tmp/streamed",
+            &b"AB"[..],
+        ),
+        (
+            "for x in A B; do printf \"$x\"; break; done | cat > /tmp/streamed",
+            &b"A"[..],
+        ),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox.process_intent(scheduled_bash(script)).unwrap();
+        let mut observed = false;
+        loop {
+            let slice = runbox.run_next_process_slice().unwrap().unwrap();
+            if let Some(result) = slice.result {
+                assert_eq!(result.exit_code, 0, "{script}");
+                break;
+            }
+            if runbox.host().virtual_file("/tmp/streamed") == Some(&b"A"[..]) {
+                observed = true;
+            }
+        }
+        assert!(observed, "{script}");
+        assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(expected));
+    }
+}
+
+#[test]
+fn nested_loop_control_preserves_input_and_output() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    let mut intent = scheduled_bash(
+        "while read x; do if test \"$x\" = B; then break; fi; printf \"$x\"; done | cat",
+    );
+    intent.stdin = b"A\nB\nC\n".to_vec();
+    runbox.process_intent(intent).unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"A");
+    assert_eq!(result.stdin_consumed, Some(4));
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
 fn streamed_loop_conditions_preserve_output_and_stdin_consumption() {
     for (script, stdin, expected) in [
         (
