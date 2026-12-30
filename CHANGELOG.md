@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Track the actual input source through Bash Base64 encoding and decoding.
 - Preserve standard input and file operand order in Bash `cat`.
 - Group PowerShell .NET string instance dispatch in its string module.
 - Reject unmodeled PowerShell Split array overloads instead of ignoring arguments.

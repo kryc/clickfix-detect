@@ -2831,6 +2831,39 @@ value="one two"; set -- pre${value}" tail"; echo "$#"; echo "$1|$2"
 }
 
 #[test]
+fn base64_tracks_the_source_actually_read() {
+    use emulator_core::{CausalEntity, CausalRelation, Engine};
+
+    for (script, source) in [
+        ("cat /tmp/decoy | base64 -d /tmp/encoded", "/tmp/encoded"),
+        ("cat /tmp/encoded | base64 -d", "/tmp/encoded"),
+        ("cat /tmp/encoded | base64 | base64 -d", "/tmp/encoded"),
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.write_file("/tmp/decoy", b"decoy", false, Engine::Bash, 0)
+            .unwrap();
+        host.write_file("/tmp/encoded", b"aGVsbG8=", false, Engine::Bash, 0)
+            .unwrap();
+        let result = BashEmulator::new().emulate(script, &mut host, 0).unwrap();
+        assert_eq!(result.exit_code, 0, "{script}");
+        let decoded_sources: Vec<_> = host
+            .snapshot()
+            .causal_edges
+            .into_iter()
+            .filter(|edge| edge.relation == CausalRelation::Decoded)
+            .map(|edge| edge.from)
+            .collect();
+        assert_eq!(
+            decoded_sources,
+            [CausalEntity::VirtualFile {
+                path: source.into()
+            }],
+            "{script}"
+        );
+    }
+}
+
+#[test]
 fn cat_interleaves_files_and_standard_input_once() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     for (path, bytes) in [

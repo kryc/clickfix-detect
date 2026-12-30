@@ -1,4 +1,5 @@
 use super::*;
+use emulator_core::CausalEntity;
 
 #[test]
 fn powershell_create_new_existing_file_avoids_file_read_limits() {
@@ -2023,6 +2024,48 @@ fn bash_external_stdin_copy_shares_memory_budget() {
             }
             assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
         }
+    }
+}
+
+#[test]
+fn bash_base64_uses_file_provenance_in_direct_and_scheduled_execution() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        for (path, bytes) in [
+            ("/tmp/decoy", &b"decoy"[..]),
+            ("/tmp/encoded", &b"aGVsbG8="[..]),
+        ] {
+            runbox
+                .host_mut()
+                .write_file(path, bytes, false, Engine::Bash, 0)
+                .unwrap();
+        }
+        let intent = scheduled_bash("cat /tmp/decoy | base64 -d /tmp/encoded");
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"hello");
+        let sources: Vec<_> = runbox
+            .host()
+            .snapshot()
+            .causal_edges
+            .into_iter()
+            .filter(|edge| edge.relation == CausalRelation::Decoded)
+            .map(|edge| edge.from)
+            .collect();
+        assert_eq!(
+            sources,
+            [CausalEntity::VirtualFile {
+                path: "/tmp/encoded".into()
+            }]
+        );
     }
 }
 

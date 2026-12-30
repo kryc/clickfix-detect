@@ -604,22 +604,27 @@ pub(super) fn base64_command(
         .iter()
         .any(|argument| matches!(argument.as_str(), "-d" | "-D" | "--decode"));
     let file = arguments.iter().find(|argument| !argument.starts_with('-'));
-    let bytes = if let Some(path) = file {
+    let (bytes, causes) = if let Some(path) = file {
         let path = emulator.runtime.resolve_access_path(path);
-        match read_utility_file(host, "base64", &path, "No such file or directory", depth)? {
-            Ok(bytes) => bytes,
-            Err(output) => return Ok(output),
-        }
+        let bytes =
+            match read_utility_file(host, "base64", &path, "No such file or directory", depth)? {
+                Ok(bytes) => bytes,
+                Err(output) => return Ok(output),
+            };
+        (bytes, vec![CausalEntity::VirtualFile { path }])
     } else {
-        raw_input.unwrap_or_default().to_vec()
+        (
+            raw_input.unwrap_or_default().to_vec(),
+            input_causes.to_vec(),
+        )
     };
     if !decode {
         if bytes.is_empty() {
             return Ok(success());
         }
-        return Ok(line(
-            base64::engine::general_purpose::STANDARD.encode(bytes),
-        ));
+        let mut output = line(base64::engine::general_purpose::STANDARD.encode(bytes));
+        output.causes = causes;
+        return Ok(output);
     }
     let encoded = String::from_utf8_lossy(&bytes)
         .chars()
@@ -641,7 +646,7 @@ pub(super) fn base64_command(
         depth,
     );
     let artifact = CausalEntity::Artifact { id: artifact_id };
-    for source in input_causes {
+    for source in &causes {
         host.add_causal_edge(CausalEdge {
             from: source.clone(),
             to: artifact.clone(),
