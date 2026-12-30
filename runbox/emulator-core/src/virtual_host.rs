@@ -313,6 +313,31 @@ impl VirtualHost {
 }
 
 impl Host for VirtualHost {
+    fn creation_umask(&self) -> Option<u16> {
+        if self.platform == HostPlatform::Windows {
+            return None;
+        }
+        Some(
+            self.active_processes
+                .last()
+                .and_then(|id| self.process_umasks.get(id))
+                .copied()
+                .unwrap_or(self.session_umask),
+        )
+    }
+
+    fn set_creation_umask(&mut self, mask: u16) -> bool {
+        if self.platform == HostPlatform::Windows || mask > 0o777 {
+            return false;
+        }
+        if let Some(id) = self.active_processes.last() {
+            self.process_umasks.insert(*id, mask);
+        } else {
+            self.session_umask = mask;
+        }
+        true
+    }
+
     fn memory_budget(&self) -> Option<&memory::MemoryBudget> {
         Some(&self.memory_budget)
     }

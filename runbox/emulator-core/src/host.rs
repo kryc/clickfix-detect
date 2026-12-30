@@ -640,6 +640,16 @@ pub trait Host {
     fn environment_entries(&self) -> Vec<(String, String)>;
     fn remove_environment(&mut self, name: &str) -> bool;
 
+    /// Return the current process's POSIX creation mask, if modeled.
+    fn creation_umask(&self) -> Option<u16> {
+        None
+    }
+
+    /// Set the current process's POSIX creation mask, returning false if unsupported or invalid.
+    fn set_creation_umask(&mut self, _mask: u16) -> bool {
+        false
+    }
+
     /// Capture the current virtual environment.
     fn snapshot_environment(&self) -> EnvironmentSnapshot {
         EnvironmentSnapshot::from_entries(self.environment_entries())

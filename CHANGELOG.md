@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Track inherited per-process POSIX umask state and expose it in process handoffs.
 - Match Linux and macOS conditional chmod execute semantics across clauses.
 - Preserve Linux directory setuid/setgid bits for implicit chmod modes.
 - Correct omitted-class chmod assignment when the umask masks existing bits.

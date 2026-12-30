@@ -1238,19 +1238,22 @@ fn process_handoffs_preserve_queued_launch_environments() {
         causes: Vec::new(),
     };
     host.set_environment("TEST", "first");
+    assert!(host.set_creation_umask(0o077));
     host.process_intent(intent.clone()).unwrap();
     host.set_environment("TEST", "second");
+    assert!(host.set_creation_umask(0o027));
     host.process_intent(intent).unwrap();
     assert!(host.finish_process(parent, Some(0)));
 
     let first = host.pop_process_handoff().unwrap();
     let remaining = host.take_process_handoffs();
     assert_eq!(remaining.len(), 1);
-    for (handoff, expected) in [
-        (first, "first"),
-        (remaining.into_iter().next().unwrap(), "second"),
+    for (handoff, expected, mask) in [
+        (first, "first", 0o077),
+        (remaining.into_iter().next().unwrap(), "second", 0o027),
     ] {
         assert_eq!(handoff.intent.program, "child");
+        assert_eq!(handoff.creation_umask, Some(mask));
         assert!(handoff
             .environment
             .iter()
@@ -1266,7 +1269,40 @@ fn process_handoffs_preserve_queued_launch_environments() {
     }
     assert!(host.pop_process_handoff().is_none());
     assert!(host.process_environments.is_empty());
+    assert!(host.process_umasks.is_empty());
     assert_eq!(host.environment("TEST"), Some("host"));
+}
+
+#[test]
+fn process_creation_umasks_are_inherited_and_isolated() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    assert_eq!(host.creation_umask(), Some(0o022));
+    assert!(host.set_creation_umask(0o027));
+    assert!(!host.set_creation_umask(0o1000));
+    let first = host.register_entry_process("first", "first").unwrap();
+    let second = host.register_entry_process("second", "second").unwrap();
+    assert!(host.begin_process(first));
+    assert!(host.set_creation_umask(0o077));
+    let child = host.register_entry_process("child", "child").unwrap();
+    assert!(host.set_creation_umask(0o002));
+    assert!(host.begin_process(child));
+    assert_eq!(host.creation_umask(), Some(0o077));
+    assert!(host.set_creation_umask(0o000));
+    assert!(host.finish_process(child, Some(0)));
+    assert_eq!(host.creation_umask(), Some(0o002));
+    assert!(host.suspend_process(first));
+    assert!(host.begin_process(second));
+    assert_eq!(host.creation_umask(), Some(0o027));
+    assert!(host.finish_process(second, Some(0)));
+    assert!(host.resume_process(first));
+    assert_eq!(host.creation_umask(), Some(0o002));
+    assert!(host.finish_process(first, Some(0)));
+    assert_eq!(host.creation_umask(), Some(0o027));
+    assert!(host.process_umasks.is_empty());
+
+    let mut windows = VirtualHost::new(AnalysisLimits::default());
+    assert_eq!(windows.creation_umask(), None);
+    assert!(!windows.set_creation_umask(0o077));
 }
 
 #[test]

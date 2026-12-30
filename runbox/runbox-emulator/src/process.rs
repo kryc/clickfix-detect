@@ -175,6 +175,14 @@ impl Runbox {
 }
 
 impl Host for Runbox {
+    fn creation_umask(&self) -> Option<u16> {
+        self.host.creation_umask()
+    }
+
+    fn set_creation_umask(&mut self, mask: u16) -> bool {
+        self.host.set_creation_umask(mask)
+    }
+
     fn create_empty_file_exclusive(
         &mut self,
         path: &str,

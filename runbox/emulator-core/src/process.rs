@@ -26,6 +26,7 @@ pub struct ProcessHandoff {
     pub id: ProcessId,
     pub intent: ProcessIntent,
     pub environment: Vec<(String, String)>,
+    pub creation_umask: Option<u16>,
 }
 
 impl ProcessIntent {
@@ -109,6 +110,7 @@ impl VirtualHost {
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         let (_, intent) = self.process_intents.pop_front()?;
+        let creation_umask = self.process_umasks.remove(&id);
         self.queued_process_ids.remove(&id);
         if let Some(record) = self.process_record_mut(id) {
             record.state = ProcessState::HandedOff;
@@ -117,6 +119,7 @@ impl VirtualHost {
             id,
             intent,
             environment,
+            creation_umask,
         })
     }
 
@@ -138,6 +141,7 @@ impl VirtualHost {
                 record.state = ProcessState::HandedOff;
             }
             self.process_environments.remove(id);
+            self.process_umasks.remove(id);
         }
         intents.into_iter().map(|(_, intent)| intent).collect()
     }
@@ -150,6 +154,7 @@ impl VirtualHost {
             record.state = ProcessState::HandedOff;
         }
         self.process_environments.remove(&id);
+        self.process_umasks.remove(&id);
         Some(intent)
     }
 
@@ -233,6 +238,7 @@ impl VirtualHost {
         }
         self.active_processes.pop();
         self.process_environments.remove(&id);
+        self.process_umasks.remove(&id);
         if let Some(record) = self.process_record_mut(id) {
             record.state = exit_code.map_or(ProcessState::Interrupted, ProcessState::Exited);
             self.process_completion_order
@@ -255,6 +261,7 @@ impl VirtualHost {
             record.state = ProcessState::HandedOff;
         }
         self.process_environments.remove(&id);
+        self.process_umasks.remove(&id);
         Ok(())
     }
 
@@ -342,6 +349,9 @@ impl VirtualHost {
         );
         self.process_environments
             .insert(id, self.current_environment().clone());
+        if let Some(mask) = self.creation_umask() {
+            self.process_umasks.insert(id, mask);
+        }
         self.processes.push(ProcessRecord {
             id,
             parent: self.active_processes.last().copied(),
