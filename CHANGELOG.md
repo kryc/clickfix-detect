@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Model macOS `xattr -l` text and hexadecimal long output.
 - Preserve Bash standard input when unsupported gzip compression is requested.
 - Track the actual input source through Bash Base64 encoding and decoding.
 - Preserve standard input and file operand order in Bash `cat`.

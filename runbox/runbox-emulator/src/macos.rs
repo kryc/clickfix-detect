@@ -40,13 +40,16 @@ struct XattrExecution<'a> {
     value: &'a [u8],
     current_directory: &'a str,
     hex: bool,
+    long: bool,
     recursive: bool,
     depth: usize,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 struct XattrOptions<'a> {
     operation: &'a str,
     hex: bool,
+    long: bool,
     recursive: bool,
     verbose: bool,
     name: &'a str,
@@ -62,6 +65,7 @@ static DO_SHELL_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
 fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
     let mut operation = "list";
     let mut hex = false;
+    let mut long = false;
     let mut recursive = false;
     let mut verbose = false;
     let mut index = 0;
@@ -80,6 +84,10 @@ fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
             let next = match option {
                 'x' => {
                     hex = true;
+                    continue;
+                }
+                'l' => {
+                    long = true;
                     continue;
                 }
                 'r' => {
@@ -103,6 +111,9 @@ fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
         }
         index += 1;
     }
+    if long && matches!(operation, "write" | "delete") {
+        return None;
+    }
     let (name, value, paths) = match (operation, &args[index..]) {
         ("list" | "clear", paths @ [_, ..]) => ("", "", paths),
         ("print" | "delete", [name, paths @ ..]) if !paths.is_empty() => (name.as_str(), "", paths),
@@ -114,6 +125,7 @@ fn xattr_arguments(args: &[String]) -> Option<XattrOptions<'_>> {
     Some(XattrOptions {
         operation,
         hex,
+        long,
         recursive,
         verbose,
         name,
@@ -146,6 +158,29 @@ fn append_xattr_output(output: &mut Vec<u8>, value: &[u8], hex: bool) {
         output.extend_from_slice(value);
         output.push(b'\n');
     }
+}
+
+fn write_xattr_hex_dump(output: &mut impl Write, value: &[u8]) -> fmt::Result {
+    for (index, chunk) in value.chunks(16).enumerate() {
+        write!(output, "{:08X}  ", index * 16)?;
+        for byte in chunk {
+            write!(output, "{byte:02X} ")?;
+        }
+        for _ in chunk.len()..16 {
+            output.write_str("   ")?;
+        }
+        output.write_str(" |")?;
+        for byte in chunk {
+            let character = if (0x20..=0x7e).contains(byte) {
+                char::from(*byte)
+            } else {
+                '.'
+            };
+            output.write_char(character)?;
+        }
+        output.write_str("|\n")?;
+    }
+    writeln!(output, "{:08X}", value.len())
 }
 
 impl Runbox {
@@ -181,6 +216,7 @@ impl Runbox {
         Ok(true)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn emulate_xattr(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
         if let Some(frame) = self.process_frames.last_mut() {
             frame.stdin_consumed = Some(0);
@@ -188,6 +224,7 @@ impl Runbox {
         let Some(XattrOptions {
             operation,
             hex,
+            long,
             recursive,
             verbose,
             name,
@@ -199,7 +236,14 @@ impl Runbox {
             return Ok(());
         };
         if recursive || paths.len() > 1 {
-            return self.xattr_multiple(intent, operation, name, value, paths, (hex, recursive));
+            return self.xattr_multiple(
+                intent,
+                operation,
+                name,
+                value,
+                paths,
+                (hex, recursive, long),
+            );
         }
         let path = &paths[0];
         let resolved = self.resolve_launch_access_path(&intent.current_directory, path);
@@ -209,6 +253,15 @@ impl Runbox {
         };
         let mut _memory_reservation = None;
         let result = match operation {
+            "list" | "print" if long => self.xattr_long_read(
+                operation,
+                &resolved,
+                verbose.then_some(path.as_str()),
+                name,
+                hex,
+                &mut output,
+                intent.depth,
+            )?,
             "list" | "print" if verbose => self.xattr_recursive_read(
                 operation,
                 &resolved,
@@ -429,9 +482,9 @@ impl Runbox {
         name: &str,
         value: &str,
         paths: &[String],
-        flags: (bool, bool),
+        flags: (bool, bool, bool),
     ) -> Result<(), RunboxError> {
-        let (hex, recursive) = flags;
+        let (hex, recursive, long) = flags;
         let mut decoded = Vec::new();
         let mut _value_reservation = None;
         if hex && operation == "write" {
@@ -461,6 +514,7 @@ impl Runbox {
             value,
             current_directory: &intent.current_directory,
             hex,
+            long,
             recursive,
             depth: intent.depth,
         };
@@ -523,15 +577,27 @@ impl Runbox {
                             suffix.trim_start_matches('/')
                         )
                     };
-                    self.xattr_recursive_read(
-                        execution.operation,
-                        &node.path,
-                        &display,
-                        execution.name,
-                        execution.hex,
-                        output,
-                        execution.depth,
-                    )?
+                    if execution.long {
+                        self.xattr_long_read(
+                            execution.operation,
+                            &node.path,
+                            Some(&display),
+                            execution.name,
+                            execution.hex,
+                            output,
+                            execution.depth,
+                        )?
+                    } else {
+                        self.xattr_recursive_read(
+                            execution.operation,
+                            &node.path,
+                            &display,
+                            execution.name,
+                            execution.hex,
+                            output,
+                            execution.depth,
+                        )?
+                    }
                 }
                 _ => unreachable!("recursive xattr operation was parsed"),
             };
@@ -554,6 +620,96 @@ impl Runbox {
             self.host.check_analysis_limit()?;
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xattr_long_read(
+        &mut self,
+        operation: &str,
+        target: &str,
+        display: Option<&str>,
+        name: &str,
+        hex: bool,
+        output: &mut XattrOutput,
+        depth: usize,
+    ) -> Result<Result<bool, HostError>, RunboxError> {
+        if operation == "list" {
+            let names = match self.host.list_extended_attributes_accounted(target, depth) {
+                Ok(Some(names)) => names,
+                Ok(None) => return Ok(Ok(false)),
+                Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
+                Err(error) => return Ok(Err(error)),
+            };
+            for name in names.as_slice() {
+                match self.xattr_long_value(target, display, name, hex, output, depth)? {
+                    Ok(true) => {}
+                    result => return Ok(result),
+                }
+            }
+            Ok(Ok(true))
+        } else {
+            self.xattr_long_value(target, display, name, hex, output, depth)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xattr_long_value(
+        &mut self,
+        target: &str,
+        display: Option<&str>,
+        name: &str,
+        hex: bool,
+        output: &mut XattrOutput,
+        depth: usize,
+    ) -> Result<Result<bool, HostError>, RunboxError> {
+        let value = match self.host.read_extended_attribute(target, name) {
+            Ok(Some(value)) => value,
+            Ok(None) => return Ok(Ok(false)),
+            Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
+            Err(error) => return Ok(Err(error)),
+        };
+        let _reservation = self.reserve_xattr_memory(value.len(), depth)?;
+        let mut count = XattrByteCount(0);
+        if hex {
+            write_xattr_hex_dump(&mut count, &value).map_err(|_| self.xattr_memory_error(depth))?;
+        } else {
+            count.0 = value
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(value.len());
+            count.0 = count
+                .0
+                .checked_add(1)
+                .ok_or_else(|| self.xattr_memory_error(depth))?;
+        }
+        let length = count
+            .0
+            .checked_add(name.len())
+            .and_then(|n| n.checked_add(2))
+            .and_then(|n| {
+                display.map_or(Some(n), |path| n.checked_add(path.len())?.checked_add(2))
+            });
+        self.reserve_xattr_output(output, length, depth)?;
+        if let Some(path) = display {
+            output.bytes.extend_from_slice(path.as_bytes());
+            output.bytes.extend_from_slice(b": ");
+        }
+        output.bytes.extend_from_slice(name.as_bytes());
+        output.bytes.push(b':');
+        if hex {
+            output.bytes.push(b'\n');
+            write_xattr_hex_dump(&mut XattrByteWriter(&mut output.bytes), &value)
+                .expect("writing to a reserved byte buffer cannot fail");
+        } else {
+            output.bytes.push(b' ');
+            let end = value
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(value.len());
+            output.bytes.extend_from_slice(&value[..end]);
+            output.bytes.push(b'\n');
+        }
+        Ok(Ok(true))
     }
 
     #[allow(clippy::too_many_arguments)]

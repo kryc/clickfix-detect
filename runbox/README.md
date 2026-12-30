@@ -12,8 +12,8 @@ Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports
 list, print, write, delete and clear operations over one or more paths,
-including `-x` hexadecimal values, `-v` filename prefixes and recursive
-operations with `-r`. Hex
+including `-l` long output, `-x` hexadecimal values, `-v` filename prefixes
+and recursive operations with `-r`. Hex
 input must contain complete byte pairs; symlink-specific options remain
 unsupported. Each output stream is bounded by `max_total_artifact_bytes` and
 reports a limit error instead of truncating.
@@ -149,9 +149,7 @@ assignment clears existing permissions before applying the mask. Runbox carries
 the mask in process handoffs and applies it to virtual content and directory
 creation. Bash supports numeric and symbolic `umask` changes, including `-S`
 and reusable `-p` output.
-macOS `xattr` reports an unsupported operation and fails until extended
-attributes are modeled; it does not consume standard input or pretend to
-modify virtual files.
+macOS `xattr` does not consume standard input.
 On Linux, `chmod` preserves directory setuid/setgid bits unless the mode
 explicitly specifies them, and evaluates conditional execute against the mode
 at each action. macOS uses the original mode for conditional execute.
