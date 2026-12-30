@@ -98,6 +98,10 @@ impl BashExecution {
         let mut execution = *active.execution;
         repetition.output.append_stdout(&mut execution.aggregate);
         repetition.output.append_stderr(&mut execution.aggregate);
+        repetition
+            .output
+            .causes
+            .append(&mut execution.aggregate.causes);
         repetition.output.code = execution.aggregate.code;
         let should_continue = match std::mem::take(&mut execution.emulator.runtime.flow) {
             FlowControl::None | FlowControl::Continue => true,

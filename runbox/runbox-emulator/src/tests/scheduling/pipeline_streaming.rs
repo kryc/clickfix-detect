@@ -95,6 +95,121 @@ fn text_tool_producers_stream_before_their_group_finishes() {
 }
 
 #[test]
+fn for_loop_pipeline_producers_stream_before_completion() {
+    for (script, expected) in [
+        (
+            "for x in A B C; do printf \"$x\"; done | cat > /tmp/streamed",
+            &b"ABC"[..],
+        ),
+        (
+            "{ for x in A B C; do printf \"$x\"; done; printf Z; } | cat > /tmp/streamed",
+            &b"ABCZ"[..],
+        ),
+        (
+            "for x in A B; do for y in 1 2; do printf \"$x$y\"; done; done | cat > /tmp/streamed",
+            &b"A1A2B1B2"[..],
+        ),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        runbox.process_intent(scheduled_bash(script)).unwrap();
+        let mut observed_partial = false;
+        loop {
+            let slice = runbox.run_next_process_slice().unwrap().unwrap();
+            if let Some(result) = slice.result {
+                assert_eq!(result.exit_code, 0, "{script}");
+                break;
+            }
+            if runbox
+                .host()
+                .virtual_file("/tmp/streamed")
+                .is_some_and(|bytes| !bytes.is_empty() && bytes.len() < expected.len())
+            {
+                observed_partial = true;
+            }
+        }
+        assert!(observed_partial, "{script}");
+        assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(expected));
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    }
+}
+
+#[test]
+fn loop_pipeline_keeps_output_and_shell_environment_isolated() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "x=outer; for x in A B; do printf \"$x\"; done | cat; printf \":$x\"",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"AB:outer");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn loop_pipeline_writes_before_later_iterations_run() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "for x in A B C; do printf \"$x\"; printf \"$x\" >> /tmp/progress; done | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        assert!(slice.result.is_none());
+        if runbox.host().virtual_file("/tmp/streamed") == Some(&b"A"[..]) {
+            assert_ne!(
+                runbox.host().virtual_file("/tmp/progress"),
+                Some(&b"ABC"[..])
+            );
+            break;
+        }
+    }
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"ABC"[..])
+    );
+}
+
+#[test]
+fn interrupting_streamed_loop_releases_resources() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "for x in A B C; do printf \"$x\"; done | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        assert!(slice.result.is_none());
+        if runbox.host().virtual_file("/tmp/streamed") == Some(&b"A"[..]) {
+            assert!(runbox.interrupt_suspended_process(slice.id).unwrap());
+            break;
+        }
+    }
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn simple_text_tool_pipeline_streams_binary_output() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,

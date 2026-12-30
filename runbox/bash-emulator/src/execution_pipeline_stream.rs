@@ -19,16 +19,9 @@ impl BashExecution {
         let [producer, Command::Simple(sink)] = pipeline.commands.as_slice() else {
             return None;
         };
-        let supported = match producer {
-            Command::Group { body, .. } => {
-                self.emulator.can_stream_output_group(&self.document, body)
-            }
-            Command::Simple(command) => self
-                .emulator
-                .can_stream_output_simple(&self.document, command),
-            _ => false,
-        };
-        if !supported || self.emulator.runtime.functions.contains_key("cat") {
+        if !self.can_stream_pipeline_producer(producer)
+            || self.emulator.runtime.functions.contains_key("cat")
+        {
             return None;
         }
         let (word, arguments) = match sink.words.as_slice() {
@@ -72,6 +65,35 @@ impl BashExecution {
             _ => return None,
         }
         Some((sink.redirections.clone(), arguments))
+    }
+
+    fn can_stream_pipeline_producer(&self, producer: &Command) -> bool {
+        let mut pending = vec![producer];
+        while let Some(command) = pending.pop() {
+            match command {
+                Command::Simple(command) => {
+                    if !self
+                        .emulator
+                        .can_stream_output_simple(&self.document, command)
+                    {
+                        return false;
+                    }
+                }
+                Command::Group { body, .. } | Command::For { body, .. } => {
+                    for item in &body.items {
+                        let [command] = item.pipeline.commands.as_slice() else {
+                            return false;
+                        };
+                        if item.background {
+                            return false;
+                        }
+                        pending.push(command);
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
     }
 
     pub(super) fn open_pipeline_stream(
@@ -148,13 +170,13 @@ impl BashExecution {
     }
 
     fn take_stream_stdout(&mut self) -> CommandOutput {
-        let mut output = CommandOutput {
-            stdout: std::mem::take(&mut self.aggregate.stdout),
-            raw_stdout: self.aggregate.raw_stdout.take(),
-            causes: std::mem::take(&mut self.aggregate.causes),
-            ..CommandOutput::default()
-        };
+        let mut output = Self::take_stdout(&mut self.aggregate);
         if let Some(group) = &mut self.group {
+            if let Some(Repetition::For(repetition)) = &mut group.repetition {
+                let mut completed = Self::take_stdout(&mut repetition.output);
+                output.append_stdout(&mut completed);
+                output.causes.append(&mut completed.causes);
+            }
             let mut child = group.execution.take_stream_stdout();
             if output.stdout.is_empty() && output.raw_stdout.is_none() {
                 output.stdout = std::mem::take(&mut child.stdout);
@@ -165,6 +187,15 @@ impl BashExecution {
             output.causes.append(&mut child.causes);
         }
         output
+    }
+
+    fn take_stdout(output: &mut CommandOutput) -> CommandOutput {
+        CommandOutput {
+            stdout: std::mem::take(&mut output.stdout),
+            raw_stdout: output.raw_stdout.take(),
+            causes: std::mem::take(&mut output.causes),
+            ..CommandOutput::default()
+        }
     }
 
     pub(super) fn step_streamed_pipeline(

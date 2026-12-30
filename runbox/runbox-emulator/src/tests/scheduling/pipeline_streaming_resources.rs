@@ -152,6 +152,61 @@ fn interrupting_streamed_pipeline_closes_pipe_and_file() {
 }
 
 #[test]
+fn streamed_loop_pipeline_preserves_all_input_causes() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox.host_mut().add_virtual_file("/tmp/a", b"A").unwrap();
+    runbox.host_mut().add_virtual_file("/tmp/b", b"B").unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "for x in a b; do cat /tmp/$x; done | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    let edges = runbox.host().snapshot().causal_edges;
+    for path in ["/tmp/a", "/tmp/b"] {
+        assert!(
+            edges.iter().any(|edge| {
+                edge.from == emulator_core::CausalEntity::VirtualFile { path: path.into() }
+                    && edge.to
+                        == emulator_core::CausalEntity::VirtualFile {
+                            path: "/tmp/streamed".into(),
+                        }
+            }),
+            "{path}: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn shadowed_loop_command_uses_buffered_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "head() { printf custom; }; for x in A B; do head; done | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(runbox.host().virtual_file("/tmp/streamed"), None);
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"customcustom"[..])
+    );
+}
+
+#[test]
 fn streamed_pipeline_adapts_pipe_size_to_a_small_memory_budget() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_accounted_memory_bytes: Some(100),
