@@ -2983,6 +2983,57 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_substring_rejects_out_of_range_arguments() {
+    for expression in [
+        "'abc'.Substring(-1)",
+        "'abc'.Substring(4)",
+        "'abc'.Substring(1, -1)",
+        "'abc'.Substring(1, 3)",
+        "'abc'.Substring()",
+        "'abc'.Substring(0, 1, 2)",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        assert!(
+            matches!(
+                PowerShellEmulator::new().emulate(expression, &mut host, 0),
+                Err(PowerShellError::Evaluation(_))
+            ),
+            "{expression}"
+        );
+    }
+
+    for (expression, expected) in [
+        ("'abc'.Substring(3)", ""),
+        ("'abc'.Substring(3, 0)", ""),
+        ("'abc'.Substring($null)", "abc"),
+        ("'a🦀b'.Substring(1, 2)", "🦀"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::String(expected.into())),
+            "{expression}"
+        );
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "try { 'abc'.Substring(4) } catch { 'caught' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.last_value,
+        Some(powershell_emulator::Value::String("caught".into()))
+    );
+}
+
+#[test]
 fn dotnet_split_supports_options_with_count() {
     let mut failures = Vec::new();
     for (expression, expected) in [

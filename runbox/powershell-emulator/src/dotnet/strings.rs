@@ -15,21 +15,26 @@ pub(super) fn eval_instance_string_call(
     };
     let result = match method {
         "substring" => {
-            let start = args.first().and_then(Value::as_i64).unwrap_or_default();
-            let start = usize::try_from(start.max(0)).unwrap_or_default();
-            let length = args.get(1).and_then(Value::as_i64);
             let count = value.encode_utf16().count();
-            let end = length.map_or(count, |length| {
-                start.saturating_add(usize::try_from(length.max(0)).unwrap_or_default())
-            });
-            string_from_utf16_units(
-                value
-                    .encode_utf16()
-                    .skip(start)
-                    .take(end.min(count).saturating_sub(start)),
-                host,
-                depth,
-            )?
+            let invalid = || PowerShellError::Evaluation("invalid substring arguments".into());
+            if args.is_empty() || args.len() > 2 {
+                return Err(invalid());
+            }
+            let index = |value: &Value| match value {
+                Value::Null => Some(0),
+                value => value.as_i64().and_then(|value| usize::try_from(value).ok()),
+            };
+            let start = index(&args[0])
+                .filter(|start| *start <= count)
+                .ok_or_else(invalid)?;
+            let length = if let Some(length) = args.get(1) {
+                index(length)
+                    .filter(|length| *length <= count - start)
+                    .ok_or_else(invalid)?
+            } else {
+                count - start
+            };
+            string_from_utf16_units(value.encode_utf16().skip(start).take(length), host, depth)?
         }
         "tochararray" => to_char_array(value, host, depth)?,
         "contains" => {
