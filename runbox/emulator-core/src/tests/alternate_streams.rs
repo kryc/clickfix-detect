@@ -441,6 +441,29 @@ fn posix_links_preserve_literal_colon_names() {
 }
 
 #[test]
+fn directory_creation_rejects_windows_stream_paths() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\dir").unwrap();
+    assert!(matches!(
+        host.create_directory(r"C:\dir:name", Engine::Runbox, 0),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(matches!(
+        host.add_virtual_directory(r"C:\dir::$DATA"),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(host.directory_exists(r"C:\dir"));
+    assert!(!host.directory_exists(r"C:\dir:name"));
+}
+
+#[test]
+fn posix_directory_creation_preserves_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/dir:name").unwrap();
+    assert!(host.directory_exists("/tmp/dir:name"));
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();

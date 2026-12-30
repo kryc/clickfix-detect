@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Reject Windows stream paths when creating virtual directories.
+
 - Reject Windows stream paths as hard-link operands or symbolic-link destinations.
 
 - Reject Windows stream-path moves rather than moving files to unrelated literal paths.

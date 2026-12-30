@@ -1096,6 +1096,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError> {
+        self.reject_stream_path(path)?;
         let resolved = self.resolve_symbolic_link_path(path, false)?;
         if resolved != path
             && resolved.rsplit_once('/').is_some_and(|(parent, _)| {
