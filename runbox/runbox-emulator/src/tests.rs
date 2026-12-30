@@ -107,6 +107,36 @@ fn powershell_content_writes_named_stream_through_runbox() {
     );
 }
 
+#[test]
+fn powershell_remove_item_removes_stream_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"base")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Remove-Item 'C:\file' -Stream name".into(),
+        ))
+        .unwrap();
+    let file = result
+        .snapshot
+        .virtual_files
+        .iter()
+        .find(|file| file.path == r"c:\file")
+        .unwrap();
+    assert!(file.alternate_streams.is_empty());
+    assert_eq!(runbox.host().virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        runbox.host().artifact_content(1).unwrap(),
+        Some(b"value".to_vec())
+    );
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

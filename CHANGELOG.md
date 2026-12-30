@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Remove named streams with PowerShell Remove-Item -Stream without deleting their owners.
+
 - Write named streams with PowerShell Set-Content and Add-Content without overwriting the default file.
 
 - Read named streams with PowerShell Get-Content -Stream instead of the default file.

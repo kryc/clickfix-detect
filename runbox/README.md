@@ -68,8 +68,10 @@ until dropped. `Host::read_alternate_stream_reserved` also returns a reservation
 the ordinary `Host` list and read results do not. PowerShell `Get-Content`,
 `Set-Content` and `Add-Content` support named streams with `-Stream`; writes
 require an existing owner. Appending accounts staged stream buffers, but text
-encoding allocations are not comprehensively accounted. Stream path syntax,
-stream handles and other stream commands are not yet modeled.
+encoding allocations are not comprehensively accounted. `Remove-Item -Stream`
+removes the named stream without removing its owner; recursive stream removal
+is not modeled. Stream path syntax, stream handles and other stream commands
+are not yet modeled.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

@@ -83,7 +83,16 @@ impl PowerShellEmulator {
                 )?;
                 let recurse = find_switch(arguments, "-recurse").is_some();
                 let force = find_switch(arguments, "-force").is_some();
-                let removed = self.remove_provider_item(&path, recurse, force, host, depth);
+                let removed = if let Some(expression) =
+                    named_or_positional(arguments, &["-stream"], usize::MAX)
+                {
+                    let name = self
+                        .eval_expression(parser, expression, host, depth)?
+                        .as_string();
+                    self.remove_provider_stream(&path, &name, recurse, arguments, host, depth)?
+                } else {
+                    self.remove_provider_item(&path, recurse, force, host, depth)
+                };
                 host.check_analysis_limit()?;
                 Some(Value::Bool(removed))
             }
@@ -654,6 +663,41 @@ impl PowerShellEmulator {
             }
         }
         Ok(self.get_provider_item(path, host, depth).or(Some(value)))
+    }
+
+    fn remove_provider_stream(
+        &mut self,
+        path: &str,
+        name: &str,
+        recurse: bool,
+        arguments: &[String],
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<bool, PowerShellError> {
+        let target = self.resolve_provider_path(path);
+        let result = if target.provider != Provider::FileSystem || recurse {
+            Err(HostError::UnsupportedOperation)
+        } else {
+            host.remove_alternate_stream(&target.path, name, Engine::PowerShell, depth)
+        };
+        let reason = match result {
+            Ok(true) => return Ok(true),
+            Ok(false) | Err(HostError::NotFound) => "stream or path not found",
+            Err(HostError::AccessDenied) => "access denied",
+            Err(HostError::NotDirectory) => "path component is not a directory",
+            Err(HostError::InvalidAlternateStreamName) => "invalid stream name",
+            Err(HostError::UnsupportedPlatform | HostError::UnsupportedOperation) => {
+                "named stream operation unsupported"
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.file_operation_error(
+            format!("Remove-Item: {reason}: {}:{name}", target.path),
+            arguments,
+            host,
+            depth,
+        )?;
+        Ok(false)
     }
 
     fn remove_provider_item(

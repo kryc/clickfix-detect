@@ -239,6 +239,98 @@ fn named_stream_write_limits_and_unsupported_commands_preserve_files() {
 }
 
 #[test]
+fn remove_item_stream_removes_only_the_named_stream() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "first",
+        b"one",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    host.set_alternate_stream(
+        r"C:\file",
+        "second",
+        b"two",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"$name = 'FIRST'; Remove-Item -Stream $name -Path 'C:\file'",
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "first").unwrap(),
+        None
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "second").unwrap(),
+        Some(b"two".to_vec())
+    );
+    assert_eq!(host.artifact_content(1).unwrap(), Some(b"one".to_vec()));
+}
+
+#[test]
+fn remove_item_missing_stream_honors_error_action() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"try { Remove-Item 'C:\file' -Stream missing -ErrorAction Stop } catch { Write-Output caught }"
+        ),
+        Some(Value::String("caught".into()))
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+}
+
+#[test]
+fn remove_item_stream_rejects_recursive_and_nonfilesystem_targets() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\dir").unwrap();
+    host.set_alternate_stream(
+        r"C:\dir",
+        "name",
+        b"value",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"Remove-Item 'C:\dir' -Stream name -Recurse -ErrorAction SilentlyContinue",
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\dir", "name").unwrap(),
+        Some(b"value".to_vec())
+    );
+    run(
+        &mut emulator,
+        &mut host,
+        r"Remove-Item 'C:\dir' -Stream name",
+    );
+    assert!(host.directory_exists(r"C:\dir"));
+    assert_eq!(host.read_alternate_stream(r"C:\dir", "name").unwrap(), None);
+    host.set_environment("KEEP", "value");
+    run(
+        &mut emulator,
+        &mut host,
+        r"Remove-Item 'Env:\KEEP' -Stream name -ErrorAction SilentlyContinue",
+    );
+    assert_eq!(host.environment("KEEP"), Some("value"));
+}
+
+#[test]
 fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"\\Server\Share\Folder")
