@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Stage uncached inspections before moving supported virtual directory trees.
+
 - Reuse cached inspections when moving supported virtual directory trees.
 
 - Promote baseline files atomically when moving supported directory trees.

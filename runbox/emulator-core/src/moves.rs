@@ -30,6 +30,7 @@ struct FileMovePath {
     promote: bool,
     binary_inspection: bool,
     script_inspection: bool,
+    inspection_bytes: Option<(Vec<u8>, crate::memory::MemoryReservation)>,
 }
 
 struct LinkMovePath {
@@ -313,25 +314,30 @@ impl VirtualHost {
                 self.files.insert(storage_key, file);
                 self.file_paths_by_id.insert(id, canonical_path);
             }
-            if path.binary_inspection {
-                let sha256 = self
-                    .file_at(&path.observable)
-                    .unwrap()
-                    .binary_inspection_sha256
-                    .clone()
-                    .unwrap();
-                let reused = self.reuse_binary_inspection(&sha256, &path.observable, engine, depth);
-                debug_assert!(reused);
-            }
-            if path.script_inspection {
-                let sha256 = self
-                    .file_at(&path.observable)
-                    .unwrap()
-                    .script_signature_sha256
-                    .clone()
-                    .unwrap();
-                let reused = self.reuse_script_inspection(&sha256, &path.observable, engine, depth);
-                debug_assert!(reused);
+            if let Some((bytes, _reservation)) = path.inspection_bytes {
+                let binary = path
+                    .binary_inspection
+                    .then(|| self.inspect_binary_bytes(&path.observable, &bytes, engine, depth));
+                let script = path.script_inspection.then(|| {
+                    self.inspect_script_signature_bytes(&path.observable, &bytes, engine, depth)
+                });
+                let file = self
+                    .file_at_mut(&path.observable)
+                    .expect("moved file exists");
+                if let Some(binary) = binary {
+                    file.binary_inspection_sha256 = binary;
+                }
+                if let Some(script) = script {
+                    file.script_signature_sha256 = script;
+                }
+            } else if path.binary_inspection || path.script_inspection {
+                self.reuse_directory_file_inspections(
+                    &path.observable,
+                    path.binary_inspection,
+                    path.script_inspection,
+                    engine,
+                    depth,
+                );
             }
             self.add_observable(Observable {
                 kind: ObservableKind::FilePath,
@@ -339,6 +345,36 @@ impl VirtualHost {
                 source: format!("{engine:?} directory move"),
                 depth,
             });
+        }
+    }
+
+    fn reuse_directory_file_inspections(
+        &mut self,
+        path: &str,
+        binary_inspection: bool,
+        script_inspection: bool,
+        engine: Engine,
+        depth: usize,
+    ) {
+        if binary_inspection {
+            let sha256 = self
+                .file_at(path)
+                .unwrap()
+                .binary_inspection_sha256
+                .clone()
+                .unwrap();
+            let reused = self.reuse_binary_inspection(&sha256, path, engine, depth);
+            debug_assert!(reused);
+        }
+        if script_inspection {
+            let sha256 = self
+                .file_at(path)
+                .unwrap()
+                .script_signature_sha256
+                .clone()
+                .unwrap();
+            let reused = self.reuse_script_inspection(&sha256, path, engine, depth);
+            debug_assert!(reused);
         }
     }
 
@@ -553,22 +589,7 @@ impl VirtualHost {
                 .rsplit_once('.')
                 .map(|(_, extension)| extension)
                 .filter(|extension| script_extension_supported(extension));
-            if !display.starts_with(source_display)
-                || binary
-                    && !file
-                        .binary_inspection_sha256
-                        .as_ref()
-                        .is_some_and(|sha256| self.binary_inspections.contains_key(sha256))
-                || script.is_some_and(|extension| {
-                    !file.script_signature_sha256.as_ref().is_some_and(|sha256| {
-                        self.script_signatures.keys().any(|key| {
-                            key.strip_prefix(sha256.as_str())
-                                .and_then(|suffix| suffix.strip_prefix(':'))
-                                .is_some_and(|cached| cached.eq_ignore_ascii_case(extension))
-                        })
-                    })
-                })
-            {
+            if !display.starts_with(source_display) {
                 return Err(HostError::UnsupportedOperation);
             }
             if file.baseline {
@@ -627,41 +648,84 @@ impl VirtualHost {
             return Err(HostError::MemoryLimit);
         };
         let mut plan = Vec::new();
-        let staged = (|| {
-            plan.try_reserve_exact(count)?;
+        let staged = (|| -> Result<(), HostError> {
+            plan.try_reserve_exact(count)
+                .map_err(|_| HostError::MemoryLimit)?;
             for (path, id) in files {
                 let suffix = &path[source_key.len()..];
                 let display_suffix = &self.file_display_paths_by_path[path][source_display.len()..];
                 let canonical = if self.file_paths_by_id[id] == *path {
                     Some((
-                        join_move_path(destination_key, suffix)?,
-                        join_move_path(destination_key, suffix)?,
-                        join_move_path(&destination_display, display_suffix)?,
+                        join_move_path(destination_key, suffix)
+                            .map_err(|_| HostError::MemoryLimit)?,
+                        join_move_path(destination_key, suffix)
+                            .map_err(|_| HostError::MemoryLimit)?,
+                        join_move_path(&destination_display, display_suffix)
+                            .map_err(|_| HostError::MemoryLimit)?,
                     ))
                 } else {
                     None
                 };
+                let file = &self.files[&self.file_paths_by_id[id]];
+                let binary_inspection = probe_format(&file.prefix).is_some();
+                let extension = path
+                    .rsplit_once('.')
+                    .map(|(_, extension)| extension)
+                    .filter(|extension| script_extension_supported(extension));
+                let script_inspection = extension.is_some();
+                let binary_cached = !binary_inspection
+                    || file
+                        .binary_inspection_sha256
+                        .as_ref()
+                        .is_some_and(|sha256| self.binary_inspections.contains_key(sha256));
+                let script_cached = extension.is_none_or(|extension| {
+                    file.script_signature_sha256.as_ref().is_some_and(|sha256| {
+                        self.script_signatures.keys().any(|key| {
+                            key.strip_prefix(sha256.as_str())
+                                .and_then(|suffix| suffix.strip_prefix(':'))
+                                .is_some_and(|cached| cached.eq_ignore_ascii_case(extension))
+                        })
+                    })
+                });
+                let inspection_bytes = if binary_cached && script_cached {
+                    None
+                } else {
+                    Some(read_file_staging(file, &self.memory_budget).map_err(
+                        |error| match error {
+                            content::ContentStoreError::MemoryLimit
+                            | content::ContentStoreError::Allocation => {
+                                HostError::UnsupportedOperation
+                            }
+                            error => error.into(),
+                        },
+                    )?)
+                };
                 plan.push(FileMovePath {
-                    old: join_move_path(path, "")?,
-                    ids_key: join_move_path(destination_key, suffix)?,
-                    display_key: join_move_path(destination_key, suffix)?,
-                    display: join_move_path(&destination_display, display_suffix)?,
-                    link: join_move_path(destination_key, suffix)?,
-                    observable: join_move_path(destination_key, suffix)?,
+                    old: join_move_path(path, "").map_err(|_| HostError::MemoryLimit)?,
+                    ids_key: join_move_path(destination_key, suffix)
+                        .map_err(|_| HostError::MemoryLimit)?,
+                    display_key: join_move_path(destination_key, suffix)
+                        .map_err(|_| HostError::MemoryLimit)?,
+                    display: join_move_path(&destination_display, display_suffix)
+                        .map_err(|_| HostError::MemoryLimit)?,
+                    link: join_move_path(destination_key, suffix)
+                        .map_err(|_| HostError::MemoryLimit)?,
+                    observable: join_move_path(destination_key, suffix)
+                        .map_err(|_| HostError::MemoryLimit)?,
                     canonical,
-                    promote: self.files[&self.file_paths_by_id[id]].baseline,
-                    binary_inspection: probe_format(&self.files[&self.file_paths_by_id[id]].prefix)
-                        .is_some(),
-                    script_inspection: path
-                        .rsplit_once('.')
-                        .is_some_and(|(_, extension)| script_extension_supported(extension)),
+                    promote: file.baseline,
+                    binary_inspection,
+                    script_inspection,
+                    inspection_bytes,
                 });
             }
-            Ok::<_, std::collections::TryReserveError>(())
+            Ok(())
         })();
-        if staged.is_err() {
-            self.record_limit(engine, depth, "file move path allocation failed");
-            return Err(HostError::MemoryLimit);
+        if let Err(error) = staged {
+            if matches!(error, HostError::MemoryLimit) {
+                self.record_limit(engine, depth, "file move path allocation failed");
+            }
+            return Err(error);
         }
         Ok((plan, reservation))
     }

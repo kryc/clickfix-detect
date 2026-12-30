@@ -472,6 +472,23 @@ fn move_item_updates_cached_nested_directory_paths() {
 }
 
 #[test]
+fn move_item_uncached_script_tree_at_full_capacity() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 7,
+        max_total_virtual_file_bytes: 7,
+        max_script_signature_inspections: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\tree\file.ps1", b"test").unwrap();
+    host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
+        .unwrap();
+    let result = PowerShellEmulator::new().emulate(r"Move-Item C:\tree C:\moved", &mut host, 0);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(host.virtual_file(r"C:\moved\file.ps1"), Some(&b"test"[..]));
+    assert!(host.snapshot().script_signatures.is_empty());
+}
+
+#[test]
 fn move_item_inspected_script_tree_at_full_capacity() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_virtual_volume_bytes: 7,
@@ -520,11 +537,13 @@ fn move_item_tree_with_symbolic_link_at_full_capacity() {
 #[test]
 fn move_item_stream_capacity_failure_retains_source_directory() {
     let mut host = VirtualHost::new(AnalysisLimits {
-        max_total_virtual_file_bytes: 14,
+        max_total_virtual_file_bytes: 4109,
         max_script_signature_inspections: 0,
+        max_accounted_memory_bytes: Some(2048),
         ..AnalysisLimits::default()
     });
-    host.add_virtual_file(r"C:\tree\file.ps1", b"x").unwrap();
+    host.add_virtual_file(r"C:\tree\file.ps1", &vec![b'x'; 4096])
+        .unwrap();
     assert!(host
         .create_symbolic_link(r"C:\missing", r"C:\tree\link")
         .unwrap());
@@ -643,12 +662,13 @@ fn rename_item_updates_directory_case_without_moving_contents() {
 }
 
 #[test]
-fn host_rejects_unimplemented_distinct_directory_moves_without_mutation() {
+fn host_rejects_linked_tree_move_when_inspection_staging_cannot_fit() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_script_signature_inspections: 0,
+        max_accounted_memory_bytes: Some(2048),
         ..AnalysisLimits::default()
     });
-    host.add_virtual_file(r"C:\tree\file.ps1", b"source")
+    host.add_virtual_file(r"C:\tree\file.ps1", &vec![b'x'; 4096])
         .unwrap();
     assert!(host
         .create_symbolic_link(r"C:\missing", r"C:\tree\link")
@@ -657,17 +677,21 @@ fn host_rejects_unimplemented_distinct_directory_moves_without_mutation() {
         host.move_directory(r"C:\tree", r"C:\other", emulator_core::Engine::Runbox, 0),
         Err(emulator_core::HostError::UnsupportedOperation)
     ));
-    assert_eq!(host.virtual_file(r"C:\tree\file.ps1"), Some(&b"source"[..]));
+    assert_eq!(
+        host.virtual_file(r"C:\tree\file.ps1"),
+        Some(&vec![b'x'; 4096][..])
+    );
     assert!(!host.directory_exists(r"C:\other"));
 }
 
 #[test]
-fn host_keeps_inspectable_directory_files_on_existing_fallback() {
+fn host_falls_back_when_inspection_staging_cannot_fit() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_script_signature_inspections: 0,
+        max_accounted_memory_bytes: Some(2048),
         ..AnalysisLimits::default()
     });
-    host.add_virtual_file(r"C:\tree\script.ps1", b"Write-Output ok")
+    host.add_virtual_file(r"C:\tree\script.ps1", &vec![b'x'; 4096])
         .unwrap();
     assert!(matches!(
         host.move_directory(r"C:\tree", r"C:\other", emulator_core::Engine::Runbox, 0),
@@ -675,7 +699,7 @@ fn host_keeps_inspectable_directory_files_on_existing_fallback() {
     ));
     assert_eq!(
         host.virtual_file(r"C:\tree\script.ps1"),
-        Some(&b"Write-Output ok"[..])
+        Some(&vec![b'x'; 4096][..])
     );
     assert!(!host.directory_exists(r"C:\other"));
 }

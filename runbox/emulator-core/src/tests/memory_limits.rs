@@ -1,6 +1,60 @@
 use super::*;
 
 #[test]
+fn directory_move_inspects_binary_modified_through_handle() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_binary_inspections: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/tree/file", b"no").unwrap();
+    let handle = host
+        .open_virtual_file_write("/tmp/tree/file", false)
+        .unwrap()
+        .unwrap();
+    let data = minimal_elf64();
+    host.write_virtual_file_handle(handle, &data).unwrap();
+    assert!(host.snapshot().binary_inspections.is_empty());
+    host.limits.max_binary_inspections = 1;
+    assert!(host
+        .move_directory("/tmp/tree", "/tmp/moved", Engine::Runbox, 0)
+        .unwrap());
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.binary_inspections.len(), 1);
+    assert!(snapshot.binary_inspections[0]
+        .sources
+        .iter()
+        .any(|source| source.name == "/tmp/moved/file"));
+    assert_eq!(host.virtual_file("/tmp/moved/file"), Some(data.as_slice()));
+    assert!(host.close_virtual_file_write_handle(handle));
+}
+
+#[test]
+fn directory_move_inspects_previously_uninspected_hard_link() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\outside.tmp", b"script").unwrap();
+    host.add_virtual_directory(r"C:\tree").unwrap();
+    host.create_hard_link(r"C:\outside.tmp", r"C:\tree\file.ps1")
+        .unwrap();
+    assert!(host.snapshot().script_signatures.is_empty());
+    assert!(host
+        .move_directory(r"C:\tree", r"C:\moved", Engine::Runbox, 0)
+        .unwrap());
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.script_signatures.len(), 1);
+    assert!(snapshot.script_signatures[0]
+        .sources
+        .iter()
+        .any(|source| source.name == r"c:\moved\file.ps1"));
+    let digest = sha256_hex(b"script");
+    for path in [r"C:\outside.tmp", r"C:\moved\file.ps1"] {
+        assert!(snapshot.virtual_files.iter().any(|file| {
+            file.path.eq_ignore_ascii_case(path)
+                && file.script_signature_sha256.as_deref() == Some(digest.as_str())
+        }));
+    }
+}
+
+#[test]
 fn directory_move_reuses_cached_binary_inspection_for_destination() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let data = minimal_elf64();
