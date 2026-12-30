@@ -38,8 +38,7 @@ impl BashEmulator {
         let arguments = words.as_slice();
         let pipeline_causes = std::mem::take(&mut self.pipe_causes);
         let does_not_read = arguments.first().is_none_or(|name| {
-            matches!(name.as_str(), ":" | "true" | "false" | "echo")
-                && !self.runtime.functions.contains_key(name)
+            builtins::ignores_stdin(name) && !self.runtime.functions.contains_key(name)
         });
         let (redirected, unused_input, output_redirections) = if does_not_read {
             match self.open_redirections(document, &command.redirections, host, depth, false)? {

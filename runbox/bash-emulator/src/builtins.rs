@@ -225,6 +225,47 @@ fn symbolic_umask(mask: u16, specification: &str) -> Option<u16> {
     emulator_core::permissions::apply_mode(0o777 & !mask, specification).map(|mode| 0o777 & !mode)
 }
 
+pub(crate) fn ignores_stdin(name: &str) -> bool {
+    matches!(
+        name,
+        ":" | "true"
+            | "false"
+            | "echo"
+            | "printf"
+            | "pwd"
+            | "cd"
+            | "pushd"
+            | "popd"
+            | "export"
+            | "unset"
+            | "set"
+            | "shift"
+            | "exit"
+            | "return"
+            | "break"
+            | "continue"
+            | "test"
+            | "["
+            | "[["
+            | "mkdir"
+            | "rmdir"
+            | "rm"
+            | "touch"
+            | "ls"
+            | "cp"
+            | "mv"
+            | "ln"
+            | "readlink"
+            | "chmod"
+            | "local"
+            | "declare"
+            | "typeset"
+            | "readonly"
+            | "type"
+            | "umask"
+    )
+}
+
 /// Whether a builtin reads its standard input to the end.
 fn consumes_stdin(name: &str, arguments: &[String]) -> bool {
     match name {

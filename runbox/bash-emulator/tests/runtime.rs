@@ -12,7 +12,16 @@ fn nonreading_builtins_open_redirected_input_without_reading_it() {
         modified_millis: 11,
         accessed_millis: 12,
     };
-    for command in [":", "true", "false", "echo message"] {
+    for command in [
+        ":",
+        "true",
+        "false",
+        "echo message",
+        "printf message",
+        "pwd",
+        "test -e /tmp/input",
+        "mkdir /tmp/new",
+    ] {
         host.set_virtual_file_timestamps("/tmp/input", times)
             .unwrap();
         let result = BashEmulator::new()
@@ -34,6 +43,16 @@ fn nonreading_builtins_open_redirected_input_without_reading_it() {
     assert_eq!(result.stdout, ["line"]);
     assert_ne!(host.virtual_file_timestamps("/tmp/input"), Some(times));
 
+    for command in ["cat", "eval 'read value; echo \"$value\"'"] {
+        host.set_virtual_file_timestamps("/tmp/input", times)
+            .unwrap();
+        let result = BashEmulator::new()
+            .emulate(&format!("{command} < /tmp/input"), &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["line"], "{command}");
+        assert_ne!(host.virtual_file_timestamps("/tmp/input"), Some(times));
+    }
+
     let missing = BashEmulator::new()
         .emulate("echo skipped < /tmp/missing", &mut host, 0)
         .unwrap();
@@ -49,11 +68,13 @@ fn nonreading_builtin_does_not_buffer_redirected_input() {
         ..AnalysisLimits::default()
     });
     host.add_virtual_file("/tmp/input", b"nonempty").unwrap();
-    let result = BashEmulator::new()
-        .emulate("true < /tmp/input", &mut host, 0)
-        .unwrap();
-    assert_eq!(result.exit_code, 0);
-    assert_eq!(host.open_virtual_file_count(), Some(0));
+    for command in ["true", "printf ok", "test -e /tmp/input", "mkdir /tmp/new"] {
+        let result = BashEmulator::new()
+            .emulate(&format!("{command} < /tmp/input"), &mut host, 0)
+            .unwrap();
+        assert_eq!(result.exit_code, 0, "{command}");
+        assert_eq!(host.open_virtual_file_count(), Some(0));
+    }
 }
 
 #[test]

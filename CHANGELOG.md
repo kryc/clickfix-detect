@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Avoid reading redirected input for additional non-reading Bash builtins.
+
 - Preserve literal PowerShell split and replace patterns containing isolated UTF-16 surrogates.
 
 - Separate RFC 3161 timestamp verification from main CMS processing.
