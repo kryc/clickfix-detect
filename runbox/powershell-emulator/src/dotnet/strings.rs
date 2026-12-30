@@ -493,11 +493,11 @@ pub(crate) fn replace_format_value(
 
 pub(crate) fn split_literal_utf16(
     units: &[u16],
-    separator: u8,
+    separator: &Value,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    match split::split_utf16(units, &[Value::Char(u16::from(separator))], host, depth)? {
+    match split::split_utf16(units, std::slice::from_ref(separator), host, depth)? {
         Value::TypedArray { values, .. } => Ok(Value::Array(values)),
         _ => unreachable!("UTF-16 split returns a typed array"),
     }

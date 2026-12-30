@@ -4288,6 +4288,39 @@ fn split_operator_preserves_utf16_units_with_literal_separator() {
 }
 
 #[test]
+fn split_operator_preserves_utf16_units_with_multichar_literal_separator() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $s = $h + '--' + $l + '--'; \
+         $parts = $s -split '--'; [int]($parts[0][0]); [int]($parts[1][0]); \
+         ($parts[0] + $parts[1]) -eq '🦀'; $parts.Length; $parts[2] -eq ''; \
+         $parts = ($h + '111' + $l) -split '11'; [int]($parts[0][0]); \
+         $parts[1].Substring(0, 1) -eq '1'; [int]($parts[1][1])",
+    );
+    assert_eq!(
+        stdout,
+        ["55358", "56704", "True", "3", "True", "55358", "True", "56704"]
+    );
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(1024),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    emulator
+        .emulate("$s = '🦀'.Substring(0, 1)", &mut host, 0)
+        .unwrap();
+    let held = host.memory_budget().unwrap().reserve(1024).unwrap();
+    assert!(matches!(
+        emulator.emulate("$s -split '--'", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+    drop(held);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn format_operator_preserves_isolated_utf16_units() {
     let (stdout, _) = emulate(
         "$h = [char]55358; $l = [char]56704; \

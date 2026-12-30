@@ -550,7 +550,23 @@ impl PowerShellEmulator {
                         && !separator.is_ascii_alphabetic()
                         && !b".^$|?*+()[]{}\\".contains(separator)
                     {
-                        return crate::dotnet::split_literal_utf16(units, *separator, host, depth);
+                        return crate::dotnet::split_literal_utf16(
+                            units,
+                            &Value::Char(u16::from(*separator)),
+                            host,
+                            depth,
+                        );
+                    }
+                }
+                if let (Some(units), Value::String(_)) = (units, &right) {
+                    if pattern.len() > 1
+                        && pattern.bytes().all(|separator| {
+                            separator.is_ascii()
+                                && !separator.is_ascii_alphabetic()
+                                && !b".^$|?*+()[]{}\\".contains(&separator)
+                        })
+                    {
+                        return crate::dotnet::split_literal_utf16(units, &right, host, depth);
                     }
                 }
                 let mut builder = regex::RegexBuilder::new(&pattern);
