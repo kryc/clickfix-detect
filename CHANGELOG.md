@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account PowerShell character-array result allocations.
 - Account PowerShell substring, insert and remove result allocations.
 - Skip dense descendant subtrees during immediate-child enumeration.
 - Organize Runbox file and artifact models without changing their public exports.

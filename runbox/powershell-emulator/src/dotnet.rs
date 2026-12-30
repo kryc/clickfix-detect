@@ -28,6 +28,48 @@ pub(crate) enum DotNetDispatch {
     Handled(Value),
 }
 
+fn to_char_array(text: &str, host: &mut dyn Host, depth: usize) -> Result<Value, PowerShellError> {
+    let count = text.chars().count();
+    let size = count
+        .checked_mul(std::mem::size_of::<Value>())
+        .and_then(|size| size.checked_add(text.len()));
+    let reservation = size.and_then(|size| {
+        host.memory_budget()
+            .map(|budget| budget.reserve(size))
+            .transpose()
+            .ok()
+    });
+    let Some(_reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit.into());
+    };
+    let allocation_error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array allocation failed",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| allocation_error(host))?;
+    for character in text.chars() {
+        let mut value = String::new();
+        value
+            .try_reserve_exact(character.len_utf8())
+            .map_err(|_| allocation_error(host))?;
+        value.push(character);
+        values.push(Value::String(value));
+    }
+    Ok(Value::Array(values))
+}
+
 fn string_from_utf16_units<I>(
     units: I,
     host: &mut dyn Host,
@@ -499,12 +541,7 @@ impl PowerShellEmulator {
                     depth,
                 )?
             }
-            (Value::String(value), "tochararray") => Value::Array(
-                value
-                    .chars()
-                    .map(|character| Value::String(character.to_string()))
-                    .collect(),
-            ),
+            (Value::String(value), "tochararray") => to_char_array(value, host, depth)?,
             (Value::String(value), "contains") => Value::Bool(
                 value.contains(&args.first().map_or_else(String::new, Value::as_string)),
             ),
