@@ -497,6 +497,22 @@ fn move_symbolic_link_replaces_another_link_without_following_targets() {
 }
 
 #[test]
+fn regular_file_move_does_not_double_count_existing_symbolic_links() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_virtual_files: 3,
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    host.add_virtual_file("/tmp/source", b"one").unwrap();
+    assert!(host
+        .move_file("/tmp/source", "/tmp/destination", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.retained_file_count, 1);
+    host.add_virtual_file("/tmp/second", b"two").unwrap();
+    assert_eq!(host.retained_virtual_entry_count(), 3);
+}
+
+#[test]
 fn move_symbolic_link_stops_before_replacing_link_when_evidence_is_exhausted() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_total_evidence_bytes: 3,

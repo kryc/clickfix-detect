@@ -540,8 +540,8 @@ impl VirtualHost {
         });
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
-        let count = self.retained_virtual_entry_count() - source_count - target_count + 1;
-        if count > self.limits.max_virtual_files {
+        let count = self.retained_file_count - source_count - target_count + 1;
+        if count.saturating_add(self.symbolic_links.len()) > self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }

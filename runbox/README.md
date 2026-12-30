@@ -307,6 +307,7 @@ Symbolic links can be moved without following their targets, including over
 regular files or other symbolic links. Displaced contents and link targets are
 retained as evidence; an exhausted evidence budget stops the move before
 replacement. Moving a regular file over a symbolic link remains unsupported.
+Moving regular files counts each live symbolic link only once toward the entry limit.
 Bash `ls -d` and
 `--directory` list directory operands without reading their contents;
 `ls -F`/`--classify` marks directories, executable files, and symbolic links;

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid double-counting symbolic links after virtual file moves.
 - Move symbolic links over symbolic links, reporting displaced-target evidence.
 - Move Bash `touch` implementation into a focused module.
 - Move symbolic links over regular files while retaining displaced evidence.
