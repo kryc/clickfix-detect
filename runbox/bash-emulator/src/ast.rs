@@ -77,7 +77,7 @@ pub(crate) enum Command {
 #[derive(Debug, Clone)]
 pub(crate) struct CaseArm {
     pub patterns: Vec<Word>,
-    pub body: Program,
+    pub body: Arc<Program>,
 }
 
 #[derive(Debug, Clone, Default)]

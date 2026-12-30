@@ -8182,6 +8182,101 @@ fn cooperative_slices_yield_inside_bash_brace_groups() {
 }
 
 #[test]
+fn cooperative_bash_case_body_yields_between_pipelines() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "case x in x) printf A >> /tmp/case-order; printf B >> /tmp/case-order;; esac; echo done",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/case-order", Engine::Runbox, 0),
+        Some(b"A".to_vec())
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"done\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/case-order"),
+        Some(&b"AB"[..])
+    );
+}
+
+#[test]
+fn cooperative_bash_case_preserves_matching_flow_and_status() {
+    for (script, expected) in [
+        (
+            "case ab in a*) echo matched;; *) echo wrong;; esac",
+            "matched\n",
+        ),
+        ("case x in y) echo wrong;; esac; echo $?", "0\n"),
+        ("! case x in y) echo wrong;; esac; echo $?", "1\n"),
+        (
+            "value=before; case x in x) value=after;; esac; echo \"$value\"",
+            "after\n",
+        ),
+        (
+            "for x in a b; do case \"$x\" in a) echo first; break;; esac; done; echo after",
+            "first\nafter\n",
+        ),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(
+                result.stdout,
+                expected.as_bytes(),
+                "{script}, scheduled={scheduled}"
+            );
+            assert_eq!(result.exit_code, 0, "{script}, scheduled={scheduled}");
+        }
+    }
+}
+
+#[test]
+fn cooperative_case_waits_for_background_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "case x in x) true & wait \"$!\"; echo \"$?\";; esac",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    for _ in 0..32 {
+        let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+            break;
+        };
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"0\n");
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .any(|process| process.parent == Some(parent)));
+}
+
+#[test]
 fn cooperative_arithmetic_for_loop_yields_between_iterations() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
@@ -8812,6 +8907,7 @@ fn interrupted_bash_group_releases_nested_wait_redirection() {
         "(true && true && true && true & wait > /tmp/group-wait)",
         "while true && true && true && true & wait > /tmp/group-wait; do break; done",
         "for ((i=0; i<1; i++)); do true && true && true && true & wait > /tmp/group-wait; done",
+        "case x in x) true && true && true && true & wait > /tmp/group-wait;; esac",
     ] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());
         runbox.process_intent(scheduled_bash(script)).unwrap();

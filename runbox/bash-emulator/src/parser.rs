@@ -388,7 +388,10 @@ impl<'a> Parser<'a> {
             self.consume_operator(Operator::RightParen);
             let body = self.parse_program_until_case_terminator();
             self.consume_case_terminator();
-            arms.push(CaseArm { patterns, body });
+            arms.push(CaseArm {
+                patterns,
+                body: Arc::new(body),
+            });
         }
         self.consume_keyword("esac");
         Command::Case { word, arms }

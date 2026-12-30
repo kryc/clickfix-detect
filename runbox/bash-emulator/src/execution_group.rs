@@ -1,5 +1,6 @@
 use super::{
-    ast::Word, ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
+    ast::{CaseArm, Word},
+    ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
     FlowControl, Host, ListItem, Program, Repetition,
 };
 use std::sync::Arc;
@@ -9,6 +10,7 @@ pub(super) enum CooperativeControl {
     For(String, Vec<Word>, Arc<Program>, bool),
     While(Arc<Program>, Arc<Program>, bool, bool),
     Arithmetic(String, String, String, Arc<Program>, bool),
+    Case(Word, Vec<CaseArm>, bool),
 }
 
 impl BashExecution {
@@ -22,10 +24,19 @@ impl BashExecution {
         if let Some((condition, body, until, negated)) = self.cooperative_while(item) {
             return Some(CooperativeControl::While(condition, body, until, negated));
         }
-        self.cooperative_arithmetic(item)
-            .map(|(initializer, condition, update, body, negated)| {
-                CooperativeControl::Arithmetic(initializer, condition, update, body, negated)
-            })
+        if let Some((initializer, condition, update, body, negated)) =
+            self.cooperative_arithmetic(item)
+        {
+            return Some(CooperativeControl::Arithmetic(
+                initializer,
+                condition,
+                update,
+                body,
+                negated,
+            ));
+        }
+        self.cooperative_case(item)
+            .map(|(word, arms, negated)| CooperativeControl::Case(word, arms, negated))
     }
 
     pub(super) fn start_control(
@@ -46,6 +57,9 @@ impl BashExecution {
             }
             CooperativeControl::Arithmetic(initializer, condition, update, body, negated) => {
                 self.start_arithmetic(&initializer, condition, update, body, negated, host)
+            }
+            CooperativeControl::Case(word, arms, negated) => {
+                self.start_case(&word, &arms, negated, host)
             }
         }
     }

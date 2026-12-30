@@ -2,6 +2,7 @@ mod ast;
 mod builtins;
 mod compound;
 mod execution_arithmetic;
+mod execution_case;
 mod execution_for;
 mod execution_group;
 mod execution_wait;
@@ -329,9 +330,9 @@ impl BashExecution {
     /// Run at most one pipeline, returning a result when complete.
     ///
     /// With cooperative background enabled, unredirected standalone brace
-    /// groups, subshell groups, `for` loops, and `while`/`until` loops
-    /// can yield within their bodies. Other compound commands and individual
-    /// pipeline stages still run to completion.
+    /// groups, subshell groups, `for` loops, `while`/`until` loops, and `case`
+    /// arms can yield within their bodies. Other compound commands and
+    /// individual pipeline stages still run to completion.
     ///
     /// # Errors
     ///
