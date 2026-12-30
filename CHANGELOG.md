@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account Windows Script collection-loop staging against the shared memory budget.
 - Separate virtual hard-link implementation from the core root module.
 - Reclaim cyclic streams inside Windows Script collection loops.
 - Reclaim discarded cyclic Windows Script streams within safe nested blocks.

@@ -1,5 +1,6 @@
 #![allow(clippy::pedantic)]
 
+mod collection;
 mod com;
 mod expression;
 mod host;

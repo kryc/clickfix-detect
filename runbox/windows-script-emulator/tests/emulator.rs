@@ -400,6 +400,61 @@ input.Close"#,
 }
 
 #[test]
+fn collection_loop_staging_obeys_shared_memory_budget() {
+    let mut failures = Vec::new();
+    for (language, script) in [
+        (
+            ScriptLanguage::JScript,
+            r#"for (var value in ["one", "two"]) {} WScript.Echo("done");"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            "For Each value In Array(\"one\", \"two\")\nNext\nWScript.Echo \"done\"\n",
+        ),
+    ] {
+        let mut limited = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(0),
+            ..AnalysisLimits::default()
+        });
+        let result = WindowsScriptEmulator::new().emulate(
+            script,
+            language,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut limited,
+            0,
+        );
+        if matches!(
+            result,
+            Err(ScriptError::Host(emulator_core::HostError::MemoryLimit))
+        ) {
+            assert!(limited.snapshot().limits_reached > 0);
+            assert_eq!(limited.memory_budget().unwrap().used(), 0);
+        } else {
+            failures.push(format!("{language:?}: {result:?}"));
+        }
+
+        let mut allowed = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(4096),
+            ..AnalysisLimits::default()
+        });
+        let result = WindowsScriptEmulator::new()
+            .emulate(
+                script,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut allowed,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout, ["done"], "{language:?}");
+        assert_eq!(allowed.memory_budget().unwrap().used(), 0);
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn collection_loop_bodies_reclaim_discarded_cycles() {
     let scripts = [
         (

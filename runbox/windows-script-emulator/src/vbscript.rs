@@ -117,11 +117,9 @@ fn execute_range_inner(
                 depth,
             )?;
             let block_end = find_terminator(lines, index + 1, end, "next")?;
-            let values = match collection {
-                Value::Array(values) => values.lock().unwrap().clone(),
-                Value::Object(values) => values.lock().unwrap().values().cloned().collect(),
-                _ => Vec::new(),
-            };
+            let (values, _reservation) =
+                crate::collection::stage(&collection, false, host, runtime.engine(), depth)?;
+            drop(collection);
             let loop_limit = host.limits().max_loop_iterations;
             let count = values.len();
             runtime.enter_collection_loop(values);

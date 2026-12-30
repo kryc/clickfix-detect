@@ -310,6 +310,61 @@ fn associated_windows_script_text_shares_child_memory_budget() {
 }
 
 #[test]
+fn associated_script_collection_staging_shares_child_memory_budget() {
+    for (path, script) in [
+        (
+            r"C:\test.js",
+            b"for (var value in [1, 2]) {} WScript.Echo(\"done\");".as_slice(),
+        ),
+        (
+            r"C:\test.vbs",
+            b"For Each value In Array(1, 2)\nNext\nWScript.Echo \"done\"\n".as_slice(),
+        ),
+    ] {
+        for (scheduled, enough) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(script.len() + if enough { 1024 } else { 0 }),
+                ..AnalysisLimits::default()
+            });
+            runbox.host_mut().add_virtual_file(path, script).unwrap();
+            let intent = ProcessIntent {
+                program: path.into(),
+                args: Vec::new(),
+                command_line: path.into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if enough {
+                assert_eq!(result.unwrap().stdout_lines(), ["done"]);
+            } else {
+                assert!(matches!(result, Err(true)), "{path}, scheduled={scheduled}");
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn associated_vbscript_text_shares_child_memory_budget() {
     let script = b"Set shell = CreateObject(\"WScript.Shell\")\nresult = shell.Run(\"cmd.exe /c echo ok\", 0, True)\n";
     for (scheduled, enough) in [(false, false), (false, true), (true, false), (true, true)] {

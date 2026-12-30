@@ -41,6 +41,9 @@ Starting a queued process by ID removes it from the pending queue.
 Windows Script reclaims unreachable cyclic text streams at safe statement and
 loop boundaries when open-file capacity is exhausted. It preserves unvisited
 collection values; nested function/eval execution remains conservative.
+Windows Script collection-loop staging uses fallible allocation and shares the
+accounted-memory budget while the loop runs. Other allocations, including
+expression parsing and collection construction, are not fully accounted.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 Filesystem integration tests are grouped in

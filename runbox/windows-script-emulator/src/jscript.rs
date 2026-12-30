@@ -218,23 +218,20 @@ impl Parser<'_> {
                 .trim_start_matches("var ")
                 .trim_start_matches("let ")
                 .trim();
-            let values = self.runtime.evaluate(
+            let collection = self.runtime.evaluate(
                 collection,
                 ScriptLanguage::JScript,
                 self.host,
                 self.depth,
             )?;
-            let values = match values {
-                Value::Array(values) => values.lock().unwrap().clone(),
-                Value::Object(values) => values
-                    .lock()
-                    .unwrap()
-                    .keys()
-                    .cloned()
-                    .map(Value::String)
-                    .collect(),
-                _ => Vec::new(),
-            };
+            let (values, _reservation) = crate::collection::stage(
+                &collection,
+                true,
+                self.host,
+                self.runtime.engine(),
+                self.depth,
+            )?;
+            drop(collection);
             let limit = self.host.limits().max_loop_iterations;
             let count = values.len();
             self.runtime.enter_collection_loop(values);
