@@ -31,6 +31,22 @@ fn filesystem_provider_uses_unc_paths_as_absolute_paths() {
 }
 
 #[test]
+fn filesystem_provider_parent_location_stays_inside_unc_share() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"\\Server\Share\Note.txt", b"data")
+        .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    assert_eq!(
+        run(
+            &mut emulator,
+            &mut host,
+            r"Set-Location '\\Server\Share'; Set-Location ..; Get-Content 'Note.txt' -Raw"
+        ),
+        Some(Value::String("data".into()))
+    );
+}
+
+#[test]
 fn temporary_files_do_not_replace_existing_files_or_directories() {
     for (mut host, directory, first, second, expected) in [
         (

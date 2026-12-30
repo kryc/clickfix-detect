@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Keep PowerShell parent navigation within a UNC share root.
 - Resolve PowerShell provider UNC paths as absolute virtual paths.
 - Preserve UNC paths in cmd file operations.
 - Treat a trailing separator on a UNC share root as optional.

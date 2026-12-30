@@ -1117,7 +1117,11 @@ impl PowerShellEmulator {
         let path = if is_absolute_windows_path(input) {
             input.to_owned()
         } else if input == ".." {
-            parent_path(&self.current_location)
+            if self.current_location.starts_with("\\\\") {
+                format!("{}\\..", self.current_location.trim_end_matches('\\'))
+            } else {
+                parent_path(&self.current_location)
+            }
         } else {
             format!(
                 "{}\\{}",
