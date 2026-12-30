@@ -17,6 +17,8 @@ move the relevant entries into a dated section.
 
 - Enforce the shared memory limit for Bash `cat` output buffers.
 
+- Enforce the shared memory limit for Bash `head` and `tail` output buffers.
+
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
 - Group Runbox process context, stream I/O, and stdin integration tests.

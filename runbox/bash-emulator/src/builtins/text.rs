@@ -1,5 +1,7 @@
 use super::failure;
+use super::files::{append_lossy_lines, append_reserved_bytes};
 use crate::{BashEmulator, BashError, CommandOutput};
+use emulator_core::memory::MemoryReservation;
 use emulator_core::{CausalEntity, Engine, Host, HostError};
 
 /// Standard input as seen by a text tool.
@@ -144,7 +146,7 @@ pub(super) fn text_tool(
             &sources,
             &mut output,
         ),
-        "head" | "tail" => head_tail(name, arguments, &sources, &mut output),
+        "head" | "tail" => head_tail(name, arguments, &sources, &mut output, host, depth)?,
         "sort" => {
             let mut lines = sources.iter().flat_map(Source::lines).collect::<Vec<_>>();
             lines.sort();
@@ -231,7 +233,14 @@ fn grep(
     };
 }
 
-fn head_tail(name: &str, arguments: &[String], sources: &[Source], output: &mut CommandOutput) {
+fn head_tail(
+    name: &str,
+    arguments: &[String],
+    sources: &[Source],
+    output: &mut CommandOutput,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), BashError> {
     let count = line_count(arguments, 10);
     let byte_count = arguments
         .windows(2)
@@ -239,17 +248,34 @@ fn head_tail(name: &str, arguments: &[String], sources: &[Source], output: &mut 
         .and_then(|pair| pair[1].parse::<usize>().ok());
     let headers = sources.len() > 1;
     let mut bytes = Vec::new();
+    let mut bytes_reservation: Option<MemoryReservation> = None;
     for (index, source) in sources.iter().enumerate() {
         if headers {
             if index > 0 {
-                bytes.push(b'\n');
+                append_reserved_bytes(
+                    &mut bytes,
+                    b"\n",
+                    &mut bytes_reservation,
+                    host,
+                    depth,
+                    "text output memory limit reached",
+                )?;
             }
             let label = if source.name == "-" {
                 "standard input"
             } else {
                 &source.name
             };
-            bytes.extend_from_slice(format!("==> {label} <==\n").as_bytes());
+            for part in [b"==> ".as_slice(), label.as_bytes(), b" <==\n"] {
+                append_reserved_bytes(
+                    &mut bytes,
+                    part,
+                    &mut bytes_reservation,
+                    host,
+                    depth,
+                    "text output memory limit reached",
+                )?;
+            }
         }
         if let Some(count) = byte_count {
             let start = if name == "tail" {
@@ -262,24 +288,52 @@ fn head_tail(name: &str, arguments: &[String], sources: &[Source], output: &mut 
             } else {
                 source.bytes.len()
             };
-            bytes.extend_from_slice(&source.bytes[start..end]);
+            append_reserved_bytes(
+                &mut bytes,
+                &source.bytes[start..end],
+                &mut bytes_reservation,
+                host,
+                depth,
+                "text output memory limit reached",
+            )?;
         } else {
-            let lines = source
-                .bytes
-                .split_inclusive(|byte| *byte == b'\n')
-                .collect::<Vec<_>>();
             let skip = if name == "tail" {
-                lines.len().saturating_sub(count)
+                source
+                    .bytes
+                    .split_inclusive(|byte| *byte == b'\n')
+                    .count()
+                    .saturating_sub(count)
             } else {
                 0
             };
-            for line in lines.into_iter().skip(skip).take(count) {
-                bytes.extend_from_slice(line);
+            for line in source
+                .bytes
+                .split_inclusive(|byte| *byte == b'\n')
+                .skip(skip)
+                .take(count)
+            {
+                append_reserved_bytes(
+                    &mut bytes,
+                    line,
+                    &mut bytes_reservation,
+                    host,
+                    depth,
+                    "text output memory limit reached",
+                )?;
             }
         }
     }
-    output.stdout = crate::bytes_to_lines(&bytes);
+    let mut lines_reservation = None;
+    append_lossy_lines(
+        &bytes,
+        &mut output.stdout,
+        &mut lines_reservation,
+        host,
+        depth,
+        "text output memory limit reached",
+    )?;
     output.raw_stdout = Some(bytes);
+    Ok(())
 }
 
 fn line_count(arguments: &[String], default: usize) -> usize {

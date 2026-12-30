@@ -373,12 +373,13 @@ pub(super) fn cat(
         let mut bytes = Vec::new();
         let mut bytes_reservation = None;
         let mut lines_reservation = None;
-        append_cat_bytes(
+        append_reserved_bytes(
             &mut bytes,
             raw_input.unwrap_or_default(),
             &mut bytes_reservation,
             host,
             depth,
+            "cat output memory limit reached",
         )?;
         let mut stdout = Vec::new();
         append_lossy_lines(
@@ -414,7 +415,14 @@ pub(super) fn cat(
                     depth,
                     "cat output memory limit reached",
                 )?;
-                append_cat_bytes(&mut raw, bytes, &mut raw_reservation, host, depth)?;
+                append_reserved_bytes(
+                    &mut raw,
+                    bytes,
+                    &mut raw_reservation,
+                    host,
+                    depth,
+                    "cat output memory limit reached",
+                )?;
                 output.causes.extend_from_slice(input_causes);
                 stdin_read = true;
             }
@@ -438,7 +446,14 @@ pub(super) fn cat(
             depth,
             "cat output memory limit reached",
         )?;
-        append_cat_bytes(&mut raw, &bytes, &mut raw_reservation, host, depth)?;
+        append_reserved_bytes(
+            &mut raw,
+            &bytes,
+            &mut raw_reservation,
+            host,
+            depth,
+            "cat output memory limit reached",
+        )?;
         output
             .causes
             .push(CausalEntity::VirtualFile { path: path.clone() });
@@ -449,29 +464,24 @@ pub(super) fn cat(
     Ok(output)
 }
 
-fn append_cat_bytes(
+pub(super) fn append_reserved_bytes(
     output: &mut Vec<u8>,
     bytes: &[u8],
     reservation: &mut Option<MemoryReservation>,
     host: &mut dyn Host,
     depth: usize,
+    message: &str,
 ) -> Result<(), BashError> {
     let needed = output
         .len()
         .checked_add(bytes.len())
-        .ok_or_else(|| bash_memory_error(host, depth, "cat output memory limit reached"))?;
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
     let old_capacity = output.capacity();
     let required_growth = needed.saturating_sub(old_capacity);
-    reserve_bash_memory(
-        reservation,
-        required_growth,
-        host,
-        depth,
-        "cat output memory limit reached",
-    )?;
+    reserve_bash_memory(reservation, required_growth, host, depth, message)?;
     output
         .try_reserve_exact(bytes.len())
-        .map_err(|_| bash_memory_error(host, depth, "cat output memory limit reached"))?;
+        .map_err(|_| bash_memory_error(host, depth, message))?;
     let actual_growth = output.capacity().saturating_sub(old_capacity);
     if actual_growth > required_growth {
         reserve_bash_memory(
@@ -479,7 +489,7 @@ fn append_cat_bytes(
             actual_growth - required_growth,
             host,
             depth,
-            "cat output memory limit reached",
+            message,
         )?;
     }
     output.extend_from_slice(bytes);
@@ -579,7 +589,7 @@ fn reserve_bash_memory(
     Ok(())
 }
 
-fn append_lossy_lines(
+pub(super) fn append_lossy_lines(
     bytes: &[u8],
     lines: &mut Vec<String>,
     reservation: &mut Option<MemoryReservation>,
