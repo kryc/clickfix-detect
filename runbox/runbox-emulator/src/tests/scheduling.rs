@@ -272,6 +272,30 @@ fn redirected_group_streams_around_read_and_preserves_shell_state() {
 }
 
 #[test]
+fn redirected_group_streams_around_shell_state_commands() {
+    let script = r#"{ printf A; cd /tmp; pwd; export VALUE=B; printf "$(cat /tmp/out)$VALUE"; } > /tmp/out; echo "$VALUE""#;
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let intent = scheduled_bash(script);
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"B\n");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/out"),
+            Some(&b"A/tmp\nA/tmpB"[..])
+        );
+    }
+}
+
+#[test]
 fn redirected_empty_bash_group_preserves_file_write_trace() {
     let script = "{ printf ''; printf ''; } > /tmp/empty";
     let mut direct = Runbox::new_linux(AnalysisLimits::default());

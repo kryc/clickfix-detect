@@ -349,8 +349,8 @@ output and do not yet have separate process records. Functions named like
 declaration builtins retain declaration-style assignment argument expansion,
 and calls can include assignment prefixes and input redirection.
 Output-redirected groups containing only literal, unshadowed `:`, `true`,
-`false`, `cat`, `echo`, `printf`, and `read` commands write incrementally in direct
-and cooperative execution, emitting file-write events for their individual
+`false`, `cat`, `cd`, `echo`, `export`, `printf`, `pwd`, and `read` commands
+write incrementally in direct and cooperative execution, emitting file-write events for their individual
 writes. They also yield between commands when cooperative execution is enabled.
 Subshell groups do not yet receive separate process records. Simple commands
 and other output-redirected compound commands remain synchronous.
@@ -1162,8 +1162,9 @@ within standalone brace and subshell groups, loops, `if`/`case` statements,
 and literal function calls without output redirection, and between pipeline
 stages, returning completed byte streams and status. Pipeline stages run
 sequentially with buffered output. Output-redirected groups containing only
-literal, unshadowed `:`, `true`, `false`, `cat`, `echo`, `printf`, and `read` commands
-also yield and write incrementally. Other process models, simple Bash commands,
+literal, unshadowed `:`, `true`, `false`, `cat`, `cd`, `echo`, `export`,
+`printf`, `pwd`, and `read` commands also yield and write incrementally.
+Other process models, simple Bash commands,
 and other output-redirected compound commands remain synchronous.
 Each suspended process retains
 its own execution budget and parent context. New submissions through `emulate`

@@ -511,7 +511,15 @@ impl BashEmulator {
             !item.background
                 && matches!(
                     name,
-                    ":" | "true" | "false" | "cat" | "echo" | "printf" | "read"
+                    ":" | "true"
+                        | "false"
+                        | "cat"
+                        | "cd"
+                        | "echo"
+                        | "export"
+                        | "printf"
+                        | "pwd"
+                        | "read"
                 )
                 && !self.runtime.functions.contains_key(name)
         })
