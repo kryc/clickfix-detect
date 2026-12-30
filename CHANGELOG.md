@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account for PowerShell automatic hexadecimal candidate staging before classification.
+
 - Account for PowerShell automatic Base64 candidate staging before classification.
 
 - Keep extended-attribute read values reserved against shared memory while in use.

@@ -116,9 +116,8 @@ pub(crate) fn decode_candidate(
         && trimmed.len() % 2 == 0
         && trimmed.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        if let Some(bytes) = hex_decode(trimmed) {
+        if let Some((bytes, reservation)) = decode_candidate_hex(trimmed, budget)? {
             if is_meaningful_decoded(&bytes) {
-                let reservation = reserve_decoded_bytes(bytes.capacity(), budget)?;
                 let (bytes, reservation) = decompress_if_needed(bytes, reservation, limit, budget)?;
                 return Ok(Some(("hex", bytes, reservation)));
             }
@@ -144,6 +143,31 @@ fn decode_candidate_base64(
         .take(2)
         .count();
     let capacity = input.len() / 4 * 3 - padding;
+    let (mut bytes, reservation) = allocate_candidate_bytes(capacity, budget)?;
+    let Ok(length) =
+        base64::engine::general_purpose::STANDARD.decode_slice(input.as_bytes(), &mut bytes)
+    else {
+        return Ok(None);
+    };
+    bytes.truncate(length);
+    Ok(Some((bytes, reservation)))
+}
+
+fn decode_candidate_hex(
+    input: &str,
+    budget: Option<&MemoryBudget>,
+) -> Result<Option<AccountedBytes>, DecompressionError> {
+    let (mut bytes, reservation) = allocate_candidate_bytes(input.len() / 2, budget)?;
+    if hex::decode_to_slice(input, &mut bytes).is_err() {
+        return Ok(None);
+    }
+    Ok(Some((bytes, reservation)))
+}
+
+fn allocate_candidate_bytes(
+    capacity: usize,
+    budget: Option<&MemoryBudget>,
+) -> Result<AccountedBytes, DecompressionError> {
     let mut reservation = budget
         .map(|budget| budget.reserve(capacity))
         .transpose()
@@ -158,13 +182,7 @@ fn decode_candidate_base64(
             .map_err(|_| DecompressionError::Limit)?;
     }
     bytes.resize(capacity, 0);
-    let Ok(length) =
-        base64::engine::general_purpose::STANDARD.decode_slice(input.as_bytes(), &mut bytes)
-    else {
-        return Ok(None);
-    };
-    bytes.truncate(length);
-    Ok(Some((bytes, reservation)))
+    Ok((bytes, reservation))
 }
 
 fn reserve_decoded_candidate(
@@ -641,6 +659,59 @@ mod tests {
         assert_eq!(bytes, b"hello world");
         assert_eq!(budget.used(), bytes.capacity());
         assert!(budget.reserve(1).is_err());
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn candidate_hex_staging_respects_memory_before_content_classification() {
+        let budget = MemoryBudget::new(Some(0));
+        assert!(matches!(
+            decode_candidate("ffffffffffffffff00", 128, Some(&budget)),
+            Err(DecompressionError::Limit)
+        ));
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(Some(9));
+        assert!(decode_candidate("ffffffffffffffff00", 128, Some(&budget))
+            .unwrap()
+            .is_none());
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(Some(11));
+        let (label, bytes, reservation) =
+            decode_candidate("68656c6c6f20776f726c64", 128, Some(&budget))
+                .unwrap()
+                .unwrap();
+        assert_eq!(label, "hex");
+        assert_eq!(bytes, b"hello world");
+        assert_eq!(budget.used(), bytes.capacity());
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn compressed_hex_candidate_shares_staging_and_output_budget() {
+        let input = vec![b'a'; 128];
+        let mut compressed = gzip_compress(&input).unwrap();
+        if compressed.len() % 2 == 0 {
+            compressed.push(0);
+        }
+        let encoded = hex_encode(&compressed);
+        let needed = compressed.len() + input.len();
+        let budget = MemoryBudget::new(Some(needed - 1));
+        assert!(matches!(
+            decode_candidate(&encoded, input.len(), Some(&budget)),
+            Err(DecompressionError::Limit)
+        ));
+        assert_eq!(budget.used(), 0);
+        let budget = MemoryBudget::new(Some(needed));
+        let (label, output, reservation) = decode_candidate(&encoded, input.len(), Some(&budget))
+            .unwrap()
+            .unwrap();
+        assert_eq!(label, "hex");
+        assert_eq!(output, input);
+        assert_eq!(budget.used(), output.capacity());
         drop(reservation);
         assert_eq!(budget.used(), 0);
     }

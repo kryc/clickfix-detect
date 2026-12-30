@@ -405,6 +405,26 @@ fn nontext_base64_candidate_respects_staging_memory_budget() {
 }
 
 #[test]
+fn nontext_hex_candidate_respects_staging_memory_budget() {
+    for (limit, expected) in [(0, "limited"), (64, "done")] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = PowerShellEmulator::new()
+            .emulate(
+                "try { $data = 'ffffffffffffffff00'; Write-Output 'done' } catch { Write-Output 'limited' }",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout, [expected]);
+        assert_eq!(host.snapshot().limits_reached > 0, limit == 0);
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn powershell_decompression_uses_shared_memory_budget() {
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gzip.write_all(&[b'a'; 128]).unwrap();
