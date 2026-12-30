@@ -514,9 +514,11 @@ impl CmdEmulator {
             {
                 return None;
             }
-            host.environment(name)?.to_owned()
+            host.environment(name).unwrap_or_default().to_owned()
         };
-        (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric())
             .then_some(value)
     }
 

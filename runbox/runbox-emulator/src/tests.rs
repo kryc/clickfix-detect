@@ -10206,6 +10206,29 @@ fn expanded_grouped_calls_before_pipelines_preserve_native_child_output() {
 }
 
 #[test]
+fn empty_expanded_grouped_call_before_pipeline_preserves_native_child_output() {
+    let script = "call :outer\ngoto :eof\n:outer\n(echo %MISSING% & call :body %1 & echo inside) & echo needle | findstr needle\nexit /b\n:body\necho body-%1\nexit /b\n";
+    let fallback = script.replace("call :body %1", "call :body %1%UNSET%");
+    for trace_limit in [0, 1000] {
+        let mut results = Vec::new();
+        for source in [script, fallback.as_str()] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_trace_events: trace_limit,
+                ..AnalysisLimits::default()
+            });
+            results.push(
+                cmd_emulator::CmdEmulator::new()
+                    .emulate_batch(source, &mut runbox, 0)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0].stdout.last().map(String::as_str), Some("needle"));
+        assert!(results[0].stdout.iter().any(|line| line == "body-"));
+    }
+}
+
+#[test]
 fn environment_expanded_pipeline_calls_preserve_native_child_output() {
     let script = "set TARGET=body\ncall :outer needle\ngoto :eof\n:outer\ncall :%TARGET% %1 | findstr needle && echo matched\nexit /b\n:body\necho %1\nexit /b\n";
     let fallback = script.replace(":%TARGET% %1 |", ":%TARGET%%UNSET% %1 |");

@@ -732,7 +732,7 @@ fn skipped_call_pipelines_preserve_status_and_later_calls() {
 #[test]
 fn expanded_calls_before_pipelines_match_fallback() {
     for call in ["call :inner %1", "call :%TARGET% %1"] {
-        for argument in ["alpha123", "dash-value"] {
+        for argument in ["alpha123", "dash-value", ""] {
             for trace_limit in [0, 1000] {
                 let script = format!(
                     "call :outer {argument}\ngoto :eof\n:outer\nset TARGET=inner\n{call} & echo input | echo final & echo after-%RECEIVED%\nexit /b\n:inner\nset RECEIVED=%1\necho body\nexit /b\n"
@@ -771,8 +771,9 @@ fn expanded_grouped_calls_before_pipelines_match_fallback() {
         "(echo before & call :inner %1 & echo inside)",
         "(echo before & call :%TARGET% %1 && echo inside)",
         "(echo %RECEIVED% & call :inner %1 & echo %RECEIVED%)",
+        "(echo %MISSING% & call :inner %1 & echo %MISSING%)",
     ] {
-        for argument in ["alpha123", "dash-value"] {
+        for argument in ["alpha123", "dash-value", ""] {
             for trace_limit in [0, 1000] {
                 for exit_code in [0, 1] {
                     let script = format!(
@@ -865,7 +866,7 @@ fn expanded_grouped_call_fallback_does_not_repeat_volatile_expansion() {
 
 #[test]
 fn expanded_pipeline_calls_match_fallback_and_preserve_arguments() {
-    for argument in ["alpha123", "dash-value"] {
+    for argument in ["alpha123", "dash-value", ""] {
         let script = format!(
             "call :outer {argument}\ngoto :eof\n:outer\ncall :inner %1 | echo piped & echo after-%RECEIVED%\nexit /b\n:inner\nset RECEIVED=%1\nexit /b\n"
         );
@@ -1012,9 +1013,11 @@ fn deeply_nested_plain_calls_use_bounded_native_stack() {
 }
 
 fn check_deep_piped_calls() {
-    for mode in 0..23 {
+    for mode in 0..25 {
         let mut script = String::from(if mode == 22 {
             "set SNAPSHOT=old\ncall :level0 argument\ngoto :eof\n"
+        } else if mode >= 23 {
+            "call :level0\ngoto :eof\n"
         } else if mode >= 12 {
             "call :level0 argument\ngoto :eof\n"
         } else {
@@ -1047,7 +1050,7 @@ fn check_deep_piped_calls() {
                     "set TARGET=level{}\ncall :%TARGET% %1 | echo piped",
                     index + 1
                 ),
-                16 => format!("call :level{} %1 & echo piped | echo final", index + 1),
+                16 | 23 => format!("call :level{} %1 & echo piped | echo final", index + 1),
                 17 => format!(
                     "set TARGET=level{}\ncall :%TARGET% %1 & echo piped | echo final",
                     index + 1
@@ -1065,8 +1068,12 @@ fn check_deep_piped_calls() {
                     "set TARGET=level{}\n(echo before & call :%TARGET% %1 & echo inside) & echo piped | echo final",
                     index + 1
                 ),
-                _ => format!(
+                22 => format!(
                     "(echo %SNAPSHOT% & call :level{} %1 & echo %SNAPSHOT%) & echo piped | echo final",
+                    index + 1
+                ),
+                _ => format!(
+                    "(echo %MISSING% & call :level{} %1 & echo %MISSING%) & echo piped | echo final",
                     index + 1
                 ),
             };
@@ -1097,7 +1104,7 @@ fn assert_deep_piped_output(mode: usize, output: &[String]) {
             assert_eq!(output, ["before", "piped", "returned"]);
         }
         8 => assert_eq!(output, ["returned"]),
-        9 | 10 | 16 | 17 | 18 | 19 => {
+        9 | 10 | 16 | 17 | 18 | 19 | 23 => {
             assert_eq!(output.len(), 801);
             assert_eq!(output.first().map(String::as_str), Some("inner"));
             assert_eq!(output.last().map(String::as_str), Some("returned"));
@@ -1112,6 +1119,7 @@ fn assert_deep_piped_output(mode: usize, output: &[String]) {
             assert_eq!(output.iter().filter(|line| *line == "old").count(), 800);
             assert!(!output.iter().any(|line| line == "new"));
         }
+        24 => assert_eq!(output.len(), 1601),
         _ => assert_eq!(output, ["piped", "returned"]),
     }
 }
