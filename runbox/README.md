@@ -90,6 +90,7 @@ data. Baseline files become reportable and must fit the configured virtual-file
 quotas; inspections include the destination path.
 Existing inspections are shared by content even when a file has not previously
 been inspected under its current name.
+Hard links retain their shared identity and do not consume additional file quota.
 Native tree moves record destination paths without reporting file-content writes.
 Case-only Windows directory renames update spelling in place.
 `Host::move_directory` returns an unsupported-operation error for other shapes.

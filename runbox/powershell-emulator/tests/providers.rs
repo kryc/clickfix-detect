@@ -472,6 +472,28 @@ fn move_item_updates_cached_nested_directory_paths() {
 }
 
 #[test]
+fn move_item_tree_with_many_hard_links_at_file_limit() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_files: 1,
+        max_virtual_volume_bytes: 7,
+        max_total_virtual_file_bytes: 7,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\tree\file", b"data").unwrap();
+    host.create_hard_link(r"C:\tree\file", r"C:\tree\alias")
+        .unwrap();
+    host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
+        .unwrap();
+    let result = PowerShellEmulator::new().emulate(r"Move-Item C:\tree C:\moved", &mut host, 0);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        host.virtual_file_id(r"C:\moved\file"),
+        host.virtual_file_id(r"C:\moved\alias")
+    );
+    assert_eq!(host.virtual_file(r"C:\moved\alias"), Some(&b"data"[..]));
+}
+
+#[test]
 fn move_item_reuses_shared_inspection_without_staging_file_bytes() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_virtual_volume_bytes: 8195,

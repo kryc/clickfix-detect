@@ -621,12 +621,7 @@ impl VirtualHost {
             self.record_limit(engine, depth, "file move exceeds virtual file budget");
             return Err(HostError::DiskFull);
         }
-        if count
-            > self
-                .limits
-                .max_virtual_files
-                .min(self.limits.max_loop_iterations)
-        {
+        if count > self.limits.max_loop_iterations {
             return Err(HostError::UnsupportedOperation);
         }
         let Ok(reservation) = self.memory_budget.reserve(allocation) else {
