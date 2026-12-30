@@ -355,6 +355,7 @@ impl PowerShellEmulator {
                     Value::String(text) if text.encode_utf16().count() == 1 => {
                         text.encode_utf16().next()
                     }
+                    Value::Utf16String(units) if units.len() == 1 => units.first().copied(),
                     _ => value.as_i64().and_then(|value| u16::try_from(value).ok()),
                 };
                 character.map_or(Value::Null, |character| {
@@ -371,6 +372,10 @@ impl PowerShellEmulator {
                         .collect(),
                     Value::String(value) => value
                         .encode_utf16()
+                        .map(|unit| Self::apply_ast_cast("char", Value::Number(i64::from(unit))))
+                        .collect(),
+                    Value::Utf16String(value) => value
+                        .into_iter()
                         .map(|unit| Self::apply_ast_cast("char", Value::Number(i64::from(unit))))
                         .collect(),
                     value => vec![Self::apply_ast_cast("char", value)],
@@ -422,7 +427,13 @@ impl PowerShellEmulator {
             "int64" | "long" | "system.int64" => value.as_i64().map_or(Value::Null, Value::Int64),
             "bool" => Value::Bool(value.truthy()),
             "double" => value.as_f64().map_or(Value::Null, Value::Float),
-            "string" => Value::String(value.as_string()),
+            "string" => match value {
+                Value::Utf16String(_) => value,
+                Value::Char(unit) if (0xd800..=0xdfff).contains(&unit) => {
+                    Value::Utf16String(vec![unit])
+                }
+                value => Value::String(value.as_string()),
+            },
             "xml" => parse_simple_xml(&value.as_string()),
             "regex" => Value::Object(format!("Regex:{}", value.as_string())),
             "type" => Value::Object(format!("Type:{}", value.as_string())),
@@ -910,6 +921,7 @@ impl PowerShellEmulator {
             {
                 dotnet::webclient_upload(&normalized_method, args, host, depth)
             }
+            (Value::Utf16String(_), "tostring") => Ok(receiver),
             (_, "tostring") => Ok(Value::String(receiver.as_string())),
             _ => {
                 host.unsupported(

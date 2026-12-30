@@ -70,8 +70,8 @@ Recursive traversal accounts its pending stack, but directory-enumeration
 temporary allocations are not yet accounted.
 
 PowerShell string substring, insert and remove operations account for their
-UTF-8 result allocations against the shared memory budget without staging a
-UTF-16 buffer. `Substring`, `Insert` and `Remove` reject invalid UTF-16 ranges.
+UTF-8 or UTF-16 result allocations against the shared memory budget.
+`Substring`, `Insert` and `Remove` reject invalid UTF-16 ranges.
 Stream method dispatch and nested BinaryWriter snapshots account their
 top-level byte-property copies; retained stream values and other allocations
 are not yet comprehensively accounted.
@@ -87,8 +87,9 @@ Padding validates widths and UTF-16 character arguments.
 `ToCharArray`, `[char[]]` casts and string indexing split supplementary
 characters into UTF-16 code units; surrogate units are represented as
 `Value::Char(u16)`. Joining paired units reconstructs the original text.
-Unpaired surrogates are still replaced when converted to Rust strings, so
-general UTF-16 string fidelity remains incomplete.
+Substring and related string operations retain isolated surrogate units for
+indexing, joining and selected conversions; rendering to Rust strings is lossy,
+and general UTF-16 string fidelity remains incomplete.
 Growing string replacement is bounded by the artifact limit, its complete
 result allocation is accounted against shared memory, and empty search text
 is rejected. Unmodeled replacement overloads are reported instead of ignored.

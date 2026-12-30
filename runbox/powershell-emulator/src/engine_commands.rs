@@ -32,6 +32,7 @@ fn powershell_argument(value: &Value) -> String {
         Value::String(value) | Value::Object(value) => {
             format!("'{}'", value.replace('\'', "''"))
         }
+        Value::Utf16String(_) => format!("'{}'", value.as_string().replace('\'', "''")),
         Value::Bytes(values) => values
             .iter()
             .map(u8::to_string)

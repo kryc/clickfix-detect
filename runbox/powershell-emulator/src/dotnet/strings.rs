@@ -25,6 +25,9 @@ pub(super) fn eval_instance_string_call(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Option<Value>, PowerShellError> {
+    if let Value::Utf16String(units) = receiver {
+        return eval_utf16_string_call(units, method, args, host, depth);
+    }
     let Value::String(value) = receiver else {
         return Ok(None);
     };
@@ -53,29 +56,7 @@ pub(super) fn eval_instance_string_call(
         }
         "contains" | "startswith" | "endswith" => compare_string(value, method, args, host, depth)?,
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
-        "insert" => {
-            let invalid = || PowerShellError::Evaluation("invalid insert arguments".into());
-            let [index, insertion] = args else {
-                return Err(invalid());
-            };
-            let index = utf16_index(index)
-                .filter(|index| *index <= value.encode_utf16().count())
-                .ok_or_else(invalid)?;
-            let insertion = match insertion {
-                Value::String(text) => Cow::Borrowed(text.as_str()),
-                Value::Null => Cow::Borrowed(""),
-                value => Cow::Owned(value.as_string()),
-            };
-            string_from_utf16_units(
-                value
-                    .encode_utf16()
-                    .take(index)
-                    .chain(insertion.encode_utf16())
-                    .chain(value.encode_utf16().skip(index)),
-                host,
-                depth,
-            )?
-        }
+        "insert" => insert_string(value, args, host, depth)?,
         "remove" => {
             let length = value.encode_utf16().count();
             let invalid = || PowerShellError::Evaluation("invalid remove arguments".into());
@@ -119,6 +100,204 @@ pub(super) fn eval_instance_string_call(
         _ => return Ok(None),
     };
     Ok(Some(result))
+}
+
+fn insert_string(
+    value: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let invalid = || PowerShellError::Evaluation("invalid insert arguments".into());
+    let [index, insertion] = args else {
+        return Err(invalid());
+    };
+    let index = utf16_index(index)
+        .filter(|index| *index <= value.encode_utf16().count())
+        .ok_or_else(invalid)?;
+    if let Value::Utf16String(units) = insertion {
+        return string_from_utf16_units(
+            value
+                .encode_utf16()
+                .take(index)
+                .chain(units.iter().copied())
+                .chain(value.encode_utf16().skip(index)),
+            host,
+            depth,
+        );
+    }
+    if let Value::Char(unit) = insertion {
+        return string_from_utf16_units(
+            value
+                .encode_utf16()
+                .take(index)
+                .chain(std::iter::once(*unit))
+                .chain(value.encode_utf16().skip(index)),
+            host,
+            depth,
+        );
+    }
+    let insertion = match insertion {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        Value::Null => Cow::Borrowed(""),
+        value => Cow::Owned(value.as_string()),
+    };
+    string_from_utf16_units(
+        value
+            .encode_utf16()
+            .take(index)
+            .chain(insertion.encode_utf16())
+            .chain(value.encode_utf16().skip(index)),
+        host,
+        depth,
+    )
+}
+
+fn eval_utf16_string_call(
+    units: &[u16],
+    method: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Option<Value>, PowerShellError> {
+    let result = match method {
+        "substring" | "remove" => {
+            let invalid = || PowerShellError::Evaluation(format!("invalid {method} arguments"));
+            if args.is_empty() || args.len() > 2 {
+                return Err(invalid());
+            }
+            let start = utf16_index(&args[0])
+                .filter(|start| *start <= units.len())
+                .ok_or_else(invalid)?;
+            let count = if let Some(count) = args.get(1) {
+                utf16_index(count)
+                    .filter(|count| *count <= units.len() - start)
+                    .ok_or_else(invalid)?
+            } else {
+                units.len() - start
+            };
+            if method == "substring" {
+                string_from_utf16_units(units[start..start + count].iter().copied(), host, depth)?
+            } else {
+                string_from_utf16_units(
+                    units[..start]
+                        .iter()
+                        .chain(&units[start + count..])
+                        .copied(),
+                    host,
+                    depth,
+                )?
+            }
+        }
+        "insert" => {
+            let invalid = || PowerShellError::Evaluation("invalid insert arguments".into());
+            let [index, insertion] = args else {
+                return Err(invalid());
+            };
+            let index = utf16_index(index)
+                .filter(|index| *index <= units.len())
+                .ok_or_else(invalid)?;
+            match insertion {
+                Value::Utf16String(insertion) => string_from_utf16_units(
+                    units[..index]
+                        .iter()
+                        .chain(insertion)
+                        .chain(&units[index..])
+                        .copied(),
+                    host,
+                    depth,
+                )?,
+                Value::Char(insertion) => string_from_utf16_units(
+                    units[..index]
+                        .iter()
+                        .copied()
+                        .chain(std::iter::once(*insertion))
+                        .chain(units[index..].iter().copied()),
+                    host,
+                    depth,
+                )?,
+                insertion => {
+                    let insertion = insertion.as_string();
+                    string_from_utf16_units(
+                        units[..index]
+                            .iter()
+                            .copied()
+                            .chain(insertion.encode_utf16())
+                            .chain(units[index..].iter().copied()),
+                        host,
+                        depth,
+                    )?
+                }
+            }
+        }
+        "tochararray" => {
+            require_string_arity(args, 0, host, depth)?;
+            utf16_char_array(units, host, depth)?
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(result))
+}
+
+fn utf16_char_array(
+    units: &[u16],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let size = units
+        .len()
+        .checked_mul(std::mem::size_of::<Value>())
+        .and_then(|size| size.checked_add("char[]".len()));
+    let reservation = size.and_then(|size| {
+        host.memory_budget()
+            .map(|budget| budget.reserve(size))
+            .transpose()
+            .ok()
+    });
+    let Some(mut reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut values = Vec::new();
+    values.try_reserve_exact(units.len()).map_err(|_| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array allocation failed",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    })?;
+    if let Some(reservation) = &mut reservation {
+        let extra = values
+            .capacity()
+            .saturating_sub(units.len())
+            .checked_mul(std::mem::size_of::<Value>())
+            .ok_or(HostError::MemoryLimit)?;
+        reservation.grow(extra).map_err(|_| {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "character array exceeds the accounted memory limit",
+            );
+            PowerShellError::Host(HostError::MemoryLimit)
+        })?;
+    }
+    values.extend(units.iter().copied().map(Value::Char));
+    let mut type_name = String::new();
+    type_name.try_reserve_exact("char[]".len()).map_err(|_| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "character array allocation failed",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    })?;
+    type_name.push_str("char[]");
+    Ok(Value::TypedArray { type_name, values })
 }
 
 fn compare_string(
@@ -730,25 +909,24 @@ pub(crate) fn join_text_values(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    if values.iter().any(|value| matches!(value, Value::Char(_)))
-        && values
-            .iter()
-            .all(|value| matches!(value, Value::Char(_) | Value::String(_)))
+    if values
+        .iter()
+        .any(|value| matches!(value, Value::Char(_) | Value::Utf16String(_)))
+        && values.iter().all(|value| {
+            matches!(
+                value,
+                Value::Char(_) | Value::String(_) | Value::Utf16String(_)
+            )
+        })
     {
-        let units = values.iter().enumerate().flat_map(|(index, value)| {
-            let prefix = if index == 0 { "" } else { separator };
-            let (unit, text) = match value {
-                Value::Char(unit) => (Some(*unit), ""),
-                Value::String(text) => (None, text.as_str()),
-                _ => unreachable!("checked above"),
-            };
-            prefix.encode_utf16().chain(unit).chain(text.encode_utf16())
-        });
-        string_from_utf16_units(units, host, depth)
-    } else if values.iter().any(|value| matches!(value, Value::Char(_))) {
+        join_utf16_text_values(values, separator, host, depth)
+    } else if values
+        .iter()
+        .any(|value| matches!(value, Value::Char(_) | Value::Utf16String(_)))
+    {
         let size = values
             .len()
-            .checked_mul(std::mem::size_of::<(Option<u16>, Cow<'_, str>)>())
+            .checked_mul(std::mem::size_of::<(Option<u16>, Cow<'_, str>, &[u16])>())
             .ok_or_else(|| {
                 host.record_resource_limit(
                     Engine::PowerShell,
@@ -780,8 +958,11 @@ pub(crate) fn join_text_values(
         })?;
         for value in values {
             match value {
-                Value::Char(unit) => parts.push((Some(*unit), Cow::Borrowed(""))),
-                Value::String(text) => parts.push((None, Cow::Borrowed(text.as_str()))),
+                Value::Char(unit) => parts.push((Some(*unit), Cow::Borrowed(""), &[][..])),
+                Value::String(text) => parts.push((None, Cow::Borrowed(text.as_str()), &[][..])),
+                Value::Utf16String(units) => {
+                    parts.push((None, Cow::Borrowed(""), units.as_slice()));
+                }
                 other => {
                     let text = other.as_string();
                     if let Some(reservation) = &mut reservation {
@@ -794,17 +975,21 @@ pub(crate) fn join_text_values(
                             PowerShellError::Host(HostError::MemoryLimit)
                         })?;
                     }
-                    parts.push((None, Cow::Owned(text)));
+                    parts.push((None, Cow::Owned(text), &[][..]));
                 }
             }
         }
-        let units = parts.iter().enumerate().flat_map(|(index, (unit, text))| {
-            let prefix = if index == 0 { "" } else { separator };
-            prefix
-                .encode_utf16()
-                .chain(*unit)
-                .chain(text.encode_utf16())
-        });
+        let units = parts
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (unit, text, units))| {
+                let prefix = if index == 0 { "" } else { separator };
+                prefix
+                    .encode_utf16()
+                    .chain(*unit)
+                    .chain(text.encode_utf16())
+                    .chain(units.iter().copied())
+            });
         string_from_utf16_units(units, host, depth)
     } else {
         Ok(Value::String(
@@ -817,6 +1002,29 @@ pub(crate) fn join_text_values(
     }
 }
 
+fn join_utf16_text_values(
+    values: &[Value],
+    separator: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let units = values.iter().enumerate().flat_map(|(index, value)| {
+        let prefix = if index == 0 { "" } else { separator };
+        let (unit, text, units): (_, _, &[u16]) = match value {
+            Value::Char(unit) => (Some(*unit), "", &[]),
+            Value::String(text) => (None, text.as_str(), &[]),
+            Value::Utf16String(units) => (None, "", units),
+            _ => unreachable!("checked above"),
+        };
+        prefix
+            .encode_utf16()
+            .chain(unit)
+            .chain(text.encode_utf16())
+            .chain(units.iter().copied())
+    });
+    string_from_utf16_units(units, host, depth)
+}
+
 pub(crate) fn string_from_utf16_units<I>(
     units: I,
     host: &mut dyn Host,
@@ -825,6 +1033,52 @@ pub(crate) fn string_from_utf16_units<I>(
 where
     I: Iterator<Item = u16> + Clone,
 {
+    if std::char::decode_utf16(units.clone()).any(|unit| unit.is_err()) {
+        let size = units
+            .clone()
+            .count()
+            .checked_mul(std::mem::size_of::<u16>());
+        let reservation = size.and_then(|size| {
+            host.memory_budget()
+                .map(|budget| budget.reserve(size))
+                .transpose()
+                .ok()
+                .map(|reservation| (size, reservation))
+        });
+        let Some((size, mut reservation)) = reservation else {
+            host.record_resource_limit(
+                Engine::PowerShell,
+                depth,
+                "string operation exceeds the accounted memory limit",
+            );
+            return Err(HostError::MemoryLimit.into());
+        };
+        let mut output = Vec::new();
+        if output
+            .try_reserve_exact(size / std::mem::size_of::<u16>())
+            .is_err()
+        {
+            host.record_resource_limit(Engine::PowerShell, depth, "string allocation failed");
+            return Err(HostError::MemoryLimit.into());
+        }
+        if let Some(reservation) = &mut reservation {
+            let extra = output
+                .capacity()
+                .saturating_sub(size / std::mem::size_of::<u16>())
+                .checked_mul(std::mem::size_of::<u16>())
+                .ok_or(HostError::MemoryLimit)?;
+            reservation.grow(extra).map_err(|_| {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "string operation exceeds the accounted memory limit",
+                );
+                PowerShellError::Host(HostError::MemoryLimit)
+            })?;
+        }
+        output.extend(units);
+        return Ok(Value::Utf16String(output));
+    }
     let size = std::char::decode_utf16(units.clone())
         .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER))
         .try_fold(0usize, |size, character| {

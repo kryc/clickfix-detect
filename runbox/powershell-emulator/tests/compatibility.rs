@@ -1549,6 +1549,34 @@ fn to_char_array_splits_supplementary_characters_into_utf16_units() {
 }
 
 #[test]
+fn substring_preserves_individual_utf16_surrogate_units() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            "$high = '🦀'.Substring(0, 1); $low = '🦀'.Substring(1, 1); \
+             $high.Length; $parts = $high.ToCharArray(); [int]($parts[0]); \
+             $parts = $low.ToCharArray(); [int]($parts[0]); ($high + $low) -eq '🦀'; \
+             $high -eq $low; $high -eq $high; \
+             ($high.Insert(1, $low)) -eq '🦀'; \
+             (@($high, $low) -join '') -eq '🦀'; \
+             [int]([char]$high); [int]([char]$low); \
+             (''.Insert(0, $high) + $low) -eq '🦀'; \
+             ([string]$high + [string]([char]56704)) -eq '🦀'; \
+             ($high.ToString() + $low) -eq '🦀'",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        result.stdout,
+        [
+            "1", "55358", "56704", "True", "False", "True", "True", "True", "55358", "56704",
+            "True", "True", "True"
+        ]
+    );
+}
+
+#[test]
 fn supplementary_char_array_respects_accounted_memory() {
     let required = 2 * std::mem::size_of::<powershell_emulator::Value>() + "char[]".len();
     for (expression, limit, succeeds) in [
@@ -3995,11 +4023,15 @@ fn to_char_array_respects_accounted_memory() {
 fn utf16_string_operations_respect_accounted_memory() {
     let mut failures = Vec::new();
     for (expression, expected) in [
-        ("'A🦀B'.Substring(1, 1)", "�"),
-        ("'A🦀B'.Insert(2, 'x')", "A�x�B"),
-        ("'A🦀B'.Remove(1, 1)", "A�B"),
+        ("'A🦀B'.Substring(1, 1)", vec![0xd83e]),
+        (
+            "'A🦀B'.Insert(2, 'x')",
+            vec![0x41, 0xd83e, 0x78, 0xdd80, 0x42],
+        ),
+        ("'A🦀B'.Remove(1, 1)", vec![0x41, 0xdd80, 0x42]),
     ] {
-        for (limit, succeeds) in [(expected.len() - 1, false), (expected.len(), true)] {
+        let required = expected.len() * std::mem::size_of::<u16>();
+        for (limit, succeeds) in [(required - 1, false), (required, true)] {
             let mut host = VirtualHost::new(AnalysisLimits {
                 max_accounted_memory_bytes: Some(limit),
                 ..AnalysisLimits::default()
@@ -4008,7 +4040,7 @@ fn utf16_string_operations_respect_accounted_memory() {
             if succeeds {
                 assert_eq!(
                     result.unwrap().last_value,
-                    Some(powershell_emulator::Value::String(expected.into())),
+                    Some(powershell_emulator::Value::Utf16String(expected.clone())),
                     "{expression}"
                 );
             } else if !matches!(

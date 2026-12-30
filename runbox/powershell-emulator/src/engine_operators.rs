@@ -7,6 +7,7 @@ use crate::value::{normalize_type_name, value_is_type};
 fn repeated_element_bytes(value: &Value) -> Option<usize> {
     match value {
         Value::String(value) | Value::Object(value) => Some(value.len()),
+        Value::Utf16String(value) => value.len().checked_mul(std::mem::size_of::<u16>()),
         Value::Bytes(value) => Some(value.len()),
         Value::Array(values) => repeated_array_bytes(values),
         Value::TypedArray { type_name, values } => {
@@ -59,6 +60,12 @@ fn clone_repeated_element(value: &Value) -> Result<Value, std::collections::TryR
             output.try_reserve_exact(bytes.len())?;
             output.extend_from_slice(bytes);
             Ok(Value::Bytes(output))
+        }
+        Value::Utf16String(units) => {
+            let mut output = Vec::new();
+            output.try_reserve_exact(units.len())?;
+            output.extend_from_slice(units);
+            Ok(Value::Utf16String(output))
         }
         Value::Array(values) => Ok(Value::Array(clone_repeated_array(values)?)),
         Value::TypedArray { type_name, values } => {
@@ -390,6 +397,23 @@ impl PowerShellEmulator {
             Value::Stream(stream) => Ok(stream
                 .member_accounted(member, budget, reservation)?
                 .unwrap_or(Value::Null)),
+            Value::Utf16String(units) if member.eq_ignore_ascii_case("chars") => {
+                let size = units
+                    .len()
+                    .checked_mul(std::mem::size_of::<Value>())
+                    .ok_or(())?;
+                if let Some(budget) = budget {
+                    if let Some(reservation) = reservation {
+                        reservation.grow(size).map_err(|_| ())?;
+                    } else {
+                        *reservation = Some(budget.reserve(size).map_err(|_| ())?);
+                    }
+                }
+                let mut values = Vec::new();
+                values.try_reserve_exact(units.len()).map_err(|_| ())?;
+                values.extend(units.into_iter().map(Value::Char));
+                Ok(Value::Array(values))
+            }
             Value::String(text) if member.eq_ignore_ascii_case("chars") => {
                 let count = text.encode_utf16().count();
                 let string_bytes = text
@@ -462,6 +486,15 @@ impl PowerShellEmulator {
             Value::String(value) if matches!(normalized.as_str(), "length" | "count") => {
                 Value::Number(i64::try_from(value.encode_utf16().count()).unwrap_or(i64::MAX))
             }
+            Value::Utf16String(value) if matches!(normalized.as_str(), "length" | "count") => {
+                Value::Number(i64::try_from(value.len()).unwrap_or(i64::MAX))
+            }
+            Value::Utf16String(value) if normalized == "chars" => Value::Array(
+                value
+                    .into_iter()
+                    .map(|unit| Self::apply_ast_cast("char", Value::Number(i64::from(unit))))
+                    .collect(),
+            ),
             Value::String(value) if normalized == "chars" => Value::Array(
                 value
                     .encode_utf16()
@@ -552,6 +585,42 @@ impl PowerShellEmulator {
                     output.push_str(&left);
                     output.push_str(&right);
                     Value::String(output)
+                }
+                (Value::Utf16String(left), Value::Utf16String(right)) => {
+                    crate::dotnet::string_from_utf16_units(
+                        left.iter().chain(&right).copied(),
+                        host,
+                        depth,
+                    )?
+                }
+                (Value::Utf16String(left), Value::Char(right)) => {
+                    crate::dotnet::string_from_utf16_units(
+                        left.iter().copied().chain(std::iter::once(right)),
+                        host,
+                        depth,
+                    )?
+                }
+                (Value::String(left), Value::Char(right)) if (0xd800..=0xdfff).contains(&right) => {
+                    crate::dotnet::string_from_utf16_units(
+                        left.encode_utf16().chain(std::iter::once(right)),
+                        host,
+                        depth,
+                    )?
+                }
+                (Value::Utf16String(left), right) => {
+                    let right = right.as_string();
+                    crate::dotnet::string_from_utf16_units(
+                        left.iter().copied().chain(right.encode_utf16()),
+                        host,
+                        depth,
+                    )?
+                }
+                (Value::String(left), Value::Utf16String(right)) => {
+                    crate::dotnet::string_from_utf16_units(
+                        left.encode_utf16().chain(right.iter().copied()),
+                        host,
+                        depth,
+                    )?
                 }
                 (Value::Bytes(mut left), Value::Bytes(right)) => {
                     let size = left.len().saturating_add(right.len());

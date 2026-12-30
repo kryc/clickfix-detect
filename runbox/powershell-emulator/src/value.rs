@@ -284,6 +284,8 @@ pub enum Value {
     Int64(i64),
     Float(f64),
     String(String),
+    /// A string containing UTF-16 code units that cannot be represented in UTF-8.
+    Utf16String(Vec<u16>),
     /// A UTF-16 code unit; isolated surrogates become replacement characters in UTF-8 output.
     Char(u16),
     Bytes(Vec<u8>),
@@ -307,6 +309,7 @@ enum SerializableValue<'a> {
     Int64(i64),
     Float(f64),
     String(&'a str),
+    Utf16String(&'a [u16]),
     Char(u16),
     Bytes(&'a [u8]),
     Array(&'a [Value]),
@@ -327,6 +330,7 @@ impl Serialize for Value {
             Self::Int64(value) => SerializableValue::Int64(*value).serialize(serializer),
             Self::Float(value) => SerializableValue::Float(*value).serialize(serializer),
             Self::String(value) => SerializableValue::String(value).serialize(serializer),
+            Self::Utf16String(value) => SerializableValue::Utf16String(value).serialize(serializer),
             Self::Char(value) => SerializableValue::Char(*value).serialize(serializer),
             Self::Bytes(value) => SerializableValue::Bytes(value).serialize(serializer),
             Self::Array(value) => SerializableValue::Array(value).serialize(serializer),
@@ -362,6 +366,7 @@ impl Value {
             Self::Number(value) | Self::Int64(value) => value.to_string(),
             Self::Float(value) => value.to_string(),
             Self::String(value) | Self::Object(value) => value.clone(),
+            Self::Utf16String(value) => String::from_utf16_lossy(value),
             Self::Char(value) => char::from_u32(u32::from(*value))
                 .unwrap_or(char::REPLACEMENT_CHARACTER)
                 .to_string(),
@@ -408,6 +413,7 @@ impl Value {
             Self::Number(value) | Self::Int64(value) => *value != 0,
             Self::Float(value) => *value != 0.0,
             Self::String(value) | Self::Object(value) => !value.is_empty(),
+            Self::Utf16String(value) => !value.is_empty(),
             Self::Bytes(value) => !value.is_empty(),
             Self::Array(value) | Self::TypedArray { values: value, .. } => !value.is_empty(),
             Self::Map(value) => !value.is_empty(),
@@ -446,6 +452,7 @@ impl Value {
         match self {
             Self::Null => 0,
             Self::String(value) => value.encode_utf16().count(),
+            Self::Utf16String(value) => value.len(),
             Self::Object(value) => value.chars().count(),
             Self::Bytes(value) => value.len(),
             Self::Array(value) | Self::TypedArray { values: value, .. } => value.len(),
@@ -468,7 +475,7 @@ impl Value {
             Self::Number(value) if i32::try_from(*value).is_ok() => "int32",
             Self::Number(_) | Self::Int64(_) => "int64",
             Self::Float(_) => "double",
-            Self::String(_) => "string",
+            Self::String(_) | Self::Utf16String(_) => "string",
             Self::Char(_) => "char",
             Self::Bytes(_) => "byte[]",
             Self::Array(_) => "object[]",
@@ -555,6 +562,16 @@ fn parse_integer(value: &str) -> Option<i64> {
 mod tests {
     use super::{value_is_type, SharedStream, Value};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn isolated_surrogate_string_round_trips_through_serde() {
+        let value = Value::Utf16String(vec![0xd83e]);
+        let serialized = serde_json::to_string(&value).unwrap();
+        let restored: Value = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(restored, value);
+        assert!(value_is_type(&restored, "string"));
+        assert_eq!(restored.as_string(), "\u{fffd}");
+    }
 
     #[test]
     fn stream_metadata_uses_current_shared_properties() {

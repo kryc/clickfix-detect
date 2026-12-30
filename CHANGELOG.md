@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 surrogate units in modeled PowerShell string operations.
+
 ### Improved
 
 - Move PowerShell tokenizer tests into a dedicated module.

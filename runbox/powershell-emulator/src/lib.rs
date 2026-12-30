@@ -472,12 +472,50 @@ fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
     if let (Some(left), Some(right)) = (left.as_f64(), right.as_f64()) {
         return (left - right).abs() < f64::EPSILON;
     }
+    if let Value::Utf16String(units) = left {
+        return utf16_units_equal_value(units, right, case_sensitive);
+    }
+    if let Value::Utf16String(units) = right {
+        return utf16_units_equal_value(units, left, case_sensitive);
+    }
     let left = left.as_string();
     let right = right.as_string();
     if case_sensitive {
         left == right
     } else {
         left.eq_ignore_ascii_case(&right)
+    }
+}
+
+fn utf16_units_equal_value(units: &[u16], other: &Value, case_sensitive: bool) -> bool {
+    let equal = |left: u16, right: u16| {
+        if case_sensitive {
+            left == right
+        } else {
+            ascii_lowercase_unit(left) == ascii_lowercase_unit(right)
+        }
+    };
+    match other {
+        Value::Utf16String(other) => {
+            units.len() == other.len() && units.iter().zip(other).all(|(&a, &b)| equal(a, b))
+        }
+        Value::Char(other) => units.len() == 1 && equal(units[0], *other),
+        other => {
+            let text = other.as_string();
+            let mut other = text.encode_utf16();
+            units
+                .iter()
+                .all(|&unit| other.next().is_some_and(|next| equal(unit, next)))
+                && other.next().is_none()
+        }
+    }
+}
+
+fn ascii_lowercase_unit(unit: u16) -> u16 {
+    if (u16::from(b'A')..=u16::from(b'Z')).contains(&unit) {
+        unit + u16::from(b'a' - b'A')
+    } else {
+        unit
     }
 }
 
@@ -611,6 +649,28 @@ fn index_value(base: Value, index: Value) -> Value {
     }
     if let Value::String(text) = &base {
         return index_string(text, &indexes);
+    }
+    if let Value::Utf16String(units) = &base {
+        let selected = indexes
+            .iter()
+            .filter_map(|index| index.as_string().parse::<isize>().ok())
+            .filter_map(|index| {
+                let index = if index < 0 {
+                    isize::try_from(units.len()).ok()?.checked_add(index)?
+                } else {
+                    index
+                };
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|index| units.get(index))
+            })
+            .map(|&unit| PowerShellEmulator::apply_ast_cast("char", Value::Number(i64::from(unit))))
+            .collect::<Vec<_>>();
+        return if selected.len() == 1 {
+            selected.into_iter().next().unwrap_or(Value::Null)
+        } else {
+            Value::Array(selected)
+        };
     }
     let values = match base {
         Value::Bytes(bytes) => bytes
