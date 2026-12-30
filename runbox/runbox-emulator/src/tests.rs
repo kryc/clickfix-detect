@@ -8182,6 +8182,61 @@ fn cooperative_slices_yield_inside_bash_brace_groups() {
 }
 
 #[test]
+fn cooperative_bash_subshell_groups_yield_without_leaking_state() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "(printf A >> /tmp/subshell; printf B >> /tmp/subshell; value=inner); \
+             echo \"<$value>\"",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/subshell", Engine::Runbox, 0),
+        Some(b"A".to_vec())
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"<>\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/subshell"),
+        Some(&b"AB"[..])
+    );
+}
+
+#[test]
+fn cooperative_subshell_background_jobs_and_exit_remain_isolated() {
+    for (script, expected) in [
+        ("(true &); echo \"<$!>\"", "<>\n"),
+        (
+            "(true & wait \"$!\"; echo \"$?\"); echo \"<$!>\"",
+            "0\n<>\n",
+        ),
+        ("(exit 7); echo \"$?\"", "7\n"),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox.process_intent(scheduled_bash(script)).unwrap();
+        let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+        let mut result = None;
+        for _ in 0..32 {
+            let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+                break;
+            };
+            if slice.id == parent && slice.result.is_some() {
+                result = slice.result;
+            }
+        }
+        assert_eq!(result.unwrap().stdout, expected.as_bytes(), "{script}");
+    }
+}
+
+#[test]
 fn cooperative_bash_negated_groups_yield_and_invert_status() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
@@ -8246,6 +8301,12 @@ fn cooperative_bash_groups_preserve_status_and_stdin() {
         ("! { true; }; echo $?", b"", b"1\n", 0),
         ("! { false; } && echo inverted", b"", b"inverted\n", 0),
         (
+            r#"(read -r value; echo "$value"); read -r value; echo "$value""#,
+            b"one\ntwo\n",
+            b"one\ntwo\n",
+            8,
+        ),
+        (
             r#"{ read -r value; printf '<%s>' "$value"; }; printf end"#,
             b"one\nrest\n",
             b"<one>end",
@@ -8274,20 +8335,21 @@ fn cooperative_bash_groups_preserve_status_and_stdin() {
 
 #[test]
 fn interrupted_bash_group_releases_nested_wait_redirection() {
-    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
-    runbox
-        .process_intent(scheduled_bash(
-            "{ true && true && true && true & wait > /tmp/group-wait; }",
-        ))
-        .unwrap();
-    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
-    runbox.run_next_process_slice().unwrap().unwrap();
-    let waiting = runbox.run_next_process_slice().unwrap().unwrap();
-    assert_eq!(waiting.id, parent);
-    assert!(waiting.result.is_none());
-    assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
-    assert!(runbox.interrupt_suspended_process(parent).unwrap());
-    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    for script in [
+        "{ true && true && true && true & wait > /tmp/group-wait; }",
+        "(true && true && true && true & wait > /tmp/group-wait)",
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox.process_intent(scheduled_bash(script)).unwrap();
+        let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+        runbox.run_next_process_slice().unwrap().unwrap();
+        let waiting = runbox.run_next_process_slice().unwrap().unwrap();
+        assert_eq!(waiting.id, parent);
+        assert!(waiting.result.is_none());
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
+        assert!(runbox.interrupt_suspended_process(parent).unwrap());
+        assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    }
 }
 
 #[test]

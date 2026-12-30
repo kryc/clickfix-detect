@@ -92,12 +92,18 @@ pub struct BashExecution {
     failed: bool,
     cooperative_background: bool,
     background: Vec<BashBackground>,
-    group: Option<Box<BashExecution>>,
-    group_negated: bool,
+    group: Option<ActiveGroup>,
     waiting: Option<WaitRequest>,
     wait_variable: Option<String>,
     wait_input: Option<RedirectInput>,
     wait_redirections: Option<OutputRedirections>,
+}
+
+#[derive(Debug)]
+struct ActiveGroup {
+    execution: Box<BashExecution>,
+    negated: bool,
+    subshell: bool,
 }
 
 #[derive(Debug)]
@@ -273,7 +279,7 @@ impl BashExecution {
     /// Record the process identifier assigned to the most recent background job.
     pub fn set_last_background_pid(&mut self, pid: u64) {
         if let Some(group) = &mut self.group {
-            group.set_last_background_pid(pid);
+            group.execution.set_last_background_pid(pid);
             return;
         }
         self.emulator.runtime.last_background_pid = Some(pid);
@@ -282,8 +288,8 @@ impl BashExecution {
 
     /// Run at most one pipeline, returning a result when complete.
     ///
-    /// With cooperative background enabled, unredirected standalone brace
-    /// groups can yield within their bodies. Other compound commands and
+    /// With cooperative background enabled, unredirected standalone brace and
+    /// subshell groups can yield within their bodies. Other compound commands and
     /// individual pipeline stages still run to completion.
     ///
     /// # Errors
@@ -339,8 +345,8 @@ impl BashExecution {
             if !should_run {
                 continue;
             }
-            if let Some((group, negated)) = self.cooperative_group(item) {
-                self.start_group(group, negated, host)?;
+            if let Some((group, negated, subshell)) = self.cooperative_group(item) {
+                self.start_group(group, negated, subshell, host)?;
                 if !self.step_group(host)?
                     || (self.next_item < self.document.program().items.len()
                         && matches!(self.emulator.runtime.flow, FlowControl::None))
@@ -451,7 +457,7 @@ impl BashExecution {
     /// Abandon execution and close any redirections held across a suspension.
     pub fn cancel(mut self, host: &mut dyn Host) {
         if let Some(group) = self.group.take() {
-            group.cancel(host);
+            group.execution.cancel(host);
         }
         self.close_wait_redirections(host);
     }
@@ -498,7 +504,6 @@ impl BashExecution {
                 cooperative_background: true,
                 background: Vec::new(),
                 group: None,
-                group_negated: false,
                 waiting: None,
                 wait_variable: None,
                 wait_input: None,
@@ -509,9 +514,16 @@ impl BashExecution {
 
     /// Recover the emulator state, abandoning any remaining commands.
     #[must_use]
-    pub fn into_emulator(self) -> BashEmulator {
-        self.group
-            .map_or(self.emulator, |group| group.into_emulator())
+    pub fn into_emulator(mut self) -> BashEmulator {
+        if let Some(group) = self.group.take() {
+            let child = group.execution.into_emulator();
+            if group.subshell {
+                self.emulator.stdin = child.stdin;
+            } else {
+                self.emulator = child;
+            }
+        }
+        self.emulator
     }
 }
 
@@ -600,7 +612,6 @@ impl BashEmulator {
             cooperative_background: false,
             background: Vec::new(),
             group: None,
-            group_negated: false,
             waiting: None,
             wait_variable: None,
             wait_input: None,

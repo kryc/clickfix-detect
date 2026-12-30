@@ -5,23 +5,22 @@ use std::io::Write;
 
 #[test]
 fn abandoning_a_suspended_group_keeps_the_current_shell_state() {
-    let mut host = VirtualHost::linux(AnalysisLimits::default());
-    host.begin_execution();
-    let mut execution = BashEmulator::new()
-        .start_execution(
-            "{ value=one; value=two; }",
-            "bash",
-            &[] as &[&str],
-            &mut host,
-            0,
-        )
-        .unwrap();
-    execution.enable_cooperative_background();
-    assert!(execution.step(&mut host).unwrap().is_none());
-    let mut emulator = execution.into_emulator();
-    let result = emulator.emulate("echo \"$value\"", &mut host, 0).unwrap();
-    assert_eq!(result.stdout, ["one"]);
-    host.end_execution();
+    for (script, expected) in [
+        ("{ value=one; value=two; }", "one"),
+        ("(value=one; value=two)", ""),
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.begin_execution();
+        let mut execution = BashEmulator::new()
+            .start_execution(script, "bash", &[] as &[&str], &mut host, 0)
+            .unwrap();
+        execution.enable_cooperative_background();
+        assert!(execution.step(&mut host).unwrap().is_none());
+        let mut emulator = execution.into_emulator();
+        let result = emulator.emulate("echo \"$value\"", &mut host, 0).unwrap();
+        assert_eq!(result.stdout, [expected]);
+        host.end_execution();
+    }
 }
 
 #[test]
