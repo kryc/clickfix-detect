@@ -835,7 +835,7 @@ impl PowerShellEmulator {
     pub(crate) fn eval_instance_call_values(
         &mut self,
         receiver_expression: &str,
-        receiver: Value,
+        mut receiver: Value,
         method: &str,
         args: &[Value],
         host: &mut dyn Host,
@@ -857,6 +857,22 @@ impl PowerShellEmulator {
             return Ok(value);
         }
         let normalized_method = method.to_ascii_lowercase();
+        if matches!(receiver, Value::Utf16String(_)) {
+            if normalized_method == "tostring" {
+                return Ok(receiver);
+            }
+            receiver = Value::String(receiver.as_string());
+            if let dotnet::DotNetDispatch::Handled(value) = self.eval_extended_instance_call(
+                receiver_expression,
+                &receiver,
+                method,
+                args,
+                host,
+                depth,
+            )? {
+                return Ok(value);
+            }
+        }
         match (&receiver, normalized_method.as_str()) {
             (Value::String(value), "replace") => dotnet::replace_string(value, args, host, depth),
             (
@@ -921,7 +937,6 @@ impl PowerShellEmulator {
             {
                 dotnet::webclient_upload(&normalized_method, args, host, depth)
             }
-            (Value::Utf16String(_), "tostring") => Ok(receiver),
             (_, "tostring") => Ok(Value::String(receiver.as_string())),
             _ => {
                 host.unsupported(

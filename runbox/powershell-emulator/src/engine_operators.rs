@@ -245,6 +245,39 @@ fn repeat_string(
     Ok(Value::String(output))
 }
 
+fn repeat_utf16_string(
+    units: &[u16],
+    count: i64,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let requested = usize::try_from(count).unwrap_or(usize::MAX);
+    let text_bytes = std::char::decode_utf16(units.iter().copied())
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
+        .sum::<usize>();
+    let by_bytes = if text_bytes == 0 {
+        host.limits().max_loop_iterations
+    } else {
+        host.limits().max_artifact_bytes / text_bytes
+    };
+    let accepted = requested
+        .min(host.limits().max_loop_iterations)
+        .min(by_bytes);
+    if accepted < requested {
+        host.emit(TraceEvent::new(
+            depth,
+            Engine::PowerShell,
+            EventKind::LimitReached,
+            "string repetition was truncated",
+        ));
+    }
+    crate::dotnet::string_from_utf16_units(
+        units.iter().copied().cycle().take(units.len() * accepted),
+        host,
+        depth,
+    )
+}
+
 fn repeat_array(
     values: &[Value],
     count: i64,
@@ -607,21 +640,6 @@ impl PowerShellEmulator {
                         depth,
                     )?
                 }
-                (Value::Utf16String(left), right) => {
-                    let right = right.as_string();
-                    crate::dotnet::string_from_utf16_units(
-                        left.iter().copied().chain(right.encode_utf16()),
-                        host,
-                        depth,
-                    )?
-                }
-                (Value::String(left), Value::Utf16String(right)) => {
-                    crate::dotnet::string_from_utf16_units(
-                        left.encode_utf16().chain(right.iter().copied()),
-                        host,
-                        depth,
-                    )?
-                }
                 (Value::Bytes(mut left), Value::Bytes(right)) => {
                     let size = left.len().saturating_add(right.len());
                     let reservation = host
@@ -681,6 +699,29 @@ impl PowerShellEmulator {
                     right.insert(0, left);
                     Value::Array(right)
                 }
+                (Value::Utf16String(left), right) => {
+                    let right = right.as_string();
+                    crate::dotnet::string_from_utf16_units(
+                        left.iter().copied().chain(right.encode_utf16()),
+                        host,
+                        depth,
+                    )?
+                }
+                (Value::Char(left), Value::Utf16String(right)) => {
+                    crate::dotnet::string_from_utf16_units(
+                        std::iter::once(left).chain(right.iter().copied()),
+                        host,
+                        depth,
+                    )?
+                }
+                (left, Value::Utf16String(right)) => {
+                    let left = left.as_string();
+                    crate::dotnet::string_from_utf16_units(
+                        left.encode_utf16().chain(right.iter().copied()),
+                        host,
+                        depth,
+                    )?
+                }
                 (left, right) => {
                     Value::String(format!("{}{}", left.as_string(), right.as_string()))
                 }
@@ -692,6 +733,11 @@ impl PowerShellEmulator {
                     if *count >= 0 =>
                 {
                     repeat_string(value, *count, host, depth)?
+                }
+                (Value::Utf16String(value), Value::Number(count) | Value::Int64(count))
+                    if *count >= 0 =>
+                {
+                    repeat_utf16_string(value, *count, host, depth)?
                 }
                 (
                     Value::Array(values) | Value::TypedArray { values, .. },

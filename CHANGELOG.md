@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Restore string methods, repetition and array concatenation for isolated surrogates.
+
 - Model Windows virtual symbolic links and directory junctions in the host API.
 
 - Move Windows Script COM tests into a dedicated module.

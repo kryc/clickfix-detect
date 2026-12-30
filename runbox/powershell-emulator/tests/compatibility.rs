@@ -1577,6 +1577,25 @@ fn substring_preserves_individual_utf16_surrogate_units() {
 }
 
 #[test]
+fn isolated_surrogate_strings_keep_existing_string_operations() {
+    let (stdout, host) = emulate(
+        "$h = '🦀'.Substring(0, 1); \
+         $h.ToUpper(); $h.Trim(); $h.Replace('a', 'b'); \
+         $h.Split('x'); $h.Contains('x'); $h.StartsWith('x'); $h.PadLeft(3); $h.Reverse(); \
+         ($h * 3).Length; [int](($h * 3)[1]); ($h + @(1, 2)).Count; \
+         ($null + $h + '🦀'.Substring(1, 1)) -eq '🦀'; \
+         ([char]55358 + '🦀'.Substring(1, 1)) -eq '🦀'",
+    );
+    assert_eq!(
+        stdout,
+        [
+            "�", "�", "�", "�", "False", "False", "  �", "�", "3", "55358", "3", "True", "True"
+        ]
+    );
+    assert_eq!(host.snapshot().unsupported_operations, 0);
+}
+
+#[test]
 fn supplementary_char_array_respects_accounted_memory() {
     let required = 2 * std::mem::size_of::<powershell_emulator::Value>() + "char[]".len();
     for (expression, limit, succeeds) in [
