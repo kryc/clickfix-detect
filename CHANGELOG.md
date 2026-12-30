@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account byte-property copies in PowerShell stream method snapshots.
 - Append split or invalid UTF-8 output without rescanning unfinished Bash lines.
 - Append complete UTF-8 chunks to unfinished Bash output lines incrementally.
 - Append ASCII to unfinished Bash output lines incrementally.

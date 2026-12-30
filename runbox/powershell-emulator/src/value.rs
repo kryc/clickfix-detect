@@ -1,3 +1,4 @@
+use emulator_core::memory::{MemoryBudget, MemoryReservation};
 use emulator_core::{VirtualReadLease, VirtualWriteLease};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -40,6 +41,38 @@ impl SharedStream {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .properties
             .clone()
+    }
+
+    pub(crate) fn snapshot_accounted(
+        &self,
+        budget: Option<&MemoryBudget>,
+    ) -> Result<(BTreeMap<String, Value>, Option<MemoryReservation>), ()> {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bytes = state.properties.values().try_fold(0usize, |total, value| {
+            total.checked_add(match value {
+                Value::Bytes(bytes) => bytes.len(),
+                _ => 0,
+            })
+        });
+        let reservation = budget
+            .map(|budget| budget.reserve(bytes.ok_or(())?).map_err(|_| ()))
+            .transpose()?;
+        let mut properties = BTreeMap::new();
+        for (name, value) in &state.properties {
+            let value = if let Value::Bytes(bytes) = value {
+                let mut copy = Vec::new();
+                copy.try_reserve_exact(bytes.len()).map_err(|_| ())?;
+                copy.extend_from_slice(bytes);
+                Value::Bytes(copy)
+            } else {
+                value.clone()
+            };
+            properties.insert(name.clone(), value);
+        }
+        Ok((properties, reservation))
     }
 
     pub(crate) fn property(&self, name: &str) -> Option<Value> {

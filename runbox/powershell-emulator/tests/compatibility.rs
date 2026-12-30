@@ -1456,6 +1456,62 @@ fn stream_reader_rejects_closed_and_write_only_streams() {
 }
 
 #[test]
+fn shared_stream_method_snapshots_respect_memory_budget() {
+    for operation in [
+        "$s.Seek(0, 0)",
+        "$s.SetLength(4)",
+        "$s.WriteByte(9)",
+        "$w = [IO.BinaryWriter]::new($s); $w.WriteByte(9)",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(3),
+            ..AnalysisLimits::default()
+        });
+        let mut emulator = PowerShellEmulator::new();
+        emulator
+            .emulate(
+                "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3))",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        let held = host.memory_budget().unwrap().reserve(1).unwrap();
+        assert!(matches!(
+            emulator.emulate(operation, &mut host, 0),
+            Err(PowerShellError::Host(HostError::MemoryLimit))
+        ));
+        assert_eq!(host.snapshot().limits_reached, 1, "{operation}");
+        assert_eq!(host.memory_budget().unwrap().used(), 1, "{operation}");
+        drop(held);
+        assert_eq!(
+            emulator
+                .emulate("[Convert]::ToBase64String($s.Data)", &mut host, 0)
+                .unwrap()
+                .stdout,
+            ["AQID"],
+            "{operation}"
+        );
+        emulator.emulate(operation, &mut host, 0).unwrap();
+        assert_eq!(host.memory_budget().unwrap().used(), 0, "{operation}");
+    }
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(3),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate(
+            "$s = [IO.MemoryStream]::new([byte[]](1, 2)); \
+             $s.Other = [byte[]](3, 4); $s.Seek(0, 0)",
+            &mut host,
+            0,
+        ),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn stream_reader_staging_respects_memory_budget() {
     for (bytes, limit, expected) in [
         ("65, 66, 67", 2, None),

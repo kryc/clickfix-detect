@@ -50,6 +50,9 @@ temporary allocations are not yet accounted.
 PowerShell string substring, insert and remove operations account for their
 UTF-8 result allocations against the shared memory budget without staging a
 UTF-16 buffer. `Substring`, `Insert` and `Remove` reject invalid UTF-16 ranges.
+Stream method dispatch and nested BinaryWriter snapshots account their
+top-level byte-property copies; retained stream values and other allocations
+are not yet comprehensively accounted.
 Floating-point indices use PowerShell's nearest-even integer conversion.
 Padding validates widths and UTF-16 character arguments.
 `Insert` converts a PowerShell `$null` string argument to an empty string.

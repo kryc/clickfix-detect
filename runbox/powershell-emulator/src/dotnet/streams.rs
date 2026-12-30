@@ -1,4 +1,5 @@
 use super::{map_type, stream_data, Engine, Host, PowerShellEmulator, PowerShellError, Value};
+use emulator_core::memory::MemoryReservation;
 use emulator_core::{HostError, VirtualWriteLease};
 use std::collections::BTreeMap;
 
@@ -11,9 +12,33 @@ fn stream_memory_error(host: &mut dyn Host, depth: usize) -> PowerShellError {
     host.record_resource_limit(
         Engine::PowerShell,
         depth,
-        "stream read memory limit reached",
+        "stream staging memory limit reached",
     );
     HostError::MemoryLimit.into()
+}
+
+fn accounted_stream_snapshot(
+    stream: &crate::SharedStream,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(BTreeMap<String, Value>, Option<MemoryReservation>), PowerShellError> {
+    stream
+        .snapshot_accounted(host.memory_budget())
+        .map_err(|()| stream_memory_error(host, depth))
+}
+
+fn accounted_receiver_snapshot(
+    receiver: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(Option<Value>, Option<MemoryReservation>), PowerShellError> {
+    match receiver {
+        Value::Stream(stream) => {
+            let (snapshot, reservation) = accounted_stream_snapshot(stream, host, depth)?;
+            Ok((Some(Value::Map(snapshot)), reservation))
+        }
+        _ => Ok((None, None)),
+    }
 }
 
 fn lossy_utf8_length(mut bytes: &[u8]) -> Option<usize> {
@@ -276,20 +301,6 @@ fn check_append_position(value: &Value, position: i64) -> Result<(), PowerShellE
     Ok(())
 }
 
-fn write_target<'a>(
-    receiver: &'a Value,
-    values: &'a BTreeMap<String, Value>,
-) -> (&'a Value, Option<BTreeMap<String, Value>>) {
-    match values.get("Stream") {
-        Some(value @ Value::Stream(stream))
-            if map_type(values).is_some_and(|name| name.eq_ignore_ascii_case("BinaryWriter")) =>
-        {
-            (value, Some(stream.snapshot()))
-        }
-        _ => (receiver, None),
-    }
-}
-
 fn write_instance_stream<'a>(
     receiver: &'a Value,
     values: &'a BTreeMap<String, Value>,
@@ -298,7 +309,15 @@ fn write_instance_stream<'a>(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<(&'a Value, Value, i64), PowerShellError> {
-    let (target, snapshot) = write_target(receiver, values);
+    let (target, snapshot, _reservation) = match values.get("Stream") {
+        Some(value @ Value::Stream(stream))
+            if map_type(values).is_some_and(|name| name.eq_ignore_ascii_case("BinaryWriter")) =>
+        {
+            let (snapshot, reservation) = accounted_stream_snapshot(stream, host, depth)?;
+            (value, Some(snapshot), reservation)
+        }
+        _ => (receiver, None, None),
+    };
     let values = snapshot.as_ref().unwrap_or(values);
     check_stream_open(target)?;
     check_stream_writable(target)?;
@@ -641,10 +660,7 @@ impl PowerShellEmulator {
         {
             return Ok(Some(value));
         }
-        let snapshot = match receiver {
-            Value::Stream(stream) => Some(Value::Map(stream.snapshot())),
-            _ => None,
-        };
+        let (snapshot, _reservation) = accounted_receiver_snapshot(receiver, host, depth)?;
         let effective = snapshot.as_ref().unwrap_or(receiver);
         let value = match (effective, method) {
             (Value::Map(values), "write" | "writebyte")
