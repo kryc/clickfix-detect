@@ -9,6 +9,20 @@ use super::{
 mod for_loop;
 mod pipeline;
 
+fn literal_redirected_call(document: &ParsedDocument, command: &Command) -> bool {
+    if command.group.is_some()
+        || command.redirections.is_empty()
+        || command
+            .redirections
+            .iter()
+            .any(|redirection| redirection.stream == syntax::Stream::Stdin)
+    {
+        return false;
+    }
+    let raw = render_core(document, command);
+    !raw.contains(['%', '!']) && plain_batch_call(&ParsedDocument::parse(&raw)).is_some()
+}
+
 struct ExpandedIfCall<'a> {
     source_document: &'a ParsedDocument,
     source_command: &'a Command,
@@ -364,20 +378,10 @@ impl CmdEmulator {
             return Ok(BatchCallStart::NotHandled);
         };
         let command = &part.command;
-        if part.operator != ChainOperator::Always
-            || command.group.is_some()
-            || command.redirections.is_empty()
-            || command
-                .redirections
-                .iter()
-                .any(|redirection| redirection.stream == syntax::Stream::Stdin)
-        {
+        if part.operator != ChainOperator::Always || !literal_redirected_call(document, command) {
             return Ok(BatchCallStart::NotHandled);
         }
         let raw = render_core(document, command);
-        if raw.contains(['%', '!']) {
-            return Ok(BatchCallStart::NotHandled);
-        }
         let call_document = ParsedDocument::parse(&raw);
         let Some((candidate, _)) = plain_batch_call(&call_document) else {
             return Ok(BatchCallStart::NotHandled);

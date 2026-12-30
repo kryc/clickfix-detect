@@ -247,6 +247,170 @@ fn deeply_nested_redirected_calls_use_bounded_native_stack() {
 }
 
 #[test]
+fn for_literal_call_with_static_redirect_preserves_fallback_trace_without_native_recursion() {
+    use emulator_core::EventKind::{Command, FileWrite, Output};
+
+    let script = "for %%A in (one two) do call :body > C:\\fixed.txt\n\
+                  goto :eof\n\
+                  :body\n\
+                  echo message\n\
+                  echo failure 1>&2\n\
+                  exit /b\n";
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    let output = CmdEmulator::new()
+        .emulate_batch(script, &mut host, 0)
+        .unwrap();
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, ["failure", "failure"]);
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(
+        host.virtual_file(r"C:\fixed.txt"),
+        Some(&b"message\r\n"[..])
+    );
+    let snapshot = host.snapshot();
+    let events = snapshot
+        .trace
+        .iter()
+        .map(|event| {
+            (
+                event.depth,
+                event.kind,
+                event
+                    .data
+                    .get("command")
+                    .map_or(event.message.as_str(), String::as_str),
+                event.data.get("stream").map(String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (
+                0,
+                Command,
+                r"for %A in (one two) do call :body > C:\fixed.txt",
+                None
+            ),
+            (1, Command, "call :body", None),
+            (1, Command, "echo message", None),
+            (1, Output, "message", Some("stdout")),
+            (1, Command, "echo failure", None),
+            (1, Output, "failure", Some("stderr")),
+            (1, Command, "exit /b", None),
+            (1, FileWrite, r"wrote virtual file c:\fixed.txt", None),
+            (1, Output, "failure", Some("stderr")),
+            (1, Command, "call :body", None),
+            (1, Command, "echo message", None),
+            (1, Output, "message", Some("stdout")),
+            (1, Command, "echo failure", None),
+            (1, Output, "failure", Some("stderr")),
+            (1, Command, "exit /b", None),
+            (1, FileWrite, r"wrote virtual file c:\fixed.txt", None),
+            (1, Output, "failure", Some("stderr")),
+            (0, Output, "failure", Some("stderr")),
+            (0, Output, "failure", Some("stderr")),
+            (0, Output, "failure", Some("stderr")),
+            (0, Output, "failure", Some("stderr")),
+            (0, Command, "goto :eof", None),
+        ]
+    );
+}
+
+#[test]
+fn for_literal_call_with_dynamic_redirect_keeps_fallback_routing() {
+    let mut host = host();
+    let output = CmdEmulator::new()
+        .emulate_batch(
+            "for %%A in (one two) do call :body > C:\\%%A.txt 2>&1\n\
+             goto :eof\n\
+             :body\n\
+             echo message\n\
+             echo failure 1>&2\n\
+             exit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.stdout, ["failure", "failure"]);
+    assert!(output.stderr.is_empty());
+    assert_eq!(host.virtual_file(r"C:\one.txt"), Some(&b"message\r\n"[..]));
+    assert_eq!(host.virtual_file(r"C:\two.txt"), Some(&b"message\r\n"[..]));
+}
+
+#[test]
+fn for_literal_call_with_static_stderr_append_preserves_output_and_status() {
+    for trace_limit in [0, 1000] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_cmd_native_call_depth: 0,
+            max_trace_events: trace_limit,
+            ..AnalysisLimits::default()
+        });
+        let output = CmdEmulator::new()
+            .emulate_batch(
+                "for %%A in (one two) do call :body 2>> C:\\err.txt\n\
+                 goto :eof\n\
+                 :body\n\
+                 echo message\n\
+                 echo failure 1>&2\n\
+                 exit /b 7\n",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(output.stdout, ["message", "message"]);
+        assert!(output.stderr.is_empty());
+        assert_eq!(output.exit_code, 0);
+        assert_eq!(
+            host.virtual_file(r"C:\err.txt"),
+            Some(&b"failure\r\nfailure\r\n"[..])
+        );
+    }
+}
+
+#[test]
+fn for_literal_call_with_static_redirect_restores_state_after_write_error() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\locked.txt", b"original")
+        .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\locked.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = CmdEmulator::new();
+    assert!(matches!(
+        emulator.emulate_batch(
+            "for %%A in (one two) do call :body > C:\\locked.txt\n\
+             goto :eof\n\
+             :body\n\
+             echo changed\n\
+             exit /b\n",
+            &mut host,
+            0,
+        ),
+        Err(CmdError::Host(HostError::AccessDenied))
+    ));
+    assert_eq!(host.virtual_file(r"C:\locked.txt"), Some(&b"original"[..]));
+    assert_eq!(
+        emulator
+            .emulate_batch("echo recovered", &mut host, 0)
+            .unwrap()
+            .stdout,
+        ["recovered"]
+    );
+}
+
+#[test]
 fn iterative_for_calls_preserve_outer_output_trace() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_cmd_native_call_depth: 0,

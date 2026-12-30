@@ -1,7 +1,7 @@
 use super::{
-    ast, batch_call_candidate, render_core, syntax, BatchCallStart, BatchForContinuation,
-    BatchResume, CmdEmulator, CmdError, CommandKind, CommandOutput, Engine, EventKind, Host,
-    ParsedDocument, PendingBatchCall, Program, TraceEvent,
+    ast, batch_call_candidate, literal_redirected_call, render_core, syntax, BatchCallStart,
+    BatchForContinuation, BatchResume, CmdEmulator, CmdError, CommandKind, CommandOutput, Engine,
+    EventKind, Host, ParsedDocument, PendingBatchCall, Program, TraceEvent,
 };
 
 fn for_trace_command(raw: String, variable: char, active: bool) -> (String, usize) {
@@ -48,16 +48,28 @@ impl CmdEmulator {
         let CommandKind::For(statement) = &part.command.kind else {
             return Ok(BatchCallStart::NotHandled);
         };
-        if !Self::program_contains_batch_call(document, &statement.body) {
-            return Ok(BatchCallStart::NotHandled);
-        }
-
+        let static_redirected_call = match statement.body.parts.as_slice() {
+            [part] if literal_redirected_call(document, &part.command) => {
+                match part.command.redirections.as_slice() {
+                    [redirection] if redirection.merge_to.is_none() => redirection
+                        .target
+                        .is_some_and(|target| !document.text(target).contains(['%', '!'])),
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
         let variable = statement.variable;
         let (command, trace_layers) = for_trace_command(
             render_core(document, &part.command),
             variable,
             self.loop_variables.contains_key(&variable),
         );
+        if !(Self::program_contains_batch_call(document, &statement.body)
+            || static_redirected_call && trace_layers != 0)
+        {
+            return Ok(BatchCallStart::NotHandled);
+        }
         let stdout_start = result.stdout.len();
         let stderr_start = result.stderr.len();
         host.consume_step(Engine::Cmd, depth, "executing cmd command")?;

@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn for_literal_calls_with_static_redirects_preserve_runbox_output_at_trace_caps() {
+    for trace_limit in [0, 1, 1000] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_cmd_native_call_depth: 0,
+            max_trace_events: trace_limit,
+            ..AnalysisLimits::default()
+        });
+        let output = cmd_emulator::CmdEmulator::new()
+            .emulate_batch(
+                "for %%A in (one two) do call :body >> C:\\out.txt\n\
+                 goto :eof\n\
+                 :body\n\
+                 echo message\n\
+                 echo failure 1>&2\n\
+                 exit /b\n",
+                &mut runbox,
+                0,
+            )
+            .unwrap();
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, ["failure", "failure"]);
+        assert_eq!(
+            runbox.host.virtual_file(r"C:\out.txt"),
+            Some(&b"message\r\nmessage\r\n"[..])
+        );
+    }
+}
+
+#[test]
 fn piped_batch_label_calls_preserve_streams_and_status() {
     for prefix in ["", "echo before & "] {
         for (needle, suffix, expected) in [
