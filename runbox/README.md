@@ -85,8 +85,13 @@ spawned during nested synchronous execution. Dispatch or hand off remaining
 queued children before starting another Runbox submission.
 `Host::spawn_task` can launch cooperative children within an outermost Runbox
 execution, preserving process parentage and sharing the execution budget.
-The Bash scheduler still executes pipeline stages sequentially; these pipe
-endpoints do not yet provide cooperative pipeline streaming.
+The Bash scheduler can stream a producer group of supported, unshadowed simple
+builtins into an unshadowed `cat > path` or `cat >> path` through a bounded
+byte pipe. The destination must be one unquoted literal path and `cat` must
+have no arguments or other redirections. These stages are interleaved within
+the Bash process, not registered as separate child processes. Each producer
+command still buffers its own output. Other Bash pipeline forms remain
+sequential and buffered.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory

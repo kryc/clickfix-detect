@@ -258,9 +258,11 @@ impl Runbox {
     /// standalone brace groups, subshell groups, loops, `if`/`case`
     /// statements, and literal function calls without output redirection.
     /// Output-redirected groups containing only supported literal, unshadowed
-    /// builtins also yield and write incrementally. Pipeline
-    /// stages execute sequentially with buffered output and can yield within
-    /// supported compounds. Other process models run synchronously.
+    /// builtins also yield and write incrementally. A supported simple
+    /// producer group piped to a literal `cat > path` or `cat >> path`
+    /// streams within the Bash process. Other pipeline stages execute
+    /// sequentially with buffered output. Other process models run
+    /// synchronously.
     /// Newly queued processes alternate with suspended processes.
     ///
     /// # Errors

@@ -377,6 +377,11 @@ impl BashExecution {
     }
 
     pub(super) fn step_group(&mut self, host: &mut dyn Host) -> Result<bool, BashError> {
+        if self.group.as_ref().is_some_and(|group| {
+            matches!(&group.repetition, Some(Repetition::Pipeline(pipeline)) if pipeline.stream.is_some())
+        }) {
+            return self.step_streamed_pipeline(host);
+        }
         let group = self.group.as_mut().expect("group is active");
         let result = group.execution.step(host);
         let background = group.execution.take_background();

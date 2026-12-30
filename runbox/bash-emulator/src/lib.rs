@@ -206,6 +206,24 @@ struct PipelineContinuation {
     creation_umask: Option<u16>,
     stderr: CommandOutput,
     stage: usize,
+    stream: Option<PipelineStream>,
+}
+
+#[derive(Debug)]
+struct PipelineStream {
+    reader: emulator_core::pipe::PipeReader,
+    writer: emulator_core::pipe::PipeWriter,
+    sink: PipelineSink,
+    pending: Option<InputStream>,
+    causes: Vec<CausalEntity>,
+    all_causes: Vec<CausalEntity>,
+    producer_finished: bool,
+}
+
+#[derive(Debug)]
+enum PipelineSink {
+    Redirected(OutputRedirections),
+    Failed(CommandOutput),
 }
 
 #[derive(Debug)]
@@ -372,10 +390,11 @@ impl BashExecution {
     /// groups, loops, `if`/`case` statements, and literal function calls
     /// without output redirection can yield within their bodies. Output-
     /// redirected groups containing only supported literal, unshadowed
-    /// builtins also yield and write incrementally. Multi-stage
-    /// pipelines execute sequentially with buffered output and can yield
-    /// between stages. Simple commands and other compound commands remain
-    /// synchronous.
+    /// builtins also yield and write incrementally. A supported simple
+    /// producer group piped to a literal `cat > path` or `cat >> path`
+    /// streams through a bounded pipe within this execution. Other pipelines
+    /// execute sequentially with buffered output. Individual simple commands
+    /// and other compound commands remain synchronous.
     ///
     /// # Errors
     ///
@@ -441,7 +460,7 @@ impl BashExecution {
             }
             if self.cooperative_background && item.pipeline.commands.len() > 1 {
                 let pipeline = item.pipeline.clone();
-                self.start_cooperative_pipeline(pipeline, host);
+                self.start_cooperative_pipeline(pipeline, host)?;
                 if !self.step_started_control(host)? {
                     return Ok(None);
                 }
@@ -560,8 +579,14 @@ impl BashExecution {
     /// Abandon execution and close any redirections held across a suspension.
     pub fn cancel(mut self, host: &mut dyn Host) {
         if let Some(mut group) = self.group.take() {
-            if let Some(Repetition::OutputGroup(output)) = group.repetition.take() {
-                output.redirections.close(host);
+            match group.repetition.take() {
+                Some(Repetition::OutputGroup(output)) => output.redirections.close(host),
+                Some(Repetition::Pipeline(pipeline)) => {
+                    if let Some(stream) = pipeline.stream {
+                        stream.close(host);
+                    }
+                }
+                _ => {}
             }
             group.execution.cancel(host);
         }
