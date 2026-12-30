@@ -1,6 +1,7 @@
 mod ast;
 mod builtins;
 mod compound;
+mod execution_for;
 mod execution_group;
 mod execution_wait;
 mod expansion;
@@ -22,6 +23,7 @@ use emulator_core::{
 use parser::ParsedDocument;
 use runtime::{BashFunction, FlowControl, Runtime};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use stream::{bytes_to_lines, lines_to_bytes, InputStream};
 use thiserror::Error;
 
@@ -104,6 +106,16 @@ struct ActiveGroup {
     execution: Box<BashExecution>,
     negated: bool,
     subshell: bool,
+    repetition: Option<ForRepetition>,
+}
+
+#[derive(Debug)]
+struct ForRepetition {
+    name: String,
+    remaining: std::vec::IntoIter<String>,
+    body: Arc<Program>,
+    iterations: usize,
+    output: CommandOutput,
 }
 
 #[derive(Debug)]
@@ -288,9 +300,10 @@ impl BashExecution {
 
     /// Run at most one pipeline, returning a result when complete.
     ///
-    /// With cooperative background enabled, unredirected standalone brace and
-    /// subshell groups can yield within their bodies. Other compound commands and
-    /// individual pipeline stages still run to completion.
+    /// With cooperative background enabled, unredirected standalone brace
+    /// groups, subshell groups, and ordinary `for` loops can yield within their
+    /// bodies. Other compound commands and individual pipeline stages still
+    /// run to completion.
     ///
     /// # Errors
     ///
@@ -305,18 +318,8 @@ impl BashExecution {
         if !self.resume_group(host)? {
             return Ok(None);
         }
-        if self.waiting.is_some() {
-            if let Err(error) = host.check_analysis_limit() {
-                self.close_wait_redirections(host);
-                self.failed = true;
-                return Err(error.into());
-            }
-            if !self.poll_wait_checked(host)? {
-                return Ok(None);
-            }
-            if self.next_item < self.document.program().items.len() {
-                return Ok(None);
-            }
+        if !self.resume_wait(host)? {
+            return Ok(None);
         }
         while let Some(item) = self.document.program().items.get(self.next_item) {
             if !matches!(self.emulator.runtime.flow, FlowControl::None) {
@@ -355,6 +358,17 @@ impl BashExecution {
                 }
                 break;
             }
+            if let Some((name, words, body, negated)) = self.cooperative_for(item) {
+                if self.start_for(name, &words, body, negated, host)? && !self.step_group(host)? {
+                    return Ok(None);
+                }
+                if self.next_item < self.document.program().items.len()
+                    && matches!(self.emulator.runtime.flow, FlowControl::None)
+                {
+                    return Ok(None);
+                }
+                break;
+            }
             if let Some(command) = self.cooperative_wait_command(&item.pipeline) {
                 if let Err(error) = self.start_wait(&command, host) {
                     self.failed = true;
@@ -367,7 +381,7 @@ impl BashExecution {
                 }
                 break;
             }
-            let mut output = match self.emulator.execute_pipeline(
+            let output = match self.emulator.execute_pipeline(
                 &self.document,
                 &item.pipeline,
                 host,
@@ -379,13 +393,7 @@ impl BashExecution {
                     return Err(error);
                 }
             };
-            self.aggregate.append_stdout(&mut output);
-            self.aggregate.append_stderr(&mut output);
-            self.aggregate.causes.append(&mut output.causes);
-            self.aggregate.causes.sort();
-            self.aggregate.causes.dedup();
-            self.aggregate.code = output.code;
-            self.emulator.runtime.last_status = output.code;
+            self.accept_output(output);
             if self.next_item < self.document.program().items.len()
                 && matches!(self.emulator.runtime.flow, FlowControl::None)
             {
@@ -420,6 +428,16 @@ impl BashExecution {
             stderr_bytes: self.aggregate.raw_stderr.clone(),
             stdin_consumed: self.stdin_before.saturating_sub(stdin_after),
         }
+    }
+
+    fn accept_output(&mut self, mut output: CommandOutput) {
+        self.aggregate.append_stdout(&mut output);
+        self.aggregate.append_stderr(&mut output);
+        self.aggregate.causes.append(&mut output.causes);
+        self.aggregate.causes.sort();
+        self.aggregate.causes.dedup();
+        self.aggregate.code = output.code;
+        self.emulator.runtime.last_status = output.code;
     }
 
     fn background_list_end(&self) -> Option<usize> {

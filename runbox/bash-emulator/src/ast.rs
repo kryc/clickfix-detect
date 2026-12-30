@@ -41,7 +41,7 @@ pub(crate) enum Command {
     For {
         name: String,
         words: Vec<Word>,
-        body: Program,
+        body: Arc<Program>,
     },
     ForArithmetic {
         initializer: String,

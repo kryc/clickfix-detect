@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Cooperatively schedule ordinary Bash `for` loop iterations.
 - Cooperatively schedule standalone Bash subshell groups with isolated state.
 - Cooperatively schedule negated Bash brace groups while preserving status.
 - Cooperatively schedule pipelines inside standalone Bash brace groups.

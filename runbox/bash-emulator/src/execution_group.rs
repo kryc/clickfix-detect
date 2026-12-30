@@ -1,6 +1,6 @@
 use super::{
-    ActiveGroup, BashError, BashExecution, Command, CommandOutput, Engine, FlowControl, Host,
-    ListItem, Program,
+    ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
+    FlowControl, Host, ListItem, Program,
 };
 use std::sync::Arc;
 
@@ -44,6 +44,16 @@ impl BashExecution {
         } else {
             std::mem::take(&mut self.emulator)
         };
+        self.group = Some(ActiveGroup {
+            execution: Box::new(self.group_execution(emulator, body)),
+            negated,
+            subshell,
+            repetition: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn group_execution(&self, emulator: BashEmulator, body: Arc<Program>) -> Self {
         let stdin_before = emulator
             .stdin
             .as_ref()
@@ -52,28 +62,23 @@ impl BashExecution {
             code: emulator.runtime.last_status,
             ..CommandOutput::default()
         };
-        self.group = Some(ActiveGroup {
-            execution: Box::new(Self {
-                emulator,
-                document: self.document.with_shared_program(body),
-                next_item: 0,
-                aggregate,
-                stdin_before,
-                depth: self.depth.saturating_add(1),
-                result: None,
-                failed: false,
-                cooperative_background: self.cooperative_background,
-                background: Vec::new(),
-                group: None,
-                waiting: None,
-                wait_variable: None,
-                wait_input: None,
-                wait_redirections: None,
-            }),
-            negated,
-            subshell,
-        });
-        Ok(())
+        Self {
+            emulator,
+            document: self.document.with_shared_program(body),
+            next_item: 0,
+            aggregate,
+            stdin_before,
+            depth: self.depth.saturating_add(1),
+            result: None,
+            failed: false,
+            cooperative_background: self.cooperative_background,
+            background: Vec::new(),
+            group: None,
+            waiting: None,
+            wait_variable: None,
+            wait_input: None,
+            wait_redirections: None,
+        }
     }
 
     pub(super) fn step_group(&mut self, host: &mut dyn Host) -> Result<bool, BashError> {
@@ -93,6 +98,14 @@ impl BashExecution {
             return Ok(false);
         }
         let active = self.group.take().expect("group is active");
+        if active.repetition.is_some() {
+            return self.finish_for_iteration(active, host);
+        }
+        self.finish_group(active);
+        Ok(true)
+    }
+
+    pub(super) fn finish_group(&mut self, active: ActiveGroup) {
         let group = *active.execution;
         if active.subshell {
             self.emulator.stdin = group.emulator.stdin;
@@ -103,13 +116,6 @@ impl BashExecution {
         if active.negated {
             output.code = i32::from(output.code == 0);
         }
-        self.aggregate.append_stdout(&mut output);
-        self.aggregate.append_stderr(&mut output);
-        self.aggregate.causes.append(&mut output.causes);
-        self.aggregate.causes.sort();
-        self.aggregate.causes.dedup();
-        self.aggregate.code = output.code;
-        self.emulator.runtime.last_status = output.code;
-        Ok(true)
+        self.accept_output(output);
     }
 }

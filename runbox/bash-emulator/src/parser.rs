@@ -443,7 +443,11 @@ impl<'a> Parser<'a> {
         self.consume_keyword("do");
         let body = self.parse_program_until(&["done"]);
         self.consume_keyword("done");
-        Command::For { name, words, body }
+        Command::For {
+            name,
+            words,
+            body: Arc::new(body),
+        }
     }
 
     fn parse_while(&mut self) -> Command {

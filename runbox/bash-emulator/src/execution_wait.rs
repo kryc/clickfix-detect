@@ -5,6 +5,18 @@ use super::{
 };
 
 impl BashExecution {
+    pub(super) fn resume_wait(&mut self, host: &mut dyn Host) -> Result<bool, BashError> {
+        if self.waiting.is_none() {
+            return Ok(true);
+        }
+        if let Err(error) = host.check_analysis_limit() {
+            self.close_wait_redirections(host);
+            self.failed = true;
+            return Err(error.into());
+        }
+        Ok(self.poll_wait_checked(host)? && self.next_item >= self.document.program().items.len())
+    }
+
     pub(super) fn cooperative_wait_command(&self, pipeline: &Pipeline) -> Option<SimpleCommand> {
         if !self.cooperative_background
             || pipeline.negated
