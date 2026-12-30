@@ -4333,6 +4333,20 @@ fn case_sensitive_literal_split_preserves_utf16_units() {
 }
 
 #[test]
+fn case_insensitive_literal_split_preserves_utf16_units_and_unicode_folding() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $s = $h + '\u{212a}' + $l; \
+         $parts = $s -split 'k'; ($parts[0] + $parts[1]) -eq '🦀'; \
+         $parts = ($h + 'ſ' + $l) -isplit 'S'; ($parts[0] + $parts[1]) -eq '🦀'; \
+         $parts = ($h + 'É' + $l) -split 'é'; ($parts[0] + $parts[1]) -eq '🦀'; \
+         $parts = ($h + 'K' + $l + 'k') -split 'k'; $parts.Length; $parts[2] -eq ''; \
+         $parts = ($h + 'K' + $l) -split '�'; $parts.Length; $parts[1] -eq 'K'",
+    );
+    assert_eq!(stdout, ["True", "True", "True", "3", "True", "3", "True"]);
+}
+
+#[test]
 fn case_sensitive_unicode_literal_split_preserves_utf16_units() {
     let (stdout, _) = emulate(
         "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \

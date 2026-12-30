@@ -503,6 +503,15 @@ pub(crate) fn split_literal_utf16(
     }
 }
 
+pub(crate) fn split_case_insensitive_literal_utf16(
+    units: &[u16],
+    regex: &regex::Regex,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    split::split_case_insensitive_literal(units, regex, host, depth)
+}
+
 fn string_array<'a>(
     parts: &(impl Iterator<Item = &'a str> + Clone),
     type_name: &str,

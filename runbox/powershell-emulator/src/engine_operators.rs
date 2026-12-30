@@ -605,6 +605,24 @@ impl PowerShellEmulator {
                         return crate::dotnet::split_literal_utf16(units, &right, host, depth);
                     }
                 }
+                if let Some(units) = units {
+                    if normalized != "-csplit"
+                        && !pattern.is_empty()
+                        && pattern.chars().all(|character| {
+                            character != char::REPLACEMENT_CHARACTER
+                                && !".^$|?*+()[]{}\\".contains(character)
+                        })
+                    {
+                        if let Ok(regex) = regex::RegexBuilder::new(&pattern)
+                            .case_insensitive(true)
+                            .build()
+                        {
+                            return crate::dotnet::split_case_insensitive_literal_utf16(
+                                units, &regex, host, depth,
+                            );
+                        }
+                    }
+                }
                 let mut builder = regex::RegexBuilder::new(&pattern);
                 builder.case_insensitive(normalized != "-csplit");
                 let text = left.as_string();

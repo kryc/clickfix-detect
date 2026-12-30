@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve isolated UTF-16 units when case-insensitive literal splitting uses Unicode case folding.
+
 - Stream supported Bash pipelines into cat with repeated stdin operands.
 
 - Preserve isolated UTF-16 units in non-letter literal replacements.

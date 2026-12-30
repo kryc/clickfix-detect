@@ -123,9 +123,9 @@ The `-f` formatting operator uses the same limits for each replacement result;
 conversion of non-string format values is not yet comprehensively accounted.
 The `-split` operator accounts for its result array and string contents; its
 input conversion and regex allocations are not yet comprehensively accounted.
-With an ASCII non-letter literal separator, `-split` also preserves isolated
-UTF-16 units; `-csplit` supports Unicode literals too. Other regex separator
-forms still use the lossy text fallback.
+Literal `-split` separators preserve isolated UTF-16 units with Unicode case
+folding, except those containing U+FFFD; `-csplit` supports Unicode literals.
+Other regex separator forms still use the lossy text fallback.
 The `-replace` operator accounts for literal and capture-reference replacement
 results, including invalid-regex fallback; regex and input-conversion allocations
 are not yet comprehensively accounted. Literal `-creplace` patterns, and ASCII

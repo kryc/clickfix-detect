@@ -14,7 +14,42 @@ enum Separators<'a> {
         &'a [u16],
     ),
     String(Utf16Matches<'a>),
+    Folded(FoldedMatches<'a>),
     Empty,
+}
+
+#[derive(Clone)]
+struct FoldedMatches<'a> {
+    regex: &'a regex::Regex,
+    text: &'a str,
+    units: std::char::DecodeUtf16<std::iter::Copied<std::slice::Iter<'a, u16>>>,
+    byte_position: usize,
+    unit_position: usize,
+}
+
+impl FoldedMatches<'_> {
+    fn advance_to(&mut self, position: usize) -> usize {
+        while self.byte_position < position {
+            let decoded = self.units.next().expect("match is within input");
+            let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+            self.byte_position += character.len_utf8();
+            self.unit_position += character.len_utf16();
+        }
+        debug_assert_eq!(self.byte_position, position);
+        self.unit_position
+    }
+}
+
+impl Iterator for FoldedMatches<'_> {
+    type Item = (usize, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let found = self.regex.find_at(self.text, self.byte_position)?;
+        let (start, end) = (found.start(), found.end());
+        let start = self.advance_to(start);
+        let end = self.advance_to(end);
+        Some((start, end - start))
+    }
 }
 
 impl Iterator for Separators<'_> {
@@ -29,8 +64,64 @@ impl Iterator for Separators<'_> {
                 .find(|(_, unit)| chars.binary_search(unit).is_ok())
                 .map(|(i, _)| (i, 1)),
             Self::String(matches) => matches.next().map(|index| (index, matches.needle.len())),
+            Self::Folded(matches) => matches.next(),
             Self::Empty => None,
         }
+    }
+}
+
+pub(super) fn split_case_insensitive_literal(
+    units: &[u16],
+    regex: &regex::Regex,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string split staging memory limit reached",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let size = std::char::decode_utf16(units.iter().copied())
+        .try_fold(0usize, |size, unit| {
+            size.checked_add(unit.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
+        })
+        .ok_or_else(|| error(host))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(size))
+        .transpose()
+        .map_err(|_| error(host))?;
+    let mut text = String::new();
+    text.try_reserve_exact(size).map_err(|_| error(host))?;
+    if let Some(reservation) = &mut reservation {
+        reservation
+            .grow(text.capacity() - size)
+            .map_err(|_| error(host))?;
+    }
+    text.extend(
+        std::char::decode_utf16(units.iter().copied())
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER)),
+    );
+    let matches = FoldedMatches {
+        regex,
+        text: &text,
+        units: std::char::decode_utf16(units.iter().copied()),
+        byte_position: 0,
+        unit_position: 0,
+    };
+    match parts_array(
+        units,
+        Separators::Folded(matches),
+        usize::MAX,
+        0,
+        host,
+        depth,
+    )? {
+        Value::TypedArray { values, .. } => Ok(Value::Array(values)),
+        _ => unreachable!("UTF-16 split returns a typed array"),
     }
 }
 
@@ -441,5 +532,84 @@ mod tests {
             }
             assert_eq!(host.memory_budget().unwrap().used(), 0);
         }
+    }
+
+    #[test]
+    fn folded_split_matches_regex_boundaries_across_utf16_units() {
+        let alphabet = [
+            0xd83e, 0xdd80, 0x212a, 0x017f, 0xe9, 0xc9, 0x20, 0x61, 0x6b, 0x4b, 0x73,
+        ];
+        let mut state = 17u32;
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        for pattern in ["k", "ks", "s", "é", "a", "\u{212a}"] {
+            let regex = regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .unwrap();
+            for _ in 0..300 {
+                let mut units = Vec::new();
+                for _ in 0..16 {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    units.push(alphabet[(state as usize) % alphabet.len()]);
+                }
+                let text = String::from_utf16_lossy(&units);
+                let mut positions = vec![(0, 0)];
+                let (mut bytes, mut offset) = (0, 0);
+                for character in std::char::decode_utf16(units.iter().copied()) {
+                    let character = character.unwrap_or(char::REPLACEMENT_CHARACTER);
+                    bytes += character.len_utf8();
+                    offset += character.len_utf16();
+                    positions.push((bytes, offset));
+                }
+                let mut start = 0;
+                let mut expected = Vec::new();
+                for found in regex.find_iter(&text) {
+                    let from = positions
+                        .iter()
+                        .find(|entry| entry.0 == found.start())
+                        .unwrap()
+                        .1;
+                    let to = positions
+                        .iter()
+                        .find(|entry| entry.0 == found.end())
+                        .unwrap()
+                        .1;
+                    expected.push(&units[start..from]);
+                    start = to;
+                }
+                expected.push(&units[start..]);
+                let expected = expected
+                    .into_iter()
+                    .map(|part| {
+                        std::char::decode_utf16(part.iter().copied())
+                            .collect::<Result<String, _>>()
+                            .map_or_else(|_| Value::Utf16String(part.to_vec()), Value::String)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    split_case_insensitive_literal(&units, &regex, &mut host, 0).unwrap(),
+                    Value::Array(expected),
+                    "{pattern:?} {units:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn folded_split_accounts_staged_text_and_releases_it_on_failure() {
+        let regex = regex::RegexBuilder::new("k")
+            .case_insensitive(true)
+            .build()
+            .unwrap();
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(0),
+            ..AnalysisLimits::default()
+        });
+        assert!(matches!(
+            split_case_insensitive_literal(&[0xd83e, 0x4b, 0xdd80], &regex, &mut host, 0),
+            Err(PowerShellError::Host(HostError::MemoryLimit))
+        ));
+        assert!(host.snapshot().limits_reached > 0);
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
     }
 }
