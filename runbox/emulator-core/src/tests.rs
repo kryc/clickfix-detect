@@ -1141,6 +1141,54 @@ fn default_process_requests_remain_deferred() {
 }
 
 #[test]
+fn process_handoffs_preserve_queued_launch_environments() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.set_environment("TEST", "host");
+    let parent = host.register_entry_process("parent", "parent").unwrap();
+    assert!(host.begin_process(parent));
+    let intent = ProcessIntent {
+        program: "child".into(),
+        args: Vec::new(),
+        command_line: "child".into(),
+        origin: "test".into(),
+        depth: 1,
+        stdin: Vec::new(),
+        current_directory: String::new(),
+        causes: Vec::new(),
+    };
+    host.set_environment("TEST", "first");
+    host.process_intent(intent.clone()).unwrap();
+    host.set_environment("TEST", "second");
+    host.process_intent(intent).unwrap();
+    assert!(host.finish_process(parent, Some(0)));
+
+    let first = host.pop_process_handoff().unwrap();
+    let remaining = host.take_process_handoffs();
+    assert_eq!(remaining.len(), 1);
+    for (handoff, expected) in [
+        (first, "first"),
+        (remaining.into_iter().next().unwrap(), "second"),
+    ] {
+        assert_eq!(handoff.intent.program, "child");
+        assert!(handoff
+            .environment
+            .iter()
+            .any(|(name, value)| name == "TEST" && value == expected));
+        assert_eq!(
+            host.processes()
+                .iter()
+                .find(|process| process.id == handoff.id)
+                .unwrap()
+                .state,
+            ProcessState::HandedOff
+        );
+    }
+    assert!(host.pop_process_handoff().is_none());
+    assert!(host.process_environments.is_empty());
+    assert_eq!(host.environment("TEST"), Some("host"));
+}
+
+#[test]
 fn process_environments_are_inherited_at_launch_and_isolated_across_slices() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.set_environment("TEST", "host");

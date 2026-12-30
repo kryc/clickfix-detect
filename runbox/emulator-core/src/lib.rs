@@ -48,7 +48,9 @@ pub use network::{
 };
 use paths::display_path_for;
 pub use paths::{normalize_path_for, normalize_posix_path, normalize_windows_path};
-pub use process::{ProcessId, ProcessIntent, ProcessRecord, ProcessResult, ProcessState};
+pub use process::{
+    ProcessHandoff, ProcessId, ProcessIntent, ProcessRecord, ProcessResult, ProcessState,
+};
 pub use profile::{
     AnalysisLimits, ClockSource, HostPlatform, RandomSource, RunboxProfile, VirtualTime,
 };

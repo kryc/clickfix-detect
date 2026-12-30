@@ -29,6 +29,9 @@ stages, and command/process substitutions isolate their environments;
 cooperative stages retain their own values between slices and inherit the
 pipeline's launch environment. Background jobs inherit the environment at
 launch.
+External schedulers can use `VirtualHost::pop_process_handoff` or
+`take_process_handoffs` to obtain queued intents together with their captured
+launch environments. The older intent-only methods do not include environments.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.

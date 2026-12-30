@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Expose queued process handoffs with their captured launch environments.
 - Capture one launch environment for all cooperative Bash pipeline stages.
 - Isolate cooperative Bash subshell and pipeline environments across slices.
 - Isolate synchronous Bash subshell, pipeline, and substitution environments.

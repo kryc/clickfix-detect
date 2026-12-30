@@ -20,6 +20,14 @@ pub struct ProcessIntent {
     pub causes: Vec<CausalEntity>,
 }
 
+/// A queued process handed to an external scheduler with its launch environment.
+#[derive(Debug, Clone)]
+pub struct ProcessHandoff {
+    pub id: ProcessId,
+    pub intent: ProcessIntent,
+    pub environment: Vec<(String, String)>,
+}
+
 impl ProcessIntent {
     /// Decode stdin as lines for text-oriented process models.
     #[must_use]
@@ -91,6 +99,35 @@ pub struct ProcessRecord {
 }
 
 impl VirtualHost {
+    /// Remove one queued process for external handling, retaining its launch environment.
+    pub fn pop_process_handoff(&mut self) -> Option<ProcessHandoff> {
+        let id = self.process_intents.front()?.0;
+        let environment = self
+            .process_environments
+            .remove(&id)?
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        let (_, intent) = self.process_intents.pop_front()?;
+        if let Some(record) = self.process_record_mut(id) {
+            record.state = ProcessState::HandedOff;
+        }
+        Some(ProcessHandoff {
+            id,
+            intent,
+            environment,
+        })
+    }
+
+    /// Remove all queued processes for external handling with their launch environments.
+    pub fn take_process_handoffs(&mut self) -> Vec<ProcessHandoff> {
+        let mut handoffs = Vec::new();
+        while let Some(handoff) = self.pop_process_handoff() {
+            handoffs.push(handoff);
+        }
+        handoffs
+    }
+
     /// Remove queued intents for external handling and mark them as handed off.
     pub fn take_process_intents(&mut self) -> Vec<ProcessIntent> {
         let intents = self.process_intents.drain(..).collect::<Vec<_>>();
