@@ -125,6 +125,7 @@ Runbox named-stream integration tests are grouped under
 `runbox-emulator/src/tests/named_streams.rs`.
 Windows Script text-stream handling is maintained separately from COM dispatch.
 Leased and unleased text reads have separate implementations behind that dispatch.
+Text-write staging is also separated from stream dispatch.
 
 Stable read and read-write file-handle reads can return a reservation that
 remains held with the buffer; Bash redirected input uses this API. The legacy

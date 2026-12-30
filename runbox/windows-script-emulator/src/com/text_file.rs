@@ -23,70 +23,17 @@ pub(super) fn call_text_file(
             if mode == TextFileMode::Read {
                 return Err(ScriptError::Runtime("text stream is not writable".into()));
             }
-            let mut text = argument(arguments, 0).string();
-            if member == "writeline" {
-                text.push_str("\r\n");
-            }
-            let end = if mode == TextFileMode::Write {
-                let Some(end) = position
-                    .checked_add(text.len())
-                    .filter(|&end| end <= host.limits().max_artifact_bytes)
-                else {
-                    host.record_resource_limit(
-                        runtime.engine(),
-                        depth,
-                        "positioned text write exceeds the virtual file limit",
-                    );
-                    return Err(emulator_core::HostError::DiskFull.into());
-                };
-                end
-            } else {
-                position
-            };
-            let position = if let Some(lease) = write_lease {
-                let handle = lease.handle();
-                if !host.seek_virtual_file_write_handle(handle, position) {
-                    return Err(ScriptError::Runtime("text stream host changed".into()));
-                }
-                if !host.write_virtual_file_handle(
-                    handle,
-                    text.as_bytes(),
-                    runtime.engine(),
-                    depth,
-                )? {
-                    return Err(ScriptError::Runtime("text stream handle is invalid".into()));
-                }
-                position.saturating_add(text.len())
-            } else if mode == TextFileMode::Append {
-                host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
-                host.virtual_file_size(path)
-                    .unwrap_or_else(|| position.saturating_add(text.len()))
-            } else if host.virtual_file_size(path) == Some(position) {
-                host.write_file(path, text.as_bytes(), true, runtime.engine(), depth)?;
-                end
-            } else {
-                let (mut bytes, mut reservation) =
-                    read_legacy_text_file(host, path, runtime.engine(), depth)?;
-                if end > bytes.capacity() {
-                    if let Some(reservation) = &mut reservation {
-                        reservation
-                            .grow(end - bytes.capacity())
-                            .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
-                    }
-                    bytes
-                        .try_reserve_exact(end - bytes.len())
-                        .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
-                    if let Some(reservation) = &mut reservation {
-                        reservation
-                            .grow(bytes.capacity() - end)
-                            .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
-                    }
-                }
-                bytes.resize(bytes.len().max(end), 0);
-                bytes[position..end].copy_from_slice(text.as_bytes());
-                host.write_file(path, &bytes, false, runtime.engine(), depth)?;
-                end
-            };
+            let position = write_text_file(
+                path,
+                mode,
+                position,
+                write_lease,
+                member,
+                arguments,
+                host,
+                runtime.engine(),
+                depth,
+            )?;
             if let Some(ComObject::TextFile {
                 position: cursor, ..
             }) = runtime.com_objects.get_mut(id)
@@ -157,6 +104,79 @@ pub(super) fn call_text_file(
             Ok(Value::Undefined)
         }
         _ => Ok(Value::Undefined),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_text_file(
+    path: &str,
+    mode: TextFileMode,
+    position: usize,
+    write_lease: Option<&VirtualWriteLease>,
+    member: &str,
+    arguments: &[Value],
+    host: &mut dyn Host,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> Result<usize, ScriptError> {
+    let mut text = argument(arguments, 0).string();
+    if member == "writeline" {
+        text.push_str("\r\n");
+    }
+    let end = if mode == TextFileMode::Write {
+        let Some(end) = position
+            .checked_add(text.len())
+            .filter(|&end| end <= host.limits().max_artifact_bytes)
+        else {
+            host.record_resource_limit(
+                engine,
+                depth,
+                "positioned text write exceeds the virtual file limit",
+            );
+            return Err(emulator_core::HostError::DiskFull.into());
+        };
+        end
+    } else {
+        position
+    };
+    if let Some(lease) = write_lease {
+        let handle = lease.handle();
+        if !host.seek_virtual_file_write_handle(handle, position) {
+            return Err(ScriptError::Runtime("text stream host changed".into()));
+        }
+        if !host.write_virtual_file_handle(handle, text.as_bytes(), engine, depth)? {
+            return Err(ScriptError::Runtime("text stream handle is invalid".into()));
+        }
+        Ok(position.saturating_add(text.len()))
+    } else if mode == TextFileMode::Append {
+        host.write_file(path, text.as_bytes(), true, engine, depth)?;
+        Ok(host
+            .virtual_file_size(path)
+            .unwrap_or_else(|| position.saturating_add(text.len())))
+    } else if host.virtual_file_size(path) == Some(position) {
+        host.write_file(path, text.as_bytes(), true, engine, depth)?;
+        Ok(end)
+    } else {
+        let (mut bytes, mut reservation) = read_legacy_text_file(host, path, engine, depth)?;
+        if end > bytes.capacity() {
+            if let Some(reservation) = &mut reservation {
+                reservation
+                    .grow(end - bytes.capacity())
+                    .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            }
+            bytes
+                .try_reserve_exact(end - bytes.len())
+                .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            if let Some(reservation) = &mut reservation {
+                reservation
+                    .grow(bytes.capacity() - end)
+                    .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+            }
+        }
+        bytes.resize(bytes.len().max(end), 0);
+        bytes[position..end].copy_from_slice(text.as_bytes());
+        host.write_file(path, &bytes, false, engine, depth)?;
+        Ok(end)
     }
 }
 
