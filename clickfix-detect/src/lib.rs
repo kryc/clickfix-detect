@@ -30,8 +30,8 @@ pub use report_binary::{
 };
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
 pub use report_files::{
-    ReportArtifact, ReportArtifactKind, ReportExtendedAttribute, ReportVirtualDirectory,
-    ReportVirtualFile,
+    ReportArtifact, ReportArtifactKind, ReportDeletedSymbolicLink, ReportExtendedAttribute,
+    ReportVirtualDirectory, ReportVirtualFile, ReportVirtualSymbolicLink,
 };
 pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
 pub use report_platform::ReportHostPlatform;
@@ -168,6 +168,10 @@ pub struct AnalysisReport {
     pub artifacts: Vec<ReportArtifact>,
     pub virtual_files: Vec<ReportVirtualFile>,
     pub virtual_directories: Vec<ReportVirtualDirectory>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub virtual_symbolic_links: Vec<ReportVirtualSymbolicLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_symbolic_links: Vec<ReportDeletedSymbolicLink>,
     #[serde(default)]
     pub binary_inspections: Vec<BinaryInspectionRecord>,
     #[serde(default)]
@@ -734,16 +738,10 @@ impl Detector {
         });
         let (analysis_status, snapshot) = match result {
             Ok(result) => (AnalysisStatus::Emulated, result.snapshot),
-            Err(error) => {
-                let mut snapshot = runbox.host().snapshot();
-                let warning = format!("analysis ended early: {error}");
-                if snapshot.warnings.len() < self.limits.max_warnings
-                    && !snapshot.warnings.contains(&warning)
-                {
-                    snapshot.warnings.push(warning);
-                }
-                (AnalysisStatus::Partial, snapshot)
-            }
+            Err(error) => (
+                AnalysisStatus::Partial,
+                partial_snapshot(&runbox, &error, self.limits.max_warnings),
+            ),
         };
         let findings = evaluate_rules(
             rule_input(kind, &content, &snapshot),
@@ -771,6 +769,12 @@ impl Detector {
             artifacts: report_files::map_artifacts(snapshot.artifacts),
             virtual_files: report_files::map_files(snapshot.virtual_files),
             virtual_directories: report_files::map_directories(snapshot.virtual_directories),
+            virtual_symbolic_links: report_files::map_symbolic_links(
+                snapshot.virtual_symbolic_links,
+            ),
+            deleted_symbolic_links: report_files::map_deleted_symbolic_links(
+                snapshot.deleted_symbolic_links,
+            ),
             binary_inspections: binary_classification::classify_inspections(
                 snapshot.binary_inspections,
             ),
@@ -785,6 +789,15 @@ impl Detector {
         };
         Ok((report, Some(runbox)))
     }
+}
+
+fn partial_snapshot(runbox: &Runbox, error: &RunboxError, max_warnings: usize) -> HostSnapshot {
+    let mut snapshot = runbox.host().snapshot();
+    let warning = format!("analysis ended early: {error}");
+    if snapshot.warnings.len() < max_warnings && !snapshot.warnings.contains(&warning) {
+        snapshot.warnings.push(warning);
+    }
+    snapshot
 }
 
 fn collect_network_urls(
@@ -1111,6 +1124,8 @@ fn prefilter_benign_report(
         artifacts: Vec::new(),
         virtual_files: Vec::new(),
         virtual_directories: Vec::new(),
+        virtual_symbolic_links: Vec::new(),
+        deleted_symbolic_links: Vec::new(),
         binary_inspections: Vec::new(),
         script_signatures: Vec::new(),
         causal_edges: Vec::new(),

@@ -881,8 +881,11 @@ property metadata. Detection uses causal edges for staged-execution and
 safe-source correlation instead of relying on trace order.
 Detector platform, trace events, causal edges, artifacts, network activity, and
 virtual file and directory records are ClickFix-owned report types, mapped from
-Runbox facts. Binary-inspection and script-signature records and their nested
-metadata are also ClickFix-owned. The WASM API returns JSON-compatible plain
+Runbox facts. When present, `virtual_symbolic_links` records live POSIX link
+paths and targets, and `deleted_symbolic_links` retains deleted link targets,
+including the item that exhausts the evidence budget. Binary-inspection and
+script-signature records and their nested metadata are also ClickFix-owned.
+The WASM API returns JSON-compatible plain
 objects and throws JavaScript `Error` objects.
 
 Native binary reports distinguish content-digest integrity, CMS signer

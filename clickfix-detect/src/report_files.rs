@@ -131,6 +131,42 @@ impl From<emulator_core::VirtualDirectorySnapshot> for ReportVirtualDirectory {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportVirtualSymbolicLink {
+    pub path: String,
+    pub target: String,
+}
+
+impl From<emulator_core::VirtualSymbolicLinkSnapshot> for ReportVirtualSymbolicLink {
+    fn from(link: emulator_core::VirtualSymbolicLinkSnapshot) -> Self {
+        Self {
+            path: link.path,
+            target: link.target,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportDeletedSymbolicLink {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub target: String,
+}
+
+impl From<emulator_core::DeletedSymbolicLinkSnapshot> for ReportDeletedSymbolicLink {
+    fn from(link: emulator_core::DeletedSymbolicLinkSnapshot) -> Self {
+        Self {
+            id: link.id,
+            path: link.path,
+            size: link.size,
+            sha256: link.sha256,
+            target: link.target,
+        }
+    }
+}
+
 pub(crate) fn map_artifacts(artifacts: Vec<emulator_core::Artifact>) -> Vec<ReportArtifact> {
     artifacts.into_iter().map(ReportArtifact::from).collect()
 }
@@ -146,6 +182,18 @@ pub(crate) fn map_directories(
         .into_iter()
         .map(ReportVirtualDirectory::from)
         .collect()
+}
+
+pub(crate) fn map_symbolic_links(
+    links: Vec<emulator_core::VirtualSymbolicLinkSnapshot>,
+) -> Vec<ReportVirtualSymbolicLink> {
+    links.into_iter().map(Into::into).collect()
+}
+
+pub(crate) fn map_deleted_symbolic_links(
+    links: Vec<emulator_core::DeletedSymbolicLinkSnapshot>,
+) -> Vec<ReportDeletedSymbolicLink> {
+    links.into_iter().map(Into::into).collect()
 }
 
 #[cfg(test)]
