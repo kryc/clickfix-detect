@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Support PowerShell directory renames while preserving contents and named streams.
+
 - Preserve named file streams in modeled Cmd copy.
 
 - Preserve named streams in modeled Windows Script file copies.

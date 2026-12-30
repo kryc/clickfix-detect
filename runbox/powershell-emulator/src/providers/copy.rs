@@ -337,6 +337,30 @@ impl PowerShellEmulator {
             }
             self.directories.insert(target.clone(), target);
         }
+        if move_item {
+            let links = host
+                .list_symbolic_links(&source_root, Engine::PowerShell, depth)
+                .into_iter()
+                .filter(|link| {
+                    let normalized = normalize_filesystem_path(link, posix);
+                    normalized.starts_with(&source_prefix)
+                        && !has_blocked_ancestor_with_separator(&normalized, &blocked, separator)
+                })
+                .collect::<Vec<_>>();
+            if links.len() > limit {
+                files_incomplete = true;
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "recursive virtual directory move exceeded link limit",
+                );
+            }
+            for link in links.into_iter().take(limit) {
+                let normalized = normalize_filesystem_path(&link, posix);
+                let suffix = filesystem_relative_suffix(&normalized, &source_root);
+                finish_move(host, &link, &format!("{destination_root}{suffix}"), depth)?;
+            }
+        }
         for file in &files {
             let normalized = normalize_filesystem_path(file, posix);
             let suffix = filesystem_relative_suffix(&normalized, &source_root);

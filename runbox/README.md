@@ -81,9 +81,10 @@ streams after copying. Copying is not atomic: a limit error may leave a
 partially copied destination, and new streams must fit before stale streams are
 removed. Like the local PowerShell provider, directory copying creates new
 directories without copying their named streams. Modeled .NET `File.Copy` uses
-the same file stream-copy behavior. Recursive PowerShell directory moves stage
+the same file stream-copy behavior. PowerShell directory moves and renames stage
 directory streams before removing their source; this is not atomic and needs
-temporary capacity, unlike a same-volume native directory rename. Windows
+temporary capacity, unlike a same-volume native directory rename. Nested
+symbolic links move as links without traversing their targets. Windows
 `Host` file reads, writes
 and size lookups route named and default data-stream paths; Cmd `type` and
 output redirection use those paths. Named-stream writes require an existing

@@ -1635,6 +1635,25 @@ fn powershell_move_preserves_directory_streams_through_dispatch() {
 }
 
 #[test]
+fn powershell_renames_directories_through_dispatch() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\file", b"data")
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Rename-Item 'C:\src' 'dest'".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\dest\file"),
+        Some(&b"data"[..])
+    );
+    assert!(!runbox.host().directory_exists(r"C:\src"));
+}
+
+#[test]
 fn powershell_copy_preserves_virtual_file_attributes() {
     let mut runbox = Runbox::default();
     let attributes = emulator_core::VirtualFileAttributes {

@@ -144,7 +144,8 @@ impl PowerShellEmulator {
             format!("{parent}/{new_name}")
         };
         if host.can_search_path(&source)
-            && (host.virtual_file_size(&source).is_some()
+            && (host.is_symbolic_link(&source)
+                || host.virtual_file_size(&source).is_some()
                 || host.read_file(&source, Engine::PowerShell, depth).is_some())
         {
             if !host.move_file(&source, &destination, Engine::PowerShell, depth)? {
@@ -153,6 +154,22 @@ impl PowerShellEmulator {
                 ));
             }
             Ok(Value::String(destination))
+        } else if host.directory_exists(&source) {
+            if host.directory_exists(&destination)
+                || host.virtual_file_size(&destination).is_some()
+                || host.is_symbolic_link(&destination)
+            {
+                self.file_operation_error(
+                    format!("Rename-Item: destination already exists: {destination}"),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                return Ok(Value::Null);
+            }
+            Ok(self
+                .copy_filesystem_item(&source, &destination, true, true, arguments, host, depth)?
+                .unwrap_or(Value::Null))
         } else {
             Ok(Value::Null)
         }

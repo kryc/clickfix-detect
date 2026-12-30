@@ -227,6 +227,73 @@ fn move_item_stream_capacity_failure_retains_source_directory() {
 }
 
 #[test]
+fn rename_item_moves_directories_and_their_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\nested\file", b"file")
+        .unwrap();
+    host.set_alternate_stream(
+        r"C:\tree",
+        "name",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    assert!(host
+        .create_symbolic_link(r"C:\target", r"C:\tree\nested\link")
+        .unwrap());
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Rename-Item 'C:\tree' 'renamed'",
+    );
+    assert!(!host.directory_exists(r"C:\tree"));
+    assert_eq!(
+        host.virtual_file(r"C:\renamed\nested\file"),
+        Some(&b"file"[..])
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\renamed", "name").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(
+        host.symbolic_link_target(r"C:\renamed\nested\link"),
+        Some(r"C:\target")
+    );
+}
+
+#[test]
+fn rename_item_does_not_replace_existing_directory() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
+    host.add_virtual_file(r"C:\existing\file", b"dest").unwrap();
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Rename-Item 'C:\tree' 'existing'",
+    );
+    assert_eq!(host.virtual_file(r"C:\tree\file"), Some(&b"source"[..]));
+    assert_eq!(host.virtual_file(r"C:\existing\file"), Some(&b"dest"[..]));
+}
+
+#[test]
+fn rename_item_moves_directory_symlinks_without_touching_targets() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
+    assert!(host
+        .create_directory_symbolic_link(r"C:\tree", r"C:\link")
+        .unwrap());
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Rename-Item 'C:\link' 'renamed'",
+    );
+    assert!(host.symbolic_link_target(r"C:\link").is_none());
+    assert!(host.symbolic_link_target(r"C:\renamed").is_some());
+    assert_eq!(host.virtual_file(r"C:\tree\file"), Some(&b"source"[..]));
+}
+
+#[test]
 fn get_content_reads_named_stream_not_default_file() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\file", b"default").unwrap();
