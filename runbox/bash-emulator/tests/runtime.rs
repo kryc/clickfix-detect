@@ -552,6 +552,48 @@ fn external_commands_are_typed_process_intents() {
 }
 
 #[test]
+fn synchronous_shell_forks_do_not_change_parent_environment() {
+    for source in [
+        "(export TEST=inner NEW=value; unset KEEP; echo \"$TEST\"); echo \"$TEST\"",
+        "(export TEST=inner; echo \"$TEST\") > /tmp/out; echo \"$TEST\"",
+        "echo \"$(export TEST=inner; echo \"$TEST\")\"; echo \"$TEST\"",
+        "cat <(export TEST=inner; echo data); echo \"$TEST\"",
+        "echo data > >(export TEST=inner; cat); echo \"$TEST\"",
+        "export TEST=inner | cat; echo \"$TEST\"",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.set_environment("TEST", "outer");
+        host.set_environment("KEEP", "present");
+        let result = BashEmulator::new().emulate(source, &mut host, 0).unwrap();
+        assert_eq!(
+            result.stdout.last().map(String::as_str),
+            Some("outer"),
+            "{source}"
+        );
+        assert_eq!(host.environment("TEST"), Some("outer"), "{source}");
+        assert_eq!(host.environment("KEEP"), Some("present"), "{source}");
+        assert_eq!(host.environment("NEW"), None, "{source}");
+    }
+}
+
+#[test]
+fn synchronous_shell_fork_restores_environment_after_error() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_loop_iterations: 2,
+        ..AnalysisLimits::default()
+    });
+    host.set_environment("TEST", "outer");
+    let result = BashEmulator::new().emulate(
+        "(export TEST=inner NEW=value; while true; do :; done)",
+        &mut host,
+        0,
+    );
+    assert!(result.is_err());
+    assert_eq!(host.environment("TEST"), Some("outer"));
+    assert_eq!(host.environment("NEW"), None);
+}
+
+#[test]
 fn substitutions_and_pipeline_stages_are_isolated() {
     let mut host = VirtualHost::macos(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();

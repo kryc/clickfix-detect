@@ -1947,3 +1947,16 @@ fn associated_script_text_shares_the_input_memory_budget() {
         }
     }
 }
+#[test]
+fn direct_bash_subshell_children_inherit_the_scoped_environment() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.host_mut().set_environment("TEST", "outer");
+    let result = runbox
+        .process_request(scheduled_bash(
+            "(export TEST=inner; bash -c 'echo child:$TEST'); bash -c 'echo parent:$TEST'",
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"child:inner\nparent:outer\n");
+    assert_eq!(runbox.host().environment("TEST"), Some("outer"));
+}

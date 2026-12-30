@@ -20,7 +20,9 @@ impl BashEmulator {
                     stage.stdin = piped.take();
                 }
                 stage.pipe_causes = std::mem::take(&mut self.pipe_causes);
-                let output = stage.execute_command(document, command, host, depth)?;
+                let output = super::with_isolated_environment(host, |host| {
+                    stage.execute_command(document, command, host, depth)
+                })?;
                 if index == 0 {
                     self.stdin = stage.stdin;
                 }

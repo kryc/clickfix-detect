@@ -83,7 +83,9 @@ impl BashEmulator {
             Command::Group { body, subshell } => {
                 if *subshell {
                     let mut nested = self.clone();
-                    let result = nested.execute_program(document, body, host, depth + 1);
+                    let result = super::with_isolated_environment(host, |host| {
+                        nested.execute_program(document, body, host, depth + 1)
+                    });
                     self.stdin = nested.stdin;
                     result?
                 } else {
@@ -155,13 +157,15 @@ impl BashEmulator {
                     )?;
                     if *subshell {
                         let mut nested = self.clone();
-                        let result = nested.execute_program_with_redirections(
-                            document,
-                            body,
-                            host,
-                            depth.saturating_add(2),
-                            Some((&mut output_redirections, depth)),
-                        );
+                        let result = super::with_isolated_environment(host, |host| {
+                            nested.execute_program_with_redirections(
+                                document,
+                                body,
+                                host,
+                                depth.saturating_add(2),
+                                Some((&mut output_redirections, depth)),
+                            )
+                        });
                         self.stdin = nested.stdin;
                         result
                     } else {

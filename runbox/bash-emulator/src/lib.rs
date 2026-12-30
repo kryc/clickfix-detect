@@ -35,6 +35,29 @@ use std::sync::Arc;
 use stream::{bytes_to_lines, lines_to_bytes, InputStream};
 use thiserror::Error;
 
+fn with_isolated_environment<T>(
+    host: &mut dyn Host,
+    operation: impl FnOnce(&mut dyn Host) -> T,
+) -> T {
+    let before: std::collections::BTreeMap<_, _> = host.environment_entries().into_iter().collect();
+    let result = operation(host);
+    for (name, value) in host.environment_entries() {
+        match before.get(&name) {
+            Some(original) if original == &value => {}
+            Some(original) => host.set_environment(&name, original),
+            None => {
+                host.remove_environment(&name);
+            }
+        }
+    }
+    for (name, value) in before {
+        if host.environment(&name).is_none() {
+            host.set_environment(&name, &value);
+        }
+    }
+    result
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BashResult {
     pub stdout: Vec<String>,
@@ -853,7 +876,8 @@ impl BashEmulator {
     ) -> Result<String, BashError> {
         let mut nested = self.clone();
         nested.runtime.flow = FlowControl::None;
-        let output = nested.execute_source(source, host, depth)?;
+        let output =
+            with_isolated_environment(host, |host| nested.execute_source(source, host, depth))?;
         Ok(output.stdout.join("\n").trim_end_matches('\n').into())
     }
 
@@ -1018,7 +1042,9 @@ impl BashEmulator {
             let mut nested = self.clone();
             nested.stdin = Some(InputStream::new(bytes));
             nested.pipe_causes = vec![CausalEntity::VirtualFile { path }];
-            let mut result = nested.execute_source(&command, host, depth + 1)?;
+            let mut result = with_isolated_environment(host, |host| {
+                nested.execute_source(&command, host, depth + 1)
+            })?;
             output.append_stdout(&mut result);
             output.append_stderr(&mut result);
             output.causes.append(&mut result.causes);
