@@ -57,6 +57,23 @@ fn nonreading_builtin_does_not_buffer_redirected_input() {
 }
 
 #[test]
+fn nonreading_builtin_records_denied_input_open() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/denied", b"secret").unwrap();
+    host.set_virtual_file_mode("/tmp/denied", 0o200).unwrap();
+    let result = BashEmulator::new()
+        .emulate("echo skipped < /tmp/denied", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result.stdout.is_empty());
+    assert!(host.snapshot().trace.iter().any(|event| {
+        event.kind == EventKind::FileRead
+            && event.data.get("access_denied").map(String::as_str) == Some("true")
+    }));
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn arithmetic_division_and_remainder_wrap_signed_minimum() {
     for (expression, expected) in [
         ("echo \"$((x / -1))\"", "-9223372036854775808"),

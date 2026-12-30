@@ -267,18 +267,16 @@ impl BashEmulator {
                 Err(error) => return Err(error.into()),
             },
             Err(HostError::AccessDenied) => {
-                if record_read {
-                    host.emit(
-                        TraceEvent::new(
-                            depth,
-                            Engine::Bash,
-                            EventKind::FileRead,
-                            format!("read virtual file {path}"),
-                        )
-                        .with_data("found", "false")
-                        .with_data("access_denied", "true"),
-                    );
-                }
+                host.emit(
+                    TraceEvent::new(
+                        depth,
+                        Engine::Bash,
+                        EventKind::FileRead,
+                        format!("read virtual file {path}"),
+                    )
+                    .with_data("found", "false")
+                    .with_data("access_denied", "true"),
+                );
                 "Permission denied"
             }
             Err(HostError::NotDirectory) => "Not a directory",

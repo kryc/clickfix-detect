@@ -189,7 +189,7 @@ groups can also stream with stderr redirected to a file. Modeled filesystem and
 shell-state builtins may run within supported streaming producers.
 When the host supports read leases, the Bash `:`, `true`, `false`, and `echo`
 builtins open input redirections without reading their contents; function
-overrides retain normal input handling.
+overrides retain normal input handling. Denied input opens are still recorded.
 `cat` may have an optional literal `--` followed by any number of literal `-`
 operands, and optional stdout- and stderr-file
 redirections, including stderr-only redirection. Destinations
