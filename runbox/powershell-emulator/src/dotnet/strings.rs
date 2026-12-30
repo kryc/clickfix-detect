@@ -270,9 +270,45 @@ fn eval_utf16_string_call(
         "trim" | "trimstart" | "trimend" => trim_utf16(units, args, method, host, depth)?,
         "padleft" | "padright" => pad_utf16(units, args, method, host, depth)?,
         "split" => split::split_utf16(units, args, host, depth)?,
+        "reverse" => string_from_utf16_units(
+            ReverseUtf16 {
+                units,
+                pending: None,
+            },
+            host,
+            depth,
+        )?,
         _ => return Ok(None),
     };
     Ok(Some(result))
+}
+
+#[derive(Clone)]
+struct ReverseUtf16<'a> {
+    units: &'a [u16],
+    pending: Option<u16>,
+}
+
+impl Iterator for ReverseUtf16<'_> {
+    type Item = u16;
+
+    fn next(&mut self) -> Option<u16> {
+        if let Some(unit) = self.pending.take() {
+            return Some(unit);
+        }
+        let (&last, remaining) = self.units.split_last()?;
+        if (0xdc00..=0xdfff).contains(&last) {
+            if let Some((&high, rest)) = remaining.split_last() {
+                if (0xd800..=0xdbff).contains(&high) {
+                    self.units = rest;
+                    self.pending = Some(last);
+                    return Some(high);
+                }
+            }
+        }
+        self.units = remaining;
+        Some(last)
+    }
 }
 
 fn utf16_char_array(
@@ -737,6 +773,34 @@ mod utf16_tests {
                 pad_utf16(&[0xd800], &args, "padright", &mut host, 0).is_ok(),
                 succeeds
             );
+        }
+    }
+
+    #[test]
+    fn utf16_reversal_keeps_output_within_memory_budget() {
+        let input = [0xd83e, 97];
+        for (limit, succeeds) in [(3, false), (4, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = string_from_utf16_units(
+                ReverseUtf16 {
+                    units: &input,
+                    pending: None,
+                },
+                &mut host,
+                0,
+            );
+            if succeeds {
+                assert!(matches!(result, Ok(Value::Utf16String(units)) if units == [97, 0xd83e]));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
         }
     }
 }

@@ -1487,6 +1487,37 @@ fn powershell_surrogate_splitting_works_in_both_execution_modes() {
 }
 
 #[test]
+fn powershell_surrogate_reversal_works_in_both_execution_modes() {
+    let command = "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+                   $v = $h + 'a'; $v = $v.Reverse(); ($v + $l) -eq 'a🦀'";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell UTF-16 reversal test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"True\n");
+    }
+}
+
+#[test]
 fn powershell_memory_stream_binary_reads_share_runbox_memory_budget() {
     let command = "$s = [IO.MemoryStream]::new([byte[]](1, 2, 3)); \
                    $r = [IO.BinaryReader]::new($s); \

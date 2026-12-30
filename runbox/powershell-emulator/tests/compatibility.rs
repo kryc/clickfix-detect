@@ -1659,6 +1659,17 @@ fn splitting_preserves_and_matches_utf16_code_units() {
 }
 
 #[test]
+fn reversing_preserves_isolated_surrogates_and_valid_pairs() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $v = $h + 'a'; $v = $v.Reverse(); ($v + $l) -eq 'a🦀'; \
+         $v = '🦀' + $h; $v = $v.Reverse(); \
+         [int]($v[0]); [int]($v[1]); [int]($v[2])",
+    );
+    assert_eq!(stdout, ["True", "55358", "55358", "56704"]);
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \
