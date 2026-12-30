@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account PowerShell array-repetition element storage against the soft memory budget.
 - Account PowerShell byte-array concatenation against the soft memory budget.
 - Apply the default POSIX umask to symbolic chmod clauses without an explicit class.
 - Account PowerShell string-to-string concatenation against the soft memory budget.

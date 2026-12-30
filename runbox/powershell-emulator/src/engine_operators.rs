@@ -260,9 +260,42 @@ impl PowerShellEmulator {
                             "array repetition was truncated",
                         ));
                     }
+                    let size = values.len().checked_mul(accepted).and_then(|count| {
+                        count
+                            .checked_mul(std::mem::size_of::<Value>())
+                            .map(|bytes| (count, bytes))
+                    });
+                    let Some((count, bytes)) = size else {
+                        host.record_resource_limit(
+                            Engine::PowerShell,
+                            depth,
+                            "array repetition exceeds the accounted memory limit",
+                        );
+                        return Err(HostError::MemoryLimit.into());
+                    };
+                    let reservation = host
+                        .memory_budget()
+                        .map(|budget| budget.reserve(bytes))
+                        .transpose();
+                    let Ok(_reservation) = reservation else {
+                        host.record_resource_limit(
+                            Engine::PowerShell,
+                            depth,
+                            "array repetition exceeds the accounted memory limit",
+                        );
+                        return Err(HostError::MemoryLimit.into());
+                    };
                     let mut output = Vec::new();
+                    if output.try_reserve_exact(count).is_err() {
+                        host.record_resource_limit(
+                            Engine::PowerShell,
+                            depth,
+                            "array repetition could not allocate its result",
+                        );
+                        return Err(HostError::MemoryLimit.into());
+                    }
                     for _ in 0..accepted {
-                        output.extend(values.clone());
+                        output.extend(values.iter().cloned());
                     }
                     Value::Array(output)
                 }
