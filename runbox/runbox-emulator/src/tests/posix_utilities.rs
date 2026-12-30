@@ -1884,6 +1884,79 @@ fn linux_external_find_does_not_traverse_denied_directories() {
 }
 
 #[test]
+fn linux_external_ls_lists_symlinks_and_follows_directory_roots() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/file", b"data")
+            .unwrap();
+        runbox
+            .host_mut()
+            .create_symbolic_link("tree", "/tmp/dir-link")
+            .unwrap();
+        runbox
+            .host_mut()
+            .create_symbolic_link("missing", "/tmp/tree/dangling")
+            .unwrap();
+        for (root, expected) in [
+            ("/tmp/tree", vec!["dangling", "file"]),
+            ("/tmp/dir-link", vec!["dangling", "file"]),
+            ("/tmp/dir-link/", vec!["dangling", "file"]),
+            ("/tmp/tree/dangling", vec!["/tmp/tree/dangling"]),
+        ] {
+            let intent = ProcessIntent {
+                program: "/usr/bin/ls".into(),
+                args: vec![root.into()],
+                command_line: format!("ls {root}"),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, 0, "{root}: {:?}", result.stderr_lines());
+            assert_eq!(result.stdout_lines(), expected, "{root}");
+        }
+        for root in ["/tmp/tree/file/", "/tmp/tree/dangling/"] {
+            let intent = ProcessIntent {
+                program: "/usr/bin/ls".into(),
+                args: vec![root.into()],
+                command_line: format!("ls {root}"),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_ne!(result.exit_code, 0, "{root}");
+        }
+    }
+}
+
+#[test]
 fn linux_external_ls_honors_directory_and_file_access() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

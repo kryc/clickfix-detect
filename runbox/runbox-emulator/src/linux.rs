@@ -478,13 +478,28 @@ impl Runbox {
             .iter()
             .find(|argument| !argument.starts_with('-'))
             .map_or(".", String::as_str);
-        let root = resolve_linux_access_path(&intent.current_directory, requested);
+        let mut root = resolve_linux_access_path(&intent.current_directory, requested);
+        if requested.ends_with('/') && !root.ends_with('/') {
+            root.push('/');
+        }
         if !self.linux_search_path(&root, requested, "ls", 2, intent.depth)? {
             return Ok(());
         }
         match self.host.access_directory_for_read(&root, false) {
             Ok(true) => {}
-            Ok(false) if self.host.virtual_file_id(&root).is_some() => {
+            Ok(false) if requested.ends_with('/') && self.host.virtual_file_id(&root).is_some() => {
+                self.emit_linux_output(
+                    &[],
+                    &[format!("ls: {requested}: Not a directory")],
+                    2,
+                    intent.depth,
+                );
+                return Ok(());
+            }
+            Ok(false)
+                if self.host.virtual_file_id(&root).is_some()
+                    || self.host.is_symbolic_link(&root) =>
+            {
                 self.emit_linux_output(&[requested.into()], &[], 0, intent.depth);
                 return Ok(());
             }
@@ -517,13 +532,17 @@ impl Runbox {
             }
             Err(error) => return Err(error.into()),
         }
-        let root = emulator_core::normalize_posix_path(&root);
+        let root = emulator_core::normalize_posix_path(&self.host.resolve_symbolic_links(&root)?);
         let prefix = format!("{}/", root.trim_end_matches('/'));
         let mut entries = self
             .host
             .list_directories(&root, Engine::Runbox, intent.depth)
             .into_iter()
             .chain(self.host.list_files(&root, Engine::Runbox, intent.depth))
+            .chain(
+                self.host
+                    .list_symbolic_links(&root, Engine::Runbox, intent.depth),
+            )
             .filter_map(|path| {
                 let remainder = path.strip_prefix(&prefix)?;
                 (!remainder.is_empty() && !remainder.contains('/')).then(|| remainder.to_owned())
