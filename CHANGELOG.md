@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate Bash pipeline execution and output aggregation into focused modules.
 - Account for Bash pipeline input buffers while they are in use.
 - Account for Bash here-document body and expanded-result overlap.
 - Account for live Bash here-string and here-document input buffers.
