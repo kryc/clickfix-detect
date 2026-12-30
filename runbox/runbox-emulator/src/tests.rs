@@ -711,6 +711,46 @@ fn copy_utility_propagates_source_read_limits() {
 }
 
 #[test]
+fn xcopy_preserves_named_file_streams() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\src\file", b"base")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(
+            r"C:\src\file",
+            "Zone.Identifier",
+            b"stream",
+            Engine::Runbox,
+            0,
+        )
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "xcopy".into(),
+            args: vec![r"C:\src".into(), r"C:\dest".into(), "/E".into()],
+            command_line: "xcopy".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_alternate_stream(r"C:\dest\file", "zone.identifier")
+            .unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
 fn robocopy_preserves_file_streams_and_honors_skip_flag() {
     for (options, expected) in [
         (vec![], true),

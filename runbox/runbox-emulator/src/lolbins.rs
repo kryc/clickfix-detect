@@ -541,8 +541,8 @@ impl Runbox {
         };
         let source = resolve_process_path(&intent.current_directory, source);
         let destination = resolve_process_path(&intent.current_directory, destination);
-        let copy_streams = program.starts_with("robocopy")
-            && (intent
+        let copy_streams = !program.starts_with("robocopy")
+            || (intent
                 .args
                 .iter()
                 .any(|arg| arg.eq_ignore_ascii_case("/b") || arg.eq_ignore_ascii_case("/zb"))

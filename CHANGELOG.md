@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve named file streams in modeled Xcopy.
+
 - Preserve named streams on recursively moved PowerShell directories.
 
 - Preserve Robocopy file alternate streams by default and honor the stream-skip copy flag.
