@@ -99,6 +99,9 @@ impl VirtualHost {
         self.symbolic_link_index.remove(source);
         self.symbolic_links.insert(stored_path, target);
         self.symbolic_link_index.insert(destination);
+        if self.junctions.remove(source) {
+            self.junctions.insert(destination.to_owned());
+        }
         self.memory_budget.retain(reservation);
         self.memory_budget.release_retained(source.len());
         self.mark_parent_directory_modified(source);
@@ -148,6 +151,7 @@ impl VirtualHost {
             .remove(destination)
             .expect("destination link exists");
         self.symbolic_link_index.remove(destination);
+        self.junctions.remove(destination);
         self.retained_file_bytes -= removed.len();
         self.volume_used_bytes -= removed.len();
         self.memory_budget.release_retained(

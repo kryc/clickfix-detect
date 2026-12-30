@@ -294,6 +294,7 @@ impl VirtualHost {
                 .remove(&normalized)
                 .expect("symbolic link exists");
             self.symbolic_link_index.remove(&normalized);
+            self.junctions.remove(&normalized);
             drop(removed_target);
             self.retained_file_bytes -= target_len;
             self.volume_used_bytes -= target_len;

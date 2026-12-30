@@ -662,6 +662,9 @@ impl Host for VirtualHost {
     }
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        if self.is_junction(path) {
+            return false;
+        }
         self.delete_file_internal(path, engine, depth, false)
             .unwrap_or(false)
     }
@@ -673,6 +676,9 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.reject_unlink_directory_syntax(path)?;
+        if self.is_junction(path) {
+            return Err(HostError::IsDirectory);
+        }
         let path = match self.resolve_symbolic_link_path(path, false) {
             Ok(path) => path,
             Err(HostError::NotFound) => return Ok(false),
@@ -693,6 +699,9 @@ impl Host for VirtualHost {
     }
 
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        if self.is_junction(path) {
+            return false;
+        }
         self.delete_file_internal(path, engine, depth, true)
             .unwrap_or(false)
     }
@@ -730,12 +739,27 @@ impl Host for VirtualHost {
         self.create_symbolic_link_from(target, link_path, engine, depth)
     }
 
+    fn create_junction(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.create_junction_from(target, link_path, engine, depth)
+    }
+
     fn is_symbolic_link(&self, path: &str) -> bool {
         self.resolve_symbolic_link_path(path, false)
             .is_ok_and(|path| {
                 self.symbolic_links
                     .contains_key(&self.normalize_path(&path))
             })
+    }
+
+    fn is_junction(&self, path: &str) -> bool {
+        self.resolve_symbolic_link_path(path, false)
+            .is_ok_and(|path| self.junctions.contains(&self.normalize_path(&path)))
     }
 
     fn symbolic_link_target(&self, path: &str) -> Option<&str> {
@@ -1140,6 +1164,9 @@ impl Host for VirtualHost {
             return Ok(false);
         }
         let normalized = self.normalize_path(path);
+        if self.junctions.contains(&normalized) {
+            return self.delete_file_internal(path, engine, depth, false);
+        }
         if self.is_file_path(&normalized)
             || self.symbolic_links.contains_key(&normalized)
             || linux_link_with_separator

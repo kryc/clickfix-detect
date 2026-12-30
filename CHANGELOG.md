@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Model Windows virtual symbolic links and directory junctions in the host API.
+
 - Move Windows Script COM tests into a dedicated module.
 
 - Preserve isolated UTF-16 surrogate units in modeled PowerShell string operations.

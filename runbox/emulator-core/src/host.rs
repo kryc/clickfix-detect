@@ -441,8 +441,33 @@ pub trait Host {
         Ok(false)
     }
 
+    /// Create a Windows directory junction.
+    ///
+    /// Junction targets are resolved as absolute or relative directory paths.
+    /// The target directory must exist at creation time. Relative targets are
+    /// anchored to the resolved parent of the junction when it is created.
+    ///
+    /// # Errors
+    ///
+    /// Returns path, access, or host resource errors.
+    fn create_junction(
+        &mut self,
+        _target: &str,
+        _link_path: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        Ok(false)
+    }
+
     /// Returns whether the path's final directory entry is a symbolic link.
     fn is_symbolic_link(&self, _path: &str) -> bool {
+        false
+    }
+
+    /// Returns whether the path is a Windows directory junction.
+    fn is_junction(&self, _path: &str) -> bool {
         false
     }
 

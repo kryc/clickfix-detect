@@ -967,6 +967,396 @@ fn traversal_before_dotdot_checks_search_permission_after_symlink_expansion() {
 }
 
 #[test]
+fn windows_symbolic_links_junctions_resolve_move_and_delete() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Temp\Real").unwrap();
+    host.add_virtual_file(r"C:\Temp\Real\child.txt", b"child")
+        .unwrap();
+
+    assert!(host
+        .create_symbolic_link(r"C:\Temp\Real\child.txt", r"C:\Temp\file-link")
+        .unwrap());
+    assert_eq!(
+        host.symbolic_link_target(r"C:\Temp\file-link"),
+        Some(r"C:\Temp\Real\child.txt")
+    );
+    assert!(host.is_symbolic_link(r"C:\Temp\file-link"));
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\file-link", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"child".to_vec())
+    );
+
+    assert!(host
+        .create_junction(r"C:\Temp\Real", r"C:\Temp\Junction")
+        .unwrap());
+    assert!(host.is_junction(r"C:\Temp\Junction"));
+    assert_eq!(
+        host.resolve_symbolic_links(r"C:\Temp\Junction\child.txt")
+            .unwrap(),
+        r"C:\Temp\Real\child.txt"
+    );
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\Junction\child.txt", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"child".to_vec())
+    );
+
+    assert!(host
+        .move_file(r"C:\Temp\Junction", r"C:\Temp\Moved", Engine::Runbox, 0)
+        .unwrap());
+    assert!(!host.is_junction(r"C:\Temp\Junction"));
+    assert!(host.is_junction(r"C:\Temp\Moved"));
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\Moved\child.txt", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"child".to_vec())
+    );
+    assert!(host
+        .try_delete_directory(r"C:\Temp\Moved", false, Engine::Runbox, 0)
+        .unwrap());
+    assert!(!host.is_junction(r"C:\Temp\Moved"));
+
+    assert!(host.delete_file(r"C:\Temp\file-link", Engine::Runbox, 0));
+    assert!(!host.is_symbolic_link(r"C:\Temp\file-link"));
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\Real\child.txt", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"child".to_vec())
+    );
+}
+
+#[test]
+fn windows_relative_junction_target_remains_anchored_when_moved() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\from\target\child", b"original")
+        .unwrap();
+    host.add_virtual_file(r"C:\Temp\to\target\child", b"other")
+        .unwrap();
+    assert!(host
+        .create_junction("target", r"C:\Temp\from\junction")
+        .unwrap());
+    assert!(host
+        .move_file(
+            r"C:\Temp\from\junction",
+            r"C:\Temp\to\junction",
+            Engine::Runbox,
+            0
+        )
+        .unwrap());
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\to\junction\child", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"original".to_vec())
+    );
+    assert_eq!(
+        host.symbolic_link_target(r"C:\Temp\to\junction"),
+        Some(r"C:\Temp\from\target")
+    );
+    assert!(host
+        .try_delete_directory(r"C:\Temp\to\junction", false, Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.deleted_symbolic_link_content(1).unwrap(),
+        Some(br"C:\Temp\from\target".to_vec())
+    );
+}
+
+#[test]
+fn windows_relative_symbolic_link_target_remains_relative_when_moved() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\from\target", b"original")
+        .unwrap();
+    host.add_virtual_file(r"C:\Temp\to\target", b"other")
+        .unwrap();
+    assert!(host
+        .create_symbolic_link("target", r"C:\Temp\from\link")
+        .unwrap());
+    assert!(host
+        .move_file(r"C:\Temp\from\link", r"C:\Temp\to\link", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\to\link", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"other".to_vec())
+    );
+    assert_eq!(
+        host.symbolic_link_target(r"C:\Temp\to\link"),
+        Some("target")
+    );
+}
+
+#[test]
+fn windows_junction_creation_trace_keeps_type_and_requested_target() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Temp\from\target").unwrap();
+    assert!(Host::create_junction(
+        &mut host,
+        "target",
+        r"C:\Temp\from\junction",
+        Engine::Cmd,
+        2
+    )
+    .unwrap());
+    let event = host
+        .trace_events()
+        .iter()
+        .find(|event| event.data.get("path").map(String::as_str) == Some(r"c:\temp\from\junction"))
+        .unwrap();
+    assert_eq!(event.kind, EventKind::FileWrite);
+    assert_eq!(event.engine, Engine::Cmd);
+    assert_eq!(event.depth, 2);
+    assert_eq!(
+        event.data.get("entry_type").map(String::as_str),
+        Some("junction")
+    );
+    assert_eq!(event.data.get("target").map(String::as_str), Some("target"));
+    assert_eq!(
+        event.data.get("absolute_target").map(String::as_str),
+        Some(r"C:\Temp\from\target")
+    );
+}
+
+#[test]
+fn windows_junction_anchors_to_resolved_parent_and_accounts_for_absolute_target() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Temp\real\target").unwrap();
+    assert!(host
+        .create_junction(r"C:\Temp\real", r"C:\Temp\alias")
+        .unwrap());
+    assert!(host
+        .create_junction("target", r"C:\Temp\alias\inner")
+        .unwrap());
+    assert_eq!(
+        host.symbolic_link_target(r"C:\Temp\real\inner"),
+        Some(r"C:\Temp\real\target")
+    );
+
+    let mut limited = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 10,
+        ..AnalysisLimits::default()
+    });
+    limited
+        .add_virtual_directory(r"C:\Temp\real\target")
+        .unwrap();
+    assert!(matches!(
+        limited.create_junction("target", r"C:\Temp\real\junction"),
+        Err(HostError::DiskFull)
+    ));
+    assert!(!limited.is_junction(r"C:\Temp\real\junction"));
+}
+
+#[test]
+fn windows_junction_requires_directory_loop_and_limits_are_bounded() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_files: 3,
+        max_artifact_bytes: 16,
+        max_total_virtual_file_bytes: 32,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\file.txt", b"file").unwrap();
+    assert!(!host
+        .create_junction(r"C:\Temp\file.txt", r"C:\Temp\bad-junction")
+        .unwrap());
+    assert!(!host
+        .create_junction(r"C:\Temp\missing", r"C:\Temp\missing-junction")
+        .unwrap());
+
+    assert!(host
+        .create_symbolic_link("loop-b", r"c:\temp\loop-a")
+        .unwrap());
+    assert!(host
+        .create_symbolic_link("loop-a", r"c:\temp\loop-b")
+        .unwrap());
+    assert!(matches!(
+        host.resolve_symbolic_links(r"c:\temp\loop-a"),
+        Err(HostError::TooManySymbolicLinks)
+    ));
+
+    assert!(matches!(
+        host.create_symbolic_link("one", r"c:\temp\link-one"),
+        Err(HostError::FileLimit)
+    ));
+}
+
+#[test]
+fn windows_moving_and_deleting_file_links_preserves_target_evidence() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"c:\temp\target", b"data").unwrap();
+    assert!(host
+        .create_symbolic_link("target", r"c:\temp\source")
+        .unwrap());
+    assert!(host
+        .create_symbolic_link("old-target", r"c:\temp\destination")
+        .unwrap());
+    assert!(host
+        .move_file(r"c:\temp\source", r"c:\temp\destination", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.displaced_symbolic_link_content(1).unwrap(),
+        Some(b"old-target".to_vec())
+    );
+    assert!(host.delete_file(r"c:\temp\destination", Engine::Runbox, 0));
+    assert_eq!(
+        host.deleted_symbolic_link_content(1).unwrap(),
+        Some(b"target".to_vec())
+    );
+    assert_eq!(
+        host.virtual_file(r"c:\temp\target"),
+        Some(b"data".as_slice())
+    );
+}
+
+#[test]
+fn windows_hard_links_through_junction_share_identity_and_keep_target_on_removal() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"c:\temp\real").unwrap();
+    host.add_virtual_file(r"c:\temp\real\source", b"data")
+        .unwrap();
+    assert!(host
+        .create_junction(r"c:\temp\real", r"c:\temp\junction")
+        .unwrap());
+    assert!(host
+        .create_hard_link(r"c:\temp\junction\source", r"c:\temp\alias")
+        .unwrap());
+    assert_eq!(
+        host.virtual_file_id(r"c:\temp\real\source"),
+        host.virtual_file_id(r"c:\temp\alias")
+    );
+    assert!(host
+        .try_delete_directory(r"c:\temp\junction", true, Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file(r"c:\temp\alias"),
+        Some(b"data".as_slice())
+    );
+    assert_eq!(
+        host.virtual_file(r"c:\temp\real\source"),
+        Some(b"data".as_slice())
+    );
+    assert_eq!(
+        host.deleted_symbolic_link_content(1).unwrap(),
+        Some(br"c:\temp\real".to_vec())
+    );
+}
+
+#[test]
+fn windows_link_resolution_checks_parent_before_dotdot() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"c:\temp\real").unwrap();
+    host.add_virtual_file(r"c:\temp\real\file", b"not a directory")
+        .unwrap();
+    assert!(host
+        .create_junction(r"c:\temp\real", r"c:\temp\junction")
+        .unwrap());
+    assert!(matches!(
+        host.try_read_file(r"c:\temp\junction\file\..\victim", Engine::Runbox, 0),
+        Err(HostError::NotDirectory)
+    ));
+}
+
+#[test]
+fn windows_resolved_link_dotdot_stays_within_unc_share_root() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Temp").unwrap();
+    host.add_virtual_directory(r"\\server\share\dir").unwrap();
+    host.add_virtual_file(r"\\server\share\child", b"inside")
+        .unwrap();
+    assert!(host
+        .create_symbolic_link(r"\\server\share\dir", r"C:\Temp\unc-link")
+        .unwrap());
+
+    assert_eq!(
+        host.resolve_symbolic_links(r"C:\Temp\unc-link\..\..\..\child")
+            .unwrap(),
+        r"\\server\share\child"
+    );
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\unc-link\..\..\..\child", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"inside".to_vec())
+    );
+    assert!(host
+        .create_symbolic_link(r"\\server\share\..\..\child", r"C:\Temp\unc-target")
+        .unwrap());
+    assert_eq!(
+        host.resolve_symbolic_links(r"C:\Temp\unc-target").unwrap(),
+        r"\\server\share\child"
+    );
+}
+
+#[test]
+fn windows_resolved_link_dotdot_stays_within_drive_root() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Temp\real").unwrap();
+    assert!(host
+        .create_junction(r"C:\Temp\real", r"C:\Temp\drive-link")
+        .unwrap());
+    assert_eq!(
+        host.resolve_symbolic_links(r"C:\Temp\drive-link\..\..\..\..\child")
+            .unwrap(),
+        r"C:\child"
+    );
+    host.add_virtual_directory(r"\\server\share\dir").unwrap();
+    assert!(host
+        .create_symbolic_link(r"\\server\share\dir", r"C:\Temp\unc-link")
+        .unwrap());
+    assert!(host
+        .create_symbolic_link(r"C:\Temp\real", r"\\server\share\dir\drive-link")
+        .unwrap());
+    assert_eq!(
+        host.resolve_symbolic_links(r"C:\Temp\unc-link\drive-link\..\..\..\..\child")
+            .unwrap(),
+        r"C:\child"
+    );
+}
+
+#[test]
+fn windows_delete_nested_junction_through_parent_junction_preserves_targets() {
+    for recurse in [false, true] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_directory(r"C:\Temp\real").unwrap();
+        host.add_virtual_file(r"C:\Temp\target\child", b"data")
+            .unwrap();
+        assert!(host
+            .create_junction(r"C:\Temp\target", r"C:\Temp\real\inner")
+            .unwrap());
+        assert!(host
+            .create_junction(r"C:\Temp\real", r"C:\Temp\outer")
+            .unwrap());
+
+        assert!(host
+            .try_delete_directory(r"c:\temp\OUTER\INNER", recurse, Engine::Runbox, 0)
+            .unwrap());
+        assert!(host.is_junction(r"C:\Temp\outer"));
+        assert!(!host.is_junction(r"C:\Temp\real\inner"));
+        assert_eq!(
+            host.virtual_file(r"C:\Temp\target\child"),
+            Some(b"data".as_slice())
+        );
+        assert_eq!(
+            host.deleted_symbolic_link_content(1).unwrap(),
+            Some(br"C:\Temp\target".to_vec())
+        );
+    }
+}
+
+#[test]
+fn windows_directory_junction_is_not_deleted_as_a_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"c:\temp\real").unwrap();
+    assert!(host
+        .create_junction(r"c:\temp\real", r"c:\temp\junction")
+        .unwrap());
+    assert!(!host.delete_file(r"c:\temp\junction", Engine::Runbox, 0));
+    assert!(host.is_junction(r"c:\temp\junction"));
+    assert!(host
+        .try_delete_directory(r"c:\temp\junction", false, Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.directory_exists(r"c:\temp\real"));
+}
+
+#[test]
 fn traversal_checks_link_parent_search_permission_before_following() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/denied").unwrap();

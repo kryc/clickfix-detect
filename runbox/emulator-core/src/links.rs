@@ -134,7 +134,168 @@ impl Resolution {
     }
 }
 
+fn split_windows_link_path(path: &str) -> (String, Vec<String>) {
+    let path = path.replace('/', "\\");
+    if let Some(unc) = path.strip_prefix("\\\\") {
+        let parts = unc
+            .split('\\')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        if parts.len() >= 2 {
+            let root = format!("\\\\{}\\{}", parts[0], parts[1]);
+            let rest = parts[2..].iter().map(|part| (*part).to_owned()).collect();
+            return (root, rest);
+        }
+    }
+    if path.as_bytes().get(1) == Some(&b':') && path.as_bytes().get(2) == Some(&b'\\') {
+        let drive = &path[..2];
+        let rest = path[3..]
+            .split('\\')
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect();
+        return (format!("{drive}\\"), rest);
+    }
+    if let Some(rooted) = path.strip_prefix('\\') {
+        let rest = rooted
+            .split('\\')
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect();
+        return ("\\".to_owned(), rest);
+    }
+    let rest = path
+        .split('\\')
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect();
+    (String::new(), rest)
+}
+
 impl VirtualHost {
+    fn windows_link_target_path(target: &str, link_path: &str) -> String {
+        let mut target = target.trim().trim_matches('"').replace('/', "\\");
+        if let Some(rest) = target.strip_prefix("\\??\\UNC\\") {
+            target = format!("\\\\{rest}");
+        } else if let Some(rest) = target.strip_prefix("\\\\?\\UNC\\") {
+            target = format!("\\\\{rest}");
+        } else if target.starts_with("\\??\\") || target.starts_with("\\\\?\\") {
+            target.drain(..4);
+        }
+
+        let absolute = target.starts_with("\\\\")
+            || target.starts_with('\\')
+            || target.as_bytes().get(1) == Some(&b':');
+        if absolute {
+            if target.starts_with('\\') && !target.starts_with("\\\\") {
+                let drive = link_path.get(..2).filter(|prefix| prefix.ends_with(':'));
+                if let Some(drive) = drive {
+                    return format!("{drive}{target}");
+                }
+            }
+            return target;
+        }
+        let parent = link_path.rsplit_once('\\').map_or("", |(parent, _)| parent);
+        if parent.is_empty() {
+            target
+        } else {
+            format!("{parent}\\{target}")
+        }
+    }
+
+    fn resolve_windows_symbolic_link_path(
+        &self,
+        path: &str,
+        follow_final: bool,
+    ) -> Result<String, HostError> {
+        fn append_component(current: &mut String, component: &str) {
+            if current.is_empty() {
+                current.push_str(component);
+            } else {
+                if !current.ends_with('\\') {
+                    current.push('\\');
+                }
+                current.push_str(component);
+            }
+        }
+
+        if self.symbolic_links.is_empty() {
+            return Ok(path.to_owned());
+        }
+        let spelling = path.trim().trim_matches('"');
+        let (initial_root, initial_components) = split_windows_link_path(spelling);
+        let mut root_len = initial_root.len();
+        let mut current = initial_root;
+        let mut pending = initial_components.into_iter().collect::<VecDeque<_>>();
+        let mut followed = 0_usize;
+
+        while let Some(component) = pending.pop_front() {
+            let current_key = self.normalize_path(&current);
+            if self.is_file_path(&current_key) {
+                return Err(HostError::NotDirectory);
+            }
+            match component.as_str() {
+                "" | "." => {}
+                ".." => {
+                    if root_len > 0 && current.len() == root_len {
+                        continue;
+                    }
+                    if followed > 0
+                        && !current.is_empty()
+                        && !current.ends_with('\\')
+                        && !self.directories.contains_key(&current_key)
+                    {
+                        return Err(HostError::NotFound);
+                    }
+                    if current == "\\" {
+                        continue;
+                    }
+                    if let Some((parent, _)) = current.rsplit_once('\\') {
+                        if parent.ends_with(':') {
+                            current = format!("{parent}\\");
+                        } else if parent.is_empty() {
+                            current.clear();
+                        } else {
+                            current.truncate(parent.len());
+                        }
+                    } else {
+                        current.clear();
+                    }
+                }
+                _ => {
+                    append_component(&mut current, &component);
+                    let candidate = crate::normalize_windows_path(&current);
+                    if let Some(target) = self.symbolic_links.get(&candidate) {
+                        let should_follow = follow_final || !pending.is_empty();
+                        if should_follow {
+                            followed += 1;
+                            if followed > MAX_SYMBOLIC_LINKS_FOLLOWED {
+                                return Err(HostError::TooManySymbolicLinks);
+                            }
+                            let resolved_target = Self::windows_link_target_path(target, &current);
+                            let (root, target_components) =
+                                split_windows_link_path(&resolved_target);
+                            root_len = root.len();
+                            current = root;
+                            let mut replacement =
+                                target_components.into_iter().collect::<VecDeque<_>>();
+                            replacement.append(&mut pending);
+                            pending = replacement;
+                        }
+                    }
+                }
+            }
+        }
+        if followed == 0 {
+            return Ok(path.to_owned());
+        }
+        if current.is_empty() {
+            Ok(".".to_owned())
+        } else {
+            Ok(current)
+        }
+    }
+
     fn allocate_symbolic_link(
         &mut self,
         target: &str,
@@ -268,6 +429,15 @@ impl VirtualHost {
         self.create_symbolic_link_from(target, link_path, Engine::Runbox, 0)
     }
 
+    /// Creates a Windows directory junction.
+    ///
+    /// # Errors
+    ///
+    /// Returns path, access, or resource errors.
+    pub fn create_junction(&mut self, target: &str, link_path: &str) -> Result<bool, HostError> {
+        self.create_junction_from(target, link_path, Engine::Runbox, 0)
+    }
+
     /// Returns the stored target for a symbolic-link directory entry.
     #[must_use]
     pub fn symbolic_link_target(&self, path: &str) -> Option<&str> {
@@ -277,14 +447,23 @@ impl VirtualHost {
             .map(String::as_str)
     }
 
+    /// Returns whether the live directory entry is a Windows junction.
+    #[must_use]
+    pub fn is_junction(&self, path: &str) -> bool {
+        self.resolve_symbolic_link_path(path, false)
+            .is_ok_and(|path| self.junctions.contains(&self.normalize_path(&path)))
+    }
+
     pub(crate) fn resolve_symbolic_link_path(
         &self,
         path: &str,
         follow_final: bool,
     ) -> Result<String, HostError> {
+        if self.platform == HostPlatform::Windows {
+            return self.resolve_windows_symbolic_link_path(path, follow_final);
+        }
         let has_dotdot = path.split('/').any(|part| part == "..");
-        if self.platform == HostPlatform::Windows || (self.symbolic_links.is_empty() && !has_dotdot)
-        {
+        if self.symbolic_links.is_empty() && !has_dotdot {
             return Ok(path.to_owned());
         }
         let mut walk = Resolution::new(path, has_dotdot);
@@ -361,8 +540,57 @@ impl VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        self.create_link_from(target, link_path, engine, depth, None)
+    }
+
+    pub(crate) fn create_junction_from(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if !matches!(self.platform, HostPlatform::Linux | HostPlatform::MacOs) {
+        if self.platform != HostPlatform::Windows {
+            return Ok(false);
+        }
+        if target.trim().is_empty() {
+            return Err(HostError::NotFound);
+        }
+        let link_path = match self.resolve_symbolic_link_path(link_path, false) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let absolute_target = Self::windows_link_target_path(target, &link_path);
+        let (root, _) = split_windows_link_path(&absolute_target);
+        if !(root.starts_with("\\\\") || root.as_bytes().get(1) == Some(&b':')) {
+            return Ok(false);
+        }
+        let resolved_target = match self.resolve_symbolic_link_path(&absolute_target, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let target_key = self.normalize_path(&resolved_target);
+        if !self.directories.contains_key(&target_key) {
+            return Ok(false);
+        }
+        self.create_link_from(&absolute_target, &link_path, engine, depth, Some(target))
+    }
+
+    fn create_link_from(
+        &mut self,
+        target: &str,
+        link_path: &str,
+        engine: Engine,
+        depth: usize,
+        requested_junction_target: Option<&str>,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if self.platform == HostPlatform::Windows {
+            // Windows virtual reparse points are modeled here as symbolic links.
+        } else if !matches!(self.platform, HostPlatform::Linux | HostPlatform::MacOs) {
             return Ok(false);
         }
         if target.is_empty() {
@@ -381,7 +609,7 @@ impl VirtualHost {
         }
         if self
             .parent_directory_key(&link_path)
-            .is_some_and(|parent| !self.directories.contains_key(&parent))
+            .is_some_and(|parent| !self.directories.contains_key(&self.normalize_path(&parent)))
         {
             return Ok(false);
         }
@@ -420,21 +648,41 @@ impl VirtualHost {
             self.allocate_symbolic_link(target, &link_path, engine, depth)?;
         self.symbolic_links.insert(stored_path, stored_target);
         self.symbolic_link_index.insert(&link_path);
+        if requested_junction_target.is_some() {
+            self.junctions.insert(link_path.clone());
+        }
         self.memory_budget.retain(reservation);
         self.retained_file_bytes = retained_bytes;
         self.volume_used_bytes = volume_used;
         self.mark_parent_directory_modified(&link_path);
-        self.emit(
-            TraceEvent::new(
-                depth,
-                engine,
-                EventKind::FileWrite,
-                format!("created symbolic link {link_path}"),
-            )
-            .with_data("path", &link_path)
-            .with_data("target", target)
-            .with_data("entry_type", "symbolic_link"),
+        let junction = requested_junction_target.is_some();
+        let mut event = TraceEvent::new(
+            depth,
+            engine,
+            EventKind::FileWrite,
+            format!(
+                "created {} {link_path}",
+                if junction {
+                    "junction"
+                } else {
+                    "symbolic link"
+                }
+            ),
+        )
+        .with_data("path", &link_path)
+        .with_data("target", requested_junction_target.unwrap_or(target))
+        .with_data(
+            "entry_type",
+            if junction {
+                "junction"
+            } else {
+                "symbolic_link"
+            },
         );
+        if junction {
+            event = event.with_data("absolute_target", target);
+        }
+        self.emit(event);
         Ok(true)
     }
 

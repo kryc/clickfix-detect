@@ -347,5 +347,8 @@ host cannot determine whether source and destination are the same entry.
 Active link targets, path bytes and an estimated fixed-size index entry count
 against the soft memory budget. Index allocation overhead and snapshot copies
 are not yet comprehensively accounted.
-Cmd `mklink /H` creates hard links; Windows symbolic links and junctions are not
-modeled.
+The host API also models Windows symbolic links and directory junctions,
+including link traversal, junction target anchoring, and deletion without
+deleting the target. Windows directory symbolic-link types and junction
+bookkeeping memory are not yet fully modeled. Cmd `mklink /H` creates hard
+links; its symbolic-link and junction forms are not yet modeled.
