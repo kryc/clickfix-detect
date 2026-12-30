@@ -198,7 +198,7 @@ impl Runbox {
             self.unsupported_executable(intent.depth, "xattr: options are not modeled");
             return Ok(());
         };
-        if recursive || verbose || paths.len() > 1 {
+        if recursive || paths.len() > 1 || (verbose && matches!(operation, "list" | "print")) {
             return self.xattr_multiple(intent, operation, name, value, paths, (hex, recursive));
         }
         let path = &paths[0];

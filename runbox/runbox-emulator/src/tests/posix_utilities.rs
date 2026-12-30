@@ -761,6 +761,45 @@ fn macos_xattr_verbose_prefixes_single_path_output() {
 }
 
 #[test]
+fn macos_xattr_verbose_write_does_not_require_traversal_memory() {
+    let mut runbox = Runbox::new_macos(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/file", b"")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "xattr".into(),
+            args: vec![
+                "-wv".into(),
+                "user.x".into(),
+                String::new(),
+                "/tmp/file".into(),
+            ],
+            command_line: "xattr -wv user.x '' /tmp/file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox
+            .host()
+            .list_extended_attributes("/tmp/file")
+            .unwrap()
+            .unwrap(),
+        ["user.x"]
+    );
+}
+
+#[test]
 fn macos_xattr_multiple_paths_preserve_output_and_continue_after_errors() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());
