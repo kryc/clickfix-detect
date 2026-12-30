@@ -76,9 +76,9 @@ buffers, but text encoding allocations are not comprehensively accounted. `Remov
 removes the named stream without removing its owner; recursive stream removal
 is not modeled. `Clear-Content -Stream` empties an existing stream without
 reading its bytes or changing its owner. Stream path syntax, stream handles and
-other stream commands are not yet modeled. The Windows stream-path parser
-distinguishes drive colons, named streams and `::$DATA`; ordinary filesystem
-operations do not yet route parsed stream paths.
+other stream commands are not yet modeled. Windows `Host::try_read_file` and
+file-size lookups route named and default data-stream paths; Cmd `type` can
+read those paths. Stream-path writes, deletion and handles are not yet routed.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

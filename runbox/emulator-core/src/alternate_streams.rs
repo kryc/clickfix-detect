@@ -182,6 +182,16 @@ impl VirtualHost {
         name: &str,
         depth: usize,
     ) -> Result<Option<AccountedAlternateStreamValue>, HostError> {
+        self.read_alternate_stream_accounted_from(path, name, Engine::Runbox, depth)
+    }
+
+    pub(super) fn read_alternate_stream_accounted_from(
+        &mut self,
+        path: &str,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<AccountedAlternateStreamValue>, HostError> {
         self.check_analysis_limit()?;
         validate_name(name)?;
         let Some(key) = self.alternate_stream_key(path)? else {
@@ -202,14 +212,9 @@ impl VirtualHost {
         )?;
         if result.is_some() {
             self.emit(
-                TraceEvent::new(
-                    depth,
-                    Engine::Runbox,
-                    EventKind::FileRead,
-                    "read alternate stream",
-                )
-                .with_data("path", key)
-                .with_data("name", name),
+                TraceEvent::new(depth, engine, EventKind::FileRead, "read alternate stream")
+                    .with_data("path", key)
+                    .with_data("name", name),
             );
         }
         Ok(result)

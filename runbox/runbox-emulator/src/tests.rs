@@ -219,6 +219,40 @@ fn powershell_default_stream_selector_writes_default_content_through_runbox() {
     );
 }
 
+#[test]
+fn cmd_type_reads_named_stream_paths_through_runbox() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\file", b"base")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\file", "name", b"stream", Engine::Runbox, 0)
+        .unwrap();
+    let result = runbox
+        .emulate(RunboxInput::RawCommand(
+            r"cmd.exe /c type C:\file:name:$DATA".into(),
+        ))
+        .unwrap();
+    assert!(
+        result.snapshot.trace.iter().any(|event| {
+            event.kind == EventKind::Output
+                && (event
+                    .data
+                    .get("stdout")
+                    .is_some_and(|text| text.contains("stream"))
+                    || event
+                        .data
+                        .get("text")
+                        .is_some_and(|text| text.contains("stream"))
+                    || event.message.contains("stream"))
+        }),
+        "{:?}",
+        result.snapshot.trace
+    );
+}
+
 fn minimal_elf64() -> Vec<u8> {
     let mut bytes = vec![0_u8; 120];
     bytes[0..4].copy_from_slice(b"\x7fELF");

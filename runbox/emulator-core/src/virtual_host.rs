@@ -629,6 +629,18 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
+        if self.platform == HostPlatform::Windows {
+            if let Some(stream) = crate::windows::split_windows_stream_path(path)? {
+                return match stream.stream {
+                    crate::windows::WindowsStreamName::Default => {
+                        self.try_read_file(stream.owner, engine, depth)
+                    }
+                    crate::windows::WindowsStreamName::Named(name) => Ok(self
+                        .read_alternate_stream_accounted_from(stream.owner, name, engine, depth)?
+                        .map(|value| value.value)),
+                };
+            }
+        }
         let resolved_path = match self.resolve_symbolic_link_path(path, true) {
             Ok(path) => path,
             Err(HostError::NotFound) => {
@@ -906,6 +918,19 @@ impl Host for VirtualHost {
     }
 
     fn virtual_file_size(&self, path: &str) -> Option<usize> {
+        if self.platform == HostPlatform::Windows {
+            if let Some(stream) = crate::windows::split_windows_stream_path(path).ok()? {
+                return match stream.stream {
+                    crate::windows::WindowsStreamName::Default => {
+                        self.virtual_file_size(stream.owner)
+                    }
+                    crate::windows::WindowsStreamName::Named(name) => self
+                        .alternate_stream_size(stream.owner, name)
+                        .ok()
+                        .flatten(),
+                };
+            }
+        }
         let path = self.resolve_symbolic_link_path(path, true).ok()?;
         if !matches!(self.existing_posix_parents(&path), Ok(true)) {
             return None;

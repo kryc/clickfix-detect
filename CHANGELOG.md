@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Read Windows named and default data streams through virtual file paths.
+
 - Add a Windows named and default data stream path parser.
 
 - Support the default :$DATA selector in PowerShell content commands.

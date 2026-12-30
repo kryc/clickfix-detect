@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn ordinary_file_reads_resolve_windows_stream_paths() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(r"C:\file", "name", b"stream", Engine::Runbox, 0)
+        .unwrap();
+    for path in [r"C:\file:name", r"C:\file:NAME:$DATA"] {
+        assert_eq!(
+            host.try_read_file(path, Engine::Cmd, 3).unwrap(),
+            Some(b"stream".to_vec())
+        );
+        assert_eq!(host.virtual_file_size(path), Some(6));
+    }
+    assert_eq!(
+        host.try_read_file(r"C:\file::$DATA", Engine::Cmd, 3)
+            .unwrap(),
+        Some(b"base".to_vec())
+    );
+    assert_eq!(host.virtual_file_size(r"C:\file::$DATA"), Some(4));
+    assert!(matches!(
+        host.try_read_file(r"C:\file:name:$INDEX_ALLOCATION", Engine::Cmd, 3),
+        Err(HostError::InvalidAlternateStreamName)
+    ));
+    assert!(host
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::FileRead
+            && event.engine == Engine::Cmd
+            && event.data.get("name").is_some_and(|name| name == "NAME")));
+}
+
+#[test]
+fn posix_file_reads_preserve_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file:name", b"posix").unwrap();
+    assert_eq!(
+        host.try_read_file("/tmp/file:name", Engine::Bash, 0)
+            .unwrap(),
+        Some(b"posix".to_vec())
+    );
+    assert_eq!(host.virtual_file_size("/tmp/file:name"), Some(5));
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();
