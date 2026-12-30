@@ -14,7 +14,7 @@ impl VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Option<(Vec<u8>, memory::MemoryReservation)> {
-        let file = self.files.get(path)?;
+        let file = self.file_at(path)?;
         match virtual_host::read_file_staging(file, &self.memory_budget) {
             Ok(staging) => Some(staging),
             Err(content::ContentStoreError::MemoryLimit) => {
@@ -144,11 +144,11 @@ impl VirtualHost {
         depth: usize,
     ) -> Option<String> {
         let normalized = self.normalize_path(path);
-        let file = self.files.get(&normalized)?;
+        let file = self.file_at(&normalized)?;
         probe_format(&file.prefix)?;
         let (bytes, _reservation) = self.inspection_file_staging(&normalized, engine, depth)?;
         let sha256 = self.inspect_binary_bytes(&normalized, &bytes, engine, depth)?;
-        if let Some(file) = self.files.get_mut(&normalized) {
+        if let Some(file) = self.file_at_mut(&normalized) {
             file.binary_inspection_sha256 = Some(sha256.clone());
         }
         Some(sha256)
@@ -247,7 +247,7 @@ impl VirtualHost {
         }
         let (bytes, _reservation) = self.inspection_file_staging(&normalized, engine, depth)?;
         let sha256 = self.inspect_script_signature_bytes(&normalized, &bytes, engine, depth)?;
-        if let Some(file) = self.files.get_mut(&normalized) {
+        if let Some(file) = self.file_at_mut(&normalized) {
             file.script_signature_sha256 = Some(sha256.clone());
         }
         Some(sha256)

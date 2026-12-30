@@ -647,6 +647,9 @@ pub struct VirtualHost {
     causal_edges: Vec<CausalEdge>,
     files: BTreeMap<String, VirtualFile>,
     file_paths_by_id: BTreeMap<VirtualFileId, String>,
+    file_links_by_id: BTreeMap<VirtualFileId, BTreeSet<String>>,
+    file_ids_by_path: BTreeMap<String, VirtualFileId>,
+    file_display_paths_by_path: BTreeMap<String, String>,
     next_file_id: u64,
     open_read_handles: BTreeMap<VirtualReadHandle, ReadHandleState>,
     open_write_handles: BTreeMap<VirtualWriteHandle, WriteHandleState>,
@@ -843,6 +846,21 @@ impl VirtualHost {
             .iter()
             .map(|(path, file)| (file.id, path.clone()))
             .collect();
+        let file_links_by_id = files.iter().fold(
+            BTreeMap::<VirtualFileId, BTreeSet<String>>::new(),
+            |mut links, (path, file)| {
+                links.entry(file.id).or_default().insert(path.clone());
+                links
+            },
+        );
+        let file_ids_by_path = files
+            .iter()
+            .map(|(path, file)| (path.clone(), file.id))
+            .collect();
+        let file_display_paths_by_path = files
+            .iter()
+            .map(|(path, file)| (path.clone(), file.display_path.clone()))
+            .collect();
         let evidence = evidence::EvidenceStore::new(
             limits.max_total_evidence_bytes,
             content::ContentStoreConfig::default(),
@@ -873,6 +891,9 @@ impl VirtualHost {
             causal_edges: Vec::new(),
             files,
             file_paths_by_id,
+            file_links_by_id,
+            file_ids_by_path,
+            file_display_paths_by_path,
             next_file_id,
             open_read_handles: BTreeMap::new(),
             open_write_handles: BTreeMap::new(),
@@ -965,6 +986,22 @@ impl VirtualHost {
         normalize_path_for(self.platform, path)
     }
 
+    fn file_at(&self, path: &str) -> Option<&VirtualFile> {
+        let id = self.file_ids_by_path.get(path)?;
+        let canonical_path = self.file_paths_by_id.get(id)?;
+        self.files.get(canonical_path)
+    }
+
+    fn file_at_mut(&mut self, path: &str) -> Option<&mut VirtualFile> {
+        let id = *self.file_ids_by_path.get(path)?;
+        let canonical_path = self.file_paths_by_id.get(&id)?.clone();
+        self.files.get_mut(&canonical_path)
+    }
+
+    fn is_file_path(&self, path: &str) -> bool {
+        self.file_ids_by_path.contains_key(path)
+    }
+
     fn environment_name(&self, name: &str) -> String {
         match self.platform {
             HostPlatform::Windows => name.to_ascii_lowercase(),
@@ -992,8 +1029,7 @@ impl VirtualHost {
     fn write_protected_path(&self, path: &str) -> bool {
         self.platform == HostPlatform::Windows
             && self
-                .files
-                .get(&self.normalize_path(path))
+                .file_at(&self.normalize_path(path))
                 .is_some_and(|file| file.attributes.read_only)
     }
 
@@ -1007,10 +1043,7 @@ impl VirtualHost {
         spelling
             .char_indices()
             .filter(|(index, ch)| *index > 0 && (*ch == '/' || (windows && *ch == '\\')))
-            .any(|(index, _)| {
-                self.files
-                    .contains_key(&self.normalize_path(&spelling[..index]))
-            })
+            .any(|(index, _)| self.is_file_path(&self.normalize_path(&spelling[..index])))
     }
 
     fn parent_search_denied(&self, path: &str) -> bool {
@@ -1101,7 +1134,7 @@ impl VirtualHost {
                     || self.parent_search_denied(candidate)
                     || self.parent_write_denied(candidate)
             })
-            || self.files.keys().any(|candidate| {
+            || self.file_ids_by_path.keys().any(|candidate| {
                 candidate.starts_with(&prefix)
                     && (self.parent_search_denied(candidate) || self.parent_write_denied(candidate))
             })
@@ -1113,9 +1146,9 @@ impl VirtualHost {
         destination: &str,
     ) -> Result<bool, content::ContentStoreError> {
         if source == destination {
-            return Ok(self.files.contains_key(source));
+            return Ok(self.is_file_path(source));
         }
-        let Some((source, destination)) = self.files.get(source).zip(self.files.get(destination))
+        let Some((source, destination)) = self.file_at(source).zip(self.file_at(destination))
         else {
             return Ok(false);
         };
@@ -1146,8 +1179,7 @@ impl VirtualHost {
             || self.write_protected_path(path)
             || (self.platform != HostPlatform::Windows
                 && self
-                    .files
-                    .get(&self.normalize_path(path))
+                    .file_at(&self.normalize_path(path))
                     .is_some_and(|file| file.posix_mode & 0o200 == 0))
     }
 
@@ -1155,8 +1187,7 @@ impl VirtualHost {
         self.parent_search_denied(path)
             || (self.platform != HostPlatform::Windows
                 && self
-                    .files
-                    .get(&self.normalize_path(path))
+                    .file_at(&self.normalize_path(path))
                     .is_some_and(|file| file.posix_mode & 0o400 == 0))
     }
 
@@ -1171,6 +1202,88 @@ impl VirtualHost {
 
     pub fn remove_virtual_file(&mut self, path: &str) -> bool {
         self.delete_file(path, Engine::Runbox, 0)
+    }
+
+    /// Creates a second directory entry for the same virtual file.
+    ///
+    /// Hard links share file identity, content, and metadata, and consume no
+    /// additional file or byte quota.
+    ///
+    /// # Errors
+    ///
+    /// Returns access, path-type, or analysis-limit errors. Returns
+    /// [`HostError::AlreadyExists`] when the destination is occupied.
+    pub fn create_hard_link(&mut self, source: &str, destination: &str) -> Result<bool, HostError> {
+        self.create_hard_link_from(source, destination, Engine::Runbox, 0)
+    }
+
+    pub(crate) fn create_hard_link_from(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        if self.parent_is_file(source) || self.parent_is_file(destination) {
+            return Err(HostError::NotDirectory);
+        }
+        let source_key = self.normalize_path(source);
+        let destination_key = self.normalize_path(destination);
+        let Some(source_file) = self.file_at(&source_key) else {
+            return Ok(false);
+        };
+        let file_id = source_file.id;
+        if self.directories.contains_key(&destination_key) {
+            return Err(HostError::IsDirectory);
+        }
+        if self.is_file_path(&destination_key) {
+            return Err(HostError::AlreadyExists);
+        }
+        if self.parent_search_denied(source)
+            || self.parent_search_denied(destination)
+            || self.parent_write_denied(destination)
+        {
+            return Err(HostError::AccessDenied);
+        }
+        if let Some(parent) = self.parent_directory_key(&destination_key) {
+            if !self.directories.contains_key(&parent) {
+                return Ok(false);
+            }
+        }
+        let display = self.display_path(&display_path_for(self.platform, destination));
+        self.file_links_by_id
+            .entry(file_id)
+            .or_default()
+            .insert(destination_key.clone());
+        self.file_ids_by_path
+            .insert(destination_key.clone(), file_id);
+        self.file_display_paths_by_path
+            .insert(destination_key.clone(), display);
+        self.mark_parent_directory_modified(&destination_key);
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileWrite,
+                format!("created hard link {destination_key}"),
+            )
+            .with_data("path", destination_key)
+            .with_data("source", source_key),
+        );
+        Ok(true)
+    }
+
+    fn parent_directory_key(&self, path: &str) -> Option<String> {
+        let separator = self.path_separator();
+        let (parent, _) = path.rsplit_once(separator)?;
+        if self.platform == HostPlatform::Windows && parent.ends_with(':') {
+            Some(format!("{parent}{separator}"))
+        } else if parent.is_empty() {
+            Some(separator.to_string())
+        } else {
+            Some(parent.to_owned())
+        }
     }
 
     /// Add a directory to the virtual filesystem.
@@ -1209,7 +1322,7 @@ impl VirtualHost {
     /// Panics if the file cannot be decompressed or allocated.
     #[must_use]
     pub fn virtual_file(&self, path: &str) -> Option<&[u8]> {
-        self.files.get(&self.normalize_path(path)).map(|file| {
+        self.file_at(&self.normalize_path(path)).map(|file| {
             file.borrowed_bytes()
                 .expect("virtual file decompression failed")
         })
@@ -1217,9 +1330,14 @@ impl VirtualHost {
 
     #[must_use]
     pub fn virtual_executable_paths(&self) -> Vec<String> {
-        self.files
+        self.file_ids_by_path
             .iter()
-            .filter(|(_, file)| file.executable)
+            .filter(|(_, id)| {
+                self.file_paths_by_id
+                    .get(id)
+                    .and_then(|canonical| self.files.get(canonical))
+                    .is_some_and(|file| file.executable)
+            })
             .map(|(path, _)| path.clone())
             .collect()
     }
@@ -1312,7 +1430,7 @@ impl VirtualHost {
 
     fn process_file_path(&self, intent: &ProcessIntent) -> Option<String> {
         let direct = self.normalize_path(&intent.program);
-        if self.files.contains_key(&direct) {
+        if self.is_file_path(&direct) {
             return Some(direct);
         }
         if intent.current_directory.is_empty()
@@ -1332,7 +1450,7 @@ impl VirtualHost {
             intent.program
         );
         let normalized = self.normalize_path(&candidate);
-        self.files.contains_key(&normalized).then_some(normalized)
+        self.is_file_path(&normalized).then_some(normalized)
     }
 
     fn display_path(&self, path: &str) -> String {
@@ -1446,8 +1564,7 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<usize, HostError> {
         let Some(baseline_len) = self
-            .files
-            .get(normalized)
+            .file_at(normalized)
             .filter(|file| file.baseline)
             .map(|file| file.content.len())
         else {
@@ -1531,7 +1648,7 @@ impl VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<WriteInspection, HostError> {
-        let existing = append.then(|| self.files.get(path)).flatten();
+        let existing = append.then(|| self.file_at(path)).flatten();
         let old_prefix = existing.map_or(&[][..], |file| file.prefix.as_slice());
         let mut prefix = [0; 4];
         let old_prefix_len = old_prefix.len().min(prefix.len());
@@ -1588,7 +1705,7 @@ impl VirtualHost {
         }
         if !existing_handle
             && (self.content_write_protected_path(path)
-                || (!self.files.contains_key(&self.normalize_path(path))
+                || (!self.is_file_path(&self.normalize_path(path))
                     && self.parent_write_denied(path)))
         {
             return Err(HostError::AccessDenied);
@@ -1597,13 +1714,14 @@ impl VirtualHost {
         if self.directories.contains_key(&normalized) {
             return Err(HostError::IsDirectory);
         }
-        let consumes_slot = self.files.get(&normalized).is_none_or(|file| file.baseline);
+        let existing_id = self.file_ids_by_path.get(&normalized).copied();
+        let consumes_slot = self.file_at(&normalized).is_none_or(|file| file.baseline);
         if consumes_slot && self.retained_file_count >= self.limits.max_virtual_files {
             self.record_limit(engine, depth, "virtual file limit reached");
             return Err(HostError::FileLimit);
         }
 
-        let existing = self.files.get(&normalized);
+        let existing = self.file_at(&normalized);
         let prune_replaced =
             !append && existing.is_some_and(|file| file.content.has_shared_chunks());
         let retained_without_target = self.retained_file_bytes.saturating_sub(
@@ -1634,28 +1752,31 @@ impl VirtualHost {
         let volume_used = self.volume_after_write(old_len, new_len, engine, depth)?;
         let inspection_stage =
             self.prepare_write_inspection(&normalized, bytes, append, new_len, engine, depth)?;
-        let new_id = if self.files.contains_key(&normalized) {
-            None
-        } else {
-            Some(self.allocate_file_id(engine, depth)?)
-        };
-        let display = display_path_for(self.platform, path);
+        let new_id = existing_id
+            .is_none()
+            .then(|| self.allocate_file_id(engine, depth))
+            .transpose()?;
+        let storage_key = existing_id
+            .and_then(|id| self.file_paths_by_id.get(&id).cloned())
+            .unwrap_or_else(|| normalized.clone());
+        let display = self.display_path(&display_path_for(self.platform, path));
         self.ensure_parent_directories(&display);
-        let display = self.display_path(&display);
         let now = self.virtual_time().unix_millis;
-        let file = self.files.entry(normalized.clone()).or_insert_with(|| {
-            VirtualFile::new(
-                new_id.expect("new file identity"),
-                Vec::new(),
-                false,
-                false,
-                display,
-                now,
-            )
-        });
         if let Some(id) = new_id {
+            self.files.insert(
+                storage_key.clone(),
+                VirtualFile::new(id, Vec::new(), false, false, display.clone(), now),
+            );
             self.file_paths_by_id.insert(id, normalized.clone());
+            self.file_links_by_id
+                .entry(id)
+                .or_default()
+                .insert(normalized.clone());
+            self.file_ids_by_path.insert(normalized.clone(), id);
+            self.file_display_paths_by_path
+                .insert(normalized.clone(), display);
         }
+        let file = self.files.get_mut(&storage_key).expect("file data exists");
         file.baseline = false;
         file.timestamps.modified_millis = now;
         if !append {
@@ -1689,7 +1810,7 @@ impl VirtualHost {
         let script_signature_sha256 = inspection_bytes.and_then(|bytes| {
             self.inspect_script_signature_bytes(&normalized, bytes, engine, depth)
         });
-        if let Some(file) = self.files.get_mut(&normalized) {
+        if let Some(file) = self.files.get_mut(&storage_key) {
             file.binary_inspection_sha256 =
                 binary_inspection_sha256.filter(|sha256| sha256 == &final_sha256);
             file.script_signature_sha256 =
@@ -1718,6 +1839,7 @@ impl VirtualHost {
 }
 
 impl VirtualHost {
+    #[allow(clippy::too_many_lines)]
     fn delete_file_internal(
         &mut self,
         path: &str,
@@ -1736,7 +1858,8 @@ impl VirtualHost {
             self.record_evidence_limit(depth);
             return Ok(false);
         }
-        let content_id = if let Some(file) = self.files.get(&normalized) {
+        let removed_file = self.file_at(&normalized).cloned();
+        let content_id = if let Some(file) = &removed_file {
             let (bytes, _reservation) =
                 match virtual_host::read_file_staging(file, &self.memory_budget) {
                     Ok(staging) => staging,
@@ -1759,10 +1882,37 @@ impl VirtualHost {
         } else {
             None
         };
-        let removed_file = self.files.remove(&normalized);
+        let mut removed_data = None;
         if let Some(file) = &removed_file {
-            self.file_paths_by_id.remove(&file.id);
-            if self.open_file_counts.contains_key(&file.id) {
+            let canonical_path = self
+                .file_paths_by_id
+                .get(&file.id)
+                .cloned()
+                .expect("linked file has storage path");
+            let paths = self
+                .file_links_by_id
+                .get_mut(&file.id)
+                .expect("live file has links");
+            paths.remove(&normalized);
+            let last_link = paths.is_empty();
+            if last_link {
+                self.file_links_by_id.remove(&file.id);
+                self.file_paths_by_id.remove(&file.id);
+            } else if canonical_path == normalized {
+                let new_canonical = paths.iter().next().expect("remaining link").clone();
+                let data = self
+                    .files
+                    .remove(&canonical_path)
+                    .expect("file data exists");
+                self.files.insert(new_canonical.clone(), data);
+                self.file_paths_by_id.insert(file.id, new_canonical);
+            }
+            self.file_ids_by_path.remove(&normalized);
+            self.file_display_paths_by_path.remove(&normalized);
+            if last_link {
+                removed_data = self.files.remove(&canonical_path);
+            }
+            if last_link && self.open_file_counts.contains_key(&file.id) {
                 if let Some(id) = content_id {
                     self.orphaned_file_content.insert(
                         file.id,
@@ -1774,10 +1924,12 @@ impl VirtualHost {
                     );
                 }
             }
-            self.volume_used_bytes -= file.content.len();
-            if !file.baseline {
-                self.retained_file_count -= 1;
-                self.retained_file_bytes -= file.content.len();
+            if last_link {
+                self.volume_used_bytes -= file.content.len();
+                if !file.baseline {
+                    self.retained_file_count -= 1;
+                    self.retained_file_bytes -= file.content.len();
+                }
             }
             self.deleted_files.push(DeletedFile {
                 id: self.deleted_files.len() + 1,
@@ -1797,9 +1949,10 @@ impl VirtualHost {
         if removed {
             self.mark_parent_directory_modified(&normalized);
         }
-        let prune_removed = removed_file
+        let prune_removed = removed_data
             .as_ref()
             .is_some_and(|file| file.content.has_shared_chunks());
+        drop(removed_data);
         drop(removed_file);
         if prune_removed {
             self.live_chunks.prune();

@@ -593,7 +593,12 @@ unresolved leading `..` components are preserved during normalization.
 `virtual_directory_display_path` expose preserved path spelling; lookup and
 existing report paths retain their platform-specific normalization.
 `VirtualHost::virtual_file_id` exposes a host-local identity that survives
-moves and changes when a file is removed and recreated.
+moves and changes when a file is removed and recreated. Use
+`VirtualHost::create_hard_link` or `Host::create_hard_link` to add another
+path for the same file on Windows, Linux, and macOS. Hard links share content,
+metadata, and identity and do not consume additional file or byte quota;
+unlinking one path leaves the other links and open handles attached to the
+same file, while removing its final path preserves open-handle behavior.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
 archive attributes on files and directories; file attributes follow identity
 across moves and are retained in deleted and displaced file metadata.

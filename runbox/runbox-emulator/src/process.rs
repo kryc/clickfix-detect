@@ -418,6 +418,16 @@ impl Host for Runbox {
         self.host.move_file(source, destination, engine, depth)
     }
 
+    fn create_hard_link(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Host::create_hard_link(&mut self.host, source, destination, engine, depth)
+    }
+
     fn finish_file_move(
         &mut self,
         source: &str,

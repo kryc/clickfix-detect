@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Support quota-neutral hard links between Runbox virtual-file paths with shared identity, metadata, and open-handle semantics.
 - Organize Runbox child I/O integration tests in a dedicated module.
 - Propagate Bash gzip memory exhaustion instead of continuing with later commands.
 - Organize Runbox cooperative scheduler integration tests in a dedicated module.

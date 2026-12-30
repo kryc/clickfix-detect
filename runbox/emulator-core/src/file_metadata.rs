@@ -7,32 +7,29 @@ impl VirtualHost {
     /// Returns a host-local identity that stays stable while the file is moved.
     #[must_use]
     pub fn virtual_file_id(&self, path: &str) -> Option<VirtualFileId> {
-        self.files
+        self.file_ids_by_path
             .get(&self.normalize_path(path))
-            .map(|file| file.id)
+            .copied()
     }
 
     /// Returns metadata attributes for a live virtual file.
     #[must_use]
     pub fn virtual_file_attributes(&self, path: &str) -> Option<VirtualFileAttributes> {
-        self.files
-            .get(&self.normalize_path(path))
+        self.file_at(&self.normalize_path(path))
             .map(|file| file.attributes)
     }
 
     /// Returns the POSIX permission and special-mode bits of a live file.
     #[must_use]
     pub fn virtual_file_mode(&self, path: &str) -> Option<u16> {
-        self.files
-            .get(&self.normalize_path(path))
+        self.file_at(&self.normalize_path(path))
             .map(|file| file.posix_mode)
     }
 
     /// Returns timestamps for a live virtual file without changing its access time.
     #[must_use]
     pub fn virtual_file_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
-        self.files
-            .get(&self.normalize_path(path))
+        self.file_at(&self.normalize_path(path))
             .map(|file| file.timestamps)
     }
 
@@ -59,7 +56,7 @@ impl VirtualHost {
         self.check_analysis_limit()?;
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
-        let Some(file) = self.files.get(&normalized) else {
+        let Some(file) = self.file_at(&normalized) else {
             return Ok(false);
         };
         if file.timestamps == timestamps {
@@ -71,7 +68,7 @@ impl VirtualHost {
             return Err(HostError::FileLimit);
         }
         let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
-        let file = self.files.get_mut(&normalized).expect("file exists");
+        let file = self.file_at_mut(&normalized).expect("file exists");
         file.timestamps = timestamps;
         file.baseline = false;
         self.retained_file_count += usize::from(baseline);
@@ -117,7 +114,7 @@ impl VirtualHost {
         }
         self.check_path_search(path)?;
         let normalized = self.normalize_path(path);
-        let Some(file) = self.files.get(&normalized) else {
+        let Some(file) = self.file_at(&normalized) else {
             return Ok(false);
         };
         if file.posix_mode == mode {
@@ -133,13 +130,13 @@ impl VirtualHost {
                 return Err(HostError::FileLimit);
             }
             let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
-            if let Some(file) = self.files.get_mut(&normalized) {
+            if let Some(file) = self.file_at_mut(&normalized) {
                 file.baseline = false;
             }
             self.retained_file_count += usize::from(baseline);
             self.retained_file_bytes += promoted_len;
         }
-        let Some(file) = self.files.get_mut(&normalized) else {
+        let Some(file) = self.file_at_mut(&normalized) else {
             return Ok(false);
         };
         file.posix_mode = mode;
@@ -186,7 +183,7 @@ impl VirtualHost {
             return Err(HostError::NotDirectory);
         }
         let normalized = self.normalize_path(path);
-        let Some(file) = self.files.get(&normalized) else {
+        let Some(file) = self.file_at(&normalized) else {
             return Ok(false);
         };
         if file.attributes == attributes {
@@ -198,7 +195,7 @@ impl VirtualHost {
             return Err(HostError::FileLimit);
         }
         let promoted_len = self.reserve_baseline_promotion(&normalized, engine, depth)?;
-        let Some(file) = self.files.get_mut(&normalized) else {
+        let Some(file) = self.file_at_mut(&normalized) else {
             return Ok(false);
         };
         file.attributes = attributes;
@@ -235,7 +232,7 @@ impl VirtualHost {
         offset: usize,
         length: usize,
     ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
-        let Some(file) = self.files.get(&self.normalize_path(path)) else {
+        let Some(file) = self.file_at(&self.normalize_path(path)) else {
             return Ok(None);
         };
         let read_len = length.min(file.content.len().saturating_sub(offset));
@@ -250,15 +247,15 @@ impl VirtualHost {
 
     #[must_use]
     pub fn virtual_file_paths(&self) -> Vec<String> {
-        self.files.keys().cloned().collect()
+        self.file_ids_by_path.keys().cloned().collect()
     }
 
     /// Returns the case-preserving path spelling of a live virtual file.
     #[must_use]
     pub fn virtual_file_display_path(&self, path: &str) -> Option<&str> {
-        self.files
+        self.file_display_paths_by_path
             .get(&self.normalize_path(path))
-            .map(|file| file.display_path.as_str())
+            .map(String::as_str)
     }
 
     #[must_use]

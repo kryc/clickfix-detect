@@ -209,9 +209,13 @@ impl VirtualHost {
     #[must_use]
     pub fn snapshot(&self) -> HostSnapshot {
         let virtual_files = self
-            .files
+            .file_ids_by_path
             .iter()
-            .filter(|(_, file)| !file.baseline)
+            .filter_map(|(path, file_id)| {
+                let canonical = self.file_paths_by_id.get(file_id)?;
+                let file = self.files.get(canonical)?;
+                (!file.baseline).then_some((path, file))
+            })
             .map(|(path, file)| VirtualFileSnapshot {
                 path: path.clone(),
                 size: file.content.len(),

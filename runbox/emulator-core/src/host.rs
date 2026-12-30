@@ -353,6 +353,25 @@ pub trait Host {
         Ok(source == destination && self.read_file(source, engine, depth).is_some())
     }
 
+    /// Creates a hard link without copying file data.
+    ///
+    /// Returns false when the source or destination parent is unavailable.
+    /// Hosts must preserve the identity and metadata of the linked file.
+    ///
+    /// # Errors
+    ///
+    /// Returns path-type, access, or host resource errors.
+    fn create_hard_link(
+        &mut self,
+        _source: &str,
+        _destination: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        Ok(false)
+    }
+
     /// Remove a source after its complete contents have been copied to a
     /// destination as part of a move. Hosts must override this to identify
     /// distinct files safely; the default refuses moves between different paths.

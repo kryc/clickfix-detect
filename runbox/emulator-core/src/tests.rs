@@ -675,9 +675,25 @@ fn file_accounting_and_digests_follow_every_mutation() {
     fn check(host: &VirtualHost) {
         let retained: Vec<_> = host.files.values().filter(|file| !file.baseline).collect();
         assert_eq!(host.retained_file_count, retained.len());
-        assert_eq!(host.file_paths_by_id.len(), host.files.len());
+        assert_eq!(host.file_paths_by_id.len(), host.file_links_by_id.len());
         for (path, file) in &host.files {
-            assert_eq!(host.file_paths_by_id.get(&file.id), Some(path));
+            assert!(host.file_links_by_id[&file.id].contains(path));
+            assert_eq!(host.file_ids_by_path.get(path), Some(&file.id));
+            assert_eq!(host.files[&host.file_paths_by_id[&file.id]].id, file.id);
+        }
+        assert_eq!(
+            host.file_ids_by_path.len(),
+            host.file_links_by_id.values().map(BTreeSet::len).sum()
+        );
+        for (file_id, paths) in &host.file_links_by_id {
+            assert!(!paths.is_empty());
+            assert_eq!(
+                paths
+                    .iter()
+                    .filter(|path| host.file_ids_by_path[*path] == *file_id)
+                    .count(),
+                paths.len()
+            );
         }
         assert_eq!(
             host.retained_file_bytes,
@@ -1403,6 +1419,240 @@ fn virtual_files_are_case_insensitive() {
         host.read_file(r"c:\temp\drop.txt", Engine::PowerShell, 0),
         Some(b"payload".to_vec())
     );
+}
+
+#[test]
+fn windows_hard_links_share_identity_metadata_and_storage_accounting() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_files: 1,
+        max_total_virtual_file_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\source.bin", b"data")
+        .unwrap();
+    let source_id = host.virtual_file_id(r"C:\Temp\source.bin").unwrap();
+    let file_objects_before_link = host.files.len();
+    let path_count_before_link = host.virtual_file_paths().len();
+    let volume_before_link = host.virtual_volume();
+
+    assert!(Host::create_hard_link(
+        &mut host,
+        r"C:\Temp\source.bin",
+        r"c:\temp\alias.bin",
+        Engine::Runbox,
+        0,
+    )
+    .unwrap());
+    assert_eq!(host.virtual_file_id(r"C:\TEMP\ALIAS.BIN"), Some(source_id));
+    assert_eq!(host.files.len(), file_objects_before_link);
+    assert_eq!(host.virtual_file_paths().len(), path_count_before_link + 1);
+    assert_eq!(host.virtual_volume(), volume_before_link);
+    assert_eq!(host.retained_file_count, 1);
+    assert_eq!(host.retained_file_bytes, 4);
+    assert_eq!(
+        host.snapshot()
+            .virtual_files
+            .iter()
+            .filter(|file| file.size == 4)
+            .count(),
+        2
+    );
+
+    let attributes = VirtualFileAttributes {
+        hidden: true,
+        ..VirtualFileAttributes::default()
+    };
+    let timestamps = VirtualTimestamps {
+        created_millis: 1,
+        modified_millis: 2,
+        accessed_millis: 3,
+    };
+    assert!(host
+        .set_virtual_file_attributes(r"C:\Temp\alias.bin", attributes)
+        .unwrap());
+    assert!(host
+        .set_virtual_file_timestamps(r"C:\Temp\alias.bin", timestamps)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file_timestamps(r"C:\Temp\source.bin"),
+        Some(timestamps)
+    );
+    assert!(host
+        .set_virtual_file_mode(r"C:\Temp\alias.bin", 0o640)
+        .unwrap());
+    host.add_virtual_file(r"C:\Temp\alias.bin", b"next")
+        .unwrap();
+
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\source.bin"),
+        Some(b"next".as_slice())
+    );
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\alias.bin"),
+        Some(b"next".as_slice())
+    );
+    assert_eq!(
+        host.virtual_file_attributes(r"C:\Temp\source.bin"),
+        Some(attributes)
+    );
+    assert_eq!(
+        host.virtual_file_timestamps(r"C:\Temp\source.bin"),
+        host.virtual_file_timestamps(r"C:\Temp\alias.bin")
+    );
+    assert_eq!(host.virtual_file_mode(r"C:\Temp\source.bin"), Some(0o640));
+    assert_eq!(host.retained_file_count, 1);
+    assert_eq!(host.retained_file_bytes, 4);
+    assert!(matches!(
+        host.create_hard_link(r"C:\Temp\source.bin", r"C:\Temp\alias.bin"),
+        Err(HostError::AlreadyExists)
+    ));
+    assert!(!host
+        .create_hard_link(r"C:\Temp\missing.bin", r"C:\Temp\missing-link.bin")
+        .unwrap());
+}
+
+#[test]
+fn linux_hard_links_preserve_open_handles_until_the_last_unlink() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"data").unwrap();
+    let file_id = host.virtual_file_id("/tmp/source").unwrap();
+    let reader = host.open_virtual_file_read("/tmp/source").unwrap().unwrap();
+    let writer = host
+        .open_virtual_file_write("/tmp/source", true)
+        .unwrap()
+        .unwrap();
+
+    assert!(host.create_hard_link("/tmp/source", "/tmp/alias").unwrap());
+    assert_eq!(host.virtual_file_id("/tmp/alias"), Some(file_id));
+    assert!(host.remove_virtual_file("/tmp/source"));
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 4).unwrap(),
+        Some(b"data".to_vec())
+    );
+    assert!(host.write_virtual_file_handle(writer, b"!").unwrap());
+    assert_eq!(host.virtual_file("/tmp/alias"), Some(b"data!".as_slice()));
+
+    assert!(host.remove_virtual_file("/tmp/alias"));
+    assert!(host.write_virtual_file_handle(writer, b"?").unwrap());
+    assert!(host.virtual_file("/tmp/alias").is_none());
+    assert_eq!(host.unlinked_file_writes().len(), 1);
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"data!?".to_vec())
+    );
+    assert!(host.close_virtual_file_handle(reader));
+    assert!(host.close_virtual_file_write_handle(writer));
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn linux_hard_links_keep_path_case_and_reject_existing_destinations() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/Case", b"one").unwrap();
+    host.add_virtual_file("/tmp/case", b"two").unwrap();
+
+    assert!(host.create_hard_link("/tmp/Case", "/tmp/link").unwrap());
+    assert_ne!(
+        host.virtual_file_id("/tmp/link"),
+        host.virtual_file_id("/tmp/case")
+    );
+    assert_eq!(host.virtual_file("/tmp/link"), Some(b"one".as_slice()));
+    assert!(host.set_virtual_file_mode("/tmp/Case", 0).unwrap());
+    assert!(host
+        .create_hard_link("/tmp/Case", "/tmp/no-read-permission")
+        .unwrap());
+    assert!(host.set_virtual_directory_mode("/tmp", 0o555).unwrap());
+    assert!(matches!(
+        host.create_hard_link("/tmp/Case", "/tmp/denied"),
+        Err(HostError::AccessDenied)
+    ));
+    assert!(matches!(
+        host.create_hard_link("/tmp/Case", "/tmp/case"),
+        Err(HostError::AlreadyExists)
+    ));
+    assert!(!host.create_hard_link("/tmp/Case", "/missing/link").unwrap());
+}
+
+#[test]
+fn moves_update_only_the_renamed_hard_link_and_replace_one_target_link() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/source", b"src").unwrap();
+    host.add_virtual_file("/tmp/target", b"dst").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/target", "/tmp/target-link")
+        .unwrap());
+    assert!(host
+        .create_hard_link("/tmp/source", "/tmp/source-link")
+        .unwrap());
+    let source_id = host.virtual_file_id("/tmp/source").unwrap();
+    let target_id = host.virtual_file_id("/tmp/target").unwrap();
+    let volume_before = host.virtual_volume();
+    let count_before = host.retained_file_count;
+
+    assert!(host
+        .move_file("/tmp/source", "/tmp/target", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.virtual_file_id("/tmp/source"), None);
+    assert_eq!(host.virtual_file_id("/tmp/source-link"), Some(source_id));
+    assert_eq!(host.virtual_file_id("/tmp/target"), Some(source_id));
+    assert_eq!(host.virtual_file_id("/tmp/target-link"), Some(target_id));
+    assert_eq!(
+        host.virtual_file("/tmp/target-link"),
+        Some(b"dst".as_slice())
+    );
+    assert_eq!(host.virtual_file("/tmp/target"), Some(b"src".as_slice()));
+    assert_eq!(host.retained_file_count, count_before);
+    assert_eq!(host.virtual_volume(), volume_before);
+}
+
+#[test]
+fn moving_a_canonical_hard_link_updates_its_display_path() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/z-source", b"data").unwrap();
+    let file_id = host.virtual_file_id("/tmp/z-source").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/z-source", "/tmp/y-alias")
+        .unwrap());
+
+    assert!(host
+        .move_file("/tmp/z-source", "/tmp/a-alias", Engine::Runbox, 0)
+        .unwrap());
+
+    assert_eq!(host.virtual_file_id("/tmp/a-alias"), Some(file_id));
+    assert_eq!(host.virtual_file_id("/tmp/y-alias"), Some(file_id));
+    assert_eq!(host.virtual_file_id("/tmp/z-source"), None);
+    assert_eq!(
+        host.virtual_file_display_path("/tmp/a-alias"),
+        Some("/tmp/a-alias")
+    );
+    assert_eq!(host.virtual_file("/tmp/a-alias"), Some(b"data".as_slice()));
+    assert_eq!(host.virtual_file("/tmp/y-alias"), Some(b"data".as_slice()));
+}
+
+#[test]
+fn moving_a_single_file_over_a_hard_link_preserves_the_other_target_name() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/target", b"old").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/target", "/tmp/target-link")
+        .unwrap());
+    host.add_virtual_file("/tmp/source", b"new").unwrap();
+    let source_id = host.virtual_file_id("/tmp/source").unwrap();
+    let target_id = host.virtual_file_id("/tmp/target").unwrap();
+    let volume_before = host.virtual_volume();
+
+    assert!(host
+        .move_file("/tmp/source", "/tmp/target-link", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.virtual_file_id("/tmp/source"), None);
+    assert_eq!(host.virtual_file_id("/tmp/target-link"), Some(source_id));
+    assert_eq!(host.virtual_file_id("/tmp/target"), Some(target_id));
+    assert_eq!(host.virtual_file("/tmp/target"), Some(b"old".as_slice()));
+    assert_eq!(
+        host.virtual_file("/tmp/target-link"),
+        Some(b"new".as_slice())
+    );
+    assert_eq!(host.virtual_volume(), volume_before);
 }
 
 #[test]
