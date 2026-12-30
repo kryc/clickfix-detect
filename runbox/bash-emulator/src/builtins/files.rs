@@ -588,6 +588,12 @@ struct PreparedBase64Input<'a> {
     _filtered_reservation: Option<MemoryReservation>,
 }
 
+struct PreparedBase64Stdout {
+    lines: Vec<String>,
+    _text_reservation: Option<MemoryReservation>,
+    _lines_reservation: Option<MemoryReservation>,
+}
+
 fn prepare_base64_input<'a>(
     bytes: &'a [u8],
     host: &mut dyn Host,
@@ -638,6 +644,70 @@ fn prepare_base64_input<'a>(
     })
 }
 
+fn prepare_base64_stdout(
+    bytes: &[u8],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<PreparedBase64Stdout, BashError> {
+    let mut text_reservation = None;
+    let text = if let Ok(valid) = std::str::from_utf8(bytes) {
+        Cow::Borrowed(valid)
+    } else {
+        let (text, reservation) = decode_utf8_lossy_reserved(bytes, host.memory_budget())
+            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+        text_reservation = reservation;
+        Cow::Owned(text)
+    };
+    let line_count = text.lines().count();
+    let line_bytes = text
+        .lines()
+        .try_fold(0usize, |total, line| total.checked_add(line.len()))
+        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+    let vector_bytes = line_count
+        .checked_mul(std::mem::size_of::<String>())
+        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+    let requested = vector_bytes
+        .checked_add(line_bytes)
+        .ok_or_else(|| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+    let mut lines_reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(requested))
+        .transpose()
+        .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+    let mut lines = Vec::new();
+    lines
+        .try_reserve_exact(line_count)
+        .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+    if let Some(reservation) = &mut lines_reservation {
+        let allocated = lines
+            .capacity()
+            .saturating_mul(std::mem::size_of::<String>());
+        reservation
+            .grow(allocated.saturating_sub(vector_bytes))
+            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+    }
+    for line in text.lines() {
+        let mut owned = String::new();
+        owned
+            .try_reserve_exact(line.len())
+            .map_err(|_| base64_memory_error(host, depth, "base64 decode memory limit reached"))?;
+        if let Some(reservation) = &mut lines_reservation {
+            reservation
+                .grow(owned.capacity().saturating_sub(line.len()))
+                .map_err(|_| {
+                    base64_memory_error(host, depth, "base64 decode memory limit reached")
+                })?;
+        }
+        owned.push_str(line);
+        lines.push(owned);
+    }
+    Ok(PreparedBase64Stdout {
+        lines,
+        _text_reservation: text_reservation,
+        _lines_reservation: lines_reservation,
+    })
+}
+
 fn decode_base64_input(
     bytes: &[u8],
     causes: &[CausalEntity],
@@ -666,6 +736,7 @@ fn decode_base64_input(
         Err(error) => return Ok(failure(format!("base64: invalid input: {error}"))),
     };
     decoded.truncate(written);
+    let stdout = prepare_base64_stdout(&decoded, host, depth)?;
     let artifact_id = host.add_artifact(
         if std::str::from_utf8(&decoded).is_ok() {
             ArtifactKind::DecodedText
@@ -696,10 +767,7 @@ fn decode_base64_input(
         .with_data("decoded_bytes", decoded.len().to_string()),
     );
     Ok(CommandOutput {
-        stdout: String::from_utf8_lossy(&decoded)
-            .lines()
-            .map(str::to_owned)
-            .collect(),
+        stdout: stdout.lines,
         raw_stdout: Some(decoded),
         causes: vec![artifact],
         ..CommandOutput::default()
