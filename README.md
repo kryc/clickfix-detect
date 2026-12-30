@@ -76,6 +76,7 @@ reference cycles. PowerShell FileStream aliases also share contents and position
 For accessible existing files, FileStream uses stable virtual handles for
 BinaryReader and `ReadByte` reads, writes and resizing, including after moves
 or deletion. Static and `New-Object` FileStream constructors share this behavior.
+StreamReader `ReadToEnd` reads from and advances a shared underlying stream.
 MemoryStream also supports `ReadByte`, returning -1 at end of stream.
 The static and `New-Object` FileStream constructors model `CreateNew`, `Create`,
 `Open`, `OpenOrCreate`, `Truncate` and `Append` file modes. Append streams are

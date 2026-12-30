@@ -1226,7 +1226,49 @@ fn stream_reader_observes_memory_stream_updates() {
             0,
         )
         .unwrap();
-    assert_eq!(result.stdout, ["CB"]);
+    assert_eq!(result.stdout, ["B"]);
+}
+
+#[test]
+fn stream_reader_consumes_current_position_after_file_move() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\source', 3, 1)
+            $stream.Position = 1
+            $reader = [IO.StreamReader]::new($stream)
+            Move-Item 'C:\Temp\source' 'C:\Temp\destination'
+            $reader.ReadToEnd()
+            $stream.Position
+            $stream.ReadByte()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["BC", "3", "-1"]);
+}
+
+#[test]
+fn stream_reader_rejects_closed_and_write_only_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\source", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.FileStream]::new('C:\Temp\source', 3, 2)
+            $reader = [IO.StreamReader]::new($stream)
+            try { $reader.ReadToEnd(); 'unexpected' } catch { 'write only' }
+            $stream.Close()
+            try { $reader.ReadToEnd(); 'unexpected' } catch { 'closed' }
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["write only", "closed"]);
 }
 
 #[test]

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Make PowerShell StreamReader `ReadToEnd` consume its shared stream position.
 - Reject invalid explicit PowerShell FileStream modes.
 - Enforce PowerShell FileStream access modes using appropriate virtual handles.
 - Model write-only FileStream append mode with a bounded seek origin.

@@ -335,6 +335,59 @@ fn stream_seek_position(
 }
 
 impl PowerShellEmulator {
+    fn read_special_stream(
+        &mut self,
+        receiver_expression: &str,
+        receiver: &Value,
+        method: &str,
+        host: &mut dyn Host,
+    ) -> Result<Option<Value>, PowerShellError> {
+        if let Some(value) = self.read_stream_byte(receiver_expression, receiver, method, host)? {
+            return Ok(Some(value));
+        }
+        self.read_stream_to_end(receiver_expression, receiver, method, host)
+    }
+
+    fn read_stream_to_end(
+        &mut self,
+        receiver_expression: &str,
+        receiver: &Value,
+        method: &str,
+        host: &mut dyn Host,
+    ) -> Result<Option<Value>, PowerShellError> {
+        let Value::Map(values) = receiver else {
+            return Ok(None);
+        };
+        if method != "readtoend"
+            || !map_type(values).is_some_and(|name| name.eq_ignore_ascii_case("StreamReader"))
+        {
+            return Ok(None);
+        }
+        let Some(stream @ Value::Stream(shared)) = super::map_property(values, "Data") else {
+            return Ok(None);
+        };
+        let snapshot = shared.snapshot();
+        let position = snapshot
+            .get("Position")
+            .and_then(Value::as_i64)
+            .and_then(|value| usize::try_from(value).ok())
+            .unwrap_or_default();
+        let length = file_length(stream, host)?.unwrap_or_else(|| stream_data(&snapshot).len());
+        let wrapper = [("Stream".into(), stream.clone())].into_iter().collect();
+        let bytes = self.binary_reader_read(
+            receiver_expression,
+            &wrapper,
+            length.saturating_sub(position),
+            host,
+        )?;
+        match bytes {
+            Value::Bytes(bytes) => Ok(Some(Value::String(
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ))),
+            _ => Ok(None),
+        }
+    }
+
     fn read_stream_byte(
         &mut self,
         receiver_expression: &str,
@@ -479,7 +532,9 @@ impl PowerShellEmulator {
         if !matches!(method, "close" | "dispose") {
             check_stream_open(receiver)?;
         }
-        if let Some(value) = self.read_stream_byte(receiver_expression, receiver, method, host)? {
+        if let Some(value) =
+            self.read_special_stream(receiver_expression, receiver, method, host)?
+        {
             return Ok(Some(value));
         }
         let value = match (effective, method) {
