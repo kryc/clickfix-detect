@@ -2430,6 +2430,52 @@ fn cmd_preserves_binary_stderr_and_batch_pipe_bytes() {
 }
 
 #[test]
+fn cmd_file_read_budget_errors_propagate_through_dispatch() {
+    for command in [
+        r"type C:\source",
+        r"copy C:\source C:\destination",
+        r"for /f %i in (C:\source) do echo %i",
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(command.len()),
+                max_trace_events: 0,
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .add_virtual_file(r"C:\source", b"data")
+                .unwrap();
+            let intent = ProcessIntent {
+                program: "cmd.exe".into(),
+                args: vec!["/c".into(), command.into()],
+                command_line: "cmd file read limit test".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            };
+            let limited = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                matches!(
+                    runbox.run_next_process_slice(),
+                    Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+                )
+            } else {
+                matches!(
+                    runbox.process_request(intent),
+                    Err(emulator_core::HostError::MemoryLimit)
+                )
+            };
+            assert!(limited, "{command}, {scheduled}");
+            assert!(runbox.host().virtual_file(r"C:\destination").is_none());
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn powershell_child_stdout_preserves_no_newline() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,

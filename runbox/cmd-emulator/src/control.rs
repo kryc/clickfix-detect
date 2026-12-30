@@ -73,7 +73,7 @@ pub(crate) fn text_values(
         let mut lines = Vec::new();
         for file in split_words(trimmed) {
             let path = emulator.runtime.resolve_path(&file);
-            if let Some(bytes) = host.read_file(&path, Engine::Cmd, depth) {
+            if let Some(bytes) = crate::read_cmd_file(host, &path, depth)? {
                 lines.extend(
                     String::from_utf8_lossy(&bytes)
                         .replace("\r\n", "\n")

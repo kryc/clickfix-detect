@@ -71,6 +71,17 @@ struct PipeInput {
     position: usize,
 }
 
+fn read_cmd_file(
+    host: &mut dyn Host,
+    path: &str,
+    depth: usize,
+) -> Result<Option<Vec<u8>>, HostError> {
+    match host.try_read_file(path, Engine::Cmd, depth) {
+        Err(HostError::AccessDenied | HostError::NotDirectory | HostError::IsDirectory) => Ok(None),
+        result => result,
+    }
+}
+
 impl From<OutputStream> for PipeInput {
     fn from(output: OutputStream) -> Self {
         let (_, bytes) = output.into_parts();

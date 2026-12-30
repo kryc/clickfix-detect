@@ -25,7 +25,7 @@ pub(crate) fn execute_parts(
         "md" | "mkdir" => mkdir(emulator, rest, host, depth),
         "rd" | "rmdir" => rmdir(emulator, rest, host, depth),
         "dir" => Ok(dir(emulator, rest, host, depth)),
-        "type" => Ok(type_files(emulator, rest, host, depth)),
+        "type" => type_files(emulator, rest, host, depth),
         "copy" => copy(emulator, rest, host, depth),
         "move" => move_files(emulator, rest, host, depth),
         "del" | "erase" => delete(emulator, rest, host, depth),
@@ -506,27 +506,27 @@ fn type_files(
     rest: &str,
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, CmdError> {
     let words = split_words(rest);
     if words.is_empty() {
-        return failure("The syntax of the command is incorrect.");
+        return Ok(failure("The syntax of the command is incorrect."));
     }
     let mut stdout = OutputStream::default();
     let mut stderr = Vec::new();
     for word in words {
         let path = emulator.runtime.resolve_path(&word);
-        if let Some(bytes) = host.read_file(&path, Engine::Cmd, depth) {
+        if let Some(bytes) = crate::read_cmd_file(host, &path, depth)? {
             stdout.extend(OutputStream::from_bytes(&bytes));
         } else {
             stderr.push(format!("The system cannot find the file specified: {word}"));
         }
     }
-    CommandOutput {
+    Ok(CommandOutput {
         stdout,
         code: i32::from(!stderr.is_empty()),
         stderr: stderr.into(),
         ..CommandOutput::default()
-    }
+    })
 }
 
 fn copy_paths(emulator: &CmdEmulator, source: &str, target: &str) -> (String, String) {
@@ -557,7 +557,7 @@ fn copy(
         return Ok(failure("The syntax of the command is incorrect."));
     }
     let (source, target) = copy_paths(emulator, &words[0], &words[1]);
-    let Some(bytes) = host.read_file(&source, Engine::Cmd, depth) else {
+    let Some(bytes) = crate::read_cmd_file(host, &source, depth)? else {
         return Ok(failure("The system cannot find the file specified."));
     };
     host.write_file(&target, &bytes, false, Engine::Cmd, depth)?;

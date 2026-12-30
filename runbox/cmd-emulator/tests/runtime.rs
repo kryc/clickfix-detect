@@ -1,5 +1,5 @@
 use cmd_emulator::CmdEmulator;
-use emulator_core::{AnalysisLimits, Engine, EventKind, Host, VirtualHost};
+use emulator_core::{AnalysisLimits, Engine, EventKind, Host, HostError, VirtualHost};
 
 fn host() -> VirtualHost {
     VirtualHost::new(AnalysisLimits::default())
@@ -112,6 +112,50 @@ fn file_stream_chunks_are_joined_before_decoding_lines() {
         )
         .unwrap();
     assert_eq!(result.stdout_bytes, b"firstsecond\r\nlast\r\n");
+}
+
+#[test]
+fn file_read_resource_errors_are_not_reported_as_missing() {
+    let mut failures = Vec::new();
+    for command in [
+        r"type C:\source",
+        r"copy C:\source C:\destination",
+        r"for /f %i in (C:\source) do echo %i",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(0),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\source", b"data").unwrap();
+        let result = CmdEmulator::new().emulate(command, &mut host, 0);
+        failures.push(matches!(
+            result,
+            Err(cmd_emulator::CmdError::Host(HostError::MemoryLimit))
+        ));
+        assert!(host.virtual_file(r"C:\destination").is_none());
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(100),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\source", b"data").unwrap();
+        let result = CmdEmulator::new().emulate(command, &mut host, 0).unwrap();
+        assert_eq!(result.exit_code, 0, "{command}");
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+    assert_eq!(failures, [true, true, true]);
+
+    let mut host = host();
+    let result = CmdEmulator::new()
+        .emulate(
+            r"type C:\missing & copy C:\missing C:\destination",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(host.virtual_file(r"C:\destination").is_none());
 }
 
 #[test]

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Propagate source-read resource errors from cmd `type`, `copy`, and `FOR /F`.
 - Preserve cmd child and file output bytes through pipelines, redirection and
   process results; expose byte streams alongside line views and write them from
   the cmd CLI. Cmd-generated output uses CRLF.
