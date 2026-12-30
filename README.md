@@ -112,7 +112,8 @@ supported commands after the call. Groups consisting of a call and optional
 `echo` commands also support safe positional and environment expansions in the
 call and `echo` arguments. These are expanded before the group executes; other
 expanded group shapes fall back. Empty positional and unset environment values
-are supported by these safe continuation paths.
+are supported by these safe continuation paths, as are values containing
+ASCII letters, digits, underscores, hyphens, and periods.
 Cmd `exit` and `exit /b` preserve the current status when no code is supplied.
 Cooperative Bash `wait -n` selects the first completed unwaited child when
 completion order is available.

@@ -518,7 +518,7 @@ impl CmdEmulator {
         };
         value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric())
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
             .then_some(value)
     }
 
