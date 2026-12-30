@@ -1,0 +1,440 @@
+use super::*;
+
+#[test]
+fn posix_utilities_distinguish_unreadable_file_operands() {
+    for (mut runbox, program) in [
+        (Runbox::new_linux(AnalysisLimits::default()), "base64"),
+        (Runbox::new_macos(AnalysisLimits::default()), "base64"),
+        (Runbox::new_linux(AnalysisLimits::default()), "crontab"),
+    ] {
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/secret", b"private")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_file_mode("/tmp/secret", 0o000)
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: program.into(),
+                args: vec!["secret".into()],
+                command_line: format!("{program} secret"),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"unread".to_vec(),
+                current_directory: "/tmp".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.exit_code, 1, "{program}");
+        assert_eq!(result.stdin_consumed, Some(0), "{program}");
+        assert!(result.stdout.is_empty(), "{program}");
+        assert!(
+            result
+                .stderr_lines()
+                .iter()
+                .any(|line| line.contains("Permission denied")),
+            "{program}: {:?}",
+            result.stderr_lines()
+        );
+        assert!(runbox.host().snapshot().artifacts.is_empty());
+    }
+}
+
+#[test]
+fn posix_base64_missing_file_fails_without_reading_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/base64 /tmp/nope || echo failed; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c missing-base64-file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout_lines(), ["failed", "eHl6"]);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("/tmp/nope")));
+}
+
+#[test]
+fn linux_external_directory_reads_update_access_timestamps() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/walk/open/file", b"open")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_directory("/tmp/walk/locked")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/walk/locked", 0o100)
+        .unwrap();
+    let original = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    for path in ["/tmp/walk", "/tmp/walk/open", "/tmp/walk/locked"] {
+        runbox
+            .host_mut()
+            .set_virtual_directory_timestamps(path, original)
+            .unwrap();
+    }
+    let intent = |program: &str| ProcessIntent {
+        program: format!("/usr/bin/{program}"),
+        args: vec!["/tmp/walk".into()],
+        command_line: format!("{program} /tmp/walk"),
+        origin: "test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    runbox.process_request(intent("ls")).unwrap().unwrap();
+    let updated = emulator_core::VirtualTimestamps {
+        accessed_millis: runbox.virtual_time().unix_millis,
+        ..original
+    };
+    assert_eq!(
+        runbox.host().virtual_directory_timestamps("/tmp/walk"),
+        Some(updated)
+    );
+    assert_eq!(
+        runbox.host().virtual_directory_timestamps("/tmp/walk/open"),
+        Some(original)
+    );
+    runbox
+        .host_mut()
+        .set_virtual_directory_timestamps("/tmp/walk", original)
+        .unwrap();
+    runbox.process_request(intent("find")).unwrap().unwrap();
+    for path in ["/tmp/walk", "/tmp/walk/open"] {
+        assert_eq!(
+            runbox.host().virtual_directory_timestamps(path),
+            Some(updated)
+        );
+    }
+    assert_eq!(
+        runbox
+            .host()
+            .virtual_directory_timestamps("/tmp/walk/locked"),
+        Some(original)
+    );
+}
+
+#[test]
+fn posix_external_chmod_reports_file_parent_and_continues() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/parent", b"")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/target", b"")
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "/usr/bin/chmod".into(),
+            args: vec![
+                "700".into(),
+                "/tmp/parent/../target".into(),
+                "/tmp/target".into(),
+            ],
+            command_line: "chmod 700 /tmp/parent/../target /tmp/target".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert_eq!(runbox.host().virtual_file_mode("/tmp/target"), Some(0o700));
+}
+
+#[test]
+fn linux_external_ls_and_find_report_file_parent_components() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/parent", b"")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/other", b"")
+        .unwrap();
+    for (program, code) in [("ls", 2), ("find", 1)] {
+        let intent = ProcessIntent {
+            program: format!("/usr/bin/{program}"),
+            args: vec!["/tmp/parent/../other".into()],
+            command_line: format!("{program} /tmp/parent/../other"),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = runbox.process_request(intent).unwrap().unwrap();
+        assert_eq!(result.exit_code, code, "{program}");
+        assert!(result.stdout.is_empty(), "{program}");
+        assert!(
+            result
+                .stderr_lines()
+                .iter()
+                .any(|line| line.contains("Not a directory")),
+            "{program}: {:?}",
+            result.stderr_lines()
+        );
+    }
+}
+
+#[test]
+fn linux_external_find_does_not_traverse_denied_directories() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/walk/open/file", b"open")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/walk/locked/secret", b"secret")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/walk/locked", 0o100)
+        .unwrap();
+    let intent = |path: &str| ProcessIntent {
+        program: "/usr/bin/find".into(),
+        args: vec![path.into()],
+        command_line: format!("find {path}"),
+        origin: "test".into(),
+        depth: 0,
+        stdin: b"unread".to_vec(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    let result = runbox.process_request(intent("walk")).unwrap().unwrap();
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stdin_consumed, Some(0));
+    assert_eq!(
+        result.stdout_lines(),
+        [
+            "/tmp/walk",
+            "/tmp/walk/locked",
+            "/tmp/walk/open",
+            "/tmp/walk/open/file"
+        ]
+    );
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+
+    let mut matching = intent("walk");
+    matching.args.extend(["-name".into(), "file".into()]);
+    let matching = runbox.process_request(matching).unwrap().unwrap();
+    assert_eq!(matching.exit_code, 1);
+    assert_eq!(matching.stdout_lines(), ["/tmp/walk/open/file"]);
+
+    let file = runbox
+        .process_request(intent("walk/open/file"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(file.exit_code, 0);
+    assert_eq!(file.stdout_lines(), ["/tmp/walk/open/file"]);
+    let missing = runbox.process_request(intent("missing")).unwrap().unwrap();
+    assert_eq!(missing.exit_code, 1);
+    assert!(missing
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("No such file")));
+}
+
+#[test]
+fn linux_external_ls_honors_directory_and_file_access() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/locked/secret", b"secret")
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/locked", 0o100)
+        .unwrap();
+    let intent = |path: &str| ProcessIntent {
+        program: "/usr/bin/ls".into(),
+        args: vec![path.into()],
+        command_line: format!("ls {path}"),
+        origin: "test".into(),
+        depth: 0,
+        stdin: b"unread".to_vec(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    };
+    let denied = runbox.process_request(intent("locked")).unwrap().unwrap();
+    assert_eq!(denied.exit_code, 2);
+    assert!(denied.stdout.is_empty());
+    assert_eq!(denied.stdin_consumed, Some(0));
+    assert!(denied
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+
+    let file = runbox
+        .process_request(intent("locked/secret"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(file.exit_code, 0);
+    assert_eq!(file.stdout_lines(), ["locked/secret"]);
+
+    runbox
+        .host_mut()
+        .set_virtual_directory_mode("/tmp/locked", 0o400)
+        .unwrap();
+    let listing = runbox.process_request(intent("locked")).unwrap().unwrap();
+    assert_eq!(listing.exit_code, 0);
+    assert_eq!(listing.stdout_lines(), ["secret"]);
+    let denied = runbox
+        .process_request(intent("locked/secret"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(denied.exit_code, 2);
+    assert!(denied
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+
+    let missing = runbox.process_request(intent("missing")).unwrap().unwrap();
+    assert_eq!(missing.exit_code, 2);
+    assert!(missing
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("No such file")));
+}
+
+#[test]
+fn linux_external_ls_root_excludes_root_itself() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "/usr/bin/ls".into(),
+            args: vec!["/".into()],
+            command_line: "ls /".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert!(!result.stdout_lines().iter().any(String::is_empty));
+}
+
+#[test]
+fn linux_file_utilities_do_not_consume_stdin() {
+    for command in [
+        "/usr/bin/find /tmp -name nonexistent",
+        "/usr/bin/chmod 600 /tmp/known",
+        "/usr/bin/ls /tmp/known",
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .write_file("/tmp/known", b"data", false, Engine::Bash, 0)
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "bash".into(),
+                args: vec!["-c".into(), format!("{command}; /usr/bin/base64")],
+                command_line: "bash -c file-utility-input".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: b"xyz".to_vec(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result.stdout_lines().last().map(String::as_str),
+            Some("eHl6"),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn crontab_file_operand_does_not_consume_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file("/tmp/cron", b"* * * * * echo hi\n", false, Engine::Bash, 0)
+        .unwrap();
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/crontab /tmp/cron; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c crontab-file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout_lines(), ["eHl6"]);
+}
+
+#[test]
+fn crontab_missing_file_fails_without_reading_stdin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let result = runbox
+        .process_request(ProcessIntent {
+            program: "bash".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/crontab /tmp/nope || echo failed; /usr/bin/base64".into(),
+            ],
+            command_line: "bash -c missing-crontab-file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"xyz".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout_lines(), ["failed", "eHl6"]);
+    assert!(result
+        .stderr_lines()
+        .iter()
+        .any(|line| line.contains("/tmp/nope")));
+    assert!(runbox.host().snapshot().artifacts.is_empty());
+}

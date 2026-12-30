@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Group POSIX stream and utility integration tests into focused modules.
 - Group core metadata, permission, and timestamp regressions in focused modules.
 - Group file-handle and memory-budget core regressions in focused modules.
 - Group hard-link core regressions in a focused test module.
