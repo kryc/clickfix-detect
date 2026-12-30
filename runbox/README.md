@@ -105,7 +105,7 @@ Padding validates widths and UTF-16 character arguments.
 characters into UTF-16 code units; surrogate units are represented as
 `Value::Char(u16)`. Equality with text and `Char.ToString()` preserve isolated
 units instead of replacing them with U+FFFD. Joining paired units reconstructs
-the original text.
+the original text; mixed concatenation also preserves isolated `Char` units.
 String joins account result and top-level mixed-value staging against the shared budget.
 Their implementation is organized under `dotnet/strings/join.rs`.
 Mixed-value string concatenation also accounts its result and conversion staging.

@@ -430,6 +430,12 @@ impl PowerShellEmulator {
                     host,
                     depth,
                 )?,
+                (Value::Char(left), right) if (0xd800..=0xdfff).contains(&left) => {
+                    crate::dotnet::join_text_values(&[Value::Char(left), right], "", host, depth)?
+                }
+                (left, Value::Char(right)) if (0xd800..=0xdfff).contains(&right) => {
+                    crate::dotnet::join_text_values(&[left, Value::Char(right)], "", host, depth)?
+                }
                 (left, right) => {
                     crate::dotnet::join_utf8_text_values(&[left, right], "", host, depth)?
                 }

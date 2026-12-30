@@ -4187,6 +4187,40 @@ fn dotnet_replace_rejects_empty_search_text() {
 }
 
 #[test]
+fn isolated_surrogate_character_concatenation_preserves_units() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $x = $h + 'a'; [int]($x[0]); \
+         ($h + $l) -eq '🦀'; \
+         $x = 1 + $h; [int]($x[1]); \
+         $x = $h + 1; [int]($x[0]); \
+         $x = $h + [char]65; [int]($x[0]); \
+         $x = [char]65 + $h; [int]($x[1])",
+    );
+    assert_eq!(
+        stdout,
+        ["55358", "True", "55358", "55358", "55358", "55358"]
+    );
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(512),
+        ..AnalysisLimits::default()
+    });
+    let mut emulator = PowerShellEmulator::new();
+    emulator.emulate("$h = [char]55358", &mut host, 0).unwrap();
+    let held = host.memory_budget().unwrap().reserve(512).unwrap();
+    for expression in ["$h + 'a'", "$h + 1", "1 + $h"] {
+        assert!(matches!(
+            emulator.emulate(expression, &mut host, 0),
+            Err(PowerShellError::Host(HostError::MemoryLimit))
+        ));
+        assert_eq!(host.memory_budget().unwrap().used(), 512);
+    }
+    drop(held);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn split_operator_preserves_utf16_units_with_literal_separator() {
     let (stdout, _) = emulate(
         "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); $s = $h + ',' + $l; \
