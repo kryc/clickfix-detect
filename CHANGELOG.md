@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate virtual-file write and deletion internals from the core root module.
 - Group Runbox profile, network, and process integration tests by topic.
 - Group Runbox evidence integration tests in a dedicated module.
 - Group Runbox filesystem integration tests in a dedicated module.
