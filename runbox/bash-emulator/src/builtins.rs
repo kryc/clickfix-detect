@@ -745,43 +745,55 @@ fn env(
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
     let mut index = 0;
+    let mut previous = Vec::new();
     while let Some(argument) = arguments.get(index) {
         let Some((name, value)) = argument.split_once('=') else {
             break;
         };
+        previous.push((name, host.environment(name).map(str::to_owned)));
         host.set_environment(name, value);
         index += 1;
     }
-    if let Some((command, rest)) = arguments[index..].split_first() {
-        if let Some(output) = execute(
-            emulator,
-            command,
-            rest,
-            raw_input,
-            input_causes,
-            host,
-            depth,
-        )? {
-            return Ok(output);
+    let result = (|| {
+        if let Some((command, rest)) = arguments[index..].split_first() {
+            if let Some(output) = execute(
+                emulator,
+                command,
+                rest,
+                raw_input,
+                input_causes,
+                host,
+                depth,
+            )? {
+                return Ok(output);
+            }
+            return emulator.execute_external(
+                command,
+                rest,
+                raw_input.unwrap_or_default(),
+                input_causes.to_vec(),
+                host,
+                depth,
+            );
         }
-        return emulator.execute_external(
-            command,
-            rest,
-            raw_input.unwrap_or_default(),
-            input_causes.to_vec(),
-            host,
-            depth,
-        );
+        let mut entries = host.environment_entries();
+        entries.sort();
+        Ok(CommandOutput {
+            stdout: entries
+                .into_iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect(),
+            ..CommandOutput::default()
+        })
+    })();
+    for (name, value) in previous.into_iter().rev() {
+        if let Some(value) = value {
+            host.set_environment(name, &value);
+        } else {
+            host.remove_environment(name);
+        }
     }
-    let mut entries = host.environment_entries();
-    entries.sort();
-    Ok(CommandOutput {
-        stdout: entries
-            .into_iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect(),
-        ..CommandOutput::default()
-    })
+    result
 }
 
 fn assign_shell_variables(

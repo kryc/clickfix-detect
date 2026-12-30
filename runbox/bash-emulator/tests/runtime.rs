@@ -2947,6 +2947,41 @@ fn env_passes_inherited_stdin_to_nested_commands() {
 }
 
 #[test]
+fn env_assignments_do_not_escape_to_the_parent() {
+    for command in [
+        "env KEEP=temporary NEW=value",
+        "env KEEP=temporary KEEP=again NEW=value printf ok",
+    ] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.set_environment("KEEP", "original");
+        let result = BashEmulator::new().emulate(command, &mut host, 0).unwrap();
+        assert_eq!(result.exit_code, 0);
+        if command == "env KEEP=temporary NEW=value" {
+            assert!(result.stdout.iter().any(|line| line == "KEEP=temporary"));
+            assert!(result.stdout.iter().any(|line| line == "NEW=value"));
+        }
+        assert_eq!(host.environment("KEEP"), Some("original"));
+        assert_eq!(host.environment("NEW"), None);
+    }
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.set_environment("KEEP", "original");
+    let mut shell = BashEmulator::new();
+    shell.set_stdin(b"x".to_vec());
+    assert!(matches!(
+        shell.emulate("env KEEP=temporary NEW=value missing-tool", &mut host, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert_eq!(host.environment("KEEP"), Some("original"));
+    assert_eq!(host.environment("NEW"), None);
+}
+
+#[test]
 fn ln_creates_shared_hard_links_without_copying_content() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_virtual_files: 1,

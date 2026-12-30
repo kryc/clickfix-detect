@@ -1725,6 +1725,30 @@ fn bash_env_forwards_stdin_to_builtin_and_external_commands() {
 }
 
 #[test]
+fn bash_env_assignments_are_scoped_in_both_execution_modes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox.host_mut().set_environment("KEEP", "original");
+        let intent = scheduled_bash("env KEEP=temporary NEW=value env; echo \"$KEEP\"");
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        let output = String::from_utf8(result.stdout).unwrap();
+        assert!(output.lines().any(|line| line == "KEEP=temporary"));
+        assert!(output.lines().any(|line| line == "NEW=value"));
+        assert_eq!(output.lines().last(), Some("original"));
+        assert_eq!(runbox.host().environment("NEW"), None);
+    }
+}
+
+#[test]
 fn bash_script_file_and_stdin_share_memory_budget() {
     let script = b"echo first; echo second\n";
     let input = b"input";
