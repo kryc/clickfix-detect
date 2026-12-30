@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn chmod_preserves_linux_directory_setid_bits_through_dispatch() {
+    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = if macos {
+            Runbox::new_macos(AnalysisLimits::default())
+        } else {
+            Runbox::new_linux(AnalysisLimits::default())
+        };
+        runbox.host_mut().add_virtual_directory("/tmp/dir").unwrap();
+        runbox
+            .host_mut()
+            .set_virtual_directory_mode("/tmp/dir", 0o4755)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "/usr/bin/chmod".into(),
+            args: vec!["u=rw".into(), "/tmp/dir".into()],
+            command_line: "chmod u=rw /tmp/dir".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(
+            runbox.host().virtual_directory_mode("/tmp/dir"),
+            Some(if macos { 0o655 } else { 0o4655 })
+        );
+    }
+}
+
+#[test]
 fn chmod_omitted_classes_obey_default_umask_through_dispatch() {
     for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut runbox = if macos {

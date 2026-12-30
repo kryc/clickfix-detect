@@ -1,6 +1,6 @@
 //! POSIX file-mode operations shared by shell models.
 
-use crate::{Engine, Host, HostError};
+use crate::{Engine, Host, HostError, HostPlatform};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeUpdate {
@@ -51,7 +51,13 @@ pub fn apply_to_path_with_umask(
     let Some(current) = host.directory_mode(path) else {
         return Ok(ModeUpdate::Unsupported);
     };
-    let Some(mode) = apply_mode_for_path(current, specification, true, umask) else {
+    let Some(mode) = apply_mode_for_path(
+        current,
+        specification,
+        true,
+        umask,
+        host.platform() == HostPlatform::Linux,
+    ) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_directory_mode(path, mode, engine, depth)? {
@@ -97,7 +103,7 @@ fn apply_to_file_with_umask(
             },
         );
     };
-    let Some(mode) = apply_mode_for_path(current, specification, false, umask) else {
+    let Some(mode) = apply_mode_for_path(current, specification, false, umask, false) else {
         return Ok(ModeUpdate::Invalid);
     };
     Ok(if host.set_file_mode(path, mode, engine, depth)? {
@@ -112,7 +118,7 @@ fn apply_to_file_with_umask(
 /// An omitted class applies to all classes; an emulated umask is not modeled.
 #[must_use]
 pub fn apply_mode(current: u16, specification: &str) -> Option<u16> {
-    apply_mode_for_path(current, specification, false, 0)
+    apply_mode_for_path(current, specification, false, 0, false)
 }
 
 fn apply_mode_for_path(
@@ -120,14 +126,22 @@ fn apply_mode_for_path(
     specification: &str,
     directory: bool,
     umask: u16,
+    preserve_directory_setid: bool,
 ) -> Option<u16> {
     if specification.is_empty() || current > 0o7777 {
         return None;
     }
     if specification.bytes().all(|byte| byte.is_ascii_digit()) {
-        return u16::from_str_radix(specification, 8)
+        let mode = u16::from_str_radix(specification, 8)
             .ok()
-            .filter(|mode| *mode <= 0o7777);
+            .filter(|mode| *mode <= 0o7777)?;
+        return Some(
+            if directory && preserve_directory_setid && specification.len() < 5 {
+                mode | (current & 0o6000)
+            } else {
+                mode
+            },
+        );
     }
     let mut mode = current;
     let conditional_execute = directory || current & 0o111 != 0;
@@ -167,9 +181,12 @@ fn apply_mode_for_path(
             if omitted_classes {
                 bits &= !umask;
             }
-            let mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
+            let mut mask = (if classes & 0b100 != 0 { 0o4700 } else { 0 })
                 | (if classes & 0b010 != 0 { 0o2070 } else { 0 })
                 | (if classes & 0b001 != 0 { 0o1007 } else { 0 });
+            if directory && preserve_directory_setid && !bytes[start..index].contains(&b's') {
+                mask &= !0o6000;
+            }
             mode = match operation {
                 b'+' => mode | bits,
                 b'-' => mode & !bits,

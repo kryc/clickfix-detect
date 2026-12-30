@@ -777,6 +777,57 @@ fn ls_lists_virtual_files_without_runbox_on_linux() {
 }
 
 #[test]
+fn linux_chmod_preserves_directory_setid_bits_unless_explicit() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/dir").unwrap();
+    let mut bash = BashEmulator::new();
+    host.set_virtual_directory_mode("/tmp/dir", 0o6755).unwrap();
+    assert_eq!(
+        bash.emulate("chmod u=rw /tmp/dir", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o6655));
+    assert_eq!(
+        bash.emulate("chmod 755 /tmp/dir", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o6755));
+    assert_eq!(
+        bash.emulate("chmod 00755 /tmp/dir", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o755));
+    host.set_virtual_directory_mode("/tmp/dir", 0o6755).unwrap();
+    assert_eq!(
+        bash.emulate("chmod g-s /tmp/dir", &mut host, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(host.virtual_directory_mode("/tmp/dir"), Some(0o4755));
+
+    let mut macos = VirtualHost::macos(AnalysisLimits::default());
+    macos.add_virtual_directory("/tmp/dir").unwrap();
+    macos
+        .set_virtual_directory_mode("/tmp/dir", 0o4755)
+        .unwrap();
+    assert_eq!(
+        BashEmulator::new()
+            .emulate("chmod u=rw /tmp/dir", &mut macos, 0)
+            .unwrap()
+            .exit_code,
+        0
+    );
+    assert_eq!(macos.virtual_directory_mode("/tmp/dir"), Some(0o655));
+}
+
+#[test]
 fn chmod_omitted_classes_obey_default_umask() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"data").unwrap();

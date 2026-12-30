@@ -78,6 +78,8 @@ clones; allocations inside nested arrays and maps remain unaccounted.
 Symbolic `chmod` clauses without a class use the modeled default umask `0022`;
 assignment clears existing permissions before applying the mask. Changing the
 process umask is not yet modeled.
+On Linux, `chmod` preserves directory setuid/setgid bits unless the mode
+explicitly specifies them.
 On POSIX profiles, file and directory attribute updates require search
 permission on parent directories, as do timestamp and mode updates.
 Hard-link creation also checks source and destination parent search permission
