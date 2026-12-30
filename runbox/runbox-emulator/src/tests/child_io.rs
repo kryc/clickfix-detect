@@ -1760,7 +1760,7 @@ fn bash_gzip_memory_limit_stops_direct_and_scheduled_execution() {
 fn bash_pipeline_memory_limit_propagates_through_dispatch() {
     let script = "printf hello | wc -c";
     for scheduled in [false, true] {
-        for spare in [4, 5] {
+        for spare in [4, 5, 6] {
             let mut runbox = Runbox::new_linux(AnalysisLimits {
                 max_accounted_memory_bytes: Some(script.len() + spare),
                 ..AnalysisLimits::default()
@@ -1790,7 +1790,8 @@ fn bash_pipeline_memory_limit_propagates_through_dispatch() {
                     .map(|result| result.unwrap())
                     .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
             };
-            if spare == 4 {
+            let memory_error_expected = spare < if scheduled { 6 } else { 5 };
+            if memory_error_expected {
                 assert!(result.unwrap_err());
             } else {
                 assert_eq!(result.unwrap().stdout, b"5\n");
@@ -2260,4 +2261,53 @@ fn direct_bash_subshell_children_inherit_the_scoped_environment() {
         .unwrap();
     assert_eq!(result.stdout, b"child:inner\nparent:outer\n");
     assert_eq!(runbox.host().environment("TEST"), Some("outer"));
+}
+
+#[test]
+fn cooperative_wc_byte_count_streams_bounded_producer_output() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(64),
+        max_trace_events: 0,
+        max_pipe_buffer_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let intent = scheduled_bash("for i in {1..100}; do printf x; done | wc -c");
+    runbox.process_intent(intent).unwrap();
+    let result = loop {
+        match runbox.run_next_process_slice() {
+            Ok(Some(completion)) => {
+                if let Some(result) = completion.result {
+                    break result;
+                }
+            }
+            Err(error) => panic!("{error:?}"),
+            Ok(None) => panic!("scheduled process yielded without a result"),
+        }
+    };
+    assert_eq!(result.stdout, b"100\n");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
+fn cooperative_wc_byte_count_supports_stdout_redirection() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(64),
+        max_pipe_buffer_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    let intent = scheduled_bash("for i in {1..100}; do printf x; done | wc -c > /tmp/count");
+    runbox.process_intent(intent).unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert!(result.stdout.is_empty());
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/count"),
+        Some(&b"100\n"[..])
+    );
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
 }

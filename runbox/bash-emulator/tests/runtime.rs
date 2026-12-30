@@ -353,7 +353,7 @@ fn bash_pipeline_buffers_respect_the_memory_budget() {
 fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
     let source = "{ printf hello | wc -c; } < /tmp/input";
     for scheduled in [false, true] {
-        for limit in [9, 10] {
+        for limit in [9, 10, 11] {
             let mut host = VirtualHost::linux(AnalysisLimits {
                 max_accounted_memory_bytes: Some(limit),
                 ..AnalysisLimits::default()
@@ -377,7 +377,8 @@ fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
             } else {
                 BashEmulator::new().emulate(source, &mut host, 0)
             };
-            if limit == 9 {
+            let memory_error_expected = limit < if scheduled { 11 } else { 10 };
+            if memory_error_expected {
                 assert!(matches!(
                     result,
                     Err(bash_emulator::BashError::Host(

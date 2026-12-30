@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Stream cooperative Bash `wc -c` pipelines with bounded memory.
+
 - Group Runbox PowerShell Unicode and value-memory tests in a dedicated module.
 
 - Separate Windows Script text writes from stream dispatch.

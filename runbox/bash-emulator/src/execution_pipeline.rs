@@ -21,8 +21,8 @@ impl BashExecution {
             {
                 None
             }
-            Some((redirections, arguments)) => {
-                match self.open_pipeline_stream(&redirections, arguments, host) {
+            Some((redirections, consumer)) => {
+                match self.open_pipeline_stream(&redirections, consumer, host) {
                     Ok(stream) => Some(stream),
                     Err(error) => {
                         self.failed = true;
