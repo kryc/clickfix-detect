@@ -830,6 +830,53 @@ fn file_stream_honors_explicit_read_and_write_access() {
 }
 
 #[test]
+fn opening_write_only_file_stream_does_not_read_file() {
+    for (mode, position) in [(3, "0"), (4, "0"), (6, "3")] {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/source", b"ABC").unwrap();
+        let timestamps = emulator_core::VirtualTimestamps {
+            created_millis: 100,
+            accessed_millis: 200,
+            modified_millis: 300,
+        };
+        host.set_virtual_file_timestamps("/tmp/source", timestamps)
+            .unwrap();
+        let result = PowerShellEmulator::new()
+            .emulate(
+                &format!(
+                    "$s = [IO.FileStream]::new('/tmp/source', {mode}, 2); $s.Position; $s.Close()"
+                ),
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(result.stdout, [position]);
+        assert_eq!(
+            host.virtual_file_timestamps("/tmp/source"),
+            Some(timestamps)
+        );
+        assert_eq!(host.virtual_file("/tmp/source"), Some(&b"ABC"[..]));
+    }
+}
+
+#[test]
+fn opening_write_only_file_stream_needs_no_content_read_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source", b"data").unwrap();
+    PowerShellEmulator::new()
+        .emulate(
+            r"$s = [IO.FileStream]::new('C:\source', 3, 2); $s.Close()",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(host.virtual_file(r"C:\source"), Some(&b"data"[..]));
+}
+
+#[test]
 fn file_stream_access_respects_virtual_file_permissions() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/read", b"ABC").unwrap();

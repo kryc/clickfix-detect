@@ -218,6 +218,8 @@ resources, including synchronous-versus-scheduled result comparisons.
 PowerShell FileStream construction lives in its own .NET handler module.
 `CreateNew` checks parent search access and available file metadata before
 attempting to read contents; custom hosts without metadata use the read fallback.
+Opening an existing write-only stream uses file metadata and a write lease
+without reading its contents when the host supports both.
 On Linux and macOS, PowerShell temporary files use `TMPDIR` or `/tmp`.
 Temporary files are created exclusively; custom hosts must support exclusive
 creation rather than allowing an existing entry to be overwritten.

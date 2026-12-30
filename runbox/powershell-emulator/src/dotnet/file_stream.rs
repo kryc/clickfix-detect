@@ -92,6 +92,50 @@ fn open_file_stream_lease(
     }
 }
 
+fn initial_file_stream_content(
+    host: &mut dyn Host,
+    path: &str,
+    depth: usize,
+    mode: Option<&str>,
+    access: (bool, bool),
+) -> Result<(Option<Vec<u8>>, bool), PowerShellError> {
+    let create_new = matches!(mode, Some("createnew" | "1"));
+    let truncate = matches!(mode, Some("truncate" | "5"));
+    if matches!(mode, Some("create" | "2")) {
+        return Ok((None, false));
+    }
+    if mode.is_some() && !access.0 && !truncate {
+        host.check_path_search(path)?;
+        if host.virtual_file_size(path).is_some() && !create_new {
+            return Ok((Some(Vec::new()), true));
+        }
+    }
+    match host.try_read_file(path, Engine::PowerShell, depth) {
+        Ok(Some(_)) if create_new => Err(PowerShellError::Evaluation(
+            "file stream already exists".into(),
+        )),
+        Ok(None) if matches!(mode, Some("open" | "3" | "truncate" | "5")) => {
+            Err(PowerShellError::Evaluation("file stream not found".into()))
+        }
+        Ok(data) => Ok((data, false)),
+        Err(HostError::AccessDenied) if create_new && host.virtual_file_size(path).is_some() => {
+            Err(PowerShellError::Evaluation(
+                "file stream already exists".into(),
+            ))
+        }
+        Err(HostError::AccessDenied) if !access.0 && host.virtual_file_size(path).is_some() => {
+            Ok((Some(Vec::new()), true))
+        }
+        Err(
+            error @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
+        ) if mode.is_some() => Err(error.into()),
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+            Ok((None, false))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(crate) fn construct_file_stream(
     args: &[Value],
     host: &mut dyn Host,
@@ -128,45 +172,10 @@ pub(crate) fn construct_file_stream(
     }
     let may_create = create_new || create || open_or_create || append;
     let must_truncate = create || truncate;
-    let mut content_unavailable = false;
-    let existing = if create {
-        None
-    } else {
-        match host.try_read_file(&path, Engine::PowerShell, depth) {
-            Ok(Some(_)) if create_new => {
-                return Err(PowerShellError::Evaluation(
-                    "file stream already exists".into(),
-                ));
-            }
-            Ok(None) if open || truncate => {
-                return Err(PowerShellError::Evaluation("file stream not found".into()));
-            }
-            Ok(data) => data,
-            Err(HostError::AccessDenied)
-                if create_new && host.virtual_file_size(&path).is_some() =>
-            {
-                return Err(PowerShellError::Evaluation(
-                    "file stream already exists".into(),
-                ));
-            }
-            Err(HostError::AccessDenied)
-                if !access.0 && host.virtual_file_size(&path).is_some() =>
-            {
-                content_unavailable = true;
-                Some(Vec::new())
-            }
-            Err(
-                error
-                @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
-            ) if explicit => {
-                return Err(error.into());
-            }
-            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => None,
-            Err(error) => return Err(error.into()),
-        }
-    };
+    let (existing, mut content_unavailable) =
+        initial_file_stream_content(host, &path, depth, mode.as_deref(), access)?;
     let missing = existing.is_none();
-    let data = if must_truncate {
+    let mut data = if must_truncate {
         Vec::new()
     } else {
         existing.unwrap_or_default()
@@ -185,6 +194,16 @@ pub(crate) fn construct_file_stream(
         explicit,
         depth,
     )?;
+    if content_unavailable && !must_truncate && matches!(lease, FileLease::Unavailable) {
+        match host.try_read_file(&path, Engine::PowerShell, depth) {
+            Ok(Some(contents)) => {
+                data = contents;
+                content_unavailable = false;
+            }
+            Ok(None) | Err(HostError::AccessDenied) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     if matches!(lease, FileLease::Unavailable) && (must_truncate || (may_create && missing)) {
         host.write_file(&path, &[], false, Engine::PowerShell, depth)?;
     }

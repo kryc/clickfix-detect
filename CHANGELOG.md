@@ -817,6 +817,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Avoid reading existing files when opening write-only PowerShell file streams.
 - Preserve redirected Bash input-file provenance and clear overridden sources.
 - Report partial analysis when recursive PowerShell file traversal is limited.
 - Bound PowerShell directory traversal by the loop limit, not the file-count limit.
