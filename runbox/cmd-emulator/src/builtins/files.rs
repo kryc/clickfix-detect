@@ -99,7 +99,6 @@ pub(super) fn rmdir(
     Ok(success())
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn dir(
     emulator: &CmdEmulator,
     rest: &str,
@@ -204,6 +203,15 @@ pub(super) fn dir(
         };
     }
 
+    render_directory_listing(entries, &root, recursive, host)
+}
+
+fn render_directory_listing(
+    entries: Vec<DirEntry>,
+    root: &str,
+    recursive: bool,
+    host: &dyn Host,
+) -> CommandOutput {
     let file_count = entries.iter().filter(|entry| !entry.directory).count();
     let directory_count = entries.iter().filter(|entry| entry.directory).count();
     let total_bytes = entries

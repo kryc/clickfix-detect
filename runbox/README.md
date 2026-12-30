@@ -9,7 +9,8 @@ test Runbox, or `cargo run -p runbox-emulator` to start its interactive shell.
 The parent ClickFix workspace uses these crates through local path dependencies.
 
 The cmd emulator keeps filesystem command implementations in
-`cmd-emulator/src/builtins/files.rs`, separate from command dispatch.
+`cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
+listing and rendering are handled separately.
 Its `copy` and `move` commands recognize destination directories supplied
 by the virtual host, including directories created outside the cmd session.
 Failed cmd directory creation does not add a directory to the session state.

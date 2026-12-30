@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate cmd directory listing rendering from enumeration.
 - Avoid phantom cmd directories when virtual directory creation fails.
 - Recognize host-created directory destinations in cmd `copy` and `move`.
 - Separate cmd filesystem builtins from command dispatch.
