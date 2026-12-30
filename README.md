@@ -67,6 +67,11 @@ Process registration and lifecycle methods remain on `VirtualHost`.
 Virtual-file handle methods also remain on `VirtualHost`.
 Network request recording remains part of `VirtualHost`.
 PowerShell conversion builtins retain their existing behavior.
+PowerShell memory-stream aliases and binary readers and writers share stream
+contents and position. The Rust `Value::Stream` variant has shared identity;
+serialization produces a map snapshot and deserialization does not restore
+that identity. Assignments containing shared streams are rejected to prevent
+reference cycles.
 Nested single-command cmd groups containing batch calls resume without growing
 the native call stack. Groups with simple command preludes followed by a
 batch call also use bounded-stack continuations, including conditional calls and

@@ -34,6 +34,7 @@ impl PowerShellEmulator {
             return receiver;
         }
         match receiver {
+            Value::Stream(stream) => Self::read_member(Value::Map(stream.snapshot()), member),
             Value::Map(values) => values
                 .into_iter()
                 .find(|(key, _)| key.eq_ignore_ascii_case(member))

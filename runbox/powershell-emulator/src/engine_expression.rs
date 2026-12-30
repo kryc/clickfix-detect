@@ -509,7 +509,11 @@ impl PowerShellEmulator {
                 } else {
                     Vec::new()
                 };
-                Ok(object_map("MemoryStream", Value::Bytes(data)))
+                let stream = object_map("MemoryStream", Value::Bytes(data)).into_shared_stream();
+                if let Value::Stream(shared) = &stream {
+                    shared.update([("Position".into(), Value::Number(0))]);
+                }
+                Ok(stream)
             }
             "io.streamreader" => {
                 let data = if let Some(argument) = argument {
@@ -528,6 +532,7 @@ impl PowerShellEmulator {
                     .unwrap_or(Value::Null);
                 let bytes = match data {
                     Value::Map(stream) => crate::dotnet::stream_data(&stream),
+                    Value::Stream(stream) => crate::dotnet::stream_data(&stream.snapshot()),
                     value => value.as_bytes(),
                 };
                 let result = if normalized.contains("gzip") {

@@ -51,7 +51,7 @@ use transforms::{
     decode_utf16_le, decode_utf8, encode_utf16_le, hex_decode, percent_decode, unescape_powershell,
 };
 
-pub use value::Value;
+pub use value::{SharedStream, Value};
 
 static URL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\bhttps?://[^\s"'<>`]+"#).expect("valid URL regex"));

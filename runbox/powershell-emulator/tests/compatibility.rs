@@ -479,6 +479,129 @@ fn memory_stream_rejects_invalid_write_ranges_without_mutation() {
 }
 
 #[test]
+fn memory_stream_and_binary_reader_share_identity() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3))
+            $alias = $stream
+            $other = [IO.MemoryStream]::new([byte[]](1, 2, 3))
+            $reader = [IO.BinaryReader]::new($stream)
+            [Convert]::ToBase64String($reader.ReadBytes(1))
+            $stream.Position
+            $alias.WriteByte(9)
+            [Convert]::ToBase64String($stream.ToArray())
+            [Convert]::ToBase64String($reader.ReadBytes(1))
+            $other.Position
+            [Convert]::ToBase64String($other.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["AQ==", "1", "AQkD", "Aw==", "0", "AQID"]);
+}
+
+#[test]
+fn memory_stream_binary_writer_and_position_share_identity() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2, 3))
+            $alias = $stream
+            $writer = [IO.BinaryWriter]::new($stream)
+            $alias.Position = 1
+            $writer.WriteByte(9)
+            $stream.Position
+            [Convert]::ToBase64String($alias.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["2", "AQkD"]);
+}
+
+#[test]
+fn memory_stream_property_updates_are_shared_without_reference_cycles() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = [IO.MemoryStream]::new([byte[]](1, 2))
+            $alias = $stream
+            $alias.Data = [byte[]](9, 8)
+            [Convert]::ToBase64String($stream.ToArray())
+            $alias.Data = $stream
+            [Convert]::ToBase64String($stream.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["CQg=", "CQg="]);
+}
+
+#[test]
+fn new_object_memory_stream_identity_survives_function_scope() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $bytes = [byte[]](1, 2, 3)
+            $stream = New-Object IO.MemoryStream -ArgumentList $bytes
+            $stream.Position
+            $stream -is [MemoryStream]
+            function Change($item) { $item.WriteByte(9) }
+            Change $stream
+            $stream.Position
+            [Convert]::ToBase64String($stream.ToArray())
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["0", "True", "1", "CQID"]);
+}
+
+#[test]
+fn stream_reader_observes_memory_stream_updates() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $stream = New-Object IO.MemoryStream -ArgumentList ([byte[]](65, 66))
+            $reader = [IO.StreamReader]::new($stream)
+            $stream.WriteByte(67)
+            $reader.ReadToEnd()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["CB"]);
+}
+
+#[test]
+fn memory_stream_serializes_as_a_map_snapshot() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"$stream = [IO.MemoryStream]::new([byte[]](1, 2)); $stream",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    let encoded = serde_json::to_value(result.last_value.unwrap()).unwrap();
+    assert_eq!(encoded["kind"], "map");
+    assert_eq!(encoded["value"]["Data"]["value"], serde_json::json!([1, 2]));
+    let restored: powershell_emulator::Value = serde_json::from_value(encoded).unwrap();
+    assert!(matches!(restored, powershell_emulator::Value::Map(_)));
+}
+
+#[test]
 fn binary_reader_rejects_negative_counts_without_advancing() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

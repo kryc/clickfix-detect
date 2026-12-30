@@ -1,7 +1,49 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Shared identity for an emulated memory stream.
+///
+/// Clones refer to the same mutable stream. Serialization through [`Value`]
+/// captures a map snapshot; deserialization does not restore shared identity.
+#[derive(Debug, Clone)]
+pub struct SharedStream(Arc<Mutex<BTreeMap<String, Value>>>);
+
+impl SharedStream {
+    pub(crate) fn new(properties: BTreeMap<String, Value>) -> Self {
+        Self(Arc::new(Mutex::new(properties)))
+    }
+
+    pub(crate) fn snapshot(&self) -> BTreeMap<String, Value> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn update(&self, updates: impl IntoIterator<Item = (String, Value)>) {
+        let mut properties = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (name, value) in updates {
+            let existing = properties
+                .keys()
+                .find(|key| key.eq_ignore_ascii_case(&name))
+                .cloned()
+                .unwrap_or(name);
+            properties.insert(existing, value);
+        }
+    }
+}
+
+impl PartialEq for SharedStream {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Value {
     Null,
@@ -17,10 +59,59 @@ pub enum Value {
         values: Vec<Value>,
     },
     Map(BTreeMap<String, Value>),
+    #[serde(skip)]
+    Stream(SharedStream),
     Object(String),
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+enum SerializableValue<'a> {
+    Null,
+    Bool(bool),
+    Number(i64),
+    Int64(i64),
+    Float(f64),
+    String(&'a str),
+    Bytes(&'a [u8]),
+    Array(&'a [Value]),
+    TypedArray {
+        type_name: &'a str,
+        values: &'a [Value],
+    },
+    Map(&'a BTreeMap<String, Value>),
+    Object(&'a str),
+}
+
+impl Serialize for Value {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Null => SerializableValue::Null.serialize(serializer),
+            Self::Bool(value) => SerializableValue::Bool(*value).serialize(serializer),
+            Self::Number(value) => SerializableValue::Number(*value).serialize(serializer),
+            Self::Int64(value) => SerializableValue::Int64(*value).serialize(serializer),
+            Self::Float(value) => SerializableValue::Float(*value).serialize(serializer),
+            Self::String(value) => SerializableValue::String(value).serialize(serializer),
+            Self::Bytes(value) => SerializableValue::Bytes(value).serialize(serializer),
+            Self::Array(value) => SerializableValue::Array(value).serialize(serializer),
+            Self::TypedArray { type_name, values } => {
+                SerializableValue::TypedArray { type_name, values }.serialize(serializer)
+            }
+            Self::Map(value) => SerializableValue::Map(value).serialize(serializer),
+            Self::Stream(value) => SerializableValue::Map(&value.snapshot()).serialize(serializer),
+            Self::Object(value) => SerializableValue::Object(value).serialize(serializer),
+        }
+    }
+}
+
 impl Value {
+    pub(crate) fn into_shared_stream(self) -> Self {
+        match self {
+            Self::Map(properties) => Self::Stream(SharedStream::new(properties)),
+            other => other,
+        }
+    }
+
     #[must_use]
     pub fn as_string(&self) -> String {
         match self {
@@ -46,6 +137,7 @@ impl Value {
                 .map(|(key, value)| format!("{key}={}", value.as_string()))
                 .collect::<Vec<_>>()
                 .join("; "),
+            Self::Stream(stream) => Self::Map(stream.snapshot()).as_string(),
         }
     }
 
@@ -80,6 +172,7 @@ impl Value {
             Self::Bytes(value) => !value.is_empty(),
             Self::Array(value) | Self::TypedArray { values: value, .. } => !value.is_empty(),
             Self::Map(value) => !value.is_empty(),
+            Self::Stream(_) => true,
         }
     }
 
@@ -115,6 +208,7 @@ impl Value {
             Self::Bytes(value) => value.len(),
             Self::Array(value) | Self::TypedArray { values: value, .. } => value.len(),
             Self::Map(value) => value.len(),
+            Self::Stream(value) => value.snapshot().len(),
             Self::Bool(_) | Self::Number(_) | Self::Int64(_) | Self::Float(_) => 1,
         }
     }
@@ -136,7 +230,7 @@ impl Value {
             Self::Bytes(_) => "byte[]",
             Self::Array(_) => "object[]",
             Self::TypedArray { type_name, .. } => type_name,
-            Self::Map(_) => "hashtable",
+            Self::Map(_) | Self::Stream(_) => "hashtable",
             Self::Object(_) => "object",
         }
     }
@@ -179,6 +273,10 @@ pub(crate) fn value_is_type(value: &Value, type_name: &str) -> bool {
         ("object[]", Value::TypedArray { type_name, .. }) if type_name == "string[]" => true,
         ("type" | "runtimetype", Value::Object(name)) => name.starts_with("Type:"),
         (_, Value::Map(values)) if type_name != "hashtable" => values
+            .get("__type")
+            .is_some_and(|name| normalize_type_name(&name.as_string()) == type_name),
+        (_, Value::Stream(stream)) if type_name != "hashtable" => stream
+            .snapshot()
             .get("__type")
             .is_some_and(|name| normalize_type_name(&name.as_string()) == type_name),
         _ => match type_name.strip_suffix("[]") {

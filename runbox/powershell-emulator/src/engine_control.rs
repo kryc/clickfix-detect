@@ -19,6 +19,19 @@ fn value_from_outputs(mut output: Vec<Value>) -> Value {
     }
 }
 
+fn contains_shared_stream(value: &Value) -> bool {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Stream(_) => return true,
+            Value::Array(values) | Value::TypedArray { values, .. } => pending.extend(values),
+            Value::Map(values) => pending.extend(values.values()),
+            _ => {}
+        }
+    }
+    false
+}
+
 impl PowerShellEmulator {
     fn append_stdout(&mut self, value: Value) {
         match value {
@@ -397,6 +410,18 @@ impl PowerShellEmulator {
                     .variables
                     .entry(name)
                     .or_insert_with(|| Value::Map(std::collections::BTreeMap::default()));
+                if let Value::Stream(stream) = target {
+                    if !contains_shared_stream(&value) {
+                        stream.update([(member.into(), value.clone())]);
+                        return Ok(Some(value));
+                    }
+                    host.unsupported(
+                        Engine::PowerShell,
+                        depth,
+                        &format!("unsupported stream property assignment: {left}"),
+                    );
+                    return Ok(None);
+                }
                 if let Value::Map(properties) = target {
                     properties.insert(member.into(), value.clone());
                     return Ok(Some(value));

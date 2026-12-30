@@ -36,7 +36,7 @@ fn powershell_argument(value: &Value) -> String {
             .map(u8::to_string)
             .collect::<Vec<_>>()
             .join(","),
-        Value::Array(_) | Value::TypedArray { .. } | Value::Map(_) => {
+        Value::Array(_) | Value::TypedArray { .. } | Value::Map(_) | Value::Stream(_) => {
             format!("'{}'", value.as_string().replace('\'', "''"))
         }
     }

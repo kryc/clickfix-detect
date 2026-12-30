@@ -86,7 +86,8 @@ fn construct_object(
                 ),
                 ("Position".into(), Value::Number(0)),
             ],
-        ),
+        )
+        .into_shared_stream(),
         "io.streamreader" => object(
             "StreamReader",
             [("Data".into(), args.first().cloned().unwrap_or(Value::Null))],
@@ -512,6 +513,9 @@ impl PowerShellEmulator {
             }
             (Value::Bytes(bytes), "reverse") => Value::Bytes(reverse_bytes(bytes)),
             (Value::Bytes(bytes), "toarray") => Value::Bytes(bytes.clone()),
+            (Value::Stream(stream), "toarray") => map_property(&stream.snapshot(), "data")
+                .cloned()
+                .unwrap_or(Value::Null),
             (Value::Map(values), "toarray")
                 if map_type(values)
                     .is_some_and(|value| value.eq_ignore_ascii_case("MemoryStream")) =>
@@ -524,8 +528,9 @@ impl PowerShellEmulator {
             {
                 let data = map_property(values, "data").cloned().unwrap_or(Value::Null);
                 match data {
-                    Value::Map(stream) => stream
-                        .get("data")
+                    Value::Map(stream) => map_property(&stream, "data")
+                        .map_or(Value::Null, |value| Value::String(value.as_string())),
+                    Value::Stream(stream) => map_property(&stream.snapshot(), "data")
                         .map_or(Value::Null, |value| Value::String(value.as_string())),
                     value => Value::String(value.as_string()),
                 }
@@ -801,6 +806,7 @@ fn modeled_type(value: &Value) -> Option<&str> {
     match value {
         Value::Object(value) => Some(value),
         Value::Map(values) => map_type(values),
+        Value::Stream(_) => Some("MemoryStream"),
         _ => None,
     }
 }
@@ -809,11 +815,16 @@ pub(crate) fn stream_data(values: &BTreeMap<String, Value>) -> Vec<u8> {
     if let Some(value) = map_property(values, "Data") {
         return match value {
             Value::Map(stream) => stream_data(stream),
+            Value::Stream(stream) => stream_data(&stream.snapshot()),
             value => value.as_bytes(),
         };
     }
-    if let Some(Value::Map(stream)) = map_property(values, "Stream") {
-        return stream_data(stream);
+    if let Some(stream) = map_property(values, "Stream") {
+        match stream {
+            Value::Map(stream) => return stream_data(stream),
+            Value::Stream(stream) => return stream_data(&stream.snapshot()),
+            _ => {}
+        }
     }
     Vec::new()
 }

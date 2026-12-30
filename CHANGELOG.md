@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Share PowerShell memory-stream state across aliases and binary readers and
+  writers; serialize stream values as map snapshots.
 - Add shared-position virtual read-write handles with access checks.
 - Add stable write-handle resizing, including unlinked-file evidence.
 - Account for cmd pipeline and redirected-input buffers while they are in use.

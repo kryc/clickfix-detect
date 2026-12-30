@@ -500,5 +500,6 @@ fn value_to_json(value: &Value) -> serde_json::Value {
                 .map(|(key, value)| (key.clone(), value_to_json(value)))
                 .collect(),
         ),
+        Value::Stream(stream) => value_to_json(&Value::Map(stream.snapshot())),
     }
 }
