@@ -290,6 +290,84 @@ fn descriptor_merges_and_group_redirection_share_virtual_sinks() {
 }
 
 #[test]
+fn mklink_h_creates_a_shared_file_identity() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\Temp\source", b"before").unwrap();
+    let result = CmdEmulator::new()
+        .emulate(
+            r"mklink /H C:\Temp\alias C:\Temp\source & echo after>C:\Temp\alias & type C:\Temp\source",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        host.virtual_file_id(r"C:\Temp\source"),
+        host.virtual_file_id(r"C:\Temp\alias")
+    );
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\source"),
+        Some(&b"after\r\n"[..])
+    );
+}
+
+#[test]
+fn mklink_does_not_fake_unmodeled_symbolic_links() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\Temp\source", b"data").unwrap();
+    let result = CmdEmulator::new()
+        .emulate(r"mklink C:\Temp\alias C:\Temp\source", &mut host, 0)
+        .unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert!(host.virtual_file(r"C:\Temp\alias").is_none());
+    assert!(host.snapshot().unsupported_operations > 0);
+}
+
+#[test]
+fn mklink_reports_existing_and_invalid_paths_without_changing_files() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\Temp\source", b"source").unwrap();
+    host.add_virtual_file(r"C:\Temp\existing", b"existing")
+        .unwrap();
+    for command in [
+        r"mklink /H C:\Temp\existing C:\Temp\source",
+        r"mklink /H C:\Temp\absent\ C:\Temp\source",
+        r"mklink /H C:\Temp\alias C:\Temp\source\",
+    ] {
+        let result = CmdEmulator::new().emulate(command, &mut host, 0).unwrap();
+        assert_ne!(result.exit_code, 0, "{command}");
+    }
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\existing"),
+        Some(&b"existing"[..])
+    );
+    assert!(host.virtual_file(r"C:\Temp\absent").is_none());
+    assert!(host.virtual_file(r"C:\Temp\alias").is_none());
+}
+
+#[test]
+fn mklink_propagates_hard_link_limits() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_hard_links: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\source", b"data").unwrap();
+    let result = CmdEmulator::new().emulate(
+        r"mklink /H C:\Temp\alias C:\Temp\source & echo continued>C:\Temp\continued",
+        &mut host,
+        0,
+    );
+    assert!(matches!(
+        result,
+        Err(cmd_emulator::CmdError::Host(
+            emulator_core::HostError::HardLinkLimit
+        ))
+    ));
+    assert!(host.virtual_file(r"C:\Temp\alias").is_none());
+    assert!(host.virtual_file(r"C:\Temp\continued").is_none());
+}
+
+#[test]
 fn file_builtins_copy_move_rename_and_delete() {
     let mut host = host();
     let mut emulator = CmdEmulator::new();

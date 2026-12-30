@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Model cmd `mklink /H` with shared virtual-file identity.
 - Model basic Bash `ln` hard links using shared virtual-file identity.
 - Cooperatively execute supported output-redirected Bash groups with incremental file writes.
 - Bound additional Runbox hard-link paths with configurable `max_virtual_hard_links` accounting.

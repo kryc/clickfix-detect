@@ -28,6 +28,7 @@ pub(crate) fn execute_parts(
         "type" => type_files(emulator, rest, host, depth),
         "copy" => copy(emulator, rest, host, depth),
         "move" => move_files(emulator, rest, host, depth),
+        "mklink" => mklink(emulator, rest, host, depth),
         "del" | "erase" => delete(emulator, rest, host, depth),
         "ren" | "rename" => rename(emulator, rest, host, depth),
         "ver" => Ok(output("Microsoft Windows [Version 10.0.22631.0]")),
@@ -584,6 +585,51 @@ fn move_files(
     Ok(output("        1 file(s) moved."))
 }
 
+fn mklink(
+    emulator: &CmdEmulator,
+    rest: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<CommandOutput, CmdError> {
+    let words = split_words(rest);
+    if !words
+        .first()
+        .is_some_and(|word| word.eq_ignore_ascii_case("/h"))
+    {
+        host.unsupported(
+            Engine::Cmd,
+            depth,
+            "symbolic links and junctions are not modeled",
+        );
+        return Ok(failure("The requested link type is not modeled."));
+    }
+    let [_, link, target] = words.as_slice() else {
+        return Ok(failure("The syntax of the command is incorrect."));
+    };
+    if link.is_empty() || target.is_empty() {
+        return Ok(failure("The syntax of the command is incorrect."));
+    }
+    if link.ends_with(['\\', '/']) || target.ends_with(['\\', '/']) {
+        return Ok(failure("The directory name is invalid."));
+    }
+    let link = emulator.runtime.resolve_path(link);
+    let target = emulator.runtime.resolve_path(target);
+    match host.create_hard_link(&target, &link, Engine::Cmd, depth) {
+        Ok(true) => Ok(output(format!(
+            "Hardlink created for {link} <<===>> {target}"
+        ))),
+        Ok(false) => Ok(failure("The system cannot find the path specified.")),
+        Err(HostError::AlreadyExists) => Ok(failure(
+            "Cannot create a file when that file already exists.",
+        )),
+        Err(HostError::AccessDenied) => Ok(failure("Access is denied.")),
+        Err(HostError::NotDirectory | HostError::IsDirectory) => {
+            Ok(failure("The directory name is invalid."))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Files inside `directory` (a normalized path), excluding siblings that only
 /// share a name prefix. Non-recursive selection returns direct children only.
 fn directory_files(
@@ -812,8 +858,8 @@ fn start(
 fn is_cmd_internal(command: &str) -> bool {
     [
         "call", "cd", "chdir", "cls", "copy", "del", "dir", "echo", "erase", "exit", "for", "goto",
-        "if", "md", "mkdir", "move", "popd", "pushd", "rd", "ren", "rename", "rmdir", "set",
-        "shift", "title", "type", "ver",
+        "if", "md", "mkdir", "mklink", "move", "popd", "pushd", "rd", "ren", "rename", "rmdir",
+        "set", "shift", "title", "type", "ver",
     ]
     .iter()
     .any(|builtin| command.eq_ignore_ascii_case(builtin))

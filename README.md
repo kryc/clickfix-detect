@@ -609,6 +609,8 @@ Unlinking one path leaves the other links and open handles attached to the same
 file, while removing its final path preserves open-handle behavior.
 Bash `ln` supports hard-link operands, including multiple sources targeting a
 directory and `--`; options such as `-s` and `-f` are not modeled.
+Cmd `mklink /H` creates hard links; symbolic-link and junction modes are not
+modeled.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
 archive attributes on files and directories; file attributes follow identity
 across moves and are retained in deleted and displaced file metadata.
