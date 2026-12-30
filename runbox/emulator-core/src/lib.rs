@@ -1,6 +1,5 @@
-use binary_inspector::{probe_format, BinaryInspection};
+use binary_inspector::probe_format;
 use script_signature_inspector::extension_supported as script_extension_supported;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -37,6 +36,7 @@ pub mod permissions;
 mod platform_defaults;
 pub mod process;
 mod profile;
+mod report_models;
 mod snapshots;
 mod virtual_host;
 pub mod windows;
@@ -49,9 +49,9 @@ pub use environment::EnvironmentSnapshot;
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use extended_attributes::AccountedAttributeNames;
 pub use file_models::{
-    Artifact, ArtifactKind, DeletedFile, DisplacedFile, VirtualDirectoryAttributes,
-    VirtualDirectorySnapshot, VirtualExtendedAttributeSnapshot, VirtualFileAttributes,
-    VirtualFileSnapshot, VirtualTimestamps, VirtualVolume,
+    Artifact, ArtifactKind, DeletedFile, DisplacedFile, UnlinkedFileWrite,
+    VirtualDirectoryAttributes, VirtualDirectorySnapshot, VirtualExtendedAttributeSnapshot,
+    VirtualFileAttributes, VirtualFileSnapshot, VirtualTimestamps, VirtualVolume,
 };
 pub use host::{with_execution, Host};
 pub use network::{
@@ -65,6 +65,10 @@ pub use process::{
 };
 pub use profile::{
     AnalysisLimits, ClockSource, HostPlatform, RandomSource, RunboxProfile, VirtualTime,
+};
+pub use report_models::{
+    BinaryInspectionRecord, BinaryInspectionSource, CausalEdge, CausalEntity, CausalRelation,
+    HostCheckpoint, HostSnapshot, ScriptSignatureRecord, ScriptSignatureSource,
 };
 pub use script_signature_inspector::{
     extension_supported as script_signature_extension_supported,
@@ -190,53 +194,6 @@ struct OrphanedFile {
     content_id: content::ContentId,
     path: String,
     size: usize,
-}
-
-/// Metadata for a complete write to a file that has been unlinked.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UnlinkedFileWrite {
-    pub id: usize,
-    pub path: String,
-    pub size: usize,
-    pub sha256: String,
-}
-
-impl VirtualVolume {
-    #[must_use]
-    pub const fn available_bytes(self) -> u64 {
-        self.capacity_bytes.saturating_sub(self.used_bytes)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum CausalEntity {
-    NetworkActivity { id: usize },
-    Artifact { id: usize },
-    VirtualFile { path: String },
-    Process { command_line: String },
-    TraceEvent { sequence: usize },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CausalRelation {
-    Downloaded,
-    Decoded,
-    Written,
-    Copied,
-    Extracted,
-    MarkedExecutable,
-    Executed,
-    Derived,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct CausalEdge {
-    pub from: CausalEntity,
-    pub to: CausalEntity,
-    pub relation: CausalRelation,
-    pub depth: usize,
 }
 
 #[derive(Debug)]
@@ -369,33 +326,6 @@ impl VirtualDirectory {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BinaryInspectionSource {
-    pub name: String,
-    pub engine: Engine,
-    pub depth: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BinaryInspectionRecord {
-    pub inspection: BinaryInspection,
-    pub sources: Vec<BinaryInspectionSource>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScriptSignatureSource {
-    pub name: String,
-    pub engine: Engine,
-    pub depth: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScriptSignatureRecord {
-    pub sha256: String,
-    pub inspection: ScriptSignatureInspection,
-    pub sources: Vec<ScriptSignatureSource>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum RetentionLimit {
     Trace,
@@ -406,46 +336,6 @@ enum RetentionLimit {
     BinaryInspection,
     ScriptSignature,
     CausalEdge,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HostSnapshot {
-    #[serde(default)]
-    pub platform: HostPlatform,
-    #[serde(default)]
-    pub clock_source: ClockSource,
-    #[serde(default)]
-    pub random_source: RandomSource,
-    pub trace: Vec<TraceEvent>,
-    #[serde(alias = "iocs")]
-    pub observables: Vec<Observable>,
-    pub artifacts: Vec<Artifact>,
-    pub virtual_files: Vec<VirtualFileSnapshot>,
-    #[serde(default)]
-    pub virtual_directories: Vec<VirtualDirectorySnapshot>,
-    #[serde(default)]
-    pub binary_inspections: Vec<BinaryInspectionRecord>,
-    #[serde(default)]
-    pub script_signatures: Vec<ScriptSignatureRecord>,
-    #[serde(default)]
-    pub causal_edges: Vec<CausalEdge>,
-    #[serde(default)]
-    pub network_activity: Vec<NetworkActivity>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub processes: Vec<ProcessRecord>,
-    pub warnings: Vec<String>,
-    pub unsupported_operations: usize,
-    pub limits_reached: usize,
-    pub steps_used: usize,
-}
-
-/// Evidence counts at a point in time. Comparing two checkpoints identifies
-/// what an operation added without materializing a full [`HostSnapshot`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HostCheckpoint {
-    pub trace_events: usize,
-    pub network_activities: usize,
-    pub artifacts: usize,
 }
 
 #[derive(Debug, Error)]

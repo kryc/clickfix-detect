@@ -148,3 +148,19 @@ pub struct VirtualVolume {
     pub capacity_bytes: u64,
     pub used_bytes: u64,
 }
+
+impl VirtualVolume {
+    #[must_use]
+    pub const fn available_bytes(self) -> u64 {
+        self.capacity_bytes.saturating_sub(self.used_bytes)
+    }
+}
+
+/// Metadata for a complete write to a file that has been unlinked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlinkedFileWrite {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+}
