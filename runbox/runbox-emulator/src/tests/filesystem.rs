@@ -292,6 +292,70 @@ fn powershell_temporary_files_use_posix_tmpdir_through_dispatch() {
 }
 
 #[test]
+fn legacy_move_retains_closed_destination_through_host_and_scheduler() {
+    struct MoveTask {
+        should_succeed: bool,
+    }
+    impl emulator_core::CooperativeTask for MoveTask {
+        fn step(
+            &mut self,
+            host: &mut dyn Host,
+        ) -> Result<Option<ProcessResult>, emulator_core::HostError> {
+            assert_eq!(
+                host.finish_file_move("/tmp/source", "/tmp/destination", Engine::Runbox, 0),
+                self.should_succeed
+            );
+            Ok(Some(ProcessResult::default()))
+        }
+    }
+
+    for scheduled in [false, true] {
+        for exhausted in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_total_evidence_bytes: if exhausted { 3 } else { 4 },
+                ..AnalysisLimits::default()
+            });
+            for path in ["/tmp/source", "/tmp/destination"] {
+                runbox.host_mut().add_virtual_file(path, b"new").unwrap();
+            }
+            if scheduled {
+                runbox
+                    .schedule_task(
+                        scheduled_bash("virtual move test"),
+                        MoveTask {
+                            should_succeed: !exhausted,
+                        },
+                    )
+                    .unwrap();
+                assert!(runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .is_some());
+            } else {
+                assert_eq!(
+                    runbox.finish_file_move("/tmp/source", "/tmp/destination", Engine::Runbox, 0),
+                    !exhausted
+                );
+            }
+            assert_eq!(
+                runbox.host().displaced_file_content(1).unwrap(),
+                Some(b"new".to_vec())
+            );
+            assert_eq!(
+                runbox.host().displaced_files()[0].move_completed,
+                !exhausted
+            );
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/source"),
+                exhausted.then_some(b"new".as_slice())
+            );
+        }
+    }
+}
+
+#[test]
 fn legacy_move_rejects_missing_parents_through_host_and_scheduler() {
     struct MoveTask;
     impl emulator_core::CooperativeTask for MoveTask {

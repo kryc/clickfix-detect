@@ -389,6 +389,45 @@ fn move_stops_before_replacing_a_closed_file_when_evidence_is_exhausted() {
 }
 
 #[test]
+fn finish_move_retains_closed_destination_and_stops_before_evidence_exhaustion() {
+    for source_linked in [false, true] {
+        for target_linked in [false, true] {
+            for exhausted in [false, true] {
+                let mut host = VirtualHost::linux(AnalysisLimits {
+                    max_total_evidence_bytes: if exhausted { 3 } else { 4 },
+                    ..AnalysisLimits::default()
+                });
+                host.add_virtual_file("/tmp/source", b"new").unwrap();
+                host.add_virtual_file("/tmp/target", b"new").unwrap();
+                if source_linked {
+                    host.create_hard_link("/tmp/source", "/tmp/source-alias")
+                        .unwrap();
+                }
+                if target_linked {
+                    host.create_hard_link("/tmp/target", "/tmp/target-alias")
+                        .unwrap();
+                }
+                assert_eq!(
+                    host.finish_file_move("/tmp/source", "/tmp/target", Engine::Runbox, 0),
+                    !exhausted
+                );
+                assert_eq!(
+                    host.virtual_file("/tmp/source"),
+                    exhausted.then_some(b"new".as_slice())
+                );
+                assert_eq!(host.virtual_file("/tmp/target"), Some(b"new".as_slice()));
+                assert_eq!(host.displaced_files().len(), 1);
+                assert_eq!(host.displaced_files()[0].move_completed, !exhausted);
+                assert_eq!(
+                    host.displaced_file_content(1).unwrap(),
+                    Some(b"new".to_vec())
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn snapshots_report_binary_removed_files_without_losing_retained_bytes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/deleted", &[0xff, 0x00])

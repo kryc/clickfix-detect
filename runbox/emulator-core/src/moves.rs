@@ -1,7 +1,7 @@
 use crate::virtual_host::read_file_staging;
 use crate::{
-    content, display_path_for, memory, probe_format, script_extension_supported, DisplacedFile,
-    Engine, EventKind, Host, HostError, Observable, ObservableKind, OrphanedFile, TraceEvent,
+    content, display_path_for, probe_format, script_extension_supported, DisplacedFile, Engine,
+    EventKind, Host, HostError, Observable, ObservableKind, OrphanedFile, TraceEvent,
     VirtualFileId, VirtualHost,
 };
 
@@ -357,22 +357,6 @@ impl VirtualHost {
         Ok(true)
     }
 
-    fn legacy_move_staging(
-        &mut self,
-        path: &str,
-        engine: Engine,
-        depth: usize,
-    ) -> Option<(Vec<u8>, memory::MemoryReservation)> {
-        let file = self.file_at(path).expect("destination exists");
-        match read_file_staging(file, &self.memory_budget) {
-            Ok(staging) => Some(staging),
-            Err(content::ContentStoreError::MemoryLimit) => {
-                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
-                None
-            }
-            Err(error) => panic!("virtual file decompression failed: {error}"),
-        }
-    }
     #[allow(clippy::too_many_lines)]
     pub(super) fn move_file_impl(
         &mut self,
@@ -683,38 +667,22 @@ impl VirtualHost {
                 .unwrap_or(false);
         }
         let destination_id = destination_file.id;
+        let Ok(Some(displacement)) = self.retain_move_destination(&destination, engine, depth)
+        else {
+            return false;
+        };
         if self.open_file_counts.contains_key(&destination_id) {
-            let mut displaced = DisplacedFile::new(
-                self.displaced_files.len() + 1,
-                &destination,
-                destination_file,
-            );
-            let Some((bytes, _reservation)) = self.legacy_move_staging(&destination, engine, depth)
-            else {
-                return false;
-            };
-            let Ok(content_id) = self.evidence.retain(&bytes) else {
-                self.record_evidence_limit(depth);
-                return false;
-            };
-            if self.evidence.is_exhausted() {
-                displaced.move_completed = false;
-                self.displaced_files.push(displaced);
-                self.displaced_file_content.push(content_id);
-                self.record_evidence_limit(depth);
-                return false;
-            }
-            self.displaced_files.push(displaced);
-            self.displaced_file_content.push(content_id);
             self.orphaned_file_content.insert(
                 destination_id,
                 OrphanedFile {
-                    content_id,
+                    content_id: displacement.content_id,
                     path: destination.clone(),
-                    size: bytes.len(),
+                    size: displacement.size,
                 },
             );
         }
+        self.displaced_files.push(displacement.metadata);
+        self.displaced_file_content.push(displacement.content_id);
         if let Some(mut file) = self.files.remove(&source) {
             self.file_ids_by_path.remove(&source);
             self.file_display_paths_by_path.remove(&source);

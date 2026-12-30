@@ -8,8 +8,10 @@ From this directory, run `cargo test --locked --workspace --all-targets` to
 test Runbox, or `cargo run -p runbox-emulator` to start its interactive shell.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
-`Host::move_file` retains replaced file content as evidence, including closed
-files and individual hard-link entries; a full evidence budget stops the move.
+`Host::move_file` and `Host::finish_file_move` retain replaced file content as
+evidence, including closed files and individual hard-link entries; a full
+evidence budget stops the move. The latter records the destination after its
+contents have been copied, not any earlier destination content.
 Snapshots include deleted, displaced and unlinked-write file metadata and
 complete UTF-8 text; binary content remains available through the host's
 evidence accessors.
