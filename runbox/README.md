@@ -20,6 +20,8 @@ Copies passed as stdin to external Bash commands are fallibly allocated and
 accounted against the shared memory budget while the child request runs.
 The Bash `env` builtin forwards inherited stdin to its nested command and
 restores its explicit environment assignments when that command finishes.
+Runbox archive integration tests are grouped in
+`runbox-emulator/src/tests/archives.rs`.
 
 `VirtualHost::create_hard_link` creates a second path for the same virtual
 file without copying data or charging file/byte quotas twice. Linked paths
