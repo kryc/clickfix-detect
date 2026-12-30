@@ -239,6 +239,87 @@ fn macos_xattr_recursive_hex_write_preserves_binary_bytes() {
 }
 
 #[test]
+fn macos_xattr_recursive_delete_and_clear_preserve_other_trees() {
+    for (option, clear, scheduled) in [
+        ("-rd", false, false),
+        ("-rd", false, true),
+        ("-rc", true, false),
+        ("-rc", true, true),
+    ] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree-other/file", b"")
+            .unwrap();
+        for path in ["/tmp/tree", "/tmp/tree/file", "/tmp/tree-other/file"] {
+            runbox
+                .host_mut()
+                .set_extended_attribute(path, "a", b"one", Engine::Runbox, 0)
+                .unwrap();
+            runbox
+                .host_mut()
+                .set_extended_attribute(path, "b", b"two", Engine::Runbox, 0)
+                .unwrap();
+        }
+        let args = if clear {
+            vec![option.into(), "/tmp/tree".into()]
+        } else {
+            vec![option.into(), "a".into(), "/tmp/tree".into()]
+        };
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args,
+            command_line: format!("xattr {option} /tmp/tree"),
+            origin: "test".into(),
+            depth: 0,
+            stdin: b"unread".to_vec(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "{option}");
+        assert_eq!(result.stdin_consumed, Some(0));
+        for path in ["/tmp/tree", "/tmp/tree/file"] {
+            assert_eq!(
+                runbox
+                    .host_mut()
+                    .read_extended_attribute(path, "a")
+                    .unwrap(),
+                None
+            );
+            assert_eq!(
+                runbox
+                    .host_mut()
+                    .read_extended_attribute(path, "b")
+                    .unwrap(),
+                if clear { None } else { Some(b"two".to_vec()) }
+            );
+        }
+        assert_eq!(
+            runbox
+                .host_mut()
+                .read_extended_attribute("/tmp/tree-other/file", "a")
+                .unwrap(),
+            Some(b"one".to_vec())
+        );
+    }
+}
+
+#[test]
 fn macos_xattr_round_trips_attributes_on_files_and_directories() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());

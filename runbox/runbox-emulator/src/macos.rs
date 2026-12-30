@@ -132,8 +132,8 @@ impl Runbox {
             return Ok(());
         };
         if recursive {
-            if operation == "write" {
-                return self.xattr_recursive_write(intent, name, value, path, hex);
+            if matches!(operation, "write" | "delete" | "clear") {
+                return self.xattr_recursive_modify(intent, operation, name, value, path, hex);
             }
             self.unsupported_executable(intent.depth, "xattr: recursive operation is not modeled");
             return Ok(());
@@ -293,9 +293,10 @@ impl Runbox {
         Ok(Some((decoded, reservation)))
     }
 
-    fn xattr_recursive_write(
+    fn xattr_recursive_modify(
         &mut self,
         intent: &ProcessIntent,
+        operation: &str,
         name: &str,
         value: &str,
         path: &str,
@@ -303,7 +304,7 @@ impl Runbox {
     ) -> Result<(), RunboxError> {
         let mut decoded = Vec::new();
         let mut _value_reservation = None;
-        if hex {
+        if hex && operation == "write" {
             let Some((bytes, reservation)) = self.decode_xattr_hex(value, intent.depth)? else {
                 self.emit_utility_result(
                     &[],
@@ -316,7 +317,7 @@ impl Runbox {
             decoded = bytes;
             _value_reservation = Some(reservation);
         }
-        let value = if hex {
+        let value = if hex && operation == "write" {
             decoded.as_slice()
         } else {
             value.as_bytes()
@@ -337,15 +338,28 @@ impl Runbox {
                 self.xattr_queue_directory(&node.path, &mut pending, &mut errors, intent.depth)?;
                 continue;
             }
-            match self.host.set_extended_attribute(
-                &node.path,
-                name,
-                value,
-                Engine::Runbox,
-                intent.depth,
-            ) {
+            let result = match operation {
+                "write" => self.host.set_extended_attribute(
+                    &node.path,
+                    name,
+                    value,
+                    Engine::Runbox,
+                    intent.depth,
+                ),
+                "delete" => self.host.remove_extended_attribute(
+                    &node.path,
+                    name,
+                    Engine::Runbox,
+                    intent.depth,
+                ),
+                "clear" => self.clear_xattrs(&node.path, intent.depth),
+                _ => unreachable!("recursive xattr operation was parsed"),
+            };
+            match result {
                 Ok(true) => {}
-                Ok(false) => errors.push(format!("xattr: {}: file not found", node.path)),
+                Ok(false) => {
+                    errors.push(format!("xattr: {}: file or attribute not found", node.path));
+                }
                 Err(error) => errors.push(format!("xattr: {}: {error}", node.path)),
             }
             self.host.check_analysis_limit()?;
