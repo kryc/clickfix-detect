@@ -160,7 +160,7 @@ impl VirtualHost {
         self.evidence.read_range(*content_id, offset, length)
     }
 
-    /// Returns metadata for retained files displaced while open.
+    /// Returns metadata for retained files displaced by moves.
     #[must_use]
     pub fn displaced_files(&self) -> &[DisplacedFile] {
         &self.displaced_files

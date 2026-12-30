@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Retain closed move-replacement targets under the evidence budget.
 - Report unsupported Bash `mv` replacements without aborting the shell.
 - Support Bash `ls -d` and `--directory` for virtual entries.
 - Move POSIX symbolic links to unoccupied paths without following their targets.

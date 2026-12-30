@@ -2,10 +2,56 @@ use crate::virtual_host::read_file_staging;
 use crate::{
     content, display_path_for, memory, probe_format, script_extension_supported, DisplacedFile,
     Engine, EventKind, Host, HostError, Observable, ObservableKind, OrphanedFile, TraceEvent,
-    VirtualHost,
+    VirtualFileId, VirtualHost,
 };
 
+struct PendingDisplacement {
+    file_id: VirtualFileId,
+    content_id: content::ContentId,
+    size: usize,
+    metadata: DisplacedFile,
+}
+
 impl VirtualHost {
+    fn retain_move_destination(
+        &mut self,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<Option<PendingDisplacement>, HostError> {
+        let Some(file) = self.file_at(destination) else {
+            return Ok(None);
+        };
+        let file_id = file.id;
+        let size = file.content.len();
+        let mut metadata = DisplacedFile::new(self.displaced_files.len() + 1, destination, file);
+        let (bytes, _reservation) = match read_file_staging(file, &self.memory_budget) {
+            Ok(staging) => staging,
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(engine, depth, "file move exceeds accounted memory limit");
+                return Err(HostError::MemoryLimit);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let content_id = self
+            .evidence
+            .retain(&bytes)
+            .map_err(|_| HostError::EvidenceLimit)?;
+        if self.evidence.is_exhausted() {
+            metadata.move_completed = false;
+            self.displaced_files.push(metadata);
+            self.displaced_file_content.push(content_id);
+            self.record_evidence_limit(depth);
+            return Err(HostError::EvidenceLimit);
+        }
+        Ok(Some(PendingDisplacement {
+            file_id,
+            content_id,
+            size,
+            metadata,
+        }))
+    }
+
     fn move_symbolic_link_entry(
         &mut self,
         source: &str,
@@ -139,40 +185,7 @@ impl VirtualHost {
         } else {
             None
         };
-        let target_orphan = if let Some((id, _, _, _)) = destination_file
-            .as_ref()
-            .filter(|(id, _, _, _)| destination_last && self.open_file_counts.contains_key(id))
-        {
-            let canonical = self.file_paths_by_id[id].clone();
-            let file = self.files.get(&canonical).expect("target data exists");
-            let (bytes, _reservation) = match read_file_staging(file, &self.memory_budget) {
-                Ok(staging) => staging,
-                Err(content::ContentStoreError::MemoryLimit) => {
-                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
-                    return Err(HostError::MemoryLimit);
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let content_id = self
-                .evidence
-                .retain(&bytes)
-                .map_err(|_| HostError::EvidenceLimit)?;
-            if self.evidence.is_exhausted() {
-                let mut displaced = DisplacedFile::new(
-                    self.displaced_files.len() + 1,
-                    destination,
-                    self.file_at(destination).expect("open target exists"),
-                );
-                displaced.move_completed = false;
-                self.displaced_files.push(displaced);
-                self.displaced_file_content.push(content_id);
-                self.record_limit(engine, depth, "file move exhausts evidence budget");
-                return Err(HostError::EvidenceLimit);
-            }
-            Some((*id, content_id, bytes.len()))
-        } else {
-            None
-        };
+        let displacement = self.retain_move_destination(destination, engine, depth)?;
         let target_canonical = target_id.map(|id| self.file_paths_by_id[&id].clone());
         let prune_overwritten =
             destination_file.is_some_and(|(_, _, _, has_shared_chunks)| has_shared_chunks);
@@ -189,13 +202,16 @@ impl VirtualHost {
                 self.files
                     .remove(target_canonical.as_ref().expect("target storage path"))
                     .expect("target data exists");
-                if let Some((_, content_id, size)) = target_orphan {
+                if let Some(displaced) = displacement
+                    .as_ref()
+                    .filter(|item| self.open_file_counts.contains_key(&item.file_id))
+                {
                     self.orphaned_file_content.insert(
                         id,
                         OrphanedFile {
-                            content_id,
+                            content_id: displaced.content_id,
                             path: destination.to_owned(),
-                            size,
+                            size: displaced.size,
                         },
                     );
                 }
@@ -214,6 +230,10 @@ impl VirtualHost {
             }
             self.file_ids_by_path.remove(destination);
             self.file_display_paths_by_path.remove(destination);
+        }
+        if let Some(displaced) = displacement {
+            self.displaced_files.push(displaced.metadata);
+            self.displaced_file_content.push(displaced.content_id);
         }
         let source_new_canonical = {
             let source_paths = self
@@ -453,21 +473,6 @@ impl VirtualHost {
             );
             return Err(HostError::DiskFull);
         };
-        let open_target = if let Some(file) =
-            target_file.filter(|file| self.open_file_counts.contains_key(&file.id))
-        {
-            let (bytes, reservation) = match read_file_staging(file, &self.memory_budget) {
-                Ok(staging) => staging,
-                Err(content::ContentStoreError::MemoryLimit) => {
-                    self.record_limit(engine, depth, "file move exceeds accounted memory limit");
-                    return Err(HostError::MemoryLimit);
-                }
-                Err(error) => return Err(error.into()),
-            };
-            Some((file.id, bytes, reservation))
-        } else {
-            None
-        };
         let _reservation = if needs_inspection {
             let Ok(reservation) = self.memory_budget.reserve(source_len) else {
                 self.record_limit(engine, depth, "file move exceeds accounted memory limit");
@@ -493,29 +498,7 @@ impl VirtualHost {
         } else {
             None
         };
-        let orphan_target = if let Some((id, bytes, _reservation)) = open_target {
-            let content_id = self
-                .evidence
-                .retain(&bytes)
-                .map_err(|_| HostError::EvidenceLimit)?;
-            if self.evidence.is_exhausted() {
-                let mut retained = DisplacedFile::new(
-                    self.displaced_files.len() + 1,
-                    &destination_key,
-                    self.files
-                        .get(&destination_key)
-                        .expect("open target exists"),
-                );
-                retained.move_completed = false;
-                self.displaced_files.push(retained);
-                self.displaced_file_content.push(content_id);
-                self.record_evidence_limit(depth);
-                return Err(HostError::EvidenceLimit);
-            }
-            Some((id, content_id))
-        } else {
-            None
-        };
+        let displacement = self.retain_move_destination(&destination_key, engine, depth)?;
         let display = display_path_for(self.platform, destination);
         self.ensure_parent_directories(&display)?;
         let display = self.display_path(&display);
@@ -540,26 +523,19 @@ impl VirtualHost {
         self.file_display_paths_by_path.remove(&source_key);
         self.file_ids_by_path.remove(&destination_key);
         self.file_display_paths_by_path.remove(&destination_key);
-        if let Some((id, content_id)) = orphan_target {
-            let displaced = DisplacedFile::new(
-                self.displaced_files.len() + 1,
-                &destination_key,
-                overwritten.as_ref().expect("displaced file exists"),
-            );
-            self.displaced_files.push(displaced);
-            self.displaced_file_content.push(content_id);
-            self.orphaned_file_content.insert(
-                id,
-                OrphanedFile {
-                    content_id,
-                    path: destination_key.clone(),
-                    size: overwritten
-                        .as_ref()
-                        .expect("displaced file exists")
-                        .content
-                        .len(),
-                },
-            );
+        if let Some(displaced) = displacement {
+            if self.open_file_counts.contains_key(&displaced.file_id) {
+                self.orphaned_file_content.insert(
+                    displaced.file_id,
+                    OrphanedFile {
+                        content_id: displaced.content_id,
+                        path: destination_key.clone(),
+                        size: displaced.size,
+                    },
+                );
+            }
+            self.displaced_files.push(displaced.metadata);
+            self.displaced_file_content.push(displaced.content_id);
         }
         let prune_overwritten = overwritten
             .as_ref()

@@ -115,7 +115,7 @@ pub struct DeletedSymbolicLink {
     pub sha256: String,
 }
 
-/// Metadata for an open replacement target retained during a move.
+/// Metadata for a replacement target retained during a move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplacedFile {
     pub id: usize,

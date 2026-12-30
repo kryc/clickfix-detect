@@ -319,6 +319,76 @@ fn moves_update_only_the_renamed_hard_link_and_replace_one_target_link() {
 }
 
 #[test]
+fn move_retains_closed_replacement_evidence_with_or_without_hard_links() {
+    for source_linked in [false, true] {
+        for target_linked in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits::default());
+            host.add_virtual_file("/tmp/source", b"new").unwrap();
+            host.add_virtual_file("/tmp/target", b"old").unwrap();
+            if source_linked {
+                host.create_hard_link("/tmp/source", "/tmp/source-alias")
+                    .unwrap();
+            }
+            if target_linked {
+                host.create_hard_link("/tmp/target", "/tmp/target-alias")
+                    .unwrap();
+            }
+            assert!(host
+                .move_file("/tmp/source", "/tmp/target", Engine::Runbox, 0)
+                .unwrap());
+            assert_eq!(host.virtual_file("/tmp/target"), Some(b"new".as_slice()));
+            assert_eq!(host.displaced_files().len(), 1);
+            assert!(host.displaced_files()[0].move_completed);
+            assert_eq!(host.displaced_files()[0].path, "/tmp/target");
+            assert_eq!(
+                host.displaced_file_content(1).unwrap(),
+                Some(b"old".to_vec())
+            );
+            if target_linked {
+                assert_eq!(
+                    host.virtual_file("/tmp/target-alias"),
+                    Some(b"old".as_slice())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn move_stops_before_replacing_a_closed_file_when_evidence_is_exhausted() {
+    for source_linked in [false, true] {
+        for target_linked in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits {
+                max_total_evidence_bytes: 3,
+                ..AnalysisLimits::default()
+            });
+            host.add_virtual_file("/tmp/source", b"new").unwrap();
+            host.add_virtual_file("/tmp/target", b"old").unwrap();
+            if source_linked {
+                host.create_hard_link("/tmp/source", "/tmp/source-alias")
+                    .unwrap();
+            }
+            if target_linked {
+                host.create_hard_link("/tmp/target", "/tmp/target-alias")
+                    .unwrap();
+            }
+            assert!(matches!(
+                host.move_file("/tmp/source", "/tmp/target", Engine::Runbox, 0),
+                Err(HostError::EvidenceLimit)
+            ));
+            assert_eq!(host.virtual_file("/tmp/source"), Some(b"new".as_slice()));
+            assert_eq!(host.virtual_file("/tmp/target"), Some(b"old".as_slice()));
+            assert_eq!(host.displaced_files().len(), 1);
+            assert!(!host.displaced_files()[0].move_completed);
+            assert_eq!(
+                host.displaced_file_content(1).unwrap(),
+                Some(b"old".to_vec())
+            );
+        }
+    }
+}
+
+#[test]
 fn moving_a_hard_link_to_a_script_extension_runs_destination_inspection() {
     let bytes =
         include_bytes!("../../../script-signature-inspector/tests/fixtures/valid-ascii.ps1");

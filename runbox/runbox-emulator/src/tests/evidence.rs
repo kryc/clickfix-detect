@@ -1,6 +1,107 @@
 use super::*;
 
 #[test]
+fn bash_move_retains_replaced_file_in_direct_and_scheduled_processes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/source", b"new")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/target", b"old")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "mv /tmp/source /tmp/target".into()],
+            command_line: "bash -c 'mv /tmp/source /tmp/target'".into(),
+            origin: "move-evidence-test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                let slice = runbox.run_next_process_slice().unwrap().unwrap();
+                if let Some(result) = slice.result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "scheduled: {scheduled}");
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/target"),
+            Some(b"new".as_slice())
+        );
+        assert_eq!(
+            runbox.host().displaced_file_content(1).unwrap(),
+            Some(b"old".to_vec())
+        );
+        assert!(runbox.host().displaced_files()[0].move_completed);
+    }
+}
+
+#[test]
+fn bash_move_stops_at_replacement_evidence_limit_in_direct_and_scheduled_processes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_total_evidence_bytes: 3,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/source", b"new")
+            .unwrap();
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/target", b"old")
+            .unwrap();
+        let script = "mv /tmp/source /tmp/target; echo later > /tmp/later";
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), script.into()],
+            command_line: format!("bash -c '{script}'"),
+            origin: "move-evidence-limit-test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/tmp".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                match runbox.run_next_process_slice() {
+                    Err(_) => break,
+                    Ok(Some(slice)) => assert!(slice.result.is_none()),
+                    Ok(None) => panic!("scheduled process disappeared"),
+                }
+            }
+        } else {
+            assert!(runbox.process_request(intent).is_err());
+        }
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/source"),
+            Some(b"new".as_slice())
+        );
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/target"),
+            Some(b"old".as_slice())
+        );
+        assert!(runbox.host().virtual_file("/tmp/later").is_none());
+        assert!(!runbox.host().displaced_files()[0].move_completed);
+        assert_eq!(
+            runbox.host().displaced_file_content(1).unwrap(),
+            Some(b"old".to_vec())
+        );
+    }
+}
+
+#[test]
 fn evidence_budget_stops_bash_before_writing_redirect_or_running_another_command() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_total_evidence_bytes: 5,

@@ -308,6 +308,36 @@ fn move_displaced_file_staging_respects_shared_memory_budget() {
 }
 
 #[test]
+fn closed_move_replacement_staging_respects_shared_memory_budget() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source.txt", b"new").unwrap();
+    host.add_virtual_file(r"C:\target.txt", b"old!!").unwrap();
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.move_file(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\source.txt"), Some(b"new".as_slice()));
+    assert_eq!(
+        host.virtual_file(r"C:\target.txt"),
+        Some(b"old!!".as_slice())
+    );
+    assert!(host.displaced_files().is_empty());
+    drop(held);
+    assert!(host
+        .move_file(r"C:\source.txt", r"C:\target.txt", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.displaced_file_content(1).unwrap(),
+        Some(b"old!!".to_vec())
+    );
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn move_displaced_compressed_file_accounts_for_decompression() {
     let mut compressed = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(2048),
