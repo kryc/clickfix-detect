@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Append complete UTF-8 chunks to unfinished Bash output lines incrementally.
 - Append ASCII to unfinished Bash output lines incrementally.
 - Avoid rebuilding all prior Bash output for each newline-terminated append.
 - Reject missing traversed POSIX parents in legacy virtual file move completion.

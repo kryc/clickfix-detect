@@ -8,9 +8,10 @@ From this directory, run `cargo test --locked --workspace --all-targets` to
 test Runbox, or `cargo run -p runbox-emulator` to start its interactive shell.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
-Bash output accumulation appends ASCII to unfinished lines incrementally and
-otherwise updates only the trailing line when appending exact bytes. Long
-unterminated lines with non-ASCII chunks may still require rescanning.
+Bash output accumulation appends complete UTF-8 chunks to unfinished lines
+incrementally and otherwise updates only the trailing line when appending
+exact bytes. Long unterminated lines with split or invalid UTF-8 chunks may
+still require rescanning.
 
 Drive-absolute Windows virtual paths resolve `.` and `..` components while
 preserving path spelling for display.
