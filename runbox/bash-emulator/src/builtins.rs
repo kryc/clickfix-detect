@@ -524,11 +524,10 @@ pub(crate) fn path_test(operator: &str, path: &str, host: &mut dyn Host, depth: 
 }
 
 pub(crate) fn virtual_file_size(host: &mut dyn Host, path: &str, depth: usize) -> Option<usize> {
-    let size = host.virtual_file_size(path);
-    let read_size = host
-        .read_file(path, Engine::Bash, depth)
-        .map(|bytes| bytes.len());
-    size.or(read_size)
+    host.virtual_file_size(path).or_else(|| {
+        host.read_file(path, Engine::Bash, depth)
+            .map(|bytes| bytes.len())
+    })
 }
 
 fn numeric(value: &str) -> i64 {

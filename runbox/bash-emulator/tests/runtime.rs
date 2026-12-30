@@ -58,6 +58,39 @@ fn explicitly_set_starting_directory_is_not_overridden_by_host_pwd() {
 }
 
 #[test]
+fn metadata_queries_do_not_read_file_contents() {
+    for limit in [None, Some(0)] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: limit,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/metadata", b"data").unwrap();
+        let timestamps = emulator_core::VirtualTimestamps {
+            created_millis: 10,
+            modified_millis: 20,
+            accessed_millis: 30,
+        };
+        host.set_virtual_file_timestamps("/tmp/metadata", timestamps)
+            .unwrap();
+        let result = BashEmulator::new()
+            .emulate(
+                "test -e /tmp/metadata; echo $?; test -f /tmp/metadata; echo $?; \
+                 test -s /tmp/metadata; echo $?; ls -l /tmp/metadata",
+                &mut host,
+                0,
+            )
+            .unwrap();
+        assert_eq!(&result.stdout[..3], ["0", "0", "0"]);
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(
+            host.virtual_file_timestamps("/tmp/metadata"),
+            Some(timestamps)
+        );
+        assert_eq!(host.snapshot().limits_reached, 0);
+    }
+}
+
+#[test]
 fn functions_loops_conditionals_and_redirection_work_together() {
     let mut host = VirtualHost::macos(AnalysisLimits::default());
     let mut emulator = BashEmulator::new();

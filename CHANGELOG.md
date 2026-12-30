@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid reading file contents for Bash file tests and listings when metadata exists.
 - Account for PowerShell StreamReader read and lossy UTF-8 staging buffers.
 - Separate cmd batch pipeline continuation handling into a focused module.
 - Reject invalid PowerShell stream position assignments without changing aliases.

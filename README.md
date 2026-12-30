@@ -42,6 +42,8 @@ Creating virtual directories also updates their parent modification times,
 including parents created implicitly; removing a directory updates its parent.
 Bash `ls` updates access time for successfully read directories without
 changing timestamps for denied reads or file-only operands.
+Bash file tests and listings use available file metadata without reading file
+contents or changing file access times.
 Modeled external POSIX `ls` and `find` also record successful directory reads.
 Bash glob expansion likewise records successfully read directories.
 Bash `touch -a` and `touch -m` update only the selected timestamp.
