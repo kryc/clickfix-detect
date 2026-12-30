@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Account PowerShell array-concatenation result storage against the soft memory budget.
 - Account nested PowerShell map entries and contents during array repetition.
 - Account nested PowerShell array-repetition allocations against the soft memory budget.
 - Correct default case sensitivity of PowerShell .NET string search methods.

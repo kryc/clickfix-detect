@@ -84,6 +84,47 @@ fn clone_repeated_element(value: &Value) -> Result<Value, std::collections::TryR
     }
 }
 
+fn reserve_array_concatenation(
+    values: &mut Vec<Value>,
+    additional: usize,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Option<emulator_core::memory::MemoryReservation>, HostError> {
+    let bytes = values
+        .len()
+        .checked_add(additional)
+        .and_then(|count| count.checked_mul(std::mem::size_of::<Value>()));
+    let Some(bytes) = bytes else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "array concatenation exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit);
+    };
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes))
+        .transpose();
+    let Ok(reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "array concatenation exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit);
+    };
+    if values.try_reserve_exact(additional).is_err() {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "array concatenation could not allocate its result",
+        );
+        return Err(HostError::MemoryLimit);
+    }
+    Ok(reservation)
+}
+
 impl PowerShellEmulator {
     pub(crate) fn apply_unary(operator: &str, value: Value) -> Value {
         match operator.to_ascii_lowercase().as_str() {
@@ -245,6 +286,8 @@ impl PowerShellEmulator {
                     },
                     Value::Array(right) | Value::TypedArray { values: right, .. },
                 ) => {
+                    let _reservation =
+                        reserve_array_concatenation(&mut left, right.len(), host, depth)?;
                     left.extend(right);
                     Value::Array(left)
                 }
@@ -255,6 +298,7 @@ impl PowerShellEmulator {
                     },
                     right,
                 ) => {
+                    let _reservation = reserve_array_concatenation(&mut left, 1, host, depth)?;
                     left.push(right);
                     Value::Array(left)
                 }
@@ -265,6 +309,7 @@ impl PowerShellEmulator {
                         values: mut right, ..
                     },
                 ) => {
+                    let _reservation = reserve_array_concatenation(&mut right, 1, host, depth)?;
                     right.insert(0, left);
                     Value::Array(right)
                 }
@@ -617,6 +662,44 @@ impl PowerShellEmulator {
 mod tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn array_concatenation_respects_the_accounted_memory_limit() {
+        let size = 3 * std::mem::size_of::<Value>();
+        for (limit, succeeds) in [(size - 1, false), (size, true)] {
+            for (left, right) in [
+                (
+                    Value::Array(vec![Value::Number(1), Value::Number(2)]),
+                    Value::Array(vec![Value::Number(3)]),
+                ),
+                (
+                    Value::Array(vec![Value::Number(1), Value::Number(2)]),
+                    Value::Number(3),
+                ),
+                (
+                    Value::Number(1),
+                    Value::Array(vec![Value::Number(2), Value::Number(3)]),
+                ),
+            ] {
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_accounted_memory_bytes: Some(limit),
+                    ..AnalysisLimits::default()
+                });
+                let result = PowerShellEmulator::new().apply_binary(left, "+", right, &mut host, 0);
+                if succeeds {
+                    assert_eq!(
+                        result.unwrap(),
+                        Value::Array(vec![Value::Number(1), Value::Number(2), Value::Number(3)])
+                    );
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(PowerShellError::Host(HostError::MemoryLimit))
+                    ));
+                }
+            }
+        }
+    }
 
     #[test]
     fn array_repetition_accounts_byte_and_object_clones() {
