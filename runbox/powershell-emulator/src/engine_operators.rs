@@ -4,6 +4,7 @@ use super::{
 };
 use crate::value::{normalize_type_name, value_is_type};
 
+mod regex_replace;
 mod repetition;
 
 use repetition::{repeat_array, repeat_string, repeat_utf16_string, reserve_array_concatenation};
@@ -508,13 +509,21 @@ impl PowerShellEmulator {
                     .map_or_else(String::new, Value::as_string);
                 let mut builder = regex::RegexBuilder::new(&pattern);
                 builder.case_insensitive(normalized != "-creplace");
+                let text = left.as_string();
                 match builder.build() {
-                    Ok(regex) => Value::String(
-                        regex
-                            .replace_all(&left.as_string(), replacement.as_str())
-                            .into_owned(),
+                    Ok(regex) if !replacement.contains('$') => Value::String(
+                        regex_replace::replace_literal(&regex, &text, &replacement, host, depth)?,
                     ),
-                    Err(_) => Value::String(left.as_string().replace(&pattern, &replacement)),
+                    Ok(regex) => {
+                        Value::String(regex.replace_all(&text, replacement.as_str()).into_owned())
+                    }
+                    Err(_) => Value::String(crate::dotnet::replace_literal_string(
+                        &text,
+                        &pattern,
+                        &replacement,
+                        host,
+                        depth,
+                    )?),
                 }
             }
             "-split" | "-isplit" | "-csplit" => {
