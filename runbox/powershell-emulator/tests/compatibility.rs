@@ -3026,6 +3026,16 @@ fn dotnet_split_supports_options_with_count() {
 }
 
 #[test]
+fn dotnet_split_rejects_unmodeled_array_overloads() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'a,b;c'.Split([char[]]',', ';')", &mut host, 0),
+        Err(PowerShellError::Evaluation(_))
+    ));
+    assert!(host.snapshot().unsupported_operations > 0);
+}
+
+#[test]
 fn dotnet_split_supports_character_sets_and_count() {
     let mut failures = Vec::new();
     for (expression, expected) in [

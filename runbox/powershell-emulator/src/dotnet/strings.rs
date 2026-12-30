@@ -403,6 +403,10 @@ pub(crate) fn split_string(
     };
     if (count.is_some() && args.len() > 3)
         || (matches!(args.get(1), Some(Value::Object(_))) && args.len() > 2)
+        || (matches!(value, Value::Array(_) | Value::TypedArray { .. })
+            && count.is_none()
+            && args.len() > 1
+            && !matches!(args.get(1), Some(Value::Object(_))))
     {
         host.unsupported(
             Engine::PowerShell,
