@@ -189,8 +189,9 @@ Some batch calls still use a recursive fallback. `AnalysisLimits` bounds these
 with `max_cmd_native_call_depth` (default 8), independently of stack-safe
 batch continuations. Supported single `IF` commands and unredirected `FOR`
 commands can resume calls without native recursion; other shapes still use the
-fallback. `FOR /L` ranges are evaluated lazily. Reaching
-the limit stops execution and reports a resource limit; increasing it can
+fallback. `FOR /L` ranges are evaluated lazily. `FOR` continuation handling is
+organized in `cmd-emulator/src/continuations/for_loop.rs`. Reaching the limit
+stops execution and reports a resource limit; increasing it can
 exhaust the native stack.
 Runbox tests verify that recursive fallback exhaustion interrupts the process.
 Its `copy` and `move` commands recognize destination directories supplied

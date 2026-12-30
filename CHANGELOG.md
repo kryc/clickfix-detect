@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Extract Cmd FOR batch continuation handling into a focused module.
+
 - Extract baseline platform file and directory initialization.
 
 - Stream supported Bash pipelines into cat with literal end-of-options arguments.
