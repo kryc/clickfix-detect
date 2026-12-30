@@ -131,6 +131,16 @@ impl Host for VirtualHost {
         self.write_virtual_file_handle_with_context(handle, bytes, engine, depth)
     }
 
+    fn set_virtual_file_write_handle_len(
+        &mut self,
+        handle: VirtualWriteHandle,
+        length: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_write_handle_len_with_context(handle, length, engine, depth)
+    }
+
     fn close_virtual_file_write_handle(&mut self, handle: VirtualWriteHandle) -> bool {
         VirtualHost::close_virtual_file_write_handle(self, handle)
     }

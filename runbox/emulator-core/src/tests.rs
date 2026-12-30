@@ -1692,6 +1692,103 @@ fn write_handles_follow_moves_and_preserve_unlinked_writes() {
 }
 
 #[test]
+fn write_handle_resize_tracks_file_identity_and_unlinked_evidence() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\a", b"abcdef").unwrap();
+    let reader = host.open_virtual_file_read(r"C:\a").unwrap().unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.seek_virtual_file_write_handle(writer, 5));
+    assert!(host.move_file(r"C:\a", r"C:\b", Engine::Runbox, 0).unwrap());
+    assert!(host.set_virtual_file_write_handle_len(writer, 2).unwrap());
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"ab".as_slice()));
+    let mut other = VirtualHost::new(AnalysisLimits::default());
+    other.add_virtual_file(r"C:\b", b"other").unwrap();
+    assert!(!other.set_virtual_file_write_handle_len(writer, 0).unwrap());
+    assert_eq!(other.virtual_file(r"C:\b"), Some(b"other".as_slice()));
+    assert!(host.write_virtual_file_handle(writer, b"Z").unwrap());
+    assert_eq!(host.virtual_file(r"C:\b"), Some(b"ab\0\0\0Z".as_slice()));
+    assert!(host.delete_file(r"C:\b", Engine::Runbox, 0));
+    assert!(host.set_virtual_file_write_handle_len(writer, 3).unwrap());
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 10).unwrap(),
+        Some(b"ab\0".to_vec())
+    );
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"ab\0".to_vec())
+    );
+    assert!(host.close_virtual_file_write_handle(writer));
+    assert!(!host.set_virtual_file_write_handle_len(writer, 0).unwrap());
+}
+
+#[test]
+fn failed_handle_resize_preserves_content_and_position() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_artifact_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.seek_virtual_file_write_handle(writer, 1));
+    assert!(matches!(
+        host.set_virtual_file_write_handle_len(writer, 5),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abc".as_slice()));
+    assert!(host.write_virtual_file_handle(writer, b"Z").unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"aZc".as_slice()));
+}
+
+#[test]
+fn handle_resize_respects_memory_and_evidence_limits() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(5),
+        max_total_evidence_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    let reservation = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        host.set_virtual_file_write_handle_len(writer, 5),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abc".as_slice()));
+    drop(reservation);
+    assert!(host.set_virtual_file_write_handle_len(writer, 5).unwrap());
+    assert_eq!(host.virtual_file(r"C:\a"), Some(b"abc\0\0".as_slice()));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_evidence_bytes: 4,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\a", b"abc").unwrap();
+    let writer = host
+        .open_virtual_file_write(r"C:\a", false)
+        .unwrap()
+        .unwrap();
+    assert!(host.delete_file(r"C:\a", Engine::Runbox, 0));
+    assert!(matches!(
+        host.set_virtual_file_write_handle_len(writer, 2),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert_eq!(
+        host.unlinked_file_write_content(1).unwrap(),
+        Some(b"ab".to_vec())
+    );
+}
+
+#[test]
 fn write_handles_append_and_fill_sparse_gaps_without_extending_empty_writes() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\a", b"ab").unwrap();

@@ -257,6 +257,141 @@ impl VirtualHost {
         self.write_virtual_file_handle_with_context(handle, bytes, Engine::Runbox, 0)
     }
 
+    /// Resizes the file referenced by a write handle without moving its position.
+    ///
+    /// Returns false for an unknown handle. Changes to unlinked files are
+    /// retained as evidence, including the change that exhausts that budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns virtual storage, evidence, or allocation limit errors.
+    pub fn set_virtual_file_write_handle_len(
+        &mut self,
+        handle: VirtualWriteHandle,
+        length: usize,
+    ) -> Result<bool, HostError> {
+        self.set_virtual_file_write_handle_len_with_context(handle, length, Engine::Runbox, 0)
+    }
+
+    pub(super) fn set_virtual_file_write_handle_len_with_context(
+        &mut self,
+        handle: VirtualWriteHandle,
+        length: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        let Some(state) = self.open_write_handles.get(&handle).cloned() else {
+            return Ok(false);
+        };
+        let path = self.file_paths_by_id.get(&state.file_id).cloned();
+        let (old_len, orphan_path) = if let Some(path) = &path {
+            let file = self
+                .files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            (file.content.len(), None)
+        } else {
+            let orphan = self
+                .orphaned_file_content
+                .get(&state.file_id)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            (orphan.size, Some(orphan.path.clone()))
+        };
+        if length == old_len {
+            return Ok(true);
+        }
+        if length > self.limits.max_artifact_bytes {
+            self.record_limit(engine, depth, "file resize exceeds virtual file limit");
+            return Err(HostError::DiskFull);
+        }
+        if let Some(path) = &path {
+            let file = self
+                .files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            let retained_without_target =
+                self.retained_file_bytes - if file.baseline { 0 } else { old_len };
+            if length
+                > self
+                    .limits
+                    .max_total_virtual_file_bytes
+                    .saturating_sub(retained_without_target)
+            {
+                self.record_limit(engine, depth, "file resize exceeds virtual file budget");
+                return Err(HostError::DiskFull);
+            }
+            self.volume_after_write(old_len, length, engine, depth)?;
+        }
+        let (current, _reservation) =
+            self.stage_resized_file(state.file_id, path.as_deref(), length, engine, depth)?;
+        if let Some(path) = &path {
+            self.write_file_internal(path, &current, false, engine, depth, true)?;
+        } else if let Some(path) = orphan_path {
+            let content_id = self
+                .evidence
+                .retain(&current)
+                .map_err(|_| HostError::EvidenceLimit)?;
+            self.unlinked_file_writes.push(UnlinkedFileWrite {
+                id: self.unlinked_file_writes.len() + 1,
+                path,
+                size: current.len(),
+                sha256: content_id.to_hex(),
+            });
+            self.unlinked_file_write_content.push(content_id);
+            if let Some(orphan) = self.orphaned_file_content.get_mut(&state.file_id) {
+                orphan.content_id = content_id;
+                orphan.size = length;
+            }
+        }
+        if self.evidence.is_exhausted() {
+            self.record_evidence_limit(depth);
+            return Err(HostError::EvidenceLimit);
+        }
+        Ok(true)
+    }
+
+    fn stage_resized_file(
+        &mut self,
+        file_id: VirtualFileId,
+        path: Option<&str>,
+        length: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(Vec<u8>, crate::memory::MemoryReservation), HostError> {
+        let Ok(reservation) = self.memory_budget.reserve(length) else {
+            self.record_limit(engine, depth, "file resize exceeds accounted memory limit");
+            return Err(HostError::MemoryLimit);
+        };
+        let current = if let Some(path) = path {
+            self.files
+                .get(path)
+                .ok_or(content::ContentStoreError::InvalidChunk)?
+                .content
+                .read_range_with_budget(0, length, Some(&self.memory_budget))
+        } else {
+            let orphan = self
+                .orphaned_file_content
+                .get(&file_id)
+                .ok_or(content::ContentStoreError::InvalidChunk)?;
+            self.evidence
+                .read_range_with_budget(orphan.content_id, 0, length, &self.memory_budget)
+                .and_then(|bytes| bytes.ok_or(content::ContentStoreError::InvalidChunk))
+        };
+        let mut current = match current {
+            Err(content::ContentStoreError::MemoryLimit) => {
+                self.record_limit(engine, depth, "file resize exceeds accounted memory limit");
+                return Err(HostError::MemoryLimit);
+            }
+            other => other?,
+        };
+        current
+            .try_reserve_exact(length.saturating_sub(current.len()))
+            .map_err(|_| content::ContentStoreError::Allocation)?;
+        current.resize(length, 0);
+        Ok((current, reservation))
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn write_virtual_file_handle_with_context(
         &mut self,

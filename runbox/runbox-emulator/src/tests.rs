@@ -2561,6 +2561,39 @@ fn cmd_pipeline_buffers_share_command_memory_budget() {
 }
 
 #[test]
+fn host_handle_resize_is_forwarded_through_runbox() {
+    let mut runbox = Runbox::new(AnalysisLimits::default());
+    runbox.host_mut().add_virtual_file(r"C:\a", b"abc").unwrap();
+    let lease = Host::lease_virtual_file_write(
+        &mut runbox,
+        r"C:\a",
+        false,
+        false,
+        false,
+        Engine::Runbox,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(Host::set_virtual_file_write_handle_len(
+        &mut runbox,
+        lease.handle(),
+        5,
+        Engine::Runbox,
+        0
+    )
+    .unwrap());
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\a"),
+        Some(b"abc\0\0".as_slice())
+    );
+    assert!(Host::close_virtual_file_write_handle(
+        &mut runbox,
+        lease.handle()
+    ));
+}
+
+#[test]
 fn powershell_new_object_stream_preserves_bytes_through_dispatch() {
     let command = "$bytes = [byte[]](1, 2, 3); \
                    $stream = New-Object IO.MemoryStream -ArgumentList $bytes; \

@@ -237,6 +237,16 @@ impl Host for Runbox {
         Host::write_virtual_file_handle(&mut self.host, handle, bytes, engine, depth)
     }
 
+    fn set_virtual_file_write_handle_len(
+        &mut self,
+        handle: VirtualWriteHandle,
+        length: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        Host::set_virtual_file_write_handle_len(&mut self.host, handle, length, engine, depth)
+    }
+
     fn close_virtual_file_write_handle(&mut self, handle: VirtualWriteHandle) -> bool {
         self.host.close_virtual_file_write_handle(handle)
     }

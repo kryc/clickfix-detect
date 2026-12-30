@@ -252,6 +252,21 @@ pub trait Host {
         Ok(false)
     }
 
+    /// Resize a file through a stable write handle without changing its position.
+    ///
+    /// # Errors
+    ///
+    /// Returns host resource, storage, or evidence errors.
+    fn set_virtual_file_write_handle_len(
+        &mut self,
+        _handle: VirtualWriteHandle,
+        _length: usize,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Ok(false)
+    }
+
     /// Release a write handle no longer needed by its final lease.
     fn close_virtual_file_write_handle(&mut self, _handle: VirtualWriteHandle) -> bool {
         false

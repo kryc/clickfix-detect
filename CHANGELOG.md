@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Add stable write-handle resizing, including unlinked-file evidence.
 - Account for cmd pipeline and redirected-input buffers while they are in use.
 - Propagate source-read resource errors from PowerShell FileStream construction.
 - Preserve PowerShell stream contents across `New-Object` and static constructors.
