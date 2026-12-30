@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Extract virtual handle identity and lease definitions into a focused module.
+
 - Account PowerShell byte-array reversal results against the shared memory budget.
 
 - Account PowerShell transform string reversal results against the shared memory budget.

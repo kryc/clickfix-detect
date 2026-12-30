@@ -11,6 +11,7 @@ PowerShell repetition and array-concatenation helpers live in
 `powershell-emulator/src/engine_operators/repetition.rs`.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
+Virtual handle identities and leases live in `emulator-core/src/handle_identity.rs`.
 `Host::move_file` and `Host::finish_file_move` retain replaced file content as
 evidence, including closed files and individual hard-link entries; a full
 evidence budget stops the move. The latter records the destination after its

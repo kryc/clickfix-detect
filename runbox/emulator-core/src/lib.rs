@@ -2,17 +2,9 @@ use binary_inspector::probe_format;
 use script_signature_inspector::extension_supported as script_extension_supported;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use thiserror::Error;
-
-static NEXT_VIRTUAL_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
-
-fn allocate_virtual_handle_id() -> Result<u64, HostError> {
-    NEXT_VIRTUAL_HANDLE_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .map_err(|_| HostError::FileHandleLimit)
-}
 
 pub mod content;
 mod environment;
@@ -24,6 +16,7 @@ mod file_handles;
 mod file_metadata;
 mod file_models;
 mod filesystem;
+mod handle_identity;
 mod host;
 mod inspections;
 mod links;
@@ -59,6 +52,10 @@ pub use file_models::{
     VirtualFileAttributes, VirtualFileSnapshot, VirtualSymbolicLinkSnapshot, VirtualTimestamps,
     VirtualVolume,
 };
+use handle_identity::allocate_virtual_handle_id;
+pub use handle_identity::{
+    VirtualReadHandle, VirtualReadLease, VirtualWriteHandle, VirtualWriteLease,
+};
 pub use host::{with_execution, AsDynHost, Host};
 pub use network::{
     NetworkActivity, NetworkIntent, NetworkOutcome, NetworkPolicy, NetworkRequest,
@@ -90,94 +87,6 @@ use virtual_file::{VirtualDirectory, VirtualFile};
 /// Identity of a virtual file within one host, independent of its path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualFileId(u64);
-
-/// An open read handle, valid only within the host that created it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VirtualReadHandle(u64);
-
-/// A read handle whose host can reclaim it after its final lease is dropped.
-#[derive(Debug, Clone)]
-pub struct VirtualReadLease {
-    handle: VirtualReadHandle,
-    lifetime: Arc<()>,
-}
-
-impl VirtualReadLease {
-    /// Allocate an identity for a custom host's read handle.
-    ///
-    /// The host must enforce its own handle limit and use [`Self::downgrade`]
-    /// to reclaim its handle state after the final lease is dropped.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`HostError::FileHandleLimit`] if handle identities are exhausted.
-    pub fn allocate() -> Result<Self, HostError> {
-        Ok(Self {
-            handle: VirtualReadHandle(allocate_virtual_handle_id()?),
-            lifetime: Arc::new(()),
-        })
-    }
-
-    /// Return a non-owning reference for detecting when all leases are dropped.
-    #[must_use]
-    pub fn downgrade(&self) -> Weak<()> {
-        Arc::downgrade(&self.lifetime)
-    }
-
-    #[must_use]
-    pub fn handle(&self) -> VirtualReadHandle {
-        self.handle
-    }
-
-    #[must_use]
-    pub fn is_last(&self) -> bool {
-        Arc::strong_count(&self.lifetime) == 1
-    }
-}
-
-/// An open write handle, valid only within the host that created it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VirtualWriteHandle(u64);
-
-/// A write handle whose host can reclaim it after its final lease is dropped.
-#[derive(Debug, Clone)]
-pub struct VirtualWriteLease {
-    handle: VirtualWriteHandle,
-    lifetime: Arc<()>,
-}
-
-impl VirtualWriteLease {
-    /// Allocate an identity for a custom host's write handle.
-    ///
-    /// The host must enforce its own handle limit and use [`Self::downgrade`]
-    /// to reclaim its handle state after the final lease is dropped.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`HostError::FileHandleLimit`] if handle identities are exhausted.
-    pub fn allocate() -> Result<Self, HostError> {
-        Ok(Self {
-            handle: VirtualWriteHandle(allocate_virtual_handle_id()?),
-            lifetime: Arc::new(()),
-        })
-    }
-
-    /// Return a non-owning reference for detecting when all leases are dropped.
-    #[must_use]
-    pub fn downgrade(&self) -> Weak<()> {
-        Arc::downgrade(&self.lifetime)
-    }
-
-    #[must_use]
-    pub fn handle(&self) -> VirtualWriteHandle {
-        self.handle
-    }
-
-    #[must_use]
-    pub fn is_last(&self) -> bool {
-        Arc::strong_count(&self.lifetime) == 1
-    }
-}
 
 #[derive(Debug, Clone)]
 struct ReadHandleState {
