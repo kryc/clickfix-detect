@@ -79,7 +79,8 @@ reading its bytes or changing its owner. `Copy-Item` copies named streams on
 Windows files and recursively copied directories, removing stale destination
 streams after copying. Copying is not atomic: a limit error may leave a
 partially copied destination, and new streams must fit before stale streams are
-removed. Windows `Host` file reads, writes
+removed. Modeled .NET `File.Copy` uses the same stream-copy behavior. Windows
+`Host` file reads, writes
 and size lookups route named and default data-stream paths; Cmd `type` and
 output redirection use those paths. Named-stream writes require an existing
 owner. Named-stream path deletion preserves the owner and evidence; deleting

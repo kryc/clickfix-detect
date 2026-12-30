@@ -143,6 +143,43 @@ fn copy_item_reports_stream_capacity_failure_without_losing_source() {
 }
 
 #[test]
+fn dotnet_file_copy_preserves_alternate_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\source", b"base").unwrap();
+    host.add_virtual_file(r"C:\dest", b"old").unwrap();
+    host.set_alternate_stream(
+        r"C:\source",
+        "named",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    host.set_alternate_stream(
+        r"C:\dest",
+        "stale",
+        b"old",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"[IO.File]::Copy('C:\source', 'C:\dest', $true)",
+    );
+    assert_eq!(host.virtual_file(r"C:\dest"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\dest", "named").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\dest", "stale").unwrap(),
+        None
+    );
+}
+
+#[test]
 fn get_content_reads_named_stream_not_default_file() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\file", b"default").unwrap();

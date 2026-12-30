@@ -368,7 +368,7 @@ impl PowerShellEmulator {
         Ok(Some(Value::String(destination_root)))
     }
 
-    fn copy_alternate_streams(
+    pub(crate) fn copy_alternate_streams(
         source: &str,
         destination: &str,
         host: &mut dyn Host,
@@ -388,7 +388,7 @@ impl PowerShellEmulator {
                 host.unsupported(
                     Engine::PowerShell,
                     depth,
-                    "Copy-Item: alternate stream copying is unavailable on this host",
+                    "alternate stream copying is unavailable on this host",
                 );
                 return Ok(());
             }
