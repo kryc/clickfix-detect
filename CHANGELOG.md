@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Update Rust API documentation for cooperative Bash group support.
 - Group Runbox archive integration tests in a dedicated module.
 - Stream redirected Bash groups containing `cd`, `pwd`, and `export`.
 - Stream redirected Bash groups containing `read`, preserving shell scope.

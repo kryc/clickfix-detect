@@ -97,8 +97,8 @@ impl Runbox {
     /// Bash submissions yield between top-level pipelines and within
     /// standalone brace groups, subshell groups, loops, `if`/`case`
     /// statements, and literal function calls without output redirection.
-    /// Output-redirected groups containing only literal, unshadowed `echo`
-    /// and `printf` commands also yield and write incrementally. Pipeline
+    /// Output-redirected groups containing only supported literal, unshadowed
+    /// builtins also yield and write incrementally. Pipeline
     /// stages execute sequentially with buffered output and can yield within
     /// supported compounds. Other process models run synchronously.
     /// Newly queued processes alternate with suspended processes.

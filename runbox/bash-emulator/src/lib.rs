@@ -347,8 +347,8 @@ impl BashExecution {
     /// With cooperative background enabled, standalone brace and subshell
     /// groups, loops, `if`/`case` statements, and literal function calls
     /// without output redirection can yield within their bodies. Output-
-    /// redirected groups containing only literal, unshadowed `echo` and
-    /// `printf` commands also yield and write incrementally. Multi-stage
+    /// redirected groups containing only supported literal, unshadowed
+    /// builtins also yield and write incrementally. Multi-stage
     /// pipelines execute sequentially with buffered output and can yield
     /// between stages. Simple commands and other compound commands remain
     /// synchronous.
