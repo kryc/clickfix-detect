@@ -1349,6 +1349,28 @@ fn stream_reader_staging_respects_memory_budget() {
 }
 
 #[test]
+fn shared_stream_reads_preserve_nonbyte_data_fallbacks() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            $s = [IO.MemoryStream]::new()
+            $s.Data = 'ABC'
+            $s.Position = 1
+            $r = [IO.StreamReader]::new($s)
+            $r.ReadToEnd()
+            $s.Data = @(65, 66)
+            $s.Position = 0
+            $r.ReadToEnd()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["BC", "AB"]);
+}
+
+#[test]
 fn memory_stream_serializes_as_a_map_snapshot() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()

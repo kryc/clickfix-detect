@@ -413,13 +413,17 @@ impl PowerShellEmulator {
         let Some(stream @ Value::Stream(shared)) = super::map_property(values, "Data") else {
             return Ok(None);
         };
-        let snapshot = shared.snapshot();
-        let position = snapshot
-            .get("Position")
+        let position = shared
+            .property("Position")
+            .as_ref()
             .and_then(Value::as_i64)
             .and_then(|value| usize::try_from(value).ok())
             .unwrap_or_default();
-        let length = file_length(stream, host)?.unwrap_or_else(|| stream_data(&snapshot).len());
+        let length = file_length(stream, host)?.unwrap_or_else(|| {
+            shared
+                .byte_data_len()
+                .unwrap_or_else(|| stream_data(&shared.snapshot()).len())
+        });
         check_stream_open(stream)?;
         if !shared.access().0 {
             return Err(PowerShellError::Evaluation(
@@ -476,7 +480,7 @@ impl PowerShellEmulator {
             return Ok(None);
         };
         if method != "readbyte"
-            || !map_type(&stream.snapshot()).is_some_and(|value| {
+            || !matches!(stream.property("__type"), Some(Value::String(value)) if {
                 matches!(
                     value.to_ascii_lowercase().as_str(),
                     "memorystream" | "filestream"
@@ -508,7 +512,7 @@ impl PowerShellEmulator {
             _ => values.get("Position"),
         };
         let shared_position = match &stream {
-            Value::Stream(stream) => stream.snapshot().get("Position").cloned(),
+            Value::Stream(stream) => stream.property("Position"),
             _ => None,
         };
         let position = position_value
@@ -563,6 +567,15 @@ impl PowerShellEmulator {
                 )]);
                 return Ok(Value::Bytes(bytes));
             }
+            if let Some(bytes) = shared.read_byte_data(position, count) {
+                let bytes = bytes.map_err(|_| stream_memory_error(host, depth))?;
+                let next = position.saturating_add(bytes.len());
+                shared.update([(
+                    "Position".into(),
+                    Value::Number(i64::try_from(next).unwrap_or(i64::MAX)),
+                )]);
+                return Ok(Value::Bytes(bytes));
+            }
         }
         let data = stream_data(values);
         let start = position.min(data.len());
@@ -607,11 +620,6 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Option<Value>, PowerShellError> {
-        let snapshot = match receiver {
-            Value::Stream(stream) => Some(Value::Map(stream.snapshot())),
-            _ => None,
-        };
-        let effective = snapshot.as_ref().unwrap_or(receiver);
         if !matches!(method, "close" | "dispose") {
             check_stream_open(receiver)?;
         }
@@ -620,6 +628,11 @@ impl PowerShellEmulator {
         {
             return Ok(Some(value));
         }
+        let snapshot = match receiver {
+            Value::Stream(stream) => Some(Value::Map(stream.snapshot())),
+            _ => None,
+        };
+        let effective = snapshot.as_ref().unwrap_or(receiver);
         let value = match (effective, method) {
             (Value::Map(values), "write" | "writebyte")
                 if map_type(values).is_some_and(|value| {

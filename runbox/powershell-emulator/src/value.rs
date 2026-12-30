@@ -42,6 +42,48 @@ impl SharedStream {
             .clone()
     }
 
+    pub(crate) fn property(&self, name: &str) -> Option<Value> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .properties
+            .get(name)
+            .cloned()
+    }
+
+    pub(crate) fn byte_data_len(&self) -> Option<usize> {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match state.properties.get("Data") {
+            Some(Value::Bytes(bytes)) => Some(bytes.len()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn read_byte_data(
+        &self,
+        position: usize,
+        count: usize,
+    ) -> Option<Result<Vec<u8>, std::collections::TryReserveError>> {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(Value::Bytes(data)) = state.properties.get("Data") else {
+            return None;
+        };
+        let start = position.min(data.len());
+        let end = start.saturating_add(count).min(data.len());
+        let mut bytes = Vec::new();
+        if let Err(error) = bytes.try_reserve_exact(end - start) {
+            return Some(Err(error));
+        }
+        bytes.extend_from_slice(&data[start..end]);
+        Some(Ok(bytes))
+    }
+
     pub(crate) fn update(&self, updates: impl IntoIterator<Item = (String, Value)>) {
         let mut state = self
             .0

@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid full PowerShell byte-stream snapshots when reading shared streams.
 - Avoid duplicating output from PowerShell `Invoke-Expression`.
 - Avoid duplicating output from invoked PowerShell scripts.
 - Propagate file-read limits from PowerShell script invocation and `switch -File`.

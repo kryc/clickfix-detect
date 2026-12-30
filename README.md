@@ -390,7 +390,8 @@ PowerShell console, pipeline and inherited native stdin staging participate in
 the optional soft memory budget.
 PowerShell StreamReader `ReadToEnd` accounts its read buffer and any additional
 lossy UTF-8 conversion buffer during staging. File-backed reads may also
-reserve host read buffers concurrently; stream snapshots remain unaccounted.
+reserve host read buffers concurrently. Byte-backed shared-stream reads avoid
+full snapshots, but other stream snapshots remain unaccounted.
 PowerShell static `File.ReadAllText` and `File.ReadAllBytes` propagate resource
 errors from virtual-file reads.
 PowerShell ADODB streams also propagate read resource errors, while COM
