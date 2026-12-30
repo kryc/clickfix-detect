@@ -143,7 +143,13 @@ impl PowerShellEmulator {
                 )? {
                     return Ok(Some(Value::Null));
                 }
-                Self::copy_alternate_streams(&source.path, &destination_path, host, depth)?;
+                emulator_core::copy_file_alternate_streams(
+                    host,
+                    &source.path,
+                    &destination_path,
+                    Engine::PowerShell,
+                    depth,
+                )?;
                 if let Some(attributes) = host.file_attributes(&source.path) {
                     host.set_file_attributes(
                         &destination_path,
@@ -334,7 +340,13 @@ impl PowerShellEmulator {
                 if !self.write_copy_file(&target, &bytes, arguments, host, depth)? {
                     continue;
                 }
-                Self::copy_alternate_streams(file, &target, host, depth)?;
+                emulator_core::copy_file_alternate_streams(
+                    host,
+                    file,
+                    &target,
+                    Engine::PowerShell,
+                    depth,
+                )?;
                 if let Some(attributes) = host.file_attributes(file) {
                     host.set_file_attributes(&target, attributes, Engine::PowerShell, depth)?;
                 }
@@ -363,54 +375,6 @@ impl PowerShellEmulator {
             }
         }
         Ok(Some(Value::String(destination_root)))
-    }
-
-    pub(crate) fn copy_alternate_streams(
-        source: &str,
-        destination: &str,
-        host: &mut dyn Host,
-        depth: usize,
-    ) -> Result<(), PowerShellError> {
-        if host.platform() != emulator_core::HostPlatform::Windows
-            || emulator_core::windows::split_windows_stream_path(source)?.is_some()
-            || emulator_core::windows::split_windows_stream_path(destination)?.is_some()
-        {
-            return Ok(());
-        }
-        let (names, _names_reservation) = match host.list_alternate_streams_reserved(source, depth)
-        {
-            Ok(Some(names)) => names,
-            Ok(None) => return Err(HostError::NotFound.into()),
-            Err(HostError::UnsupportedOperation) => {
-                host.unsupported(
-                    Engine::PowerShell,
-                    depth,
-                    "alternate stream copying is unavailable on this host",
-                );
-                return Ok(());
-            }
-            Err(error) => return Err(error.into()),
-        };
-        for name in &names {
-            let (value, _value_reservation) = host
-                .read_alternate_stream_reserved(source, name, depth)?
-                .ok_or(HostError::NotFound)?;
-            if !host.set_alternate_stream(destination, name, &value, Engine::PowerShell, depth)? {
-                return Err(HostError::NotFound.into());
-            }
-        }
-        let (destination_names, _destination_reservation) = host
-            .list_alternate_streams_reserved(destination, depth)?
-            .ok_or(HostError::NotFound)?;
-        for name in destination_names {
-            if !names
-                .iter()
-                .any(|source_name| source_name.eq_ignore_ascii_case(&name))
-            {
-                host.remove_alternate_stream(destination, &name, Engine::PowerShell, depth)?;
-            }
-        }
-        Ok(())
     }
 
     fn write_copy_file(

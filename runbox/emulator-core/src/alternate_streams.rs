@@ -18,6 +18,62 @@ pub type ReservedAlternateStreamRead = (Vec<u8>, Option<crate::memory::MemoryRes
 /// Stream names and the reservation held while they are in use.
 pub type ReservedAlternateStreamNames = (Vec<String>, Option<crate::memory::MemoryReservation>);
 
+/// Copies named streams after a file's default content has been copied.
+///
+/// Existing destination streams absent from the source are removed after the
+/// source streams have been written. The operation is not atomic.
+///
+/// # Errors
+///
+/// Returns path, access, capacity, memory, or evidence errors.
+pub fn copy_file_alternate_streams(
+    host: &mut dyn Host,
+    source: &str,
+    destination: &str,
+    engine: Engine,
+    depth: usize,
+) -> Result<(), HostError> {
+    if host.platform() != HostPlatform::Windows
+        || crate::windows::split_windows_stream_path(source)?.is_some()
+        || crate::windows::split_windows_stream_path(destination)?.is_some()
+    {
+        return Ok(());
+    }
+    let (names, _names_reservation) = match host.list_alternate_streams_reserved(source, depth) {
+        Ok(Some(names)) => names,
+        Ok(None) => return Err(HostError::NotFound),
+        Err(HostError::UnsupportedOperation) => {
+            host.unsupported(
+                engine,
+                depth,
+                "alternate stream copying is unavailable on this host",
+            );
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    for name in &names {
+        let (value, _value_reservation) = host
+            .read_alternate_stream_reserved(source, name, depth)?
+            .ok_or(HostError::NotFound)?;
+        if !host.set_alternate_stream(destination, name, &value, engine, depth)? {
+            return Err(HostError::NotFound);
+        }
+    }
+    let (destination_names, _destination_reservation) = host
+        .list_alternate_streams_reserved(destination, depth)?
+        .ok_or(HostError::NotFound)?;
+    for name in destination_names {
+        if !names
+            .iter()
+            .any(|source_name| source_name.eq_ignore_ascii_case(&name))
+        {
+            host.remove_alternate_stream(destination, &name, engine, depth)?;
+        }
+    }
+    Ok(())
+}
+
 fn validate_name(name: &str) -> Result<(), HostError> {
     if name.is_empty() || name.contains(['\0', ':', '\\', '/']) {
         Err(HostError::InvalidAlternateStreamName)

@@ -541,6 +541,23 @@ impl Runbox {
         };
         let source = resolve_process_path(&intent.current_directory, source);
         let destination = resolve_process_path(&intent.current_directory, destination);
+        let copy_streams = program.starts_with("robocopy")
+            && (intent
+                .args
+                .iter()
+                .any(|arg| arg.eq_ignore_ascii_case("/b") || arg.eq_ignore_ascii_case("/zb"))
+                || !intent
+                    .args
+                    .iter()
+                    .filter_map(|arg| {
+                        arg.get(..6)
+                            .filter(|prefix| prefix.eq_ignore_ascii_case("/copy:"))
+                            .and_then(|_| arg.get(6..))
+                    })
+                    .last()
+                    .is_some_and(|flags| {
+                        flags.bytes().any(|flag| flag.eq_ignore_ascii_case(&b'x'))
+                    }));
         let copied = if let Some(bytes) = self.read_copy_source(&source, intent.depth)? {
             let target = if destination.ends_with('\\') {
                 format!(
@@ -553,9 +570,18 @@ impl Runbox {
             };
             self.host
                 .write_file(&target, &bytes, false, Engine::Runbox, intent.depth)?;
+            if copy_streams {
+                emulator_core::copy_file_alternate_streams(
+                    &mut self.host,
+                    &source,
+                    &target,
+                    Engine::Runbox,
+                    intent.depth,
+                )?;
+            }
             1
         } else {
-            self.copy_directory_files(&source, &destination, intent)?
+            self.copy_directory_files(&source, &destination, intent, copy_streams)?
         };
         let exit_code = if program.starts_with("robocopy") {
             i32::from(copied > 0)
@@ -576,6 +602,7 @@ impl Runbox {
         source: &str,
         destination: &str,
         intent: &ProcessIntent,
+        copy_streams: bool,
     ) -> Result<usize, RunboxError> {
         let recursive = intent.args.iter().any(|argument| {
             ["/s", "/e", "/mir"]
@@ -603,17 +630,22 @@ impl Runbox {
                 continue;
             }
             if let Some(bytes) = self.read_copy_source(&file, intent.depth)? {
-                self.host.write_file(
-                    &format!(
-                        "{}\\{}",
-                        destination.trim_end_matches('\\'),
-                        relative.replace('/', "\\")
-                    ),
-                    &bytes,
-                    false,
-                    Engine::Runbox,
-                    intent.depth,
-                )?;
+                let target = format!(
+                    "{}\\{}",
+                    destination.trim_end_matches('\\'),
+                    relative.replace('/', "\\")
+                );
+                self.host
+                    .write_file(&target, &bytes, false, Engine::Runbox, intent.depth)?;
+                if copy_streams {
+                    emulator_core::copy_file_alternate_streams(
+                        &mut self.host,
+                        &file,
+                        &target,
+                        Engine::Runbox,
+                        intent.depth,
+                    )?;
+                }
                 copied += 1;
             }
         }

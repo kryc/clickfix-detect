@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve Robocopy file alternate streams by default and honor the stream-skip copy flag.
+
 - Preserve Windows alternate streams in modeled .NET File.Copy.
 
 - Preserve Windows file alternate streams with PowerShell Copy-Item; directory streams are not copied.

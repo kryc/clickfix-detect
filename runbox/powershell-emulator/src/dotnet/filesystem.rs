@@ -110,7 +110,13 @@ impl PowerShellEmulator {
             }
         } else if let Some(bytes) = host.try_read_file(&source, Engine::PowerShell, depth)? {
             host.write_file(&destination, &bytes, false, Engine::PowerShell, depth)?;
-            Self::copy_alternate_streams(&source, &destination, host, depth)?;
+            emulator_core::copy_file_alternate_streams(
+                host,
+                &source,
+                &destination,
+                Engine::PowerShell,
+                depth,
+            )?;
         } else {
             return Err(PowerShellError::Evaluation(
                 "source file does not exist".into(),

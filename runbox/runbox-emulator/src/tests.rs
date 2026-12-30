@@ -711,6 +711,54 @@ fn copy_utility_propagates_source_read_limits() {
 }
 
 #[test]
+fn robocopy_preserves_file_streams_and_honors_skip_flag() {
+    for (options, expected) in [
+        (vec![], true),
+        (vec!["/COPY:DATX"], false),
+        (vec!["/COPY:DATX", "/B"], true),
+    ] {
+        let mut runbox = Runbox::default();
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\src\file", b"base")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_alternate_stream(
+                r"C:\src\file",
+                "Zone.Identifier",
+                b"stream",
+                Engine::Runbox,
+                0,
+            )
+            .unwrap();
+        let mut args = vec![r"C:\src".into(), r"C:\dest".into()];
+        args.extend(options.into_iter().map(str::to_owned));
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: "robocopy".into(),
+                args,
+                command_line: "robocopy".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: r"C:\".into(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.exit_code, 1);
+        assert_eq!(
+            runbox
+                .host_mut()
+                .read_alternate_stream(r"C:\dest\file", "zone.identifier")
+                .unwrap(),
+            expected.then(|| b"stream".to_vec())
+        );
+    }
+}
+
+#[test]
 fn runbox_models_xcopy_as_an_external_utility() {
     let mut runbox = Runbox::default();
     runbox

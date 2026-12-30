@@ -96,6 +96,9 @@ Hard links and symbolic links involving stream paths are likewise unsupported.
 Creating a directory at a Windows stream path is unsupported.
 Executable registration accepts the default-stream path as its owner and
 rejects named-stream paths.
+Modeled Robocopy copies file streams by default; `/COPY:...X` skips them unless
+`/B` or `/ZB` is supplied. The shared `copy_file_alternate_streams` helper is
+also available to embedders.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values
