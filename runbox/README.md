@@ -23,6 +23,7 @@ Direct virtual-file evidence inspection remains available.
 PowerShell content writes report missing traversed parents through their normal
 error-action handling; copy and move check source and destination parents
 before normalizing paths.
+Legacy `Host::finish_file_move` also checks traversed POSIX parents.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against

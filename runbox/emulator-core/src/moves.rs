@@ -567,6 +567,11 @@ impl VirtualHost {
             self.record_evidence_limit(depth);
             return false;
         }
+        if !matches!(self.existing_posix_parents(source), Ok(true))
+            || !matches!(self.existing_posix_parents(destination), Ok(true))
+        {
+            return false;
+        }
         if self.move_permission_denied(source, destination) {
             return false;
         }

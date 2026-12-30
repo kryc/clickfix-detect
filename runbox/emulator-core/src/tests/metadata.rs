@@ -590,6 +590,40 @@ fn posix_reads_do_not_skip_missing_directories_before_parent_components() {
 }
 
 #[test]
+fn legacy_move_does_not_skip_missing_posix_parents() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/source", b"evidence").unwrap();
+        host.add_virtual_file("/tmp/destination", b"evidence")
+            .unwrap();
+        for (source, destination) in [
+            ("/tmp/missing/../source", "/tmp/destination"),
+            ("/tmp/source", "/tmp/missing/../destination"),
+            ("/tmp/source", "/tmp/missing/../source"),
+        ] {
+            assert!(!host.finish_file_move(source, destination, Engine::Bash, 0));
+            assert_eq!(host.virtual_file("/tmp/source"), Some(&b"evidence"[..]));
+            assert_eq!(
+                host.virtual_file("/tmp/destination"),
+                Some(&b"evidence"[..])
+            );
+        }
+        host.add_virtual_directory("/tmp/present").unwrap();
+        assert!(host.finish_file_move(
+            "/tmp/present/../source",
+            "/tmp/destination",
+            Engine::Bash,
+            0,
+        ));
+        assert!(host.virtual_file("/tmp/source").is_none());
+        assert_eq!(
+            host.virtual_file("/tmp/destination"),
+            Some(&b"evidence"[..])
+        );
+    }
+}
+
+#[test]
 fn posix_existing_file_operations_do_not_skip_missing_parents() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

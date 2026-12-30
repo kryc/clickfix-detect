@@ -292,6 +292,58 @@ fn powershell_temporary_files_use_posix_tmpdir_through_dispatch() {
 }
 
 #[test]
+fn legacy_move_rejects_missing_parents_through_host_and_scheduler() {
+    struct MoveTask;
+    impl emulator_core::CooperativeTask for MoveTask {
+        fn step(
+            &mut self,
+            host: &mut dyn Host,
+        ) -> Result<Option<ProcessResult>, emulator_core::HostError> {
+            assert!(!host.finish_file_move(
+                "/tmp/missing/../source",
+                "/tmp/destination",
+                Engine::Runbox,
+                0,
+            ));
+            Ok(Some(ProcessResult::default()))
+        }
+    }
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/source", b"evidence")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/destination", b"evidence")
+        .unwrap();
+    assert!(!runbox.finish_file_move(
+        "/tmp/source",
+        "/tmp/missing/../destination",
+        Engine::Runbox,
+        0,
+    ));
+    runbox
+        .schedule_task(scheduled_bash("virtual move test"), MoveTask)
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_some());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/source"),
+        Some(&b"evidence"[..])
+    );
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/destination"),
+        Some(&b"evidence"[..])
+    );
+}
+
+#[test]
 fn host_hard_links_obey_posix_parent_search_permission() {
     for mut runbox in [
         Runbox::new_linux(AnalysisLimits::default()),
