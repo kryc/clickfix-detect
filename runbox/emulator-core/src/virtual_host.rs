@@ -974,6 +974,16 @@ impl Host for VirtualHost {
         self.move_file_impl(source, destination, engine, depth)
     }
 
+    fn move_directory(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.move_directory_impl(source, destination, engine, depth)
+    }
+
     fn finish_file_move(
         &mut self,
         source: &str,

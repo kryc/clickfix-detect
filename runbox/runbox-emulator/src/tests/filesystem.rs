@@ -1654,6 +1654,26 @@ fn powershell_renames_directories_through_dispatch() {
 }
 
 #[test]
+fn powershell_case_only_directory_rename_through_dispatch() {
+    let mut runbox = Runbox::default();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\Tree\Nested\File", b"data")
+        .unwrap();
+    runbox
+        .emulate(RunboxInput::PowerShellScript(
+            r"Rename-Item 'C:\Tree' 'TREE'".into(),
+        ))
+        .unwrap();
+    assert_eq!(
+        runbox
+            .host()
+            .virtual_file_display_path(r"C:\tree\nested\file"),
+        Some(r"C:\TREE\Nested\File")
+    );
+}
+
+#[test]
 fn powershell_copy_preserves_virtual_file_attributes() {
     let mut runbox = Runbox::default();
     let attributes = emulator_core::VirtualFileAttributes {

@@ -168,6 +168,12 @@ impl PowerShellEmulator {
             }
             Ok(Value::String(destination))
         } else if host.directory_exists(&source) {
+            if host.same_directory_entry(&source, &destination) == Some(true) {
+                if host.move_directory(&source, &destination, Engine::PowerShell, depth)? {
+                    return Ok(Value::String(destination));
+                }
+                return Ok(Value::Null);
+            }
             if host.directory_exists(&destination)
                 || host.virtual_file_size(&destination).is_some()
                 || host.is_symbolic_link(&destination)

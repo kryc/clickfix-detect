@@ -490,6 +490,16 @@ impl Host for Runbox {
         self.host.move_file(source, destination, engine, depth)
     }
 
+    fn move_directory(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.host.move_directory(source, destination, engine, depth)
+    }
+
     fn same_directory_entry(&self, first: &str, second: &str) -> Option<bool> {
         Host::same_directory_entry(&self.host, first, second)
     }

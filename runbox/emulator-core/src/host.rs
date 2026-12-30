@@ -502,6 +502,22 @@ pub trait Host: AsDynHost {
         Ok(source == destination && self.read_file(source, engine, depth).is_some())
     }
 
+    /// Moves a directory entry without copying its contents. Implementations
+    /// may return an unsupported-operation error for unmodeled move shapes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, access, or resource-limit error.
+    fn move_directory(
+        &mut self,
+        _source: &str,
+        _destination: &str,
+        _engine: Engine,
+        _depth: usize,
+    ) -> Result<bool, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
     /// Compare directory entries without following their final symbolic links.
     ///
     /// Returns `None` when identity cannot be determined safely.

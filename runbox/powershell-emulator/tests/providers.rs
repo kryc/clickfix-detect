@@ -402,6 +402,70 @@ fn rename_item_does_not_replace_existing_directory() {
 }
 
 #[test]
+fn rename_item_updates_directory_case_without_moving_contents() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 14,
+        max_total_virtual_file_bytes: 14,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Tree\Nested\File", b"contents")
+        .unwrap();
+    assert!(host
+        .create_hard_link(r"C:\Tree\Nested\File", r"C:\alias")
+        .unwrap());
+    let reader = host
+        .open_virtual_file_read(r"C:\Tree\Nested\File")
+        .unwrap()
+        .unwrap();
+    host.set_alternate_stream(
+        r"C:\Tree",
+        "name",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Rename-Item 'C:\Tree' 'TREE'",
+    );
+    assert_eq!(
+        host.virtual_directory_display_path(r"C:\tree\nested"),
+        Some(r"C:\TREE\Nested")
+    );
+    assert_eq!(
+        host.virtual_file_display_path(r"C:\tree\nested\file"),
+        Some(r"C:\TREE\Nested\File")
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\TREE", "name").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 100).unwrap(),
+        Some(b"contents".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\alias"), Some(&b"contents"[..]));
+    assert_eq!(
+        host.virtual_file_display_path(r"C:\alias"),
+        Some(r"C:\alias")
+    );
+}
+
+#[test]
+fn host_rejects_unimplemented_distinct_directory_moves_without_mutation() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
+    assert!(matches!(
+        host.move_directory(r"C:\tree", r"C:\other", emulator_core::Engine::Runbox, 0),
+        Err(emulator_core::HostError::UnsupportedOperation)
+    ));
+    assert_eq!(host.virtual_file(r"C:\tree\file"), Some(&b"source"[..]));
+    assert!(!host.directory_exists(r"C:\other"));
+}
+
+#[test]
 fn rename_item_does_not_replace_existing_files_or_links() {
     for link in [false, true] {
         let mut host = VirtualHost::new(AnalysisLimits::default());

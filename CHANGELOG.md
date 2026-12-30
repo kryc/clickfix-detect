@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve descendant spelling, handles and streams in case-only Windows directory renames.
+
 - Move PowerShell symbolic-link entries without following directory or dangling targets.
 
 - Move PowerShell directories without requiring the Copy-Item `-Recurse` switch.

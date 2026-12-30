@@ -83,7 +83,10 @@ removed. Like the local PowerShell provider, directory copying creates new
 directories without copying their named streams. Modeled .NET `File.Copy` uses
 the same file stream-copy behavior. PowerShell directory moves and renames stage
 directory streams before removing their source; this is not atomic and needs
-temporary capacity, unlike a same-volume native directory rename. Directory moves
+temporary capacity, unlike a same-volume native directory rename. The exception
+is a case-only Windows directory rename, which updates spelling in place without
+copying contents. `Host::move_directory` currently supports only same-entry moves.
+Directory moves
 include their contents without requiring `-Recurse` and reject an existing
 destination entry rather than merging or replacing it. Symbolic links move as
 links without traversing their targets, including directory and dangling links. File renames also

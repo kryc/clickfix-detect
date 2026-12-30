@@ -13,6 +13,95 @@ struct PendingDisplacement {
 }
 
 impl VirtualHost {
+    pub(super) fn move_directory_impl(
+        &mut self,
+        source: &str,
+        destination: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        self.reject_stream_path(source)?;
+        self.reject_stream_path(destination)?;
+        let source = self.resolve_symbolic_link_path(source, false)?;
+        let destination = self.resolve_symbolic_link_path(destination, false)?;
+        let key = self.normalize_path(&source);
+        if key != self.normalize_path(&destination) {
+            return Err(HostError::UnsupportedOperation);
+        }
+        if self.move_permission_denied(&source, &destination) {
+            return Err(HostError::AccessDenied);
+        }
+        let Some(directory) = self.directories.get(&key) else {
+            return Ok(false);
+        };
+        if self.parent_directory_key(&key).as_deref() == Some(&key) {
+            return Ok(false);
+        }
+        if self.platform != crate::HostPlatform::Windows {
+            return Ok(true);
+        }
+        let old_display = directory.display_path.clone();
+        let new_display = self.display_path(&destination);
+        if old_display == new_display {
+            return Ok(true);
+        }
+        if old_display.len() != new_display.len() {
+            return Err(HostError::UnsupportedOperation);
+        }
+        let prefix = format!("{}\\", key.trim_end_matches('\\'));
+        let under = |path: &str| path == key || path.starts_with(&prefix);
+        let compatible = |display: &str| display.starts_with(&old_display);
+        if self
+            .directories
+            .iter()
+            .any(|(path, entry)| under(path) && !compatible(&entry.display_path))
+            || self
+                .file_display_paths_by_path
+                .iter()
+                .any(|(path, display)| under(path) && !compatible(display))
+            || self
+                .files
+                .iter()
+                .any(|(path, file)| under(path) && !compatible(&file.display_path))
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
+        for (path, directory) in &mut self.directories {
+            if under(path) {
+                directory
+                    .display_path
+                    .replace_range(..old_display.len(), &new_display);
+                directory.baseline = false;
+            }
+        }
+        for (path, display) in &mut self.file_display_paths_by_path {
+            if under(path) {
+                display.replace_range(..old_display.len(), &new_display);
+            }
+        }
+        for (path, file) in &mut self.files {
+            if under(path) {
+                file.display_path
+                    .replace_range(..old_display.len(), &new_display);
+            }
+        }
+        self.mark_parent_directory_modified(&key);
+        self.emit(
+            TraceEvent::new(
+                depth,
+                engine,
+                EventKind::FileDelete,
+                "renamed virtual directory",
+            )
+            .with_data("path", key)
+            .with_data("found", "true")
+            .with_data("entry_type", "directory")
+            .with_data("destination", new_display),
+        );
+        Ok(true)
+    }
+
     fn retain_move_destination(
         &mut self,
         destination: &str,
