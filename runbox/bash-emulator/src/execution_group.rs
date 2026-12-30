@@ -1,5 +1,5 @@
 use super::{
-    ast::{CaseArm, Word},
+    ast::{CaseArm, IfBranch, Word},
     ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Engine,
     FlowControl, Host, ListItem, Program, Repetition,
 };
@@ -11,6 +11,7 @@ pub(super) enum CooperativeControl {
     While(Arc<Program>, Arc<Program>, bool, bool),
     Arithmetic(String, String, String, Arc<Program>, bool),
     Case(Word, Vec<CaseArm>, bool),
+    If(Vec<IfBranch>, Option<Arc<Program>>, bool),
 }
 
 impl BashExecution {
@@ -35,8 +36,13 @@ impl BashExecution {
                 negated,
             ));
         }
-        self.cooperative_case(item)
-            .map(|(word, arms, negated)| CooperativeControl::Case(word, arms, negated))
+        if let Some((word, arms, negated)) = self.cooperative_case(item) {
+            return Some(CooperativeControl::Case(word, arms, negated));
+        }
+        self.cooperative_if(item)
+            .map(|(branches, else_body, negated)| {
+                CooperativeControl::If(branches, else_body, negated)
+            })
     }
 
     pub(super) fn start_control(
@@ -60,6 +66,9 @@ impl BashExecution {
             }
             CooperativeControl::Case(word, arms, negated) => {
                 self.start_case(&word, &arms, negated, host)
+            }
+            CooperativeControl::If(branches, else_body, negated) => {
+                self.start_if(branches, else_body, negated, host)
             }
         }
     }
@@ -167,6 +176,7 @@ impl BashExecution {
             Some(Repetition::Arithmetic(_)) => {
                 return self.finish_arithmetic_iteration(active, host);
             }
+            Some(Repetition::If(_)) => return Ok(self.finish_if_phase(active)),
             None => {}
         }
         self.finish_group(active);

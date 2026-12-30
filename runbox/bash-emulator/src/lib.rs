@@ -5,6 +5,7 @@ mod execution_arithmetic;
 mod execution_case;
 mod execution_for;
 mod execution_group;
+mod execution_if;
 mod execution_wait;
 mod execution_while;
 mod expansion;
@@ -117,6 +118,7 @@ enum Repetition {
     For(ForRepetition),
     While(WhileRepetition),
     Arithmetic(ArithmeticRepetition),
+    If(IfContinuation),
 }
 
 #[derive(Debug)]
@@ -144,6 +146,15 @@ struct ArithmeticRepetition {
     update: String,
     body: Arc<Program>,
     iterations: usize,
+    output: CommandOutput,
+}
+
+#[derive(Debug)]
+struct IfContinuation {
+    branches: Vec<ast::IfBranch>,
+    else_body: Option<Arc<Program>>,
+    branch: usize,
+    in_condition: bool,
     output: CommandOutput,
 }
 
@@ -330,9 +341,9 @@ impl BashExecution {
     /// Run at most one pipeline, returning a result when complete.
     ///
     /// With cooperative background enabled, unredirected standalone brace
-    /// groups, subshell groups, `for` loops, `while`/`until` loops, and `case`
-    /// arms can yield within their bodies. Other compound commands and
-    /// individual pipeline stages still run to completion.
+    /// groups, subshell groups, loops, and `if`/`case` statements can yield
+    /// within their bodies. Other compound commands and individual pipeline
+    /// stages still run to completion.
     ///
     /// # Errors
     ///

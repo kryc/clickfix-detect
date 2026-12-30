@@ -27,12 +27,14 @@ pub(crate) struct Pipeline {
     pub span: Option<Span>,
 }
 
+pub(crate) type IfBranch = (Arc<Program>, Arc<Program>);
+
 #[derive(Debug, Clone)]
 pub(crate) enum Command {
     Simple(SimpleCommand),
     If {
-        branches: Vec<(Program, Program)>,
-        else_body: Option<Program>,
+        branches: Vec<IfBranch>,
+        else_body: Option<Arc<Program>>,
     },
     Case {
         word: Word,

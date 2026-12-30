@@ -337,7 +337,7 @@ impl<'a> Parser<'a> {
             let condition = self.parse_program_until(&["then"]);
             self.consume_keyword("then");
             let body = self.parse_program_until(&["elif", "else", "fi"]);
-            branches.push((condition, body));
+            branches.push((Arc::new(condition), Arc::new(body)));
             if self.peek_word("elif") {
                 self.consume_keyword("elif");
                 continue;
@@ -346,7 +346,7 @@ impl<'a> Parser<'a> {
         }
         let else_body = if self.peek_word("else") {
             self.consume_keyword("else");
-            Some(self.parse_program_until(&["fi"]))
+            Some(Arc::new(self.parse_program_until(&["fi"])))
         } else {
             None
         };

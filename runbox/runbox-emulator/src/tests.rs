@@ -8182,6 +8182,91 @@ fn cooperative_slices_yield_inside_bash_brace_groups() {
 }
 
 #[test]
+fn cooperative_bash_if_conditions_yield_between_pipelines() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "if printf A >> /tmp/if-order; printf B >> /tmp/if-order; true; \
+             then echo yes; fi; echo done",
+        ))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_file("/tmp/if-order", Engine::Runbox, 0),
+        Some(b"A".to_vec())
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"yes\ndone\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/if-order"),
+        Some(&b"AB"[..])
+    );
+}
+
+#[test]
+fn cooperative_bash_if_preserves_branch_flow_and_status() {
+    for (script, expected, status) in [
+        ("if false; then echo wrong; elif echo condition; true; then echo selected; else echo wrong; fi", "condition\nselected\n", 0),
+        ("if false; then echo wrong; else echo fallback; fi", "fallback\n", 0),
+        ("if false; then echo wrong; fi; echo $?", "0\n", 0),
+        ("if true; then false; fi; echo $?", "1\n", 0),
+        ("! if false; then echo wrong; fi; echo $?", "1\n", 0),
+        ("if exit 7; then echo wrong; fi; echo wrong", "", 7),
+        ("for x in a b; do if true; then echo \"$x\"; break; fi; done; echo after", "a\nafter\n", 0),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected.as_bytes(), "{script}, scheduled={scheduled}");
+            assert_eq!(result.exit_code, status, "{script}, scheduled={scheduled}");
+        }
+    }
+}
+
+#[test]
+fn cooperative_if_condition_waits_for_background_child() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "if true & wait \"$!\"; then echo selected; fi",
+        ))
+        .unwrap();
+    let parent = runbox.run_next_process_slice().unwrap().unwrap().id;
+    let mut result = None;
+    for _ in 0..32 {
+        let Some(slice) = runbox.run_next_process_slice().unwrap() else {
+            break;
+        };
+        if slice.id == parent && slice.result.is_some() {
+            result = slice.result;
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"selected\n");
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .any(|process| process.parent == Some(parent)));
+}
+
+#[test]
 fn cooperative_bash_case_body_yields_between_pipelines() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
@@ -8908,6 +8993,7 @@ fn interrupted_bash_group_releases_nested_wait_redirection() {
         "while true && true && true && true & wait > /tmp/group-wait; do break; done",
         "for ((i=0; i<1; i++)); do true && true && true && true & wait > /tmp/group-wait; done",
         "case x in x) true && true && true && true & wait > /tmp/group-wait;; esac",
+        "if true && true && true && true & wait > /tmp/group-wait; then true; fi",
     ] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());
         runbox.process_intent(scheduled_bash(script)).unwrap();
