@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Model `CreateNew`, `OpenOrCreate` and `Truncate` FileStream modes.
 - Honor `Create` and `Open` modes in PowerShell's static FileStream constructor.
 - Model `New-Object IO.FileStream` using the shared FileStream implementation.
 - Preserve single numeric elements in PowerShell byte-array casts.

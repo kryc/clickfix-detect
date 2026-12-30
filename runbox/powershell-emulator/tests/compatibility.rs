@@ -466,6 +466,63 @@ fn file_stream_create_does_not_truncate_when_handle_limit_is_reached() {
 }
 
 #[test]
+fn file_stream_create_new_open_or_create_and_truncate_modes() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\Temp\existing", b"ABC").unwrap();
+    let result = PowerShellEmulator::new()
+        .emulate(
+            r"
+            try { [IO.FileStream]::new('C:\Temp\existing', [IO.FileMode]::CreateNew); 'unexpected' }
+            catch { 'exists' }
+            try { [IO.FileStream]::new('C:\Temp\missing', 5); 'unexpected' }
+            catch { 'missing' }
+            $new = [IO.FileStream]::new('C:\Temp\new', 1)
+            $new.WriteByte(65)
+            $new.Close()
+            $keep = [IO.FileStream]::new('C:\Temp\existing', [IO.FileMode]::OpenOrCreate)
+            $keep.ReadByte()
+            $keep.Close()
+            $create = [IO.FileStream]::new('C:\Temp\created', 4)
+            $create.Close()
+            $truncate = [IO.FileStream]::new('C:\Temp\existing', [IO.FileMode]::Truncate)
+            $truncate.Close()
+            ",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["exists", "missing", "65"]);
+    assert_eq!(host.virtual_file(r"C:\Temp\new"), Some(&b"A"[..]));
+    assert_eq!(host.virtual_file(r"C:\Temp\created"), Some(&b""[..]));
+    assert_eq!(host.virtual_file(r"C:\Temp\existing"), Some(&b""[..]));
+    assert_eq!(host.virtual_file(r"C:\Temp\missing"), None);
+}
+
+#[test]
+fn file_stream_modes_preserve_files_when_handle_limit_is_reached() {
+    for (mode, path, before) in [
+        (1, r"C:\Temp\new", None),
+        (4, r"C:\Temp\new", None),
+        (5, r"C:\Temp\existing", Some(&b"ABC"[..])),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 0,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\Temp\existing", b"ABC").unwrap();
+        let script = format!("$s = [IO.FileStream]::new('{path}', {mode})");
+        let error = PowerShellEmulator::new()
+            .emulate(&script, &mut host, 0)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            PowerShellError::Host(HostError::FileHandleLimit)
+        ));
+        assert_eq!(host.virtual_file(path), before);
+    }
+}
+
+#[test]
 fn byte_array_cast_preserves_single_numeric_element() {
     let (stdout, _) = emulate(
         r"

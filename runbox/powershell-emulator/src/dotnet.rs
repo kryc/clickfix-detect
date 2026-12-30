@@ -78,46 +78,60 @@ pub(crate) fn construct_file_stream(
         let text = value.as_string().to_ascii_lowercase();
         text.rsplit("::").next().unwrap_or(&text).to_owned()
     });
+    let create_new = matches!(mode.as_deref(), Some("createnew" | "1"));
     let create = matches!(mode.as_deref(), Some("create" | "2"));
     let open = matches!(mode.as_deref(), Some("open" | "3"));
-    let data = if create {
-        Vec::new()
+    let open_or_create = matches!(mode.as_deref(), Some("openorcreate" | "4"));
+    let truncate = matches!(mode.as_deref(), Some("truncate" | "5"));
+    let explicit = create_new || create || open || open_or_create || truncate;
+    let may_create = create_new || create || open_or_create;
+    let must_truncate = create || truncate;
+    let existing = if create {
+        None
     } else {
         match host.try_read_file(&path, Engine::PowerShell, depth) {
-            Ok(Some(data)) => data,
-            Ok(None) if open => {
+            Ok(Some(_)) if create_new => {
+                return Err(PowerShellError::Evaluation(
+                    "file stream already exists".into(),
+                ));
+            }
+            Ok(None) if open || truncate => {
                 return Err(PowerShellError::Evaluation("file stream not found".into()));
             }
-            Ok(None) => Vec::new(),
+            Ok(data) => data,
             Err(
                 error
                 @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
-            ) if open => {
+            ) if explicit => {
                 return Err(error.into());
             }
-            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
-                Vec::new()
-            }
+            Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => None,
             Err(error) => return Err(error.into()),
         }
     };
+    let missing = existing.is_none();
+    let data = if must_truncate {
+        Vec::new()
+    } else {
+        existing.unwrap_or_default()
+    };
     let lease = match host.lease_virtual_file_read_write(
         &path,
-        create,
-        create,
+        must_truncate,
+        may_create,
         Engine::PowerShell,
         depth,
     ) {
         Ok(lease) => lease,
         Err(
             error @ (HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory),
-        ) if create || open => {
+        ) if explicit => {
             return Err(error.into());
         }
         Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => None,
         Err(error) => return Err(error.into()),
     };
-    if create && lease.is_none() {
+    if lease.is_none() && (must_truncate || (may_create && missing)) {
         host.write_file(&path, &[], false, Engine::PowerShell, depth)?;
     }
     let stream = object(
