@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate CMD directory size fallback read errors.
+
 - Extract PowerShell HTTP command handling into a focused module.
 
 - Stream cooperative Bash `wc -w` pipelines with bounded memory and

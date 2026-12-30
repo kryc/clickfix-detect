@@ -28,7 +28,7 @@ pub(crate) fn execute_parts(
         "popd" => Ok(popd(emulator)),
         "md" | "mkdir" => mkdir(emulator, rest, host, depth),
         "rd" | "rmdir" => rmdir(emulator, rest, host, depth),
-        "dir" => Ok(dir(emulator, rest, host, depth)),
+        "dir" => dir(emulator, rest, host, depth),
         "type" => type_files(emulator, rest, host, depth),
         "copy" => copy(emulator, rest, host, depth),
         "move" => move_files(emulator, rest, host, depth),

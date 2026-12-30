@@ -104,7 +104,7 @@ pub(super) fn dir(
     rest: &str,
     host: &mut dyn Host,
     depth: usize,
-) -> CommandOutput {
+) -> Result<CommandOutput, CmdError> {
     let words = split_words(rest);
     let bare = words.iter().any(|word| word.eq_ignore_ascii_case("/b"));
     let recursive = words.iter().any(|word| word.eq_ignore_ascii_case("/s"));
@@ -155,39 +155,37 @@ pub(super) fn dir(
         );
     }
     if !directories_only {
-        entries.extend(
-            host.list_files(&root, Engine::Cmd, depth)
-                .into_iter()
-                .filter_map(|file| {
-                    let normalized = emulator_core::normalize_windows_path(&file);
-                    let remainder = normalized.strip_prefix(&prefix)?;
-                    if !recursive && remainder.contains('\\') {
-                        return None;
-                    }
-                    let name = if recursive {
-                        remainder.to_string()
-                    } else {
-                        remainder.rsplit('\\').next().unwrap_or(remainder).into()
-                    };
-                    if !wildcard_match(name.rsplit('\\').next().unwrap_or(&name), &pattern) {
-                        return None;
-                    }
-                    let length = if bare {
-                        0
-                    } else {
-                        host.virtual_file_size(&file).unwrap_or_else(|| {
-                            host.read_file(&file, Engine::Cmd, depth)
-                                .map_or(0, |bytes| bytes.len())
-                        })
-                    };
-                    Some(DirEntry {
-                        name,
-                        path: normalized,
-                        directory: false,
-                        length,
-                    })
-                }),
-        );
+        for file in host.list_files(&root, Engine::Cmd, depth) {
+            let normalized = emulator_core::normalize_windows_path(&file);
+            let Some(remainder) = normalized.strip_prefix(&prefix) else {
+                continue;
+            };
+            if !recursive && remainder.contains('\\') {
+                continue;
+            }
+            let name = if recursive {
+                remainder.to_string()
+            } else {
+                remainder.rsplit('\\').next().unwrap_or(remainder).into()
+            };
+            if !wildcard_match(name.rsplit('\\').next().unwrap_or(&name), &pattern) {
+                continue;
+            }
+            let length = if bare {
+                0
+            } else if let Some(length) = host.virtual_file_size(&file) {
+                length
+            } else {
+                host.try_read_file(&file, Engine::Cmd, depth)?
+                    .map_or(0, |bytes| bytes.len())
+            };
+            entries.push(DirEntry {
+                name,
+                path: normalized,
+                directory: false,
+                length,
+            });
+        }
     }
     entries.sort_by(|left, right| {
         left.name
@@ -196,14 +194,14 @@ pub(super) fn dir(
     });
 
     if bare {
-        return CommandOutput {
+        return Ok(CommandOutput {
             stdout: entries.into_iter().map(|entry| entry.name).collect(),
             code: 0,
             ..CommandOutput::default()
-        };
+        });
     }
 
-    render_directory_listing(entries, &root, recursive, host)
+    Ok(render_directory_listing(entries, &root, recursive, host))
 }
 
 fn render_directory_listing(
