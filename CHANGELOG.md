@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Group core network policy and responder tests in a dedicated module.
+
 - Honor separate file and hard-link limits when moving virtual directory trees.
 
 - Reuse shared content-addressed inspections without staging duplicate file bytes.
