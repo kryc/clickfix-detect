@@ -466,6 +466,9 @@ fn bitwise_shift(left: &Value, right: &Value, left_shift: bool) -> Value {
 }
 
 fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
+    if let Some(ordering) = integer_ordering(left, right) {
+        return ordering == std::cmp::Ordering::Equal;
+    }
     if let (Some(left), Some(right)) = (left.as_f64(), right.as_f64()) {
         return (left - right).abs() < f64::EPSILON;
     }
@@ -478,12 +481,23 @@ fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
     }
 }
 
+fn integer_ordering(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
+    match (left, right) {
+        (Value::Number(left) | Value::Int64(left), Value::Number(right) | Value::Int64(right)) => {
+            Some(left.cmp(right))
+        }
+        _ => None,
+    }
+}
+
 fn compare_values(
     left: &Value,
     right: &Value,
     predicate: impl Fn(std::cmp::Ordering) -> bool,
 ) -> Value {
-    let ordering = if let (Some(left), Some(right)) = (left.as_f64(), right.as_f64()) {
+    let ordering = if let Some(ordering) = integer_ordering(left, right) {
+        Some(ordering)
+    } else if let (Some(left), Some(right)) = (left.as_f64(), right.as_f64()) {
         left.partial_cmp(&right)
     } else {
         Some(

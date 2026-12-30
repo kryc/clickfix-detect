@@ -112,6 +112,17 @@ fn integer_arithmetic_preserves_large_values() {
 }
 
 #[test]
+fn integer_comparisons_preserve_int64_precision() {
+    let (stdout, _) = emulate(
+        "Write-Output (9007199254740992 -eq 9007199254740993); \
+         Write-Output (9007199254740992 -lt 9007199254740993); \
+         Write-Output (9007199254740993 -gt 9007199254740992); \
+         Write-Output (9007199254740993 -eq 9007199254740993)",
+    );
+    assert_eq!(stdout, ["False", "True", "True", "True"]);
+}
+
+#[test]
 fn integer_remainder_of_minimum_int64_and_negative_one_is_zero() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()
