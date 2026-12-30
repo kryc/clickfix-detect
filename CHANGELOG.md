@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream supported Bash file-utility pipeline producers into `cat` sinks.
 - Stream supported Bash pipeline producers with arithmetic and conditional expressions.
 - Stream supported Bash pipeline loops containing `break` or `continue`.
 - Stream supported Bash `if` and `case` pipeline producers.

@@ -95,6 +95,70 @@ fn text_tool_producers_stream_before_their_group_finishes() {
 }
 
 #[test]
+fn file_utility_producers_stream_before_their_group_finishes() {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(b"a\0bc").unwrap();
+    let compressed = encoder.finish().unwrap();
+    for command in [
+        "base64 /tmp/input",
+        "gzip -d /tmp/compressed",
+        "gunzip /tmp/compressed",
+        "ls /tmp/input",
+        "tee /tmp/copied",
+        "type echo",
+    ] {
+        let make_runbox = || {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/input", b"a\0bc")
+                .unwrap();
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/compressed", &compressed)
+                .unwrap();
+            runbox
+        };
+        let mut direct = make_runbox();
+        let mut direct_intent = scheduled_bash(command);
+        direct_intent.stdin = b"a\0bc".to_vec();
+        let direct_result = direct.process_request(direct_intent).unwrap().unwrap();
+        assert_eq!(direct_result.exit_code, 0, "{command}");
+        assert!(!direct_result.stdout.is_empty(), "{command}");
+
+        let mut runbox = make_runbox();
+        let mut intent =
+            scheduled_bash(&format!("{{ {command}; printf Z; }} | cat > /tmp/streamed"));
+        intent.stdin = b"a\0bc".to_vec();
+        runbox.process_intent(intent).unwrap();
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(direct_result.stdout.as_slice()),
+            "{command}"
+        );
+        while runbox.run_next_process_slice().unwrap().is_some() {}
+        let mut expected = direct_result.stdout;
+        expected.push(b'Z');
+        assert_eq!(
+            runbox.host().virtual_file("/tmp/streamed"),
+            Some(&*expected)
+        );
+        if command.starts_with("tee ") {
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/copied"),
+                Some(&b"a\0bc"[..])
+            );
+        }
+    }
+}
+
+#[test]
 fn for_loop_pipeline_producers_stream_before_completion() {
     for (script, expected) in [
         (

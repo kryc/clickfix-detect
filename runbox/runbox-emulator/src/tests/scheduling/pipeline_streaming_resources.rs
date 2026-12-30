@@ -49,6 +49,60 @@ fn streamed_pipeline_preserves_binary_bytes_and_appends() {
 }
 
 #[test]
+fn streamed_file_utilities_keep_input_causes_and_errors() {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(b"a\0bc").unwrap();
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/compressed", &encoder.finish().unwrap())
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"xyz")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "{ gzip -d /tmp/compressed; base64 /tmp/input; cat /tmp/missing; } | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 0);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("No such file"));
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"a\0bceHl6\n"[..])
+    );
+    let edges = runbox.host().snapshot().causal_edges;
+    let destination = emulator_core::CausalEntity::VirtualFile {
+        path: "/tmp/streamed".into(),
+    };
+    assert!(edges.iter().any(|edge| {
+        edge.from
+            == emulator_core::CausalEntity::VirtualFile {
+                path: "/tmp/input".into(),
+            }
+            && edge.to == destination
+    }));
+    assert!(edges.iter().any(|edge| {
+        edge.from
+            == emulator_core::CausalEntity::VirtualFile {
+                path: "/tmp/compressed".into(),
+            }
+            && edges
+                .iter()
+                .any(|next| next.from == edge.to && next.to == destination)
+    }));
+}
+
+#[test]
 fn streamed_pipeline_observes_prior_output_within_the_producer() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
