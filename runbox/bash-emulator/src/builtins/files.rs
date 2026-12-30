@@ -941,9 +941,17 @@ fn stage_gzip_input(
 
 #[derive(Debug, Default)]
 struct LsOptions {
-    all: bool,
-    almost_all: bool,
+    hidden: LsHidden,
     long: bool,
+    directory: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+enum LsHidden {
+    #[default]
+    Normal,
+    AlmostAll,
+    All,
 }
 
 #[derive(Debug)]
@@ -1052,8 +1060,9 @@ fn parse_ls_arguments(arguments: &[String]) -> Result<(LsOptions, Vec<String>), 
         }
         if parse_options && argument.starts_with("--") {
             match argument.as_str() {
-                "--all" => options.all = true,
-                "--almost-all" => options.almost_all = true,
+                "--all" => options.hidden = LsHidden::All,
+                "--almost-all" => options.hidden = options.hidden.max(LsHidden::AlmostAll),
+                "--directory" => options.directory = true,
                 "--format=single-column" | "--color" | "--color=auto" | "--color=never" => {}
                 _ => return Err(format!("ls: unrecognized option '{argument}'")),
             }
@@ -1063,9 +1072,10 @@ fn parse_ls_arguments(arguments: &[String]) -> Result<(LsOptions, Vec<String>), 
             for option in argument[1..].chars() {
                 match option {
                     '1' | 'h' => {}
-                    'a' => options.all = true,
-                    'A' => options.almost_all = true,
+                    'a' => options.hidden = LsHidden::All,
+                    'A' => options.hidden = options.hidden.max(LsHidden::AlmostAll),
                     'l' => options.long = true,
+                    'd' => options.directory = true,
                     _ => return Err(format!("ls: invalid option -- '{option}'")),
                 }
             }
@@ -1109,11 +1119,18 @@ pub(super) fn ls(
         let directory_suffix =
             target.ends_with('/') || matches!(target.rsplit('/').next(), Some("." | ".."));
         let link_operand = !directory_suffix && host.is_symbolic_link(&access);
-        if link_operand && options.long {
-            let Some(line) = links.format(target, &access, host, depth)? else {
+        if link_operand && (options.long || options.directory) {
+            if !append_ls_link(
+                &mut output,
+                target,
+                &access,
+                &mut links,
+                host,
+                depth,
+                options.long,
+            )? {
                 return Ok(failure("ls: output exceeded analysis limits"));
-            };
-            output.stdout.push(line);
+            }
             continue;
         }
         let resolved = host
@@ -1136,13 +1153,14 @@ pub(super) fn ls(
             }
         };
         if host.directory_exists(&path) {
-            match host.access_directory_for_read(&path, false) {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(error) => {
-                    ls_directory_error(&mut output, target, error)?;
-                    continue;
-                }
+            if options.directory {
+                output
+                    .stdout
+                    .push(format_ls_directory(target, path, options.long, host));
+                continue;
+            }
+            if !ls_can_read_directory(&mut output, target, &path, host)? {
+                continue;
             }
             if multiple_targets {
                 if index > 0 {
@@ -1176,6 +1194,45 @@ pub(super) fn ls(
         ls_access_error(&mut output, target, HostError::NotFound)?;
     }
     Ok(output)
+}
+
+fn format_ls_directory(target: &str, path: String, long: bool, host: &dyn Host) -> String {
+    format_ls_entry(target, &LsEntry::Directory { path }, long, host)
+}
+
+fn ls_can_read_directory(
+    output: &mut CommandOutput,
+    target: &str,
+    path: &str,
+    host: &mut dyn Host,
+) -> Result<bool, BashError> {
+    match host.access_directory_for_read(path, false) {
+        Ok(readable) => Ok(readable),
+        Err(error) => {
+            ls_directory_error(output, target, error)?;
+            Ok(false)
+        }
+    }
+}
+
+fn append_ls_link(
+    output: &mut CommandOutput,
+    target: &str,
+    access: &str,
+    links: &mut LinkListing,
+    host: &mut dyn Host,
+    depth: usize,
+    long: bool,
+) -> Result<bool, BashError> {
+    if long {
+        let Some(line) = links.format(target, access, host, depth)? else {
+            return Ok(false);
+        };
+        output.stdout.push(line);
+    } else {
+        output.stdout.push(target.into());
+    }
+    Ok(true)
 }
 
 fn ls_access_error(
@@ -1239,7 +1296,7 @@ fn list_directory(
         }
     }
     let mut output = Vec::new();
-    if options.all {
+    if options.hidden == LsHidden::All {
         output.push(format_ls_entry(
             ".",
             &LsEntry::Directory { path: path.into() },
@@ -1256,7 +1313,7 @@ fn list_directory(
         ));
     }
     for (name, entry) in entries {
-        if !options.all && !options.almost_all && name.starts_with('.') {
+        if options.hidden == LsHidden::Normal && name.starts_with('.') {
             continue;
         }
         match entry {

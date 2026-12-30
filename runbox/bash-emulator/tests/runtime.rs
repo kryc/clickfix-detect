@@ -3626,6 +3626,46 @@ fn ls_follows_directory_links_except_as_long_format_operands() {
 }
 
 #[test]
+fn ls_directory_option_lists_operands_without_reading_directories() {
+    let mut host = linked_listing_host();
+    host.set_virtual_directory_mode("/tmp/real", 0o300).unwrap();
+    let result = run_ls(
+        &mut host,
+        "ls -d /tmp/real /tmp/dirlink /tmp/real/dangling /tmp/dirlink/",
+    );
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        [
+            "/tmp/real",
+            "/tmp/dirlink",
+            "/tmp/real/dangling",
+            "/tmp/dirlink/"
+        ]
+    );
+    let result = run_ls(&mut host, "ls -ld /tmp/dirlink /tmp/dirlink/");
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert!(result.stdout[0].starts_with('l'));
+    assert!(result.stdout[0].ends_with("/tmp/dirlink -> /tmp/real"));
+    assert!(result.stdout[1].starts_with('d'));
+    assert!(result.stdout[1].ends_with("/tmp/dirlink/"));
+    let result = run_ls(&mut host, "ls --directory /tmp/real/file /tmp/missing");
+    assert_eq!(result.exit_code, 2);
+    assert_eq!(result.stdout, ["/tmp/real/file"]);
+    assert!(result.stderr[0].ends_with("No such file or directory"));
+    assert_eq!(run_ls(&mut host, "ls -d").stdout, ["."]);
+}
+
+#[test]
+fn ls_all_takes_precedence_over_almost_all_in_either_order() {
+    let mut host = linked_listing_host();
+    for options in ["-aA", "-Aa"] {
+        let result = run_ls(&mut host, &format!("ls {options} /tmp/real"));
+        assert_eq!(&result.stdout[..2], [".", ".."], "{options}");
+    }
+}
+
+#[test]
 fn ls_reports_unfollowable_link_operands() {
     let mut host = linked_listing_host();
     for (operand, message) in [

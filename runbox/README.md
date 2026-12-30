@@ -294,8 +294,9 @@ not modeled. Its output is bounded by the artifact limit and its staging is
 charged against the soft memory budget. Bash `ls` lists dangling and live
 links, displays targets in long format and follows linked directory operands.
 Symbolic links can be moved to unoccupied paths without following their targets;
-replacement of existing entries is not yet modeled. `ls -d`/`-L`/`-F` and
-`ln -f` are also not yet modeled.
+replacement of existing entries is not yet modeled. Bash `ls -d` and
+`--directory` list directory operands without reading their contents;
+`ls -L`/`-F` and `ln -f` are not yet modeled.
 Active link targets count against the soft memory budget; path strings, index
 entries and snapshot copies are not yet comprehensively accounted.
 Cmd `mklink /H` creates hard links; Windows symbolic links and junctions are not

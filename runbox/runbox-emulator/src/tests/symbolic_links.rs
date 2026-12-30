@@ -39,7 +39,7 @@ fn symbolic_link_moves_work_in_direct_and_scheduled_bash_processes() {
 #[test]
 fn ls_shows_links_in_direct_and_scheduled_bash_processes() {
     let script = "mkdir /tmp/real; ln -s real /tmp/view; ln -s gone /tmp/real/dead; \
-                  ls /tmp/view; ls -l /tmp/view/";
+                  ls /tmp/view; ls -l /tmp/view/; ls -d /tmp/view";
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());
         let intent = ProcessIntent {
@@ -66,7 +66,7 @@ fn ls_shows_links_in_direct_and_scheduled_bash_processes() {
         assert_eq!(result.exit_code, 0, "scheduled: {scheduled}");
         assert_eq!(
             String::from_utf8_lossy(&result.stdout),
-            "dead\nlrwxrwxrwx 1 analysis analysis        4 Jan  1 00:00 dead -> gone\n",
+            "dead\nlrwxrwxrwx 1 analysis analysis        4 Jan  1 00:00 dead -> gone\n/tmp/view\n",
             "scheduled: {scheduled}"
         );
     }
