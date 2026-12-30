@@ -76,7 +76,8 @@ resulting values is not yet comprehensively accounted.
 Array concatenation accounts its result element storage and uses fallible growth.
 Array repetition also accounts nested arrays, map entries, strings and bytes;
 map node overhead and retained values remain unaccounted, and standard map node
-allocation is not fallible.
+allocation is not fallible. String and array repetition use dedicated handlers
+with the same interpreter limits.
 PowerShell string `Contains`, `StartsWith` and `EndsWith` use case-sensitive
 matching by default; .NET comparison-mode and culture overloads are not modeled.
 PowerShell integer addition promotes overflowing 32-bit and 64-bit results to

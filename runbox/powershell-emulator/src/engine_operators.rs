@@ -187,6 +187,138 @@ fn integer_division(left: &Value, right: &Value) -> Option<Value> {
     })
 }
 
+fn repeat_string(
+    value: &str,
+    count: i64,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, HostError> {
+    let requested = usize::try_from(count).unwrap_or(usize::MAX);
+    let by_bytes = if value.is_empty() {
+        host.limits().max_loop_iterations
+    } else {
+        host.limits().max_artifact_bytes / value.len()
+    };
+    let accepted = requested
+        .min(host.limits().max_loop_iterations)
+        .min(by_bytes);
+    if accepted < requested {
+        host.emit(TraceEvent::new(
+            depth,
+            Engine::PowerShell,
+            EventKind::LimitReached,
+            "string repetition was truncated",
+        ));
+    }
+    let size = value.len().saturating_mul(accepted);
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(size))
+        .transpose();
+    let Ok(_reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string repetition exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit);
+    };
+    let mut output = String::new();
+    if output.try_reserve_exact(size).is_err() {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string repetition could not allocate its result",
+        );
+        return Err(HostError::MemoryLimit);
+    }
+    for _ in 0..accepted {
+        output.push_str(value);
+    }
+    Ok(Value::String(output))
+}
+
+fn repeat_array(
+    values: &[Value],
+    count: i64,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, HostError> {
+    let requested = usize::try_from(count).unwrap_or(usize::MAX);
+    let by_items = if values.is_empty() {
+        host.limits().max_loop_iterations
+    } else {
+        host.limits().max_loop_iterations / values.len()
+    };
+    let accepted = requested.min(by_items);
+    if accepted < requested {
+        host.emit(TraceEvent::new(
+            depth,
+            Engine::PowerShell,
+            EventKind::LimitReached,
+            "array repetition was truncated",
+        ));
+    }
+    let size = values.len().checked_mul(accepted).and_then(|count| {
+        let element_bytes = count.checked_mul(std::mem::size_of::<Value>())?;
+        let nested_bytes = if accepted == 0 {
+            0
+        } else {
+            values.iter().try_fold(0_usize, |total, value| {
+                total.checked_add(repeated_element_bytes(value)?)
+            })?
+        };
+        let bytes = nested_bytes
+            .checked_mul(accepted)?
+            .checked_add(element_bytes)?;
+        Some((count, bytes))
+    });
+    let Some((count, bytes)) = size else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "array repetition exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit);
+    };
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes))
+        .transpose();
+    let Ok(_reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "array repetition exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit);
+    };
+    let mut output = Vec::new();
+    if output.try_reserve_exact(count).is_err() {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "array repetition could not allocate its result",
+        );
+        return Err(HostError::MemoryLimit);
+    }
+    for _ in 0..accepted {
+        for value in values {
+            if let Ok(value) = clone_repeated_element(value) {
+                output.push(value);
+            } else {
+                host.record_resource_limit(
+                    Engine::PowerShell,
+                    depth,
+                    "array repetition could not clone its elements",
+                );
+                return Err(HostError::MemoryLimit);
+            }
+        }
+    }
+    Ok(Value::Array(output))
+}
+
 impl PowerShellEmulator {
     pub(crate) fn apply_unary(operator: &str, value: Value) -> Value {
         match operator.to_ascii_lowercase().as_str() {
@@ -384,128 +516,12 @@ impl PowerShellEmulator {
                 (Value::String(value), Value::Number(count) | Value::Int64(count))
                     if *count >= 0 =>
                 {
-                    let requested = usize::try_from(*count).unwrap_or(usize::MAX);
-                    let by_bytes = if value.is_empty() {
-                        host.limits().max_loop_iterations
-                    } else {
-                        host.limits().max_artifact_bytes / value.len()
-                    };
-                    let accepted = requested
-                        .min(host.limits().max_loop_iterations)
-                        .min(by_bytes);
-                    if accepted < requested {
-                        host.emit(TraceEvent::new(
-                            depth,
-                            Engine::PowerShell,
-                            EventKind::LimitReached,
-                            "string repetition was truncated",
-                        ));
-                    }
-                    let size = value.len().saturating_mul(accepted);
-                    let reservation = host
-                        .memory_budget()
-                        .map(|budget| budget.reserve(size))
-                        .transpose();
-                    let Ok(_reservation) = reservation else {
-                        host.record_resource_limit(
-                            Engine::PowerShell,
-                            depth,
-                            "string repetition exceeds the accounted memory limit",
-                        );
-                        return Err(HostError::MemoryLimit.into());
-                    };
-                    let mut output = String::new();
-                    if output.try_reserve_exact(size).is_err() {
-                        host.record_resource_limit(
-                            Engine::PowerShell,
-                            depth,
-                            "string repetition could not allocate its result",
-                        );
-                        return Err(HostError::MemoryLimit.into());
-                    }
-                    for _ in 0..accepted {
-                        output.push_str(value);
-                    }
-                    Value::String(output)
+                    repeat_string(value, *count, host, depth)?
                 }
                 (
                     Value::Array(values) | Value::TypedArray { values, .. },
                     Value::Number(count) | Value::Int64(count),
-                ) if *count >= 0 => {
-                    let requested = usize::try_from(*count).unwrap_or(usize::MAX);
-                    let by_items = if values.is_empty() {
-                        host.limits().max_loop_iterations
-                    } else {
-                        host.limits().max_loop_iterations / values.len()
-                    };
-                    let accepted = requested.min(by_items);
-                    if accepted < requested {
-                        host.emit(TraceEvent::new(
-                            depth,
-                            Engine::PowerShell,
-                            EventKind::LimitReached,
-                            "array repetition was truncated",
-                        ));
-                    }
-                    let size = values.len().checked_mul(accepted).and_then(|count| {
-                        let element_bytes = count.checked_mul(std::mem::size_of::<Value>())?;
-                        let nested_bytes = if accepted == 0 {
-                            0
-                        } else {
-                            values.iter().try_fold(0_usize, |total, value| {
-                                total.checked_add(repeated_element_bytes(value)?)
-                            })?
-                        };
-                        let bytes = nested_bytes
-                            .checked_mul(accepted)?
-                            .checked_add(element_bytes)?;
-                        Some((count, bytes))
-                    });
-                    let Some((count, bytes)) = size else {
-                        host.record_resource_limit(
-                            Engine::PowerShell,
-                            depth,
-                            "array repetition exceeds the accounted memory limit",
-                        );
-                        return Err(HostError::MemoryLimit.into());
-                    };
-                    let reservation = host
-                        .memory_budget()
-                        .map(|budget| budget.reserve(bytes))
-                        .transpose();
-                    let Ok(_reservation) = reservation else {
-                        host.record_resource_limit(
-                            Engine::PowerShell,
-                            depth,
-                            "array repetition exceeds the accounted memory limit",
-                        );
-                        return Err(HostError::MemoryLimit.into());
-                    };
-                    let mut output = Vec::new();
-                    if output.try_reserve_exact(count).is_err() {
-                        host.record_resource_limit(
-                            Engine::PowerShell,
-                            depth,
-                            "array repetition could not allocate its result",
-                        );
-                        return Err(HostError::MemoryLimit.into());
-                    }
-                    for _ in 0..accepted {
-                        for value in values {
-                            if let Ok(value) = clone_repeated_element(value) {
-                                output.push(value);
-                            } else {
-                                host.record_resource_limit(
-                                    Engine::PowerShell,
-                                    depth,
-                                    "array repetition could not clone its elements",
-                                );
-                                return Err(HostError::MemoryLimit.into());
-                            }
-                        }
-                    }
-                    Value::Array(output)
-                }
+                ) if *count >= 0 => repeat_array(values, *count, host, depth)?,
                 _ => integer_arithmetic(&left, &right, |left, right| left * right)
                     .unwrap_or_else(|| numeric_binary(&left, &right, |left, right| left * right)),
             },
