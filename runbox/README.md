@@ -208,8 +208,10 @@ batch continuations. Supported single `IF` commands and unredirected `FOR`
 commands can resume calls without native recursion. Standalone literal label
 calls with output redirection also resume iteratively. Simple `FOR` bodies
 containing a literal label call with one static output redirection can do so
-as well. Dynamic `FOR` redirect targets, expanded calls, input redirection and
-other shapes may still use the fallback. `FOR /L` ranges are
+as well. Simple literal `FOR` sets can also use one output target containing
+the loop variable when its path and values have simple safe characters.
+Other dynamic targets, expanded calls, input redirection and other shapes may
+still use the fallback. `FOR /L` ranges are
 evaluated lazily. `FOR` continuation handling is
 organized in `cmd-emulator/src/continuations/for_loop.rs`. Reaching the limit
 stops execution and reports a resource limit; increasing it can

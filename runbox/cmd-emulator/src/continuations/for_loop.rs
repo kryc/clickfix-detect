@@ -29,6 +29,62 @@ fn for_trace_command(raw: String, variable: char, active: bool) -> (String, usiz
     }
 }
 
+fn single_redirect_target<'a>(
+    document: &'a ParsedDocument,
+    statement: &ast::ForCommand,
+) -> Option<&'a str> {
+    let [part] = statement.body.parts.as_slice() else {
+        return None;
+    };
+    if !literal_redirected_call(document, &part.command) {
+        return None;
+    }
+    let [redirection] = part.command.redirections.as_slice() else {
+        return None;
+    };
+    if redirection.merge_to.is_some() {
+        return None;
+    }
+    redirection.target.map(|target| document.text(target))
+}
+
+fn simple_dynamic_redirect(document: &ParsedDocument, statement: &ast::ForCommand) -> bool {
+    if !statement.variable.is_ascii_alphabetic()
+        || !matches!(statement.mode, ast::ForMode::Simple)
+        || !document
+            .text(statement.set)
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'\t' | b'_' | b'-'))
+    {
+        return false;
+    }
+    let Some(target) = single_redirect_target(document, statement) else {
+        return false;
+    };
+    let Ok(variable) = u8::try_from(u32::from(statement.variable.to_ascii_uppercase())) else {
+        return false;
+    };
+    let mut remaining = target.as_bytes();
+    let mut found = false;
+    while let Some((&byte, rest)) = remaining.split_first() {
+        if remaining.starts_with(b"%%")
+            && remaining
+                .get(2)
+                .is_some_and(|byte| byte.to_ascii_uppercase() == variable)
+        {
+            found = true;
+            remaining = &remaining[3..];
+        } else if byte.is_ascii_alphanumeric()
+            || matches!(byte, b':' | b'\\' | b'/' | b'.' | b'_' | b'-')
+        {
+            remaining = rest;
+        } else {
+            return false;
+        }
+    }
+    found
+}
+
 impl CmdEmulator {
     pub(super) fn start_for_batch_call(
         &mut self,
@@ -48,25 +104,19 @@ impl CmdEmulator {
         let CommandKind::For(statement) = &part.command.kind else {
             return Ok(BatchCallStart::NotHandled);
         };
-        let static_redirected_call = match statement.body.parts.as_slice() {
-            [part] if literal_redirected_call(document, &part.command) => {
-                match part.command.redirections.as_slice() {
-                    [redirection] if redirection.merge_to.is_none() => redirection
-                        .target
-                        .is_some_and(|target| !document.text(target).contains(['%', '!'])),
-                    _ => false,
-                }
-            }
-            _ => false,
-        };
+        let static_redirected_call = single_redirect_target(document, statement)
+            .is_some_and(|target| !target.contains(['%', '!']));
         let variable = statement.variable;
         let (command, trace_layers) = for_trace_command(
             render_core(document, &part.command),
             variable,
             self.loop_variables.contains_key(&variable),
         );
+        let redirected_expansion =
+            trace_layers != 0 && simple_dynamic_redirect(document, statement);
         if !(Self::program_contains_batch_call(document, &statement.body)
-            || static_redirected_call && trace_layers != 0)
+            || static_redirected_call && trace_layers != 0
+            || redirected_expansion)
         {
             return Ok(BatchCallStart::NotHandled);
         }
@@ -126,6 +176,7 @@ impl CmdEmulator {
                 stdout_start,
                 stderr_start,
                 trace_layers,
+                redirected_expansion,
             },
             result,
             pending,
@@ -180,6 +231,8 @@ impl CmdEmulator {
                 .collect::<Vec<_>>();
             self.loop_variables.extend(assignments);
 
+            let stdout_start = result.stdout.len();
+            let stderr_start = result.stderr.len();
             let started = self.start_continuable_batch_call(
                 &continuation.document,
                 &continuation.statement.body,
@@ -198,6 +251,15 @@ impl CmdEmulator {
             match started {
                 BatchCallStart::Started => {
                     let pending = pending.last_mut().expect("pending call exists");
+                    if continuation.redirected_expansion {
+                        pending
+                            .continuations
+                            .push_back(BatchResume::GroupTraces(vec![(
+                                depth.saturating_add(1),
+                                stdout_start,
+                                stderr_start,
+                            )]));
+                    }
                     continuation.previous = previous;
                     pending
                         .continuations

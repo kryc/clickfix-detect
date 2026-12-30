@@ -164,6 +164,7 @@ pub(crate) struct BatchForContinuation {
     stdout_start: usize,
     stderr_start: usize,
     trace_layers: usize,
+    redirected_expansion: bool,
 }
 
 struct BatchRedirect {

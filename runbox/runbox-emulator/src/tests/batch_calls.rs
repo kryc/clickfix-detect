@@ -30,6 +30,30 @@ fn for_literal_calls_with_static_redirects_preserve_runbox_output_at_trace_caps(
 }
 
 #[test]
+fn for_literal_calls_with_dynamic_redirects_preserve_runbox_output_at_trace_caps() {
+    for trace_limit in [0, 1, 1000] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_cmd_native_call_depth: 0,
+            max_trace_events: trace_limit,
+            ..AnalysisLimits::default()
+        });
+        let output = cmd_emulator::CmdEmulator::new()
+            .emulate_batch(
+                "for %%A in (one two) do call :body > C:\\%%A.txt\n\
+                 goto :eof\n:body\necho message\necho failure 1>&2\nexit /b\n",
+                &mut runbox,
+                0,
+            )
+            .unwrap();
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, ["failure", "failure"]);
+        for path in [r"C:\one.txt", r"C:\two.txt"] {
+            assert_eq!(runbox.host.virtual_file(path), Some(&b"message\r\n"[..]));
+        }
+    }
+}
+
+#[test]
 fn piped_batch_label_calls_preserve_streams_and_status() {
     for prefix in ["", "echo before & "] {
         for (needle, suffix, expected) in [
