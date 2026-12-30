@@ -65,6 +65,10 @@ pub(super) fn eval_instance_string_call(
             let (units, _reservation) = comparison_units(receiver, host, depth)?;
             replace_utf16(&units, args, host, depth)?
         }
+        "trim" | "trimstart" | "trimend" if trim_needs_utf16(args) => {
+            let (units, _reservation) = comparison_units(receiver, host, depth)?;
+            trim_utf16(&units, args, method, host, depth)?
+        }
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
         "insert" => insert_string(value, args, host, depth)?,
         "remove" => {
@@ -253,6 +257,7 @@ fn eval_utf16_string_call(
             transform_utf16_case(units, method, host, depth)?
         }
         "replace" => replace_utf16(units, args, host, depth)?,
+        "trim" | "trimstart" | "trimend" => trim_utf16(units, args, method, host, depth)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -664,6 +669,31 @@ mod utf16_tests {
             }
         }
     }
+
+    #[test]
+    fn utf16_trimming_accounts_character_sets_and_results() {
+        let input = [0xd800, 97, 0xd800];
+        let args = [Value::TypedArray {
+            type_name: "char[]".into(),
+            values: vec![Value::Char(0xd800), Value::Char(98)],
+        }];
+        for (limit, succeeds) in [(4, false), (5, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = trim_utf16(&input, &args, "trim", &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::String(value)) if value == "a"));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
 }
 
 pub(crate) fn require_string_arity(
@@ -806,6 +836,119 @@ fn character(value: &Value) -> Option<char> {
             .and_then(|number| char::from_u32(u32::from(number))),
         _ => None,
     }
+}
+
+fn trim_needs_utf16(args: &[Value]) -> bool {
+    args.iter().any(|value| match value {
+        Value::Char(_) | Value::Utf16String(_) => true,
+        Value::String(text) => text.chars().any(|ch| ch.len_utf16() != 1),
+        Value::Number(number) | Value::Int64(number) => (0xd800..=0xdfff).contains(number),
+        Value::Array(values) | Value::TypedArray { values, .. } => trim_needs_utf16(values),
+        _ => false,
+    })
+}
+
+fn trim_unit(value: &Value) -> Option<u16> {
+    match value {
+        Value::Char(unit) => Some(*unit),
+        Value::String(text) => {
+            let mut units = text.encode_utf16();
+            let first = units.next()?;
+            units.next().is_none().then_some(first)
+        }
+        Value::Utf16String(units) => match units.as_slice() {
+            [unit] => Some(*unit),
+            _ => None,
+        },
+        Value::Number(number) | Value::Int64(number) => u16::try_from(*number).ok(),
+        _ => None,
+    }
+}
+
+fn trim_utf16(
+    units: &[u16],
+    args: &[Value],
+    method: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let invalid = || PowerShellError::Evaluation("unsupported trim character argument".into());
+    let memory_error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "trim character memory limit reached",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let mut count = 0usize;
+    for arg in args {
+        let length = match arg {
+            Value::String(text) => text.encode_utf16().count(),
+            Value::Utf16String(units) => units.len(),
+            Value::Array(values) | Value::TypedArray { values, .. } => {
+                if values.iter().any(|value| trim_unit(value).is_none()) {
+                    return Err(invalid());
+                }
+                values.len()
+            }
+            value if trim_unit(value).is_some() => 1,
+            _ => return Err(invalid()),
+        };
+        count = count
+            .checked_add(length)
+            .ok_or_else(|| memory_error(host))?;
+    }
+    let bytes = count
+        .checked_mul(std::mem::size_of::<u16>())
+        .ok_or_else(|| memory_error(host))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes))
+        .transpose()
+        .map_err(|_| memory_error(host))?;
+    let mut characters = Vec::new();
+    characters
+        .try_reserve_exact(count)
+        .map_err(|_| memory_error(host))?;
+    if let Some(reservation) = &mut reservation {
+        let extra = (characters.capacity() - count)
+            .checked_mul(std::mem::size_of::<u16>())
+            .ok_or_else(|| memory_error(host))?;
+        reservation.grow(extra).map_err(|_| memory_error(host))?;
+    }
+    for arg in args {
+        match arg {
+            Value::String(text) => characters.extend(text.encode_utf16()),
+            Value::Utf16String(units) => characters.extend_from_slice(units),
+            Value::Array(values) | Value::TypedArray { values, .. } => {
+                characters.extend(values.iter().filter_map(trim_unit));
+            }
+            value => characters.extend(trim_unit(value)),
+        }
+    }
+    characters.sort_unstable();
+    characters.dedup();
+    let matches = |unit: &u16| {
+        if characters.is_empty() {
+            char::from_u32(u32::from(*unit)).is_some_and(char::is_whitespace)
+        } else {
+            characters.binary_search(unit).is_ok()
+        }
+    };
+    let mut start = 0;
+    let mut end = units.len();
+    if method != "trimend" {
+        while start < end && matches(&units[start]) {
+            start += 1;
+        }
+    }
+    if method != "trimstart" {
+        while start < end && matches(&units[end - 1]) {
+            end -= 1;
+        }
+    }
+    string_from_utf16_units(units[start..end].iter().copied(), host, depth)
 }
 
 pub(crate) fn trim_string(

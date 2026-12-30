@@ -1621,6 +1621,19 @@ fn replacement_preserves_and_matches_utf16_code_units() {
 }
 
 #[test]
+fn trimming_preserves_and_matches_utf16_code_units() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $spaced = ' ' + $h + ' '; $trimmed = $spaced.Trim(); ($trimmed + $l) -eq '🦀'; \
+         $same = $h.Trim($l); ($same + $l) -eq '🦀'; \
+         $empty = $h.Trim($h); $empty.Length; \
+         $tail = '🦀'.TrimStart([char]55358); [int]($tail[0]); \
+         $head = '🦀'.TrimEnd([char]56704); [int]($head[0])",
+    );
+    assert_eq!(stdout, ["True", "True", "0", "56704", "55358"]);
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \
