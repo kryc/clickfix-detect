@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Schedule resumable virtual tasks that can stream through bounded byte pipes.
 - Apply configurable per-pipe and shared memory limits to host-created pipes.
 - Account allocated pipe-buffer capacity until the buffer is released.
 - Add bounded nonblocking byte pipes with backpressure and memory accounting.

@@ -72,6 +72,10 @@ Runbox core exposes bounded, nonblocking byte-pipe endpoints with backpressure,
 EOF, broken-pipe detection, and allocated-buffer capacity accounting.
 `Host::create_pipe` enforces the profile's per-pipe capacity and shared memory
 budget and records rejected allocations.
+Embedders can schedule resumable `CooperativeTask` processes, including
+producers and consumers connected by these pipes. Tasks run round-robin with
+independent process environments and execution budgets; interruption calls
+their cleanup hook.
 The Bash scheduler still executes pipeline stages sequentially; these pipe
 endpoints do not yet provide cooperative pipeline streaming.
 

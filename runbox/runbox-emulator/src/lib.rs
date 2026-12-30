@@ -27,7 +27,7 @@ use windows_script_emulator::ScriptError;
 
 pub use emulator_core::RunboxProfile;
 pub use extensions::CommandHandler;
-pub use scheduler::ProcessSlice;
+pub use scheduler::{CooperativeTask, ProcessSlice};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

@@ -1,0 +1,322 @@
+use emulator_core::pipe::{PipeRead, PipeReader, PipeWrite, PipeWriter};
+use emulator_core::{AnalysisLimits, Engine, Host, HostError, ProcessIntent, ProcessResult};
+use runbox_emulator::{CooperativeTask, Runbox};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
+
+struct Producer {
+    pipe: PipeWriter,
+    data: Vec<u8>,
+    position: usize,
+}
+
+impl CooperativeTask for Producer {
+    fn step(&mut self, _host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        match self.pipe.try_write(&self.data[self.position..]) {
+            PipeWrite::Written(count) => self.position += count,
+            PipeWrite::Pending => {}
+            PipeWrite::Broken => {
+                return Ok(Some(ProcessResult {
+                    exit_code: 1,
+                    ..ProcessResult::default()
+                }));
+            }
+        }
+        Ok((self.position == self.data.len()).then(ProcessResult::default))
+    }
+}
+
+struct Consumer {
+    pipe: PipeReader,
+    output: Vec<u8>,
+}
+
+impl CooperativeTask for Consumer {
+    fn step(&mut self, _host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        let mut bytes = [0; 2];
+        match self.pipe.try_read(&mut bytes) {
+            PipeRead::Data(count) => self.output.extend_from_slice(&bytes[..count]),
+            PipeRead::Pending => {}
+            PipeRead::Eof => {
+                return Ok(Some(ProcessResult {
+                    stdout: std::mem::take(&mut self.output),
+                    ..ProcessResult::default()
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn intent(program: &str) -> ProcessIntent {
+    ProcessIntent {
+        program: program.into(),
+        args: Vec::new(),
+        command_line: program.into(),
+        origin: "cooperative test".into(),
+        depth: 0,
+        stdin: Vec::new(),
+        current_directory: "/tmp".into(),
+        causes: Vec::new(),
+    }
+}
+
+#[test]
+fn scheduled_tasks_stream_larger_than_pipe_capacity_in_round_robin() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        max_accounted_memory_bytes: Some(2),
+        ..AnalysisLimits::default()
+    });
+    let (reader, writer) = runbox.create_pipe(2, Engine::Runbox, 0).unwrap();
+    let producer = runbox
+        .schedule_task(
+            intent("producer"),
+            Producer {
+                pipe: writer,
+                data: b"a\0bcdef".to_vec(),
+                position: 0,
+            },
+        )
+        .unwrap();
+    let consumer = runbox
+        .schedule_task(
+            intent("consumer"),
+            Consumer {
+                pipe: reader,
+                output: Vec::new(),
+            },
+        )
+        .unwrap();
+    let mut order = Vec::new();
+    let mut result = None;
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        order.push(slice.id);
+        if slice.id == consumer {
+            result = slice.result.or(result);
+        }
+    }
+    assert_eq!(result.unwrap().stdout, b"a\0bcdef");
+    assert_eq!(&order[..4], &[producer, consumer, producer, consumer]);
+    assert!(order.len() > 4);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Exited(0)
+    );
+    assert_eq!(
+        runbox.host().processes()[1].state,
+        emulator_core::ProcessState::Exited(0)
+    );
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+struct Waiting {
+    pipe: PipeWriter,
+    cancelled: Arc<AtomicUsize>,
+}
+
+impl CooperativeTask for Waiting {
+    fn step(&mut self, _host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        assert_eq!(self.pipe.try_write(b""), PipeWrite::Written(0));
+        Ok(None)
+    }
+
+    fn cancel(&mut self, _host: &mut dyn Host) {
+        self.cancelled.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn interruption_cancels_the_task_and_closes_its_pipe() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let (reader, writer) = runbox.create_pipe(2, Engine::Runbox, 0).unwrap();
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let id = runbox
+        .schedule_task(
+            intent("waiting"),
+            Waiting {
+                pipe: writer,
+                cancelled: Arc::clone(&cancelled),
+            },
+        )
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(runbox.interrupt_suspended_process(id).unwrap());
+    assert_eq!(cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(reader.try_read(&mut [0; 1]), PipeRead::Eof);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}
+
+#[test]
+fn pending_tasks_are_bounded_by_execution_steps_and_cleaned_up() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_execution_steps: Some(2),
+        ..AnalysisLimits::default()
+    });
+    let (reader, writer) = runbox.create_pipe(2, Engine::Runbox, 0).unwrap();
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    runbox
+        .schedule_task(
+            intent("waiting"),
+            Waiting {
+                pipe: writer,
+                cancelled: Arc::clone(&cancelled),
+            },
+        )
+        .unwrap();
+    for _ in 0..2 {
+        assert!(runbox
+            .run_next_process_slice()
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none());
+    }
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ExecutionStepLimit
+        ))
+    ));
+    assert_eq!(cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(reader.try_read(&mut [0; 1]), PipeRead::Eof);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        emulator_core::ProcessState::Interrupted
+    );
+}
+
+struct EnvironmentTask {
+    value: &'static str,
+    started: bool,
+}
+
+impl CooperativeTask for EnvironmentTask {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        if !self.started {
+            host.set_environment("TASK_VALUE", self.value);
+            self.started = true;
+            return Ok(None);
+        }
+        Ok(Some(ProcessResult {
+            stdout: host
+                .environment("TASK_VALUE")
+                .unwrap_or_default()
+                .as_bytes()
+                .to_vec(),
+            ..ProcessResult::default()
+        }))
+    }
+}
+
+#[test]
+fn scheduled_tasks_isolate_environments_between_slices() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.host_mut().set_environment("TASK_VALUE", "host");
+    for value in ["first", "second"] {
+        runbox
+            .schedule_task(
+                intent(value),
+                EnvironmentTask {
+                    value,
+                    started: false,
+                },
+            )
+            .unwrap();
+    }
+    let mut outputs = Vec::new();
+    while let Some(slice) = runbox.run_next_process_slice().unwrap() {
+        if let Some(result) = slice.result {
+            outputs.push(result.stdout);
+        }
+    }
+    assert_eq!(outputs, [b"first".to_vec(), b"second".to_vec()]);
+    assert_eq!(runbox.host().environment("TASK_VALUE"), Some("host"));
+}
+
+#[test]
+fn failed_task_registration_releases_resources_and_execution_scope() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_child_processes: 0,
+        ..AnalysisLimits::default()
+    });
+    let (reader, writer) = runbox.create_pipe(2, Engine::Runbox, 0).unwrap();
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    assert!(matches!(
+        runbox.schedule_task(
+            intent("rejected"),
+            Waiting {
+                pipe: writer,
+                cancelled: Arc::clone(&cancelled),
+            }
+        ),
+        Err(runbox_emulator::RunboxError::Host(
+            HostError::ChildProcessLimit
+        ))
+    ));
+    assert_eq!(reader.try_read(&mut [0; 1]), PipeRead::Eof);
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+    assert_eq!(cancelled.load(Ordering::SeqCst), 0);
+}
+
+struct CancelEnvironment(Arc<Mutex<String>>);
+
+impl CooperativeTask for CancelEnvironment {
+    fn step(&mut self, host: &mut dyn Host) -> Result<Option<ProcessResult>, HostError> {
+        host.set_environment("TASK_VALUE", "task");
+        Ok(None)
+    }
+
+    fn cancel(&mut self, host: &mut dyn Host) {
+        *self.0.lock().unwrap() = host.environment("TASK_VALUE").unwrap_or_default().into();
+    }
+}
+
+#[test]
+fn task_cleanup_runs_in_the_interrupted_process_environment() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.host_mut().set_environment("TASK_VALUE", "host");
+    let seen = Arc::new(Mutex::new(String::new()));
+    let id = runbox
+        .schedule_task(intent("waiting"), CancelEnvironment(Arc::clone(&seen)))
+        .unwrap();
+    runbox.run_next_process_slice().unwrap();
+    runbox.interrupt_suspended_process(id).unwrap();
+    assert_eq!(*seen.lock().unwrap(), "task");
+    assert_eq!(runbox.host().environment("TASK_VALUE"), Some("host"));
+}
+
+#[test]
+fn tasks_alternate_with_queued_shell_processes() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    let (reader, writer) = runbox.create_pipe(2, Engine::Runbox, 0).unwrap();
+    let id = runbox
+        .schedule_task(
+            intent("waiting"),
+            Waiting {
+                pipe: writer,
+                cancelled: Arc::new(AtomicUsize::new(0)),
+            },
+        )
+        .unwrap();
+    let mut shell = intent("bash");
+    shell.args = vec!["-c".into(), "echo shell".into()];
+    runbox.process_intent(shell).unwrap();
+    assert_eq!(runbox.run_next_process_slice().unwrap().unwrap().id, id);
+    let shell_slice = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_ne!(shell_slice.id, id);
+    assert_eq!(shell_slice.result.unwrap().stdout, b"shell\n");
+    assert!(runbox.interrupt_suspended_process(id).unwrap());
+    assert_eq!(reader.try_read(&mut [0; 1]), PipeRead::Eof);
+}

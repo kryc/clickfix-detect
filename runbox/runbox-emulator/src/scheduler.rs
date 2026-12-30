@@ -9,6 +9,22 @@ use emulator_core::{
 
 use crate::{BashError, CmdError, PowerShellError, Runbox, RunboxError, ScriptError};
 
+/// A resumable virtual process supplied by an embedder.
+pub trait CooperativeTask: Send {
+    /// Execute one bounded slice. Return `None` to yield.
+    ///
+    /// # Errors
+    ///
+    /// Returns host errors encountered while executing the slice.
+    fn step(
+        &mut self,
+        host: &mut dyn Host,
+    ) -> Result<Option<ProcessResult>, emulator_core::HostError>;
+
+    /// Release virtual resources when execution is interrupted.
+    fn cancel(&mut self, _host: &mut dyn Host) {}
+}
+
 /// The result of one scheduled process slice.
 #[derive(Debug)]
 pub struct ProcessSlice {
@@ -27,16 +43,41 @@ pub(crate) struct Scheduler {
 struct SuspendedProcess {
     id: ProcessId,
     intent: ProcessIntent,
-    execution: BashExecution,
-    stdin_consumed: Option<usize>,
-    stdin_reservation: Option<MemoryReservation>,
+    execution: ScheduledExecution,
     frame: ProcessResult,
     scope: SuspendedExecution,
 }
 
+enum ScheduledExecution {
+    Bash {
+        execution: BashExecution,
+        stdin_consumed: Option<usize>,
+        stdin_reservation: Option<MemoryReservation>,
+    },
+    Task(Box<dyn CooperativeTask>),
+}
+
+impl std::fmt::Debug for ScheduledExecution {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Bash { .. } => "Bash",
+            Self::Task(_) => "CooperativeTask",
+        })
+    }
+}
+
+impl ScheduledExecution {
+    fn cancel(self, host: &mut dyn Host) {
+        match self {
+            Self::Bash { execution, .. } => execution.cancel(host),
+            Self::Task(mut task) => task.cancel(host),
+        }
+    }
+}
+
 enum Outcome {
     Complete,
-    Yield(BashExecution, Option<usize>, Option<MemoryReservation>),
+    Yield(ScheduledExecution),
 }
 
 impl Scheduler {
@@ -46,6 +87,49 @@ impl Scheduler {
 }
 
 impl Runbox {
+    /// Register a resumable virtual process for round-robin scheduling.
+    ///
+    /// Tasks can exchange data through host-created byte pipes. Each slice
+    /// consumes an execution step, including slices that cannot yet progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the host context is busy, registration exceeds
+    /// a process limit, or the process cannot enter a suspended state.
+    pub fn schedule_task<T: CooperativeTask + 'static>(
+        &mut self,
+        intent: ProcessIntent,
+        task: T,
+    ) -> Result<ProcessId, RunboxError> {
+        if self.host.execution_context_active() {
+            return Err(RunboxError::SchedulerBusy);
+        }
+        self.host.begin_execution();
+        let id = match self.host.register_process_request(&intent) {
+            Ok(id) => id,
+            Err(error) => {
+                self.host.end_execution();
+                return Err(error.into());
+            }
+        };
+        if !self.host.begin_process(id) || !self.host.suspend_process(id) {
+            self.host.end_execution();
+            return Err(RunboxError::SchedulerState);
+        }
+        let Some(scope) = self.host.suspend_execution_scope() else {
+            self.host.end_execution();
+            return Err(RunboxError::SchedulerState);
+        };
+        self.scheduler.suspended.push_back(SuspendedProcess {
+            id,
+            intent,
+            execution: ScheduledExecution::Task(Box::new(task)),
+            frame: ProcessResult::default(),
+            scope,
+        });
+        Ok(id)
+    }
+
     /// Interrupt a suspended process without executing its remaining commands.
     ///
     /// Returns `false` if the process is not owned by the scheduler.
@@ -97,12 +181,13 @@ impl Runbox {
                 process.scope = scope;
                 self.scheduler.suspended.insert(index, process);
             } else {
+                process.execution.cancel(&mut self.host);
                 self.host.end_execution();
             }
             return Err(RunboxError::SchedulerState);
         }
-        let finished = self.host.finish_process(id, None);
         process.execution.cancel(&mut self.host);
+        let finished = self.host.finish_process(id, None);
         self.host.end_execution();
         if !finished {
             return Err(RunboxError::SchedulerState);
@@ -151,8 +236,6 @@ impl Runbox {
                 id,
                 intent,
                 execution,
-                stdin_consumed,
-                stdin_reservation,
                 frame,
                 scope,
             } = process;
@@ -161,8 +244,6 @@ impl Runbox {
                     id,
                     intent,
                     execution,
-                    stdin_consumed,
-                    stdin_reservation,
                     frame,
                     scope,
                 });
@@ -174,12 +255,7 @@ impl Runbox {
                 return Err(RunboxError::SchedulerState);
             }
             self.process_frames.push(frame);
-            let outcome = self.step_scheduled_bash(
-                execution,
-                stdin_consumed,
-                stdin_reservation,
-                intent.depth,
-            );
+            let outcome = self.step_scheduled_execution(execution, intent.depth);
             (id, intent, outcome)
         } else {
             return Ok(None);
@@ -188,12 +264,19 @@ impl Runbox {
         let frame = self.process_frames.pop().unwrap_or_default();
         let outcome = outcome.map_err(|error| self.normalize_process_error(error));
         match outcome {
-            Ok(Outcome::Yield(execution, stdin_consumed, stdin_reservation)) => {
+            Ok(Outcome::Yield(execution)) => {
                 if !self.host.suspend_process(id) {
+                    execution.cancel(&mut self.host);
+                    self.host.finish_process(id, None);
                     self.host.end_execution();
                     return Err(RunboxError::SchedulerState);
                 }
                 let Some(scope) = self.host.suspend_execution_scope() else {
+                    let resumed = self.host.resume_process(id);
+                    execution.cancel(&mut self.host);
+                    if resumed {
+                        self.host.finish_process(id, None);
+                    }
                     self.host.end_execution();
                     return Err(RunboxError::SchedulerState);
                 };
@@ -201,8 +284,6 @@ impl Runbox {
                     id,
                     intent,
                     execution,
-                    stdin_consumed,
-                    stdin_reservation,
                     frame,
                     scope,
                 });
@@ -210,6 +291,40 @@ impl Runbox {
             }
             Ok(Outcome::Complete) => self.finish_scheduled_process(id, &intent, frame, Ok(())),
             Err(error) => self.finish_scheduled_process(id, &intent, frame, Err(error)),
+        }
+    }
+
+    fn step_scheduled_execution(
+        &mut self,
+        execution: ScheduledExecution,
+        depth: usize,
+    ) -> Result<Outcome, RunboxError> {
+        match execution {
+            ScheduledExecution::Bash {
+                execution,
+                stdin_consumed,
+                stdin_reservation,
+            } => self.step_scheduled_bash(execution, stdin_consumed, stdin_reservation, depth),
+            ScheduledExecution::Task(mut task) => {
+                let result = self
+                    .host
+                    .consume_step(Engine::Runbox, depth, "executing cooperative task")
+                    .and_then(|()| task.step(self));
+                match result {
+                    Ok(Some(result)) => {
+                        *self
+                            .process_frames
+                            .last_mut()
+                            .ok_or(RunboxError::SchedulerState)? = result;
+                        Ok(Outcome::Complete)
+                    }
+                    Ok(None) => Ok(Outcome::Yield(ScheduledExecution::Task(task))),
+                    Err(error) => {
+                        task.cancel(self);
+                        Err(error.into())
+                    }
+                }
+            }
         }
     }
 
@@ -337,15 +452,21 @@ impl Runbox {
             self.scheduler.suspended.push_back(SuspendedProcess {
                 id,
                 intent,
-                execution: background.execution,
-                stdin_consumed: None,
-                stdin_reservation: None,
+                execution: ScheduledExecution::Bash {
+                    execution: background.execution,
+                    stdin_consumed: None,
+                    stdin_reservation: None,
+                },
                 frame: ProcessResult::default(),
                 scope,
             });
         }
         let Some(mut result) = result else {
-            return Ok(Outcome::Yield(execution, stdin_consumed, stdin_reservation));
+            return Ok(Outcome::Yield(ScheduledExecution::Bash {
+                execution,
+                stdin_consumed,
+                stdin_reservation,
+            }));
         };
         if let Some(consumed) = stdin_consumed {
             result.stdin_consumed = consumed;
