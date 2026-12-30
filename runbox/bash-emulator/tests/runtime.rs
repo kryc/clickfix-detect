@@ -4,6 +4,32 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn expanded_bash_heredoc_accounts_for_both_live_buffers() {
+    let source = "value=ab; { read -r value; true; } <<EOF\n$value\nEOF\n";
+    for limit in [9, 10] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        host.begin_execution();
+        let mut execution = BashEmulator::new()
+            .start_execution(source, "bash", &[] as &[&str], &mut host, 0)
+            .unwrap();
+        execution.enable_cooperative_background();
+        assert!(execution.step(&mut host).unwrap().is_none());
+        if limit == 9 {
+            assert!(execution.step(&mut host).is_err());
+        } else {
+            assert!(execution.step(&mut host).unwrap().is_none());
+            assert_eq!(host.memory_budget().unwrap().used(), 3);
+            assert!(execution.step(&mut host).unwrap().is_some());
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+        host.end_execution();
+    }
+}
+
+#[test]
 fn bash_here_input_buffers_share_the_memory_budget() {
     for source in [
         "{ read -r value; true; } <<< data",

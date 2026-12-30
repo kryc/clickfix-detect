@@ -428,7 +428,9 @@ including replacement characters for invalid UTF-8.
 Bash file-redirection input buffers retain their shared memory reservation
 while in use, including across suspension; concurrent chunk staging is counted.
 Bash here-string and here-document result buffers are also accounted while in
-use; expansion and parsing allocations are not comprehensively accounted.
+use. Here-document body staging is fallibly allocated and accounted alongside
+the expanded result; expansion and parsing allocations are not comprehensively
+accounted.
 Output process substitution propagates virtual-file read resource errors.
 Modeled `xcopy` and `robocopy` also propagate source read resource errors.
 Virtual-file Bash script text shares that budget with inherited stdin.

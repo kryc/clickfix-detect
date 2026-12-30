@@ -91,11 +91,15 @@ impl BashEmulator {
                         let Some(here_doc) = &redirection.here_doc else {
                             continue;
                         };
-                        let mut body = Self::extract_heredoc_body(document.source(), here_doc);
+                        let (mut body, mut reservation) =
+                            Self::extract_heredoc_body(document.source(), here_doc, host, depth)?;
                         if here_doc.expand {
-                            body = self.expand_text(&body, host, depth)?;
+                            let expanded = self.expand_text(&body, host, depth)?;
+                            let expanded_reservation =
+                                Self::reserve_redirect_input(host, expanded.len(), depth)?;
+                            body = expanded;
+                            reservation = expanded_reservation;
                         }
-                        let reservation = Self::reserve_redirect_input(host, body.len(), depth)?;
                         Some(RedirectInput::Bytes(InputStream::with_reservation(
                             body.into_bytes(),
                             reservation,
@@ -275,9 +279,15 @@ impl BashEmulator {
         }))
     }
 
-    fn extract_heredoc_body(source: &str, here_doc: &ast::HereDoc) -> String {
+    fn extract_heredoc_body(
+        source: &str,
+        here_doc: &ast::HereDoc,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(String, Option<emulator_core::memory::MemoryReservation>), BashError> {
         let raw = &source[here_doc.body.start..here_doc.body.end];
         let mut body = String::new();
+        let mut reservation = Self::reserve_redirect_input(host, 0, depth)?;
         for line in raw.split_inclusive('\n') {
             let comparison = line
                 .trim_end_matches(['\r', '\n'])
@@ -291,13 +301,21 @@ impl BashEmulator {
             if comparison == here_doc.delimiter {
                 break;
             }
-            if here_doc.strip_tabs {
-                body.push_str(line.trim_start_matches('\t'));
+            let line = if here_doc.strip_tabs {
+                line.trim_start_matches('\t')
             } else {
-                body.push_str(line);
+                line
+            };
+            if let Some(reservation) = &mut reservation {
+                reservation
+                    .grow(line.len())
+                    .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
             }
+            body.try_reserve_exact(line.len())
+                .map_err(|_| Self::redirect_input_memory_error(host, depth))?;
+            body.push_str(line);
         }
-        body
+        Ok((body, reservation))
     }
 
     fn prepare_output_redirections(
