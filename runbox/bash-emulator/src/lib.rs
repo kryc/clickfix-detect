@@ -41,8 +41,12 @@ fn with_isolated_environment<T>(
     operation: impl FnOnce(&mut dyn Host) -> T,
 ) -> T {
     let mut before = host.snapshot_environment();
+    let umask = host.creation_umask();
     let result = operation(host);
     host.swap_environment(&mut before);
+    if let Some(umask) = umask {
+        host.set_creation_umask(umask);
+    }
     result
 }
 
@@ -105,6 +109,7 @@ pub struct BashEmulator {
 pub struct BashExecution {
     emulator: BashEmulator,
     environment: Option<EnvironmentSnapshot>,
+    creation_umask: Option<u16>,
     document: ParsedDocument,
     next_item: usize,
     aggregate: CommandOutput,
@@ -198,6 +203,7 @@ struct PipelineContinuation {
     remaining: std::vec::IntoIter<Command>,
     previous_causes: Vec<CausalEntity>,
     environment: EnvironmentSnapshot,
+    creation_umask: Option<u16>,
     stderr: CommandOutput,
     stage: usize,
 }
@@ -249,6 +255,8 @@ pub struct BashBackground {
     pub current_directory: String,
     /// Environment inherited when the job was launched.
     pub environment: EnvironmentSnapshot,
+    /// Creation mask inherited when the job was launched, if modeled.
+    pub creation_umask: Option<u16>,
     pub execution: BashExecution,
 }
 
@@ -375,7 +383,15 @@ impl BashExecution {
     pub fn step(&mut self, host: &mut dyn Host) -> Result<Option<BashResult>, BashError> {
         if let Some(mut environment) = self.environment.take() {
             host.swap_environment(&mut environment);
+            let parent_umask = host.creation_umask();
+            if let Some(umask) = self.creation_umask {
+                host.set_creation_umask(umask);
+            }
             let result = self.step_inner(host);
+            self.creation_umask = host.creation_umask();
+            if let Some(umask) = parent_umask {
+                host.set_creation_umask(umask);
+            }
             host.swap_environment(&mut environment);
             self.environment = Some(environment);
             return result;
@@ -535,7 +551,7 @@ impl BashExecution {
         }
         let items = self.document.program().items[self.next_item..=end].to_vec();
         self.next_item = end + 1;
-        self.spawn_background(items, host.snapshot_environment());
+        self.spawn_background(items, host.snapshot_environment(), host.creation_umask());
         self.aggregate.code = 0;
         self.emulator.runtime.last_status = 0;
         Ok(())
@@ -561,7 +577,12 @@ impl BashExecution {
         }
     }
 
-    fn spawn_background(&mut self, mut items: Vec<ListItem>, environment: EnvironmentSnapshot) {
+    fn spawn_background(
+        &mut self,
+        mut items: Vec<ListItem>,
+        environment: EnvironmentSnapshot,
+        creation_umask: Option<u16>,
+    ) {
         let span = items
             .first()
             .and_then(|item| item.pipeline.span)
@@ -583,9 +604,11 @@ impl BashExecution {
             command,
             current_directory: emulator.current_directory().to_owned(),
             environment,
+            creation_umask,
             execution: BashExecution {
                 emulator,
                 environment: None,
+                creation_umask: None,
                 document,
                 next_item: 0,
                 aggregate: CommandOutput::default(),
@@ -713,6 +736,7 @@ impl BashEmulator {
         Ok(BashExecution {
             emulator: self,
             environment: None,
+            creation_umask: None,
             document,
             next_item: 0,
             aggregate,

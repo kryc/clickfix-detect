@@ -13,8 +13,10 @@ impl BashExecution {
         let mut emulator = self.emulator.clone();
         emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
         let environment = host.snapshot_environment();
+        let creation_umask = host.creation_umask();
         let mut execution = self.pipeline_stage(emulator, first);
         execution.environment = Some(environment.clone());
+        execution.creation_umask = creation_umask;
         self.group = Some(ActiveGroup {
             execution: Box::new(execution),
             negated: pipeline.negated,
@@ -23,6 +25,7 @@ impl BashExecution {
                 remaining,
                 previous_causes,
                 environment,
+                creation_umask,
                 stderr: CommandOutput::default(),
                 stage: 0,
             })),
@@ -76,6 +79,7 @@ impl BashExecution {
             pipeline.stage += 1;
             let mut execution = self.pipeline_stage(emulator, next);
             execution.environment = Some(pipeline.environment.clone());
+            execution.creation_umask = pipeline.creation_umask;
             active.execution = Box::new(execution);
             active.repetition = Some(Repetition::Pipeline(pipeline));
             self.group = Some(active);

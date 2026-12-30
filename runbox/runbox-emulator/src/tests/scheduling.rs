@@ -5,6 +5,71 @@ mod control_flow;
 mod redirected_groups;
 
 #[test]
+fn shell_umasks_are_isolated_across_processes_groups_and_pipelines() {
+    let script = "umask 077; (umask 002; touch /tmp/sub; bash -c 'touch /tmp/child'); echo x | (umask 027; touch /tmp/stage); umask 002 | cat; touch /tmp/parent; chmod 000 /tmp/parent; command /usr/bin/chmod +rw /tmp/parent";
+    for (macos, scheduled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut runbox = if macos {
+            Runbox::new_macos(AnalysisLimits::default())
+        } else {
+            Runbox::new_linux(AnalysisLimits::default())
+        };
+        let result = if scheduled {
+            runbox.process_intent(scheduled_bash(script)).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox
+                .process_request(scheduled_bash(script))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(result.exit_code, 0, "{macos}, {scheduled}: {result:?}");
+        for (path, expected) in [
+            ("/tmp/sub", 0o664),
+            ("/tmp/child", 0o664),
+            ("/tmp/stage", 0o640),
+            ("/tmp/parent", 0o600),
+        ] {
+            assert_eq!(
+                runbox.host().virtual_file_mode(path),
+                Some(expected),
+                "{macos}, {scheduled}: {path}"
+            );
+        }
+        assert_eq!(runbox.host().creation_umask(), Some(0o022));
+    }
+}
+
+#[test]
+fn background_shells_inherit_the_launching_subshell_umask() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "umask 077; (umask 002; bash -c 'touch /tmp/background-mask' & wait); touch /tmp/parent-mask",
+        ))
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("umask 027; touch /tmp/sibling-mask"))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    for (path, expected) in [
+        ("/tmp/background-mask", 0o664),
+        ("/tmp/parent-mask", 0o600),
+        ("/tmp/sibling-mask", 0o640),
+    ] {
+        assert_eq!(
+            runbox.host().virtual_file_mode(path),
+            Some(expected),
+            "{path}"
+        );
+    }
+    assert_eq!(runbox.host().creation_umask(), Some(0o022));
+}
+
+#[test]
 fn background_launched_from_cooperative_subshell_inherits_its_environment() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox.host_mut().set_environment("TEST", "host");

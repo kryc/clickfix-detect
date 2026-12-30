@@ -75,11 +75,10 @@ account their result allocations against the shared memory budget; retaining
 resulting values is not yet comprehensively accounted.
 Array repetition also accounts its element storage and immediate string and byte
 clones; allocations inside nested arrays and maps remain unaccounted.
-Symbolic `chmod` clauses without a class use the modeled default umask `0022`;
-assignment clears existing permissions before applying the mask. Runbox exposes
-per-process umask state and carries it in process handoffs, but shell changes and
-symbolic `chmod` do not yet use this state. Virtual content writes and directory
-creation apply the current process mask.
+Symbolic `chmod` clauses without a class use the current process umask;
+assignment clears existing permissions before applying the mask. Runbox carries
+the mask in process handoffs and applies it to virtual content and directory
+creation. Bash supports numeric `umask` changes; symbolic changes are unmodeled.
 On Linux, `chmod` preserves directory setuid/setgid bits unless the mode
 explicitly specifies them, and evaluates conditional execute against the mode
 at each action. macOS uses the original mode for conditional execute.

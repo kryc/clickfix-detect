@@ -1211,6 +1211,7 @@ pub(super) fn chmod(
         return Ok(failure("chmod: missing file"));
     }
     let mut errors = Vec::new();
+    let umask = host.creation_umask().unwrap_or(0o022);
     for path in &arguments[1..] {
         if path.is_empty() {
             errors.push("chmod: '': No such file or directory".into());
@@ -1221,7 +1222,7 @@ pub(super) fn chmod(
             host,
             &path,
             mode,
-            0o022,
+            umask,
             Engine::Bash,
             depth,
         ) {

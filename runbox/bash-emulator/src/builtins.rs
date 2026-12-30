@@ -121,7 +121,7 @@ pub(crate) fn execute(
                 .map(Some);
         }
         "type" => type_builtin(emulator, arguments),
-        "umask" => line("0022"),
+        "umask" => umask(arguments, host, depth),
         _ => return Ok(None),
     };
     if consumes_stdin(name, arguments) {
@@ -134,6 +134,49 @@ pub(crate) fn execute(
         output.causes = input_causes.to_vec();
     }
     Ok(Some(output))
+}
+
+fn umask(arguments: &[String], host: &mut dyn Host, depth: usize) -> CommandOutput {
+    let mask = host.creation_umask().unwrap_or(0o022);
+    match arguments {
+        [] => line(format!("{mask:04o}")),
+        [option] if option == "-p" => line(format!("umask {mask:04o}")),
+        [option] if option == "-S" => {
+            let mode = 0o777 & !mask;
+            let permissions = |shift: u32| {
+                let bits: u16 = mode >> shift;
+                format!(
+                    "{}{}{}",
+                    if bits & 4 != 0 { "r" } else { "" },
+                    if bits & 2 != 0 { "w" } else { "" },
+                    if bits & 1 != 0 { "x" } else { "" }
+                )
+            };
+            line(format!(
+                "u={},g={},o={}",
+                permissions(6),
+                permissions(3),
+                permissions(0)
+            ))
+        }
+        [value] if value.bytes().all(|byte| byte.is_ascii_digit()) => {
+            let Ok(mask) = u16::from_str_radix(value, 8) else {
+                return failure(format!("umask: invalid octal number: {value}"));
+            };
+            if mask > 0o777 {
+                return failure(format!("umask: invalid octal number: {value}"));
+            }
+            if !host.set_creation_umask(mask) {
+                host.unsupported(Engine::Bash, depth, "changing umask is unavailable");
+                return failure("umask: changing umask is unavailable");
+            }
+            success()
+        }
+        _ => {
+            host.unsupported(Engine::Bash, depth, "symbolic umask is not modeled");
+            failure("umask: unsupported arguments")
+        }
+    }
 }
 
 /// Whether a builtin reads its standard input to the end.

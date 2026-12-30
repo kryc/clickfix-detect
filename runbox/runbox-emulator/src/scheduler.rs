@@ -301,7 +301,14 @@ impl Runbox {
                 causes: Vec::new(),
             };
             self.host.swap_environment(&mut background.environment);
+            let parent_umask = self.host.creation_umask();
+            if let Some(mask) = background.creation_umask {
+                self.host.set_creation_umask(mask);
+            }
             let registered = self.host.register_process_request(&intent);
+            if let Some(mask) = parent_umask {
+                self.host.set_creation_umask(mask);
+            }
             self.host.swap_environment(&mut background.environment);
             let id = registered?;
             if !self.host.begin_process(id) || !self.host.suspend_process(id) {

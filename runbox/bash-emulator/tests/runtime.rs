@@ -777,6 +777,46 @@ fn ls_lists_virtual_files_without_runbox_on_linux() {
 }
 
 #[test]
+fn umask_reports_and_validates_numeric_values() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut bash = BashEmulator::new();
+    let result = bash
+        .emulate("umask 0027; umask; umask -p; umask -S", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.stdout, ["0027", "umask 0027", "u=rwx,g=rx,o="]);
+    for argument in ["888", "1000", "u=rwx"] {
+        let result = bash
+            .emulate(&format!("umask {argument}"), &mut host, 0)
+            .unwrap();
+        assert_ne!(result.exit_code, 0);
+        assert_eq!(host.creation_umask(), Some(0o027));
+    }
+}
+
+#[test]
+fn umask_controls_creation_chmod_and_subshell_isolation() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let mut bash = BashEmulator::new();
+    let result = bash
+        .emulate(
+            "umask 077; umask; touch /tmp/private; mkdir /tmp/private-dir; (umask 002; touch /tmp/subshell); touch /tmp/parent",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, ["0077"]);
+    assert_eq!(host.virtual_file_mode("/tmp/private"), Some(0o600));
+    assert_eq!(host.virtual_directory_mode("/tmp/private-dir"), Some(0o700));
+    assert_eq!(host.virtual_file_mode("/tmp/subshell"), Some(0o664));
+    assert_eq!(host.virtual_file_mode("/tmp/parent"), Some(0o600));
+    assert_eq!(host.creation_umask(), Some(0o077));
+    bash.emulate("chmod 000 /tmp/parent; chmod +rw /tmp/parent", &mut host, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/parent"), Some(0o600));
+}
+
+#[test]
 fn chmod_conditional_execute_uses_platform_clause_semantics() {
     for (mut host, first, second) in [
         (VirtualHost::linux(AnalysisLimits::default()), 0o754, 0o644),

@@ -180,6 +180,7 @@ impl BashExecution {
             execution.depth = self.depth.saturating_add(2);
             if subshell {
                 execution.environment = Some(host.snapshot_environment());
+                execution.creation_umask = host.creation_umask();
             }
             self.group = Some(ActiveGroup {
                 execution: Box::new(execution),
@@ -334,6 +335,7 @@ impl BashExecution {
         let mut execution = self.group_execution(emulator, body);
         if subshell {
             execution.environment = Some(host.snapshot_environment());
+            execution.creation_umask = host.creation_umask();
         }
         self.group = Some(ActiveGroup {
             execution: Box::new(execution),
@@ -356,6 +358,7 @@ impl BashExecution {
         Self {
             emulator,
             environment: None,
+            creation_umask: None,
             document: self.document.with_shared_program(body),
             next_item: 0,
             aggregate,
