@@ -88,8 +88,8 @@ Padding validates widths and UTF-16 character arguments.
 characters into UTF-16 code units; surrogate units are represented as
 `Value::Char(u16)`. Joining paired units reconstructs the original text.
 Substring and related string operations retain isolated surrogate units for
-indexing, joining, string searches and selected conversions; rendering to Rust
-strings is lossy,
+indexing, joining, string searches, case conversion and selected casts; rendering
+to Rust strings is lossy,
 and unmodeled string methods currently use a lossy fallback. General UTF-16
 string fidelity remains incomplete.
 Growing string replacement is bounded by the artifact limit, its complete

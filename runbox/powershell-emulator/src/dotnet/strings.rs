@@ -240,6 +240,10 @@ fn eval_utf16_string_call(
             require_string_arity(args, 1, host, depth)?;
             compare_utf16_search(units, method, &args[0], host, depth)?
         }
+        "tolower" | "tolowerinvariant" | "toupper" | "toupperinvariant" => {
+            require_string_arity(args, 0, host, depth)?;
+            transform_utf16_case(units, method, host, depth)?
+        }
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -464,7 +468,7 @@ fn comparison_units<'a>(
 }
 
 #[cfg(test)]
-mod comparison_tests {
+mod utf16_tests {
     use super::*;
     use emulator_core::{AnalysisLimits, VirtualHost};
 
@@ -512,6 +516,35 @@ mod comparison_tests {
             assert_eq!(host.memory_budget().unwrap().used(), 0);
         }
     }
+
+    #[test]
+    fn utf16_case_conversion_respects_memory_and_growth_limits() {
+        let input = [u16::from(b'a'), 0xd83e];
+        for (limit, succeeds) in [(3, false), (4, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = transform_utf16_case(&input, "toupper", &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::Utf16String(units)) if units == [65, 0xd83e]));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+        for (limit, succeeds) in [(5, false), (6, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_artifact_bytes: limit,
+                ..AnalysisLimits::default()
+            });
+            let result = transform_utf16_case(&[0x023f, 0xd800], "toupper", &mut host, 0);
+            assert_eq!(result.is_ok(), succeeds);
+        }
+    }
 }
 
 pub(crate) fn require_string_arity(
@@ -538,6 +571,54 @@ fn single_case_mapping(character: char, mut mapping: impl Iterator<Item = char>)
     } else {
         first
     }
+}
+
+fn transform_utf16_case(
+    units: &[u16],
+    method: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let transformed = || {
+        std::char::decode_utf16(units.iter().copied()).flat_map(|unit| {
+            let mut encoded = [0; 2];
+            let len = match unit {
+                Ok(character) => {
+                    let mapped = if method.starts_with("tolower") {
+                        single_case_mapping(character, character.to_lowercase())
+                    } else {
+                        single_case_mapping(character, character.to_uppercase())
+                    };
+                    mapped.encode_utf16(&mut encoded).len()
+                }
+                Err(error) => {
+                    encoded[0] = error.unpaired_surrogate();
+                    1
+                }
+            };
+            encoded.into_iter().take(len)
+        })
+    };
+    let byte_len = |units: &mut dyn Iterator<Item = u16>| {
+        std::char::decode_utf16(units).try_fold(0usize, |size, unit| {
+            size.checked_add(unit.map_or(3, char::len_utf8))
+        })
+    };
+    let before = byte_len(&mut units.iter().copied());
+    let after = byte_len(&mut transformed());
+    if !matches!((before, after), (Some(before), Some(after))
+        if after <= before || after <= host.limits().max_artifact_bytes)
+    {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string transformation limit reached",
+        );
+        return Err(PowerShellError::Evaluation(
+            "string transformation limit reached".into(),
+        ));
+    }
+    string_from_utf16_units(transformed(), host, depth)
 }
 
 pub(crate) fn transform_string(

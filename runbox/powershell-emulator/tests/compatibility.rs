@@ -1596,6 +1596,18 @@ fn string_search_distinguishes_isolated_surrogate_code_units() {
 }
 
 #[test]
+fn case_conversion_preserves_isolated_surrogates() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $u = 'a' + $h; $v = $l + 'Z'; \
+         $upper = $u.ToUpper(); $lower = $v.ToLowerInvariant(); \
+         [int]($upper[1]); [int]($lower[0]); \
+         ($upper + $l) -eq 'A🦀'; ($h + $lower) -eq '🦀z'",
+    );
+    assert_eq!(stdout, ["55358", "56704", "True", "True"]);
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \
