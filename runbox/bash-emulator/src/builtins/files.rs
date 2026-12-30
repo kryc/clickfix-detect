@@ -513,10 +513,10 @@ fn read_utility_file(
     Ok(Err(failure(format!("{command}: {path}: {reason}"))))
 }
 
-type ReservedUtilityFile = (Vec<u8>, Option<MemoryReservation>);
-type UtilityFileResult = Result<ReservedUtilityFile, CommandOutput>;
+pub(super) type ReservedUtilityFile = (Vec<u8>, Option<MemoryReservation>);
+pub(super) type UtilityFileResult = Result<ReservedUtilityFile, CommandOutput>;
 
-fn read_utility_file_reserved(
+pub(super) fn read_utility_file_reserved(
     host: &mut dyn Host,
     command: &str,
     path: &str,

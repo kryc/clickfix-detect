@@ -1,5 +1,7 @@
 use super::failure;
-use super::files::{append_lossy_lines, append_output_line_parts, append_reserved_bytes};
+use super::files::{
+    append_lossy_lines, append_output_line_parts, append_reserved_bytes, read_utility_file_reserved,
+};
 use crate::{BashEmulator, BashError, CommandOutput};
 use emulator_core::memory::MemoryReservation;
 use emulator_core::{CausalEntity, Engine, Host, HostError};
@@ -14,6 +16,7 @@ pub(super) struct Stdin<'a> {
 struct Source {
     name: String,
     bytes: Vec<u8>,
+    _reservation: Option<MemoryReservation>,
 }
 
 /// Operands (non-option arguments) of a command. Options listed in
@@ -55,12 +58,13 @@ fn read_sources(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Vec<Source>, BashError> {
-    let stdin_bytes = || stdin.raw.unwrap_or_default().to_vec();
     if operands.is_empty() {
         output.causes.extend_from_slice(stdin.causes);
+        let (bytes, reservation) = copy_stdin_reserved(stdin.raw.unwrap_or_default(), host, depth)?;
         return Ok(vec![Source {
             name: "-".into(),
-            bytes: stdin_bytes(),
+            bytes,
+            _reservation: reservation,
         }]);
     }
     let mut sources = Vec::new();
@@ -68,38 +72,36 @@ fn read_sources(
     for operand in operands {
         if *operand == "-" {
             output.causes.extend_from_slice(stdin.causes);
+            let (bytes, reservation) = if read_stdin {
+                (Vec::new(), None)
+            } else {
+                copy_stdin_reserved(stdin.raw.unwrap_or_default(), host, depth)?
+            };
             sources.push(Source {
                 name: "-".into(),
-                bytes: if read_stdin {
-                    Vec::new()
-                } else {
-                    stdin_bytes()
-                },
+                bytes,
+                _reservation: reservation,
             });
             read_stdin = true;
             continue;
         }
         let path = emulator.runtime.resolve_access_path(operand);
-        match host.try_read_file(&path, Engine::Bash, depth) {
-            Ok(Some(bytes)) => {
+        let missing = if host.directory_exists(&path) {
+            "Is a directory"
+        } else {
+            "No such file or directory"
+        };
+        match read_utility_file_reserved(host, command, &path, missing, depth)? {
+            Ok((bytes, reservation)) => {
                 output.causes.push(CausalEntity::VirtualFile { path });
                 sources.push(Source {
                     name: (*operand).clone(),
                     bytes,
+                    _reservation: reservation,
                 });
             }
-            result => {
-                let reason = match result {
-                    Ok(None) if host.directory_exists(&path) => "Is a directory",
-                    Ok(None) => "No such file or directory",
-                    Err(HostError::AccessDenied) => "Permission denied",
-                    Err(HostError::NotDirectory) => "Not a directory",
-                    Err(error) => return Err(error.into()),
-                    Ok(Some(_)) => unreachable!(),
-                };
-                output
-                    .stderr
-                    .push(format!("{command}: {operand}: {reason}"));
+            Err(mut error) => {
+                output.stderr.append(&mut error.stderr);
                 output.code = 1;
             }
         }
@@ -107,6 +109,24 @@ fn read_sources(
     output.causes.sort();
     output.causes.dedup();
     Ok(sources)
+}
+
+fn copy_stdin_reserved(
+    input: &[u8],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(Vec<u8>, Option<MemoryReservation>), BashError> {
+    let mut bytes = Vec::new();
+    let mut reservation = None;
+    append_reserved_bytes(
+        &mut bytes,
+        input,
+        &mut reservation,
+        host,
+        depth,
+        "text input memory limit reached",
+    )?;
+    Ok((bytes, reservation))
 }
 
 fn append_source_lines(

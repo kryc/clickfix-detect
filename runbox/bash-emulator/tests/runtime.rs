@@ -317,8 +317,8 @@ fn abandoning_a_pipeline_preserves_caller_state_and_consumed_stdin() {
 #[test]
 fn bash_pipeline_buffers_respect_the_memory_budget() {
     for (script, size) in [
-        ("printf hello | wc -c", 5),
-        ("echo hi | wc -c", 3),
+        ("printf hello | wc -c", 10),
+        ("echo hi | wc -c", 6),
         (
             "printf hello | cat | wc -c",
             3 * 5 + std::mem::size_of::<String>(),
@@ -360,7 +360,8 @@ fn bash_pipeline_buffers_respect_the_memory_budget() {
 fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
     let source = "{ printf hello | wc -c; } < /tmp/input";
     for scheduled in [false, true] {
-        for limit in [9, 10, 11] {
+        let threshold = if scheduled { 11 } else { 15 };
+        for limit in [threshold - 1, threshold] {
             let mut host = VirtualHost::linux(AnalysisLimits {
                 max_accounted_memory_bytes: Some(limit),
                 ..AnalysisLimits::default()
@@ -384,8 +385,7 @@ fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
             } else {
                 BashEmulator::new().emulate(source, &mut host, 0)
             };
-            let memory_error_expected = limit < if scheduled { 11 } else { 10 };
-            if memory_error_expected {
+            if limit < threshold {
                 assert!(matches!(
                     result,
                     Err(bash_emulator::BashError::Host(
@@ -4790,6 +4790,37 @@ fn head_file_output_respects_the_shared_memory_budget() {
 }
 
 #[test]
+fn text_tool_keeps_file_read_reserved_while_building_output() {
+    let path = "/tmp/head-input";
+    let contents = b"abc\n";
+    let mut probe = VirtualHost::linux(AnalysisLimits::default());
+    probe.add_virtual_file(path, contents).unwrap();
+    let retained = probe.memory_budget().unwrap().used();
+    let (_, reservation) = probe
+        .try_read_file_reserved(path, emulator_core::Engine::Bash, 0)
+        .unwrap()
+        .unwrap();
+    let input_read = probe.memory_budget().unwrap().used() - retained;
+    drop(reservation);
+    let output_memory = contents.len() + std::mem::size_of::<String>() + 3;
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + output_memory),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(path, contents).unwrap();
+    assert!(matches!(
+        BashEmulator::new().emulate("head -n 1 /tmp/head-input", &mut host, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert!(input_read > 0);
+    assert!(host.snapshot().limits_reached > 0);
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}
+
+#[test]
 fn grep_file_output_respects_the_shared_memory_budget() {
     let path = "/tmp/grep-input";
     let mut probe = VirtualHost::linux(AnalysisLimits::default());
@@ -4856,6 +4887,12 @@ fn uniq_output_file_staging_respects_the_shared_memory_budget() {
     let mut probe = VirtualHost::linux(AnalysisLimits::default());
     probe.add_virtual_file(path, contents).unwrap();
     let retained = probe.memory_budget().unwrap().used();
+    let (_, reservation) = probe
+        .try_read_file_reserved(path, emulator_core::Engine::Bash, 0)
+        .unwrap()
+        .unwrap();
+    let input_read = probe.memory_budget().unwrap().used() - retained;
+    drop(reservation);
     let mut lines = Vec::<String>::new();
     let mut line_bytes = 0;
     for _ in 0..2 {
@@ -4868,7 +4905,7 @@ fn uniq_output_file_staging_respects_the_shared_memory_budget() {
     let line_buffers = lines.capacity() * std::mem::size_of::<String>() + line_bytes;
 
     let mut host = VirtualHost::linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(retained + line_buffers),
+        max_accounted_memory_bytes: Some(retained + input_read + line_buffers),
         ..AnalysisLimits::default()
     });
     host.add_virtual_file(path, contents).unwrap();
