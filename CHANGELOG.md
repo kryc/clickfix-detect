@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move PowerShell tokenizer tests into a dedicated module.
 - Account PowerShell automatic decode candidates during artifact recording.
 - Keep decompressed Bash output accounted while recording its artifact.
 - Account allocated capacity during bounded stream reads.
