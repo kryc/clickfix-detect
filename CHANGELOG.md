@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Avoid reading an existing file when PowerShell FileStream `CreateNew` fails.
 - Move PowerShell FileStream construction into a focused handler.
 - Support multiple actions in a symbolic `chmod` clause.
 - Group POSIX stream and utility integration tests into focused modules.

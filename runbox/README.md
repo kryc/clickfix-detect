@@ -62,6 +62,8 @@ File-handle and memory-budget regressions are grouped alongside them.
 Metadata, permission, and timestamp regressions also have focused modules.
 Runbox POSIX stream and utility integration tests are organized separately.
 PowerShell FileStream construction lives in its own .NET handler module.
+`CreateNew` checks parent search access and available file metadata before
+attempting to read contents; custom hosts without metadata use the read fallback.
 On POSIX profiles, file and directory attribute updates require search
 permission on parent directories, as do timestamp and mode updates.
 Hard-link creation also checks source and destination parent search permission

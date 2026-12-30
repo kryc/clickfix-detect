@@ -45,6 +45,30 @@ fn dotnet_string_length_and_padding_use_utf16_units() {
 }
 
 #[test]
+fn create_new_existing_file_does_not_read_contents() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\Temp\existing", b"existing data")
+        .unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator
+        .emulate(
+            r"try { [IO.FileStream]::new('C:\Temp\existing', 1); 'unexpected' } catch { 'already exists' }",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["already exists"]);
+    assert_eq!(
+        host.virtual_file(r"C:\Temp\existing"),
+        Some(b"existing data".as_slice())
+    );
+    assert_eq!(host.snapshot().limits_reached, 0);
+}
+
+#[test]
 fn native_command_stdin_tracks_deferred_and_pipeline_inputs() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

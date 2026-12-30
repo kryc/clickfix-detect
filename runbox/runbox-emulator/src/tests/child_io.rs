@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn powershell_create_new_existing_file_avoids_file_read_limits() {
+    let script = r"try { [IO.FileStream]::new('C:\Temp\existing', 1); 'unexpected' } catch { 'already exists' }";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(1024),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(r"C:\Temp\existing", &[b'x'; 4096])
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "powershell".into(),
+            args: vec!["-Command".into(), script.into()],
+            command_line: format!("powershell -Command {script}"),
+            origin: "test".into(),
+            depth: 1,
+            stdin: Vec::new(),
+            current_directory: String::new(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout_lines(), ["already exists"]);
+        assert_eq!(runbox.host().snapshot().limits_reached, 0);
+        assert_eq!(
+            runbox.host().virtual_file_size(r"C:\Temp\existing"),
+            Some(4096)
+        );
+    }
+}
+
+#[test]
 fn powershell_string_edits_handle_unicode_in_both_execution_modes() {
     let script = "Write-Output ('a🦀b'.Remove(1, 2)); Write-Output ('a🦀b'.Substring(1, 2)); Write-Output ('a🦀b'.Length)";
     for scheduled in [false, true] {

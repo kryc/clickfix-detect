@@ -118,6 +118,14 @@ pub(crate) fn construct_file_stream(
             "file mode and access are incompatible".into(),
         ));
     }
+    if create_new {
+        host.check_path_search(&path)?;
+        if host.virtual_file_size(&path).is_some() {
+            return Err(PowerShellError::Evaluation(
+                "file stream already exists".into(),
+            ));
+        }
+    }
     let may_create = create_new || create || open_or_create || append;
     let must_truncate = create || truncate;
     let mut content_unavailable = false;
@@ -188,4 +196,28 @@ pub(crate) fn construct_file_stream(
         append,
         access,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn create_new_checks_search_access_before_file_metadata() {
+        let mut host = VirtualHost::linux(AnalysisLimits::default());
+        host.add_virtual_file("/tmp/private/file", b"data").unwrap();
+        host.set_virtual_file_mode("/tmp/private/file", 0).unwrap();
+        let args = [Value::String("/tmp/private/file".into()), Value::Number(1)];
+        assert!(matches!(
+            construct_file_stream(&args, &mut host, 0),
+            Err(PowerShellError::Evaluation(message)) if message == "file stream already exists"
+        ));
+        host.set_virtual_directory_mode("/tmp/private", 0o600)
+            .unwrap();
+        assert!(matches!(
+            construct_file_stream(&args, &mut host, 0),
+            Err(PowerShellError::Host(HostError::AccessDenied))
+        ));
+    }
 }
