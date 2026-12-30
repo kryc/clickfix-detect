@@ -45,6 +45,14 @@ impl Clone for VirtualFile {
 }
 
 impl VirtualFile {
+    pub(super) fn logical_bytes(&self) -> usize {
+        self.content.len() + self.extended_attribute_bytes()
+    }
+
+    pub(super) fn attribute_metadata_bytes(&self) -> usize {
+        extended_attributes::attribute_metadata_bytes(&self.extended_attributes)
+    }
+
     pub(super) fn extended_attribute_bytes(&self) -> usize {
         self.extended_attributes
             .values()

@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Centralize virtual-file accounting helpers used by deletion and moves.
+
 - Preserve denied-input evidence for non-reading Bash redirections.
 
 - Avoid reading redirected input for Bash builtins that do not consume it.

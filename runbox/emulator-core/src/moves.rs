@@ -2,7 +2,7 @@ use crate::virtual_host::read_file_staging;
 use crate::{
     content, display_path_for, probe_format, script_extension_supported, DisplacedFile,
     DisplacedSymbolicLink, Engine, EventKind, Host, HostError, Observable, ObservableKind,
-    OrphanedFile, TraceEvent, VirtualFileId, VirtualHost,
+    OrphanedFile, TraceEvent, VirtualFile, VirtualFileId, VirtualHost,
 };
 
 struct PendingDisplacement {
@@ -195,7 +195,7 @@ impl VirtualHost {
         let id = displaced.file_id;
         let canonical = self.file_paths_by_id[&id].clone();
         let file = &self.files[&canonical];
-        let target_len = file.content.len() + file.extended_attribute_bytes();
+        let target_len = file.logical_bytes();
         let baseline = file.baseline;
         let prune = file.content.has_shared_chunks();
         let paths = self
@@ -207,9 +207,8 @@ impl VirtualHost {
             self.file_links_by_id.remove(&id);
             self.file_paths_by_id.remove(&id);
             let removed = self.files.remove(&canonical).expect("target data exists");
-            self.memory_budget.release_retained(
-                crate::extended_attributes::attribute_metadata_bytes(&removed.extended_attributes),
-            );
+            self.memory_budget
+                .release_retained(removed.attribute_metadata_bytes());
             drop(removed);
             if self.open_file_counts.contains_key(&id) {
                 self.orphaned_file_content.insert(
@@ -266,7 +265,7 @@ impl VirtualHost {
             let file = &self.files[canonical];
             (
                 id,
-                file.content.len() + file.extended_attribute_bytes(),
+                file.logical_bytes(),
                 file.baseline,
                 file.content.has_shared_chunks(),
             )
@@ -351,11 +350,8 @@ impl VirtualHost {
                     .files
                     .remove(target_canonical.as_ref().expect("target storage path"))
                     .expect("target data exists");
-                self.memory_budget.release_retained(
-                    crate::extended_attributes::attribute_metadata_bytes(
-                        &removed.extended_attributes,
-                    ),
-                );
+                self.memory_budget
+                    .release_retained(removed.attribute_metadata_bytes());
                 if let Some(displaced) = displacement
                     .as_ref()
                     .filter(|item| self.open_file_counts.contains_key(&item.file_id))
@@ -580,9 +576,7 @@ impl VirtualHost {
                 true,
             );
         }
-        let target_len = target_file.map_or(0, |file| {
-            file.content.len() + file.extended_attribute_bytes()
-        });
+        let target_len = target_file.map_or(0, VirtualFile::logical_bytes);
         let source_count = usize::from(!source_file.baseline);
         let target_count = usize::from(target_file.is_some_and(|file| !file.baseline));
         let count = self.retained_file_count - source_count - target_count + 1;
@@ -593,9 +587,9 @@ impl VirtualHost {
         }
         let retained_without_files = self.retained_file_bytes
             - if source_file.baseline { 0 } else { source_len }
-            - target_file.filter(|file| !file.baseline).map_or(0, |file| {
-                file.content.len() + file.extended_attribute_bytes()
-            })
+            - target_file
+                .filter(|file| !file.baseline)
+                .map_or(0, VirtualFile::logical_bytes)
             - destination_link_bytes.unwrap_or_default();
         let Some(total_bytes) = retained_without_files
             .checked_add(source_len)
@@ -680,11 +674,8 @@ impl VirtualHost {
             .as_ref()
             .is_some_and(|file| file.content.has_shared_chunks());
         if let Some(overwritten) = &overwritten {
-            self.memory_budget.release_retained(
-                crate::extended_attributes::attribute_metadata_bytes(
-                    &overwritten.extended_attributes,
-                ),
-            );
+            self.memory_budget
+                .release_retained(overwritten.attribute_metadata_bytes());
         }
         drop(overwritten);
         file.baseline = false;
@@ -847,11 +838,8 @@ impl VirtualHost {
                 .insert(destination.clone(), destination_display.clone());
             if let Some(destination_file) = self.files.get_mut(&destination) {
                 let old_attributes = destination_file.extended_attribute_bytes();
-                self.memory_budget.release_retained(
-                    crate::extended_attributes::attribute_metadata_bytes(
-                        &destination_file.extended_attributes,
-                    ),
-                );
+                self.memory_budget
+                    .release_retained(destination_file.attribute_metadata_bytes());
                 self.volume_used_bytes -= old_attributes;
                 if !destination_file.baseline {
                     self.retained_file_bytes -= old_attributes;
