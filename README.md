@@ -93,6 +93,8 @@ Nested single-command cmd groups containing batch calls resume without growing
 the native call stack. Groups with simple command preludes followed by a
 batch call also use bounded-stack continuations, including conditional calls and
 commands following the call within the group.
+Pipeline-specific cmd batch continuation handling is isolated from other
+batch continuation logic.
 Literal batch calls in supported pipelines also use bounded-stack continuations,
 including calls that receive input from earlier stages or follow simple commands.
 Supported pipelines can also resume after a preceding literal batch call and
