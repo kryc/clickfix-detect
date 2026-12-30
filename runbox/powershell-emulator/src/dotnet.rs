@@ -28,6 +28,71 @@ pub(crate) enum DotNetDispatch {
     Handled(Value),
 }
 
+pub(crate) fn replace_string(
+    text: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let argument = |index| match args.get(index) {
+        Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
+        Some(value) => Cow::Owned(value.as_string()),
+        None => Cow::Borrowed(""),
+    };
+    let from = argument(0);
+    let to = argument(1);
+    let count = text.matches(from.as_ref()).count();
+    let size = from
+        .len()
+        .checked_mul(count)
+        .and_then(|removed| text.len().checked_sub(removed))
+        .and_then(|remaining| {
+            to.len()
+                .checked_mul(count)
+                .and_then(|added| remaining.checked_add(added))
+        });
+    let Some(size) =
+        size.filter(|size| *size <= text.len() || *size <= host.limits().max_artifact_bytes)
+    else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string replacement limit reached",
+        );
+        return Err(PowerShellError::Evaluation(
+            "string replacement limit reached".into(),
+        ));
+    };
+    let reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(size))
+        .transpose();
+    let Ok(_reservation) = reservation else {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string replacement exceeds the accounted memory limit",
+        );
+        return Err(HostError::MemoryLimit.into());
+    };
+    let mut output = String::new();
+    if output.try_reserve_exact(size).is_err() {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string replacement allocation failed",
+        );
+        return Err(HostError::MemoryLimit.into());
+    }
+    for (index, part) in text.split(from.as_ref()).enumerate() {
+        if index > 0 {
+            output.push_str(&to);
+        }
+        output.push_str(part);
+    }
+    Ok(Value::String(output))
+}
+
 fn to_char_array(text: &str, host: &mut dyn Host, depth: usize) -> Result<Value, PowerShellError> {
     let count = text.chars().count();
     let size = count

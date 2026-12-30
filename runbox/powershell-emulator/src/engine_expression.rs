@@ -841,11 +841,7 @@ impl PowerShellEmulator {
         }
         let normalized_method = method.to_ascii_lowercase();
         match (&receiver, normalized_method.as_str()) {
-            (Value::String(value), "replace") => {
-                let from = args.first().map_or_else(String::new, Value::as_string);
-                let to = args.get(1).map_or_else(String::new, Value::as_string);
-                Ok(Value::String(value.replace(&from, &to)))
-            }
+            (Value::String(value), "replace") => dotnet::replace_string(value, args, host, depth),
             (Value::String(value), "tolower" | "tolowerinvariant") => {
                 Ok(Value::String(value.to_ascii_lowercase()))
             }
