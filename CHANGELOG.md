@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve the `string[]` type returned by PowerShell Split.
 - Support PowerShell Trim character sets and arrays.
 - Honor a single-character PowerShell Trim argument.
 - Separate PowerShell .NET string helpers from the main dispatcher.

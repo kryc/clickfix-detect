@@ -194,7 +194,7 @@ pub(crate) fn replace_string(
 
 fn string_array<'a>(
     parts: impl Iterator<Item = &'a str> + Clone,
-    type_name: Option<&str>,
+    type_name: &str,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
@@ -207,7 +207,7 @@ fn string_array<'a>(
             count
                 .checked_mul(std::mem::size_of::<Value>())
                 .and_then(|size| size.checked_add(bytes))
-                .and_then(|size| size.checked_add(type_name.map_or(0, str::len)))
+                .and_then(|size| size.checked_add(type_name.len()))
                 .map(|size| (count, size))
         });
     let reservation = size.and_then(|(count, size)| {
@@ -241,18 +241,14 @@ fn string_array<'a>(
         value.push_str(part);
         values.push(Value::String(value));
     }
-    if let Some(type_name) = type_name {
-        let mut name = String::new();
-        name.try_reserve_exact(type_name.len())
-            .map_err(|_| allocation_error(host))?;
-        name.push_str(type_name);
-        Ok(Value::TypedArray {
-            type_name: name,
-            values,
-        })
-    } else {
-        Ok(Value::Array(values))
-    }
+    let mut name = String::new();
+    name.try_reserve_exact(type_name.len())
+        .map_err(|_| allocation_error(host))?;
+    name.push_str(type_name);
+    Ok(Value::TypedArray {
+        type_name: name,
+        values,
+    })
 }
 
 pub(crate) fn split_string(
@@ -262,13 +258,13 @@ pub(crate) fn split_string(
     depth: usize,
 ) -> Result<Value, PowerShellError> {
     let Some(value) = args.first() else {
-        return string_array(text.split(char::is_whitespace), None, host, depth);
+        return string_array(text.split(char::is_whitespace), "string[]", host, depth);
     };
     let separator = match value {
         Value::String(text) => Cow::Borrowed(text.as_str()),
         value => Cow::Owned(value.as_string()),
     };
-    string_array(text.split(separator.as_ref()), None, host, depth)
+    string_array(text.split(separator.as_ref()), "string[]", host, depth)
 }
 
 pub(super) fn to_char_array(
@@ -279,7 +275,7 @@ pub(super) fn to_char_array(
     string_array(
         text.char_indices()
             .map(|(index, character)| &text[index..index + character.len_utf8()]),
-        Some("char[]"),
+        "char[]",
         host,
         depth,
     )

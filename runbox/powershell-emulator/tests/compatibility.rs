@@ -2983,6 +2983,25 @@ fn string_case_and_trim_respect_accounted_memory() {
 }
 
 #[test]
+fn dotnet_split_preserves_string_array_type() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    for expression in [
+        "'a b'.Split() -is [string[]]",
+        "'a,b'.Split(',') -is [string[]]",
+        "'a,b'.Split(',') -is [object[]]",
+    ] {
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::Bool(true)),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn dotnet_split_without_arguments_uses_whitespace() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let result = PowerShellEmulator::new()
@@ -2990,26 +3009,28 @@ fn dotnet_split_without_arguments_uses_whitespace() {
         .unwrap();
     assert_eq!(
         result.last_value,
-        Some(powershell_emulator::Value::Array(
-            ["", "a", "", "b", ""]
+        Some(powershell_emulator::Value::TypedArray {
+            type_name: "string[]".into(),
+            values: ["", "a", "", "b", ""]
                 .into_iter()
                 .map(|part| powershell_emulator::Value::String(part.into()))
-                .collect()
-        ))
+                .collect(),
+        })
     );
     let result = PowerShellEmulator::new()
         .emulate("'a\tb'.Split()", &mut host, 0)
         .unwrap();
     assert_eq!(
         result.last_value,
-        Some(powershell_emulator::Value::Array(
-            ["a", "b"]
+        Some(powershell_emulator::Value::TypedArray {
+            type_name: "string[]".into(),
+            values: ["a", "b"]
                 .into_iter()
                 .map(|part| powershell_emulator::Value::String(part.into()))
-                .collect()
-        ))
+                .collect(),
+        })
     );
-    let required = 5 * std::mem::size_of::<powershell_emulator::Value>() + 2;
+    let required = 5 * std::mem::size_of::<powershell_emulator::Value>() + 2 + "string[]".len();
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(required - 1),
         ..AnalysisLimits::default()
@@ -3023,7 +3044,8 @@ fn dotnet_split_without_arguments_uses_whitespace() {
 
 #[test]
 fn string_split_respects_accounted_memory() {
-    let required = 3 * std::mem::size_of::<powershell_emulator::Value>() + "aé".len();
+    let required =
+        3 * std::mem::size_of::<powershell_emulator::Value>() + "aé".len() + "string[]".len();
     for (limit, succeeds) in [(required - 1, false), (required, true)] {
         let mut host = VirtualHost::new(AnalysisLimits {
             max_accounted_memory_bytes: Some(limit),
@@ -3033,11 +3055,14 @@ fn string_split_respects_accounted_memory() {
         if succeeds {
             assert_eq!(
                 result.unwrap().last_value,
-                Some(powershell_emulator::Value::Array(vec![
-                    powershell_emulator::Value::String("a".into()),
-                    powershell_emulator::Value::String(String::new()),
-                    powershell_emulator::Value::String("é".into()),
-                ]))
+                Some(powershell_emulator::Value::TypedArray {
+                    type_name: "string[]".into(),
+                    values: vec![
+                        powershell_emulator::Value::String("a".into()),
+                        powershell_emulator::Value::String(String::new()),
+                        powershell_emulator::Value::String("é".into()),
+                    ],
+                })
             );
         } else {
             assert!(matches!(
