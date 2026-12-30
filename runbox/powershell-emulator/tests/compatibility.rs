@@ -14,6 +14,18 @@ fn emulate(script: &str) -> (Vec<String>, VirtualHost) {
 }
 
 #[test]
+fn dotnet_string_insert_and_remove_handle_unicode_indices() {
+    let (stdout, _) = emulate(
+        "Write-Output ('café'.Insert(4, '!')); \
+         Write-Output ('éa'.Remove(0, 1)); \
+         Write-Output ('a🦀b'.Insert(3, 'X')); \
+         Write-Output ('a🦀b'.Remove(1, 2)); \
+         Write-Output ('🦀'.Remove(0, 1))",
+    );
+    assert_eq!(stdout, ["café!", "a", "a🦀Xb", "ab", "\u{fffd}"]);
+}
+
+#[test]
 fn native_command_stdin_tracks_deferred_and_pipeline_inputs() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

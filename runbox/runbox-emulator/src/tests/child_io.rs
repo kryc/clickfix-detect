@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn powershell_string_edits_handle_unicode_in_both_execution_modes() {
+    let script = "Write-Output ('a🦀b'.Remove(1, 2))";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::default();
+        let intent = ProcessIntent {
+            program: "powershell.exe".into(),
+            args: vec!["-Command".into(), script.into()],
+            command_line: "powershell unicode string test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"ab\n");
+    }
+}
+
+#[test]
 fn bash_hard_links_share_content_through_direct_and_scheduled_dispatch() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

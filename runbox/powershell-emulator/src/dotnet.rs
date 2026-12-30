@@ -635,26 +635,26 @@ impl PowerShellEmulator {
             ),
             (Value::String(value), "insert") => {
                 let index = args.first().and_then(Value::as_i64).unwrap_or_default();
+                let mut output = value.encode_utf16().collect::<Vec<_>>();
                 let index = usize::try_from(index.max(0))
                     .unwrap_or_default()
-                    .min(value.len());
+                    .min(output.len());
                 let insertion = args.get(1).map_or_else(String::new, Value::as_string);
-                let mut output = value.clone();
-                output.insert_str(index, &insertion);
-                Value::String(output)
+                output.splice(index..index, insertion.encode_utf16());
+                Value::String(String::from_utf16_lossy(&output))
             }
             (Value::String(value), "remove") => {
                 let start = args.first().and_then(Value::as_i64).unwrap_or_default();
+                let mut output = value.encode_utf16().collect::<Vec<_>>();
                 let start = usize::try_from(start.max(0))
                     .unwrap_or_default()
-                    .min(value.len());
+                    .min(output.len());
                 let count = args.get(1).and_then(Value::as_i64).unwrap_or(i64::MAX);
                 let end = start
                     .saturating_add(usize::try_from(count.max(0)).unwrap_or(usize::MAX))
-                    .min(value.len());
-                let mut output = value.clone();
-                output.replace_range(start..end, "");
-                Value::String(output)
+                    .min(output.len());
+                output.drain(start..end);
+                Value::String(String::from_utf16_lossy(&output))
             }
             (Value::String(value), "padleft" | "padright") => {
                 let width = args.first().and_then(Value::as_i64).unwrap_or_default();
