@@ -2302,6 +2302,36 @@ fn output_process_substitution_consumes_virtual_output() {
 }
 
 #[test]
+fn output_process_substitution_propagates_read_limits() {
+    for (limit, succeeds) in [(3, false), (4, true)] {
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let result = BashEmulator::new().emulate(
+            "echo abc > >(cat > /tmp/output); echo after",
+            &mut host,
+            0,
+        );
+        if succeeds {
+            assert_eq!(result.unwrap().stdout, ["after"]);
+            assert_eq!(host.virtual_file("/tmp/output"), Some(b"abc\n".as_slice()));
+            assert_eq!(host.snapshot().limits_reached, 0);
+        } else {
+            assert!(matches!(
+                result,
+                Err(bash_emulator::BashError::Host(
+                    emulator_core::HostError::MemoryLimit
+                ))
+            ));
+            assert!(host.virtual_file("/tmp/output").is_none());
+            assert_eq!(host.snapshot().limits_reached, 1);
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn gzip_expansion_uses_shared_memory_budget() {
     let data = vec![b'a'; 9_000];
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());

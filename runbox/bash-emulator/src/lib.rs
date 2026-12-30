@@ -905,9 +905,13 @@ impl BashEmulator {
     ) -> Result<(), BashError> {
         let substitutions = std::mem::take(&mut self.runtime.output_process_substitutions);
         for (path, command) in substitutions {
-            let bytes = host
-                .read_file(&path, Engine::Bash, depth)
-                .unwrap_or_default();
+            let bytes = match host.try_read_file(&path, Engine::Bash, depth) {
+                Ok(bytes) => bytes.unwrap_or_default(),
+                Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => {
+                    Vec::new()
+                }
+                Err(error) => return Err(error.into()),
+            };
             let mut nested = self.clone();
             nested.stdin = Some(InputStream::new(bytes));
             nested.pipe_causes = vec![CausalEntity::VirtualFile { path }];

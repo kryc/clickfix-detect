@@ -4821,6 +4821,48 @@ fn bash_script_from_stdin_respects_memory_budget() {
 }
 
 #[test]
+fn bash_process_substitution_read_limit_propagates_through_dispatch() {
+    let script = "echo abc > >(cat > /tmp/output)";
+    for scheduled in [false, true] {
+        for spare in [3, 4] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_accounted_memory_bytes: Some(script.len() + spare),
+                ..AnalysisLimits::default()
+            });
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .map(|slice| slice.unwrap().result.unwrap())
+                    .map_err(|error| {
+                        matches!(
+                            error,
+                            RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                        )
+                    })
+            } else {
+                runbox
+                    .process_request(intent)
+                    .map(|result| result.unwrap())
+                    .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+            };
+            if spare == 3 {
+                assert!(result.unwrap_err());
+                assert!(runbox.host().virtual_file("/tmp/output").is_none());
+            } else {
+                assert_eq!(result.unwrap().exit_code, 0);
+                assert_eq!(
+                    runbox.host().virtual_file("/tmp/output"),
+                    Some(b"abc\n".as_slice())
+                );
+            }
+            assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn bash_command_and_stdin_share_memory_budget() {
     let script = "echo first; echo second";
     let input = b"input";
