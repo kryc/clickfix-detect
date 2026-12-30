@@ -1577,6 +1577,25 @@ fn substring_preserves_individual_utf16_surrogate_units() {
 }
 
 #[test]
+fn string_search_distinguishes_isolated_surrogate_code_units() {
+    let (stdout, _) = emulate(
+        "$high = '🦀'.Substring(0, 1); $low = '🦀'.Substring(1, 1); \
+         $high.Contains($low); $high.Contains($high); \
+         $high.StartsWith($low); $high.EndsWith($high); \
+         '🦀'.Contains($high); '🦀'.StartsWith($high); '🦀'.EndsWith($low); \
+         '�'.Contains($high); $high.Contains('�'); \
+         $high.Contains(''); $high.StartsWith(''); $high.EndsWith('')",
+    );
+    assert_eq!(
+        stdout,
+        [
+            "False", "True", "False", "True", "True", "True", "True", "False", "False", "True",
+            "True", "True"
+        ]
+    );
+}
+
+#[test]
 fn isolated_surrogate_strings_keep_existing_string_operations() {
     let (stdout, host) = emulate(
         "$h = '🦀'.Substring(0, 1); \

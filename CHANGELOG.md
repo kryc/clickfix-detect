@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve UTF-16 code units in PowerShell string searches.
+
 - Account Windows junction metadata against the soft memory budget.
 
 - Model Windows file symbolic-link types and Cmd's default `mklink` form.

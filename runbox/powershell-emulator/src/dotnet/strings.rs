@@ -54,7 +54,9 @@ pub(super) fn eval_instance_string_call(
             require_string_arity(args, 0, host, depth)?;
             to_char_array(value, host, depth)?
         }
-        "contains" | "startswith" | "endswith" => compare_string(value, method, args, host, depth)?,
+        "contains" | "startswith" | "endswith" => {
+            compare_string(receiver, method, args, host, depth)?
+        }
         "trimstart" | "trimend" => trim_string(value, args, method, host, depth)?,
         "insert" => insert_string(value, args, host, depth)?,
         "remove" => {
@@ -234,6 +236,10 @@ fn eval_utf16_string_call(
             require_string_arity(args, 0, host, depth)?;
             utf16_char_array(units, host, depth)?
         }
+        "contains" | "startswith" | "endswith" => {
+            require_string_arity(args, 1, host, depth)?;
+            compare_utf16_search(units, method, &args[0], host, depth)?
+        }
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -301,19 +307,211 @@ fn utf16_char_array(
 }
 
 fn compare_string(
-    value: &str,
+    value: &Value,
     method: &str,
     args: &[Value],
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
     require_string_arity(args, 1, host, depth)?;
+    if matches!(value, Value::Utf16String(_))
+        || matches!(args[0], Value::Utf16String(_) | Value::Char(_))
+    {
+        let (haystack, _haystack_reservation) = comparison_units(value, host, depth)?;
+        return compare_utf16_search(&haystack, method, &args[0], host, depth);
+    }
+    let Value::String(value) = value else {
+        unreachable!("string receiver")
+    };
     let needle = args[0].as_string();
     Ok(Value::Bool(match method {
         "contains" => value.contains(&needle),
         "startswith" => value.starts_with(&needle),
         _ => value.ends_with(&needle),
     }))
+}
+
+fn compare_utf16_search(
+    haystack: &[u16],
+    method: &str,
+    needle: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let (needle, _reservation) = comparison_units(needle, host, depth)?;
+    Ok(Value::Bool(match method {
+        "contains" => contains_utf16(haystack, &needle, host, depth)?,
+        "startswith" => haystack.starts_with(&needle),
+        _ => haystack.ends_with(&needle),
+    }))
+}
+
+fn contains_utf16(
+    haystack: &[u16],
+    needle: &[u16],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<bool, PowerShellError> {
+    if needle.is_empty() {
+        return Ok(true);
+    }
+    if needle.len() > haystack.len() {
+        return Ok(false);
+    }
+    if needle.len() == 1 {
+        return Ok(haystack.contains(&needle[0]));
+    }
+    let error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string comparison memory limit reached",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let bytes = needle
+        .len()
+        .checked_mul(std::mem::size_of::<usize>())
+        .ok_or_else(|| error(host))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes))
+        .transpose()
+        .map_err(|_| error(host))?;
+    let mut prefix = Vec::new();
+    prefix
+        .try_reserve_exact(needle.len())
+        .map_err(|_| error(host))?;
+    if let Some(reservation) = &mut reservation {
+        let extra = (prefix.capacity() - needle.len())
+            .checked_mul(std::mem::size_of::<usize>())
+            .ok_or_else(|| error(host))?;
+        reservation.grow(extra).map_err(|_| error(host))?;
+    }
+    prefix.resize(needle.len(), 0);
+    let mut matched = 0;
+    for index in 1..needle.len() {
+        while matched > 0 && needle[index] != needle[matched] {
+            matched = prefix[matched - 1];
+        }
+        if needle[index] == needle[matched] {
+            matched += 1;
+        }
+        prefix[index] = matched;
+    }
+    matched = 0;
+    for &unit in haystack {
+        while matched > 0 && unit != needle[matched] {
+            matched = prefix[matched - 1];
+        }
+        if unit == needle[matched] {
+            matched += 1;
+            if matched == needle.len() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn comparison_units<'a>(
+    value: &'a Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<
+    (
+        Cow<'a, [u16]>,
+        Option<emulator_core::memory::MemoryReservation>,
+    ),
+    PowerShellError,
+> {
+    match value {
+        Value::Utf16String(units) => return Ok((Cow::Borrowed(units), None)),
+        Value::Char(unit) => return Ok((Cow::Borrowed(std::slice::from_ref(unit)), None)),
+        _ => {}
+    }
+    let text = match value {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        _ => Cow::Owned(value.as_string()),
+    };
+    let count = text.encode_utf16().count();
+    let error = |host: &mut dyn Host| {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "string comparison memory limit reached",
+        );
+        PowerShellError::Host(HostError::MemoryLimit)
+    };
+    let bytes = count
+        .checked_mul(std::mem::size_of::<u16>())
+        .ok_or_else(|| error(host))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(bytes))
+        .transpose()
+        .map_err(|_| error(host))?;
+    let mut units = Vec::new();
+    units.try_reserve_exact(count).map_err(|_| error(host))?;
+    if let Some(reservation) = &mut reservation {
+        let extra = (units.capacity() - count)
+            .checked_mul(std::mem::size_of::<u16>())
+            .ok_or_else(|| error(host))?;
+        reservation.grow(extra).map_err(|_| error(host))?;
+    }
+    units.extend(text.encode_utf16());
+    Ok((Cow::Owned(units), reservation))
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    use super::*;
+    use emulator_core::{AnalysisLimits, VirtualHost};
+
+    #[test]
+    fn utf16_search_handles_overlap_and_accounts_the_search_table() {
+        let haystack = [0xd800, 97, 0xd800, 97, 0xd800, 98];
+        let needle = Value::Utf16String(vec![0xd800, 97, 0xd800, 98]);
+        let required = 4 * std::mem::size_of::<usize>();
+        for (limit, succeeds) in [(required - 1, false), (required, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = compare_utf16_search(&haystack, "contains", &needle, &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::Bool(true))));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+
+    #[test]
+    fn utf16_search_accounts_string_conversion() {
+        let value = Value::String("🦀".into());
+        let args = [Value::Char(0xd83e)];
+        for (limit, succeeds) in [(3, false), (4, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = compare_string(&value, "contains", &args, &mut host, 0);
+            if succeeds {
+                assert!(matches!(result, Ok(Value::Bool(true))));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(PowerShellError::Host(HostError::MemoryLimit))
+                ));
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
 }
 
 pub(crate) fn require_string_arity(
