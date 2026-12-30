@@ -99,8 +99,8 @@ pub(super) fn call_text_file(
             if mode != TextFileMode::Read {
                 return Err(ScriptError::Runtime("text stream is not readable".into()));
             }
-            if let Some(lease) = read_lease {
-                let (value, next) = read_leased_text_file(
+            let (value, next) = if let Some(lease) = read_lease {
+                read_leased_text_file(
                     lease,
                     position,
                     member,
@@ -109,48 +109,17 @@ pub(super) fn call_text_file(
                     runtime.engine(),
                     depth,
                     path,
-                )?;
-                if let Some(ComObject::TextFile { position, .. }) = runtime.com_objects.get_mut(id)
-                {
-                    *position = next;
-                }
-                return Ok(value);
-            }
-            let (bytes, _input_reservation) =
-                read_legacy_text_file(host, path, runtime.engine(), depth)?;
-            let start = position.min(bytes.len());
-            let (end, next) = if matches!(member, "readline" | "skipline") {
-                let end = bytes[start..]
-                    .iter()
-                    .position(|byte| matches!(byte, b'\r' | b'\n'))
-                    .map_or(bytes.len(), |offset| start + offset);
-                let mut next = end;
-                if bytes.get(next) == Some(&b'\r') {
-                    next += 1;
-                }
-                if bytes.get(next) == Some(&b'\n') {
-                    next += 1;
-                }
-                (end, next)
-            } else if member == "read" {
-                let count = argument(arguments, 0).number();
-                if !count.is_finite() || count < 0.0 {
-                    return Err(ScriptError::Runtime("invalid text read length".into()));
-                }
-                let end = start + utf8_prefix_bytes(&bytes[start..], count as usize);
-                (end, end)
+                )?
             } else {
-                (bytes.len(), bytes.len())
-            };
-            let (value, _output_reservation) = if member == "skipline" {
-                (Value::Undefined, None)
-            } else {
-                let (text, reservation) = emulator_core::memory::decode_utf8_lossy_reserved(
-                    &bytes[start..end],
-                    host.memory_budget(),
-                )
-                .map_err(|_| text_stream_memory_error(host, runtime.engine(), depth))?;
-                (Value::String(text), reservation)
+                read_unleased_text_file(
+                    path,
+                    position,
+                    member,
+                    arguments,
+                    host,
+                    runtime.engine(),
+                    depth,
+                )?
             };
             if let Some(ComObject::TextFile { position, .. }) = runtime.com_objects.get_mut(id) {
                 *position = next;
@@ -189,6 +158,53 @@ pub(super) fn call_text_file(
         }
         _ => Ok(Value::Undefined),
     }
+}
+
+fn read_unleased_text_file(
+    path: &str,
+    position: usize,
+    member: &str,
+    arguments: &[Value],
+    host: &mut dyn Host,
+    engine: emulator_core::Engine,
+    depth: usize,
+) -> Result<(Value, usize), ScriptError> {
+    let (bytes, _input_reservation) = read_legacy_text_file(host, path, engine, depth)?;
+    let start = position.min(bytes.len());
+    let (end, next) = if matches!(member, "readline" | "skipline") {
+        let end = bytes[start..]
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(bytes.len(), |offset| start + offset);
+        let mut next = end;
+        if bytes.get(next) == Some(&b'\r') {
+            next += 1;
+        }
+        if bytes.get(next) == Some(&b'\n') {
+            next += 1;
+        }
+        (end, next)
+    } else if member == "read" {
+        let count = argument(arguments, 0).number();
+        if !count.is_finite() || count < 0.0 {
+            return Err(ScriptError::Runtime("invalid text read length".into()));
+        }
+        let end = start + utf8_prefix_bytes(&bytes[start..], count as usize);
+        (end, end)
+    } else {
+        (bytes.len(), bytes.len())
+    };
+    let (value, _output_reservation) = if member == "skipline" {
+        (Value::Undefined, None)
+    } else {
+        let (text, reservation) = emulator_core::memory::decode_utf8_lossy_reserved(
+            &bytes[start..end],
+            host.memory_budget(),
+        )
+        .map_err(|_| text_stream_memory_error(host, engine, depth))?;
+        (Value::String(text), reservation)
+    };
+    Ok((value, next))
 }
 
 #[allow(clippy::too_many_arguments)]

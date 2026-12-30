@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Separate Windows Script unleased text reads from stream dispatch.
+
 - Avoid unnecessary legacy-host reads after appending Windows Script text.
 
 - Separate Windows Script text-stream handling from COM dispatch.
