@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Reject PowerShell directory moves that would overwrite an existing destination tree.
+
 - Preserve Cmd trace output when a loop-dependent redirected input file is missing.
 
 - Resume simple Cmd `FOR` calls with loop-dependent input redirection without native recursion.

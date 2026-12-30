@@ -233,6 +233,19 @@ impl PowerShellEmulator {
                 "cannot move a directory into itself".into(),
             ));
         }
+        if move_item
+            && (self.filesystem_directory_exists(&destination_root, host, depth)
+                || host.virtual_file_size(&destination_root).is_some()
+                || host.is_symbolic_link(&destination_root))
+        {
+            self.file_operation_error(
+                format!("Move-Item: destination already exists: {destination_root}"),
+                arguments,
+                host,
+                depth,
+            )?;
+            return Ok(Some(Value::Null));
+        }
         let limit = virtual_traversal_limit(host);
         let mut files_incomplete = all_files.len() > limit;
         if files_incomplete {

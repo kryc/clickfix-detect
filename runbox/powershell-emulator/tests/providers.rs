@@ -208,6 +208,72 @@ fn move_item_preserves_directory_alternate_streams() {
 }
 
 #[test]
+fn move_item_directory_collision_preserves_both_trees() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
+    host.add_virtual_file(r"C:\dest\tree\file", b"destination")
+        .unwrap();
+    host.set_alternate_stream(
+        r"C:\dest\tree",
+        "existing",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let result = run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"try { Move-Item 'C:\tree' 'C:\dest' -Recurse -ErrorAction Stop } catch { 'caught' }",
+    );
+    assert_eq!(result, Some(Value::String("caught".into())));
+    assert_eq!(host.virtual_file(r"C:\tree\file"), Some(&b"source"[..]));
+    assert_eq!(
+        host.virtual_file(r"C:\dest\tree\file"),
+        Some(&b"destination"[..])
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\dest\tree", "existing")
+            .unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
+fn move_item_directory_rejects_file_and_dangling_link_destinations() {
+    for link in [false, true] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
+        if link {
+            assert!(host
+                .create_symbolic_link(r"C:\missing", r"C:\destination")
+                .unwrap());
+        } else {
+            host.add_virtual_file(r"C:\destination", b"destination")
+                .unwrap();
+        }
+        let result = run(
+            &mut PowerShellEmulator::new(),
+            &mut host,
+            r"try { Move-Item 'C:\tree' 'C:\destination' -Recurse -ErrorAction Stop } catch { 'caught' }",
+        );
+        assert_eq!(result, Some(Value::String("caught".into())));
+        assert_eq!(host.virtual_file(r"C:\tree\file"), Some(&b"source"[..]));
+        if link {
+            assert_eq!(
+                host.symbolic_link_target(r"C:\destination"),
+                Some(r"C:\missing")
+            );
+        } else {
+            assert_eq!(
+                host.virtual_file(r"C:\destination"),
+                Some(&b"destination"[..])
+            );
+        }
+    }
+}
+
+#[test]
 fn move_item_stream_capacity_failure_retains_source_directory() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_total_virtual_file_bytes: 3,

@@ -83,7 +83,8 @@ removed. Like the local PowerShell provider, directory copying creates new
 directories without copying their named streams. Modeled .NET `File.Copy` uses
 the same file stream-copy behavior. PowerShell directory moves and renames stage
 directory streams before removing their source; this is not atomic and needs
-temporary capacity, unlike a same-volume native directory rename. Nested
+temporary capacity, unlike a same-volume native directory rename. Directory moves
+reject an existing destination entry rather than merging or replacing it. Nested
 symbolic links move as links without traversing their targets. Windows
 `Host` file reads, writes
 and size lookups route named and default data-stream paths; Cmd `type` and
