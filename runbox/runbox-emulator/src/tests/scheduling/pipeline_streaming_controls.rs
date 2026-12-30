@@ -1,6 +1,70 @@
 use super::*;
 
 #[test]
+fn streamed_control_producers_match_synchronous_results() {
+    for (script, stdin) in [
+        (
+            "{ x=A; printf \"$x\"; x=B; printf \"$x\"; } | cat",
+            &b""[..],
+        ),
+        ("for x in A B; do printf \"$x\"; done | cat", &b""[..]),
+        (
+            "for x in A B; do printf \"$x\"; break; done | cat",
+            &b""[..],
+        ),
+        (
+            "for ((i=0; i<3; i++)); do printf \"$i\"; done | cat",
+            &b""[..],
+        ),
+        ("while read x; do printf \"$x\"; done | cat", &b"A\nB\n"[..]),
+        (
+            "if false; then printf wrong; else printf ok; fi | cat",
+            &b""[..],
+        ),
+        (
+            "case A in A) printf ok;; *) printf wrong;; esac | cat",
+            &b""[..],
+        ),
+        ("{ cat; printf Z; } < /tmp/input | cat", &b"unused"[..]),
+        (
+            "{ printf A; cat /tmp/missing; } 2> /tmp/errors | cat",
+            &b""[..],
+        ),
+    ] {
+        let run = |scheduled| {
+            let mut runbox = Runbox::new_linux(AnalysisLimits {
+                max_pipe_buffer_bytes: 1,
+                ..AnalysisLimits::default()
+            });
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/input", b"a\0bc")
+                .unwrap();
+            let mut intent = scheduled_bash(script);
+            intent.stdin = stdin.to_vec();
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            (
+                result,
+                runbox
+                    .host()
+                    .virtual_file("/tmp/errors")
+                    .map(<[u8]>::to_vec),
+            )
+        };
+        assert_eq!(run(true), run(false), "{script}");
+    }
+}
+
+#[test]
 fn for_loop_pipeline_producers_stream_before_completion() {
     for (script, expected) in [
         (
