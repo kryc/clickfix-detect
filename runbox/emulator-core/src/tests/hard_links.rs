@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn directory_move_preserves_hard_links_inside_and_outside_the_tree() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/tree").unwrap();
+    host.add_virtual_file("/tmp/outside", b"first").unwrap();
+    assert!(host
+        .create_hard_link("/tmp/outside", "/tmp/tree/a")
+        .unwrap());
+    assert!(host
+        .create_hard_link("/tmp/outside", "/tmp/tree/b")
+        .unwrap());
+    host.add_virtual_file("/tmp/tree/c", b"second").unwrap();
+    assert!(host.create_hard_link("/tmp/tree/c", "/tmp/other").unwrap());
+    assert!(host
+        .move_directory("/tmp/tree", "/tmp/moved", Engine::Runbox, 0)
+        .unwrap());
+    host.write_file("/tmp/moved/a", b"!", true, Engine::Runbox, 0)
+        .unwrap();
+    host.write_file("/tmp/other", b"?", true, Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(host.virtual_file("/tmp/outside"), Some(&b"first!"[..]));
+    assert_eq!(host.virtual_file("/tmp/moved/b"), Some(&b"first!"[..]));
+    assert_eq!(host.virtual_file("/tmp/moved/c"), Some(&b"second?"[..]));
+    assert_eq!(host.virtual_file("/tmp/other"), Some(&b"second?"[..]));
+    assert!(!host.directory_exists("/tmp/tree"));
+}
+
+#[test]
 fn windows_hard_links_share_identity_metadata_and_storage_accounting() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_virtual_files: 1,

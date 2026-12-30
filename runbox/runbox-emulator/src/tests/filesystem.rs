@@ -1656,13 +1656,17 @@ fn powershell_renames_directories_through_dispatch() {
 #[test]
 fn powershell_moves_streamed_directory_tree_at_full_capacity() {
     let mut runbox = Runbox::new(AnalysisLimits {
-        max_virtual_volume_bytes: 6,
-        max_total_virtual_file_bytes: 6,
+        max_virtual_volume_bytes: 10,
+        max_total_virtual_file_bytes: 10,
         ..AnalysisLimits::default()
     });
     runbox
         .host_mut()
         .add_virtual_directory(r"C:\source\nested")
+        .unwrap();
+    runbox
+        .host_mut()
+        .add_virtual_file(r"C:\source\nested\file", b"data")
         .unwrap();
     runbox
         .host_mut()
@@ -1678,6 +1682,10 @@ fn powershell_moves_streamed_directory_tree_at_full_capacity() {
         ))
         .unwrap();
     assert!(!runbox.host().directory_exists(r"C:\source"));
+    assert_eq!(
+        runbox.host().virtual_file(r"C:\destination\nested\file"),
+        Some(&b"data"[..])
+    );
     assert_eq!(
         runbox
             .host_mut()

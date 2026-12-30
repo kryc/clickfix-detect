@@ -234,6 +234,19 @@ fn move_item_moves_directory_without_recurse_switch() {
         host.read_alternate_stream(r"C:\moved", "name").unwrap(),
         Some(b"stream".to_vec())
     );
+    let snapshot = host.snapshot();
+    assert!(snapshot.observables.iter().any(|observable| {
+        observable.kind == emulator_core::ObservableKind::FilePath
+            && observable.value == r"c:\moved\nested\file"
+            && observable.source.contains("directory move")
+    }));
+    assert!(!snapshot.trace.iter().any(|event| {
+        event.kind == EventKind::FileWrite
+            && event
+                .data
+                .get("path")
+                .is_some_and(|path| path == r"c:\moved\nested\file")
+    }));
 }
 
 #[test]
@@ -391,6 +404,48 @@ fn move_item_empty_directory_tree_at_full_capacity_preserves_streams() {
 }
 
 #[test]
+fn move_item_file_tree_at_full_capacity_preserves_file_identity_and_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 14,
+        max_total_virtual_file_bytes: 14,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\tree\nested\file", b"contents")
+        .unwrap();
+    assert!(host
+        .create_hard_link(r"C:\tree\nested\file", r"C:\alias")
+        .unwrap());
+    let reader = host
+        .open_virtual_file_read(r"C:\tree\nested\file")
+        .unwrap()
+        .unwrap();
+    host.set_alternate_stream(
+        r"C:\tree",
+        "name",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new().emulate(r"Move-Item 'C:\tree' 'C:\moved'", &mut host, 0);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!host.directory_exists(r"C:\tree"));
+    assert_eq!(
+        host.virtual_file(r"C:\moved\nested\file"),
+        Some(&b"contents"[..])
+    );
+    assert_eq!(
+        host.read_virtual_file_handle(reader, 100).unwrap(),
+        Some(b"contents".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\alias"), Some(&b"contents"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\moved", "name").unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
 fn move_item_updates_cached_nested_directory_paths() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let mut emulator = PowerShellEmulator::new();
@@ -419,10 +474,13 @@ fn move_item_updates_cached_nested_directory_paths() {
 #[test]
 fn move_item_stream_capacity_failure_retains_source_directory() {
     let mut host = VirtualHost::new(AnalysisLimits {
-        max_total_virtual_file_bytes: 4,
+        max_total_virtual_file_bytes: 14,
         ..AnalysisLimits::default()
     });
     host.add_virtual_file(r"C:\tree\file", b"x").unwrap();
+    assert!(host
+        .create_symbolic_link(r"C:\missing", r"C:\tree\link")
+        .unwrap());
     host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
         .unwrap();
     let result =
@@ -541,11 +599,30 @@ fn rename_item_updates_directory_case_without_moving_contents() {
 fn host_rejects_unimplemented_distinct_directory_moves_without_mutation() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
+    assert!(host
+        .create_symbolic_link(r"C:\missing", r"C:\tree\link")
+        .unwrap());
     assert!(matches!(
         host.move_directory(r"C:\tree", r"C:\other", emulator_core::Engine::Runbox, 0),
         Err(emulator_core::HostError::UnsupportedOperation)
     ));
     assert_eq!(host.virtual_file(r"C:\tree\file"), Some(&b"source"[..]));
+    assert!(!host.directory_exists(r"C:\other"));
+}
+
+#[test]
+fn host_keeps_inspectable_directory_files_on_existing_fallback() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\script.ps1", b"Write-Output ok")
+        .unwrap();
+    assert!(matches!(
+        host.move_directory(r"C:\tree", r"C:\other", emulator_core::Engine::Runbox, 0),
+        Err(emulator_core::HostError::UnsupportedOperation)
+    ));
+    assert_eq!(
+        host.virtual_file(r"C:\tree\script.ps1"),
+        Some(&b"Write-Output ok"[..])
+    );
     assert!(!host.directory_exists(r"C:\other"));
 }
 

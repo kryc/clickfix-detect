@@ -82,11 +82,13 @@ partially copied destination, and new streams must fit before stale streams are
 removed. Like the local PowerShell provider, directory copying creates new
 directories without copying their named streams. Modeled .NET `File.Copy` uses
 the same file stream-copy behavior. PowerShell directory moves and renames stage
-directory streams before removing their source for trees containing files or
-links; this is not atomic and needs temporary capacity, unlike a same-volume
-native directory rename. Directory-only trees move without copying streams,
-and case-only Windows directory renames update spelling in place.
-`Host::move_directory` currently supports these cases and same-entry moves only.
+directory streams before removing their source for trees containing symbolic
+links, baseline or inspectable files, or inaccessible POSIX directories; this is
+not atomic and needs temporary capacity. Other supported trees move without
+copying contents, preserving hard links, open handles and associated data.
+Native tree moves record destination paths without reporting file-content writes.
+Case-only Windows directory renames update spelling in place.
+`Host::move_directory` returns an unsupported-operation error for other shapes.
 Its default implementation reports evidence exhaustion before unsupported operations.
 Directory moves
 include their contents without requiring `-Recurse` and reject an existing

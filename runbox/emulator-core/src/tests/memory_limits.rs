@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn directory_file_move_staging_failure_preserves_entire_tree() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(1024),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\source\file", b"data").unwrap();
+    let held = host.memory_budget().unwrap().reserve(824).unwrap();
+    assert!(matches!(
+        host.move_directory(r"C:\source", r"C:\destination", Engine::Runbox, 0),
+        Err(HostError::MemoryLimit)
+    ));
+    assert_eq!(host.virtual_file(r"C:\source\file"), Some(&b"data"[..]));
+    assert!(!host.directory_exists(r"C:\destination"));
+    drop(held);
+    assert!(host
+        .move_directory(r"C:\source", r"C:\destination", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file(r"C:\destination\file"),
+        Some(&b"data"[..])
+    );
+}
+
+#[test]
 fn empty_directory_move_respects_memory_limit_without_mutation() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),
