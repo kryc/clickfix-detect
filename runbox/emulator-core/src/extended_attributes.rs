@@ -3,6 +3,20 @@ use crate::{
     VirtualExtendedAttributeSnapshot, VirtualHost,
 };
 
+/// Attribute names and their shared-memory reservation.
+#[derive(Debug)]
+pub struct AccountedAttributeNames {
+    names: Vec<String>,
+    _reservation: crate::memory::MemoryReservation,
+}
+
+impl AccountedAttributeNames {
+    #[must_use]
+    pub fn as_slice(&self) -> &[String] {
+        &self.names
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct StoredAttribute {
     artifact_id: usize,
@@ -20,7 +34,74 @@ impl StoredAttribute {
 }
 
 impl VirtualHost {
+    /// Lists extended attribute names while accounting for the returned allocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access, path, analysis-limit, or memory-limit error.
+    pub fn list_extended_attributes_accounted(
+        &mut self,
+        path: &str,
+        depth: usize,
+    ) -> Result<Option<AccountedAttributeNames>, HostError> {
+        self.check_analysis_limit()?;
+        self.check_path_search(path)?;
+        let key = self.normalize_path(path);
+        self.check_extended_attribute_access(&key, false)?;
+        let attributes = self
+            .file_at(&key)
+            .map(|file| &file.extended_attributes)
+            .or_else(|| {
+                self.directories
+                    .get(&key)
+                    .map(|directory| &directory.extended_attributes)
+            });
+        let Some(attributes) = attributes else {
+            return Ok(None);
+        };
+        let allocated = attributes
+            .len()
+            .checked_mul(std::mem::size_of::<String>())
+            .and_then(|bytes| {
+                attributes
+                    .keys()
+                    .try_fold(bytes, |total, name| total.checked_add(name.len()))
+            });
+        let result = (|| {
+            let reservation = self
+                .memory_budget
+                .reserve(allocated.ok_or(HostError::MemoryLimit)?)
+                .map_err(|_| HostError::MemoryLimit)?;
+            let mut names = Vec::new();
+            names
+                .try_reserve_exact(attributes.len())
+                .map_err(|_| HostError::MemoryLimit)?;
+            for name in attributes.keys() {
+                let mut copy = String::new();
+                copy.try_reserve_exact(name.len())
+                    .map_err(|_| HostError::MemoryLimit)?;
+                copy.push_str(name);
+                names.push(copy);
+            }
+            Ok(Some(AccountedAttributeNames {
+                names,
+                _reservation: reservation,
+            }))
+        })();
+        if matches!(result, Err(HostError::MemoryLimit)) {
+            self.record_limit(
+                Engine::Runbox,
+                depth,
+                "extended attribute name memory limit reached",
+            );
+        }
+        result
+    }
+
     /// Lists the names of extended attributes on a live file or directory.
+    ///
+    /// The returned allocation is not budgeted; use
+    /// [`Self::list_extended_attributes_accounted`] when enforcing the shared budget.
     ///
     /// # Errors
     ///

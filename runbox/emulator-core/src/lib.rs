@@ -46,6 +46,7 @@ pub use binary_inspector::{
 };
 pub use environment::EnvironmentSnapshot;
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
+pub use extended_attributes::AccountedAttributeNames;
 pub use host::{with_execution, Host};
 pub use network::{
     NetworkActivity, NetworkIntent, NetworkOutcome, NetworkPolicy, NetworkRequest,

@@ -206,6 +206,31 @@ fn attributes_do_not_change_when_artifact_capacity_is_exhausted() {
 }
 
 #[test]
+fn accounted_attribute_names_hold_and_release_their_budget() {
+    let needed = std::mem::size_of::<String>() + "name".len();
+    for (limit, succeeds) in [(needed - 1, false), (needed, true)] {
+        let mut host = VirtualHost::macos(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/file", b"").unwrap();
+        host.set_extended_attribute("/tmp/file", "name", b"", Engine::Runbox, 0)
+            .unwrap();
+        let result = host.list_extended_attributes_accounted("/tmp/file", 0);
+        if succeeds {
+            let names = result.unwrap().unwrap();
+            assert_eq!(names.as_slice(), ["name"]);
+            assert_eq!(host.memory_budget().unwrap().used(), needed);
+            drop(names);
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        } else {
+            assert!(matches!(result, Err(HostError::MemoryLimit)));
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+}
+
+#[test]
 fn extended_attribute_reads_respect_accounted_memory() {
     let mut host = VirtualHost::macos(AnalysisLimits {
         max_accounted_memory_bytes: Some(2),

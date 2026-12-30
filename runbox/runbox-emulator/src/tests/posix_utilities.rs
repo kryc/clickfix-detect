@@ -604,6 +604,54 @@ fn macos_xattr_errors_obey_output_and_memory_limits() {
 }
 
 #[test]
+fn macos_xattr_clear_accounts_attribute_name_staging() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits {
+            max_accounted_memory_bytes: Some(0),
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .set_extended_attribute("/tmp/file", "long-attribute-name", b"", Engine::Runbox, 0)
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec!["-c".into(), "/tmp/file".into()],
+            command_line: "xattr -c /tmp/file".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        if scheduled {
+            runbox.process_intent(intent).unwrap();
+            assert!(matches!(
+                runbox.run_next_process_slice(),
+                Err(RunboxError::Host(emulator_core::HostError::MemoryLimit))
+            ));
+        } else {
+            assert!(matches!(
+                runbox.process_request(intent),
+                Err(emulator_core::HostError::MemoryLimit)
+            ));
+        }
+        assert_eq!(
+            runbox
+                .host()
+                .list_extended_attributes("/tmp/file")
+                .unwrap()
+                .unwrap(),
+            ["long-attribute-name"]
+        );
+    }
+}
+
+#[test]
 fn macos_xattr_multiple_errors_obey_output_limit() {
     let expected =
         b"xattr: /tmp/a: file or attribute not found\nxattr: /tmp/b: file or attribute not found\n";

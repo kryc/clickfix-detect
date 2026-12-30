@@ -259,6 +259,7 @@ impl Runbox {
                 format_args!("xattr: {path}: file or attribute not found"),
                 intent.depth,
             )?,
+            Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
             Err(error) => self.append_xattr_error(
                 &mut errors,
                 format_args!("xattr: {path}: {error}"),
@@ -276,12 +277,13 @@ impl Runbox {
         output: &mut XattrOutput,
         depth: usize,
     ) -> Result<Result<bool, HostError>, RunboxError> {
-        let names = match self.host.list_extended_attributes(path) {
+        let names = match self.host.list_extended_attributes_accounted(path, depth) {
             Ok(Some(names)) => names,
             Ok(None) => return Ok(Ok(false)),
+            Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
             Err(error) => return Ok(Err(error)),
         };
-        for name in names {
+        for name in names.as_slice() {
             self.reserve_xattr_output(output, name.len().checked_add(1), depth)?;
             output.bytes.extend_from_slice(name.as_bytes());
             output.bytes.push(b'\n');
@@ -338,12 +340,12 @@ impl Runbox {
     }
 
     fn clear_xattrs(&mut self, path: &str, depth: usize) -> Result<bool, HostError> {
-        let Some(names) = self.host.list_extended_attributes(path)? else {
+        let Some(names) = self.host.list_extended_attributes_accounted(path, depth)? else {
             return Ok(false);
         };
-        for name in names {
+        for name in names.as_slice() {
             self.host
-                .remove_extended_attribute(path, &name, Engine::Runbox, depth)?;
+                .remove_extended_attribute(path, name, Engine::Runbox, depth)?;
         }
         Ok(true)
     }
@@ -518,6 +520,7 @@ impl Runbox {
                         execution.depth,
                     )?;
                 }
+                Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
                 Err(error) => self.append_xattr_error(
                     errors,
                     format_args!("xattr: {}: {error}", node.path),
@@ -541,12 +544,13 @@ impl Runbox {
         depth: usize,
     ) -> Result<Result<bool, HostError>, RunboxError> {
         if operation == "list" {
-            let names = match self.host.list_extended_attributes(target) {
+            let names = match self.host.list_extended_attributes_accounted(target, depth) {
                 Ok(Some(names)) => names,
                 Ok(None) => return Ok(Ok(false)),
+                Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
                 Err(error) => return Ok(Err(error)),
             };
-            for name in names {
+            for name in names.as_slice() {
                 let length = display
                     .len()
                     .checked_add(name.len())
