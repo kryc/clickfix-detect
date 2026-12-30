@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Separate Windows Script text-stream handling from COM dispatch.
+
 - Avoid reading file contents for Windows Script FileExists when metadata is available.
 
 - Clarify fallible-read requirements for custom Runbox hosts.

@@ -123,6 +123,7 @@ Core process, network and path regressions are grouped under
 `emulator-core/src/tests/`.
 Runbox named-stream integration tests are grouped under
 `runbox-emulator/src/tests/named_streams.rs`.
+Windows Script text-stream handling is maintained separately from COM dispatch.
 
 Stable read and read-write file-handle reads can return a reservation that
 remains held with the buffer; Bash redirected input uses this API. The legacy
