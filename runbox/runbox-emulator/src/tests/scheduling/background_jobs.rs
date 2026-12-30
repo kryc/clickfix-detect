@@ -495,6 +495,44 @@ fn cooperative_bash_wait_keeps_input_open_without_reading_it() {
 }
 
 #[test]
+fn cooperative_bash_nonreading_builtin_does_not_read_input() {
+    use emulator_core::{Engine, Host, VirtualTimestamps};
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .write_file("/tmp/input", b"data", false, Engine::Bash, 0)
+        .unwrap();
+    let times = VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 20,
+        accessed_millis: 30,
+    };
+    runbox
+        .host_mut()
+        .set_virtual_file_timestamps("/tmp/input", times)
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("echo ok < /tmp/input"))
+        .unwrap();
+    let result = runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .unwrap();
+    assert_eq!(result.stdout, b"ok\n");
+    assert_eq!(
+        runbox.host().virtual_file_timestamps("/tmp/input"),
+        Some(times)
+    );
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert!(!runbox.host().snapshot().trace.iter().any(|event| {
+        event.kind == emulator_core::EventKind::FileRead && event.message.contains("/tmp/input")
+    }));
+}
+
+#[test]
 fn cooperative_bash_wait_next_prefers_first_completed_child() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

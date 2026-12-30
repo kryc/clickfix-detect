@@ -4,6 +4,59 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn nonreading_builtins_open_redirected_input_without_reading_it() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/input", b"line\n").unwrap();
+    let times = emulator_core::VirtualTimestamps {
+        created_millis: 10,
+        modified_millis: 11,
+        accessed_millis: 12,
+    };
+    for command in [":", "true", "false", "echo message"] {
+        host.set_virtual_file_timestamps("/tmp/input", times)
+            .unwrap();
+        let result = BashEmulator::new()
+            .emulate(&format!("{command} < /tmp/input"), &mut host, 0)
+            .unwrap();
+        assert_eq!(result.exit_code, i32::from(command == "false"));
+        assert_eq!(host.virtual_file_timestamps("/tmp/input"), Some(times));
+        assert_eq!(host.open_virtual_file_count(), Some(0));
+    }
+
+    let mut emulator = BashEmulator::new();
+    let result = emulator
+        .emulate(
+            "true() { read value; echo \"$value\"; }; true < /tmp/input",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["line"]);
+    assert_ne!(host.virtual_file_timestamps("/tmp/input"), Some(times));
+
+    let missing = BashEmulator::new()
+        .emulate("echo skipped < /tmp/missing", &mut host, 0)
+        .unwrap();
+    assert_eq!(missing.exit_code, 1);
+    assert!(missing.stdout.is_empty());
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
+fn nonreading_builtin_does_not_buffer_redirected_input() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/input", b"nonempty").unwrap();
+    let result = BashEmulator::new()
+        .emulate("true < /tmp/input", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(host.open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn arithmetic_division_and_remainder_wrap_signed_minimum() {
     for (expression, expected) in [
         ("echo \"$((x / -1))\"", "-9223372036854775808"),

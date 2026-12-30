@@ -37,11 +37,21 @@ impl BashEmulator {
         }
         let arguments = words.as_slice();
         let pipeline_causes = std::mem::take(&mut self.pipe_causes);
-        let (redirected, output_redirections) =
-            match self.prepare_redirections(document, &command.redirections, host, depth)? {
-                Ok(redirections) => redirections,
+        let does_not_read = arguments.first().is_none_or(|name| {
+            matches!(name.as_str(), ":" | "true" | "false" | "echo")
+                && !self.runtime.functions.contains_key(name)
+        });
+        let (redirected, unused_input, output_redirections) = if does_not_read {
+            match self.open_redirections(document, &command.redirections, host, depth, false)? {
+                Ok((input, output)) => (None, input, output),
                 Err(output) => return Ok(output),
-            };
+            }
+        } else {
+            match self.prepare_redirections(document, &command.redirections, host, depth)? {
+                Ok((input, output)) => (input, None, output),
+                Err(output) => return Ok(output),
+            }
+        };
         let input_causes = redirected
             .as_ref()
             .or(self.stdin.as_ref())
@@ -83,6 +93,9 @@ impl BashEmulator {
         })();
         if let Some(previous_input) = previous_input {
             self.stdin = previous_input;
+        }
+        if let Some(input) = unused_input {
+            input.close(host);
         }
         let mut output = match result.and_then(|output| {
             host.check_analysis_limit()?;
