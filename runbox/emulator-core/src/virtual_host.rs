@@ -149,7 +149,7 @@ impl VirtualHost {
         let target_canonical = target_id.map(|id| self.file_paths_by_id[&id].clone());
         let prune_overwritten =
             destination_file.is_some_and(|(_, _, _, has_shared_chunks)| has_shared_chunks);
-        self.ensure_parent_directories(destination_display);
+        self.ensure_parent_directories(destination_display)?;
         if let Some((id, target_len, target_baseline, _)) = destination_file {
             let paths = self
                 .file_links_by_id
@@ -1038,7 +1038,7 @@ impl Host for VirtualHost {
             None
         };
         let display = display_path_for(self.platform, destination);
-        self.ensure_parent_directories(&display);
+        self.ensure_parent_directories(&display)?;
         let display = self.display_path(&display);
         let mut file = self.files.remove(&source_key).expect("source exists");
         let overwritten = self.files.remove(&destination_key);
@@ -1381,16 +1381,17 @@ impl Host for VirtualHost {
         }
         let is_new = !self.directories.contains_key(&normalized);
         let display = display_path_for(self.platform, path);
-        self.ensure_parent_directories(&display);
+        self.ensure_parent_directories(&display)?;
         let display = self.display_path(&display);
         let now = self.virtual_time().unix_millis;
+        let mode = 0o777 & !self.creation_umask().unwrap_or(0o022);
         self.directories
             .entry(normalized.clone())
             .or_insert(VirtualDirectory {
                 baseline: false,
                 display_path: display,
                 attributes: VirtualDirectoryAttributes::default(),
-                posix_mode: 0o755,
+                posix_mode: mode,
                 timestamps: VirtualTimestamps::at(now),
             });
         if is_new {
@@ -1660,7 +1661,7 @@ impl Host for VirtualHost {
             .and_then(|id| self.file_paths_by_id.get(&id).cloned())
             .unwrap_or_else(|| normalized.clone());
         let display = display_path_for(self.platform, path);
-        self.ensure_parent_directories(&display);
+        self.ensure_parent_directories(&display)?;
         let display = self.display_path(&display);
         let now = self.virtual_time().unix_millis;
         if let Some(id) = new_id {

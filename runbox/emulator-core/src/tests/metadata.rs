@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn new_files_and_directories_obey_current_process_umask() {
+    for mut host in [
+        VirtualHost::linux(AnalysisLimits::default()),
+        VirtualHost::macos(AnalysisLimits::default()),
+    ] {
+        assert!(host.set_creation_umask(0o077));
+        host.add_virtual_file("/tmp/new/file", b"data").unwrap();
+        assert_eq!(host.virtual_file_mode("/tmp/new/file"), Some(0o600));
+        assert_eq!(host.virtual_directory_mode("/tmp/new"), Some(0o700));
+        host.add_virtual_directory("/tmp/directory").unwrap();
+        assert_eq!(host.virtual_directory_mode("/tmp/directory"), Some(0o700));
+
+        assert!(host.set_creation_umask(0));
+        host.add_virtual_file("/tmp/new/file", b"changed").unwrap();
+        assert_eq!(host.virtual_file_mode("/tmp/new/file"), Some(0o600));
+        host.add_virtual_file("/tmp/new/other", b"").unwrap();
+        assert_eq!(host.virtual_file_mode("/tmp/new/other"), Some(0o666));
+
+        assert!(host.set_creation_umask(0o777));
+        assert!(matches!(
+            host.add_virtual_file("/tmp/locked/child", b"data"),
+            Err(HostError::AccessDenied)
+        ));
+        assert_eq!(host.virtual_directory_mode("/tmp/locked"), Some(0));
+        assert_eq!(host.virtual_file("/tmp/locked/child"), None);
+    }
+}
+
+#[test]
 fn file_attributes_follow_identity_through_writes_moves_and_deletion() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     let attributes = VirtualFileAttributes {

@@ -116,6 +116,23 @@ fn handles_opened_after_cloning_are_not_shared_between_hosts() {
 }
 
 #[test]
+fn open_write_handles_survive_parent_permission_changes() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/private/file", b"before")
+        .unwrap();
+    let writer = host
+        .open_virtual_file_write("/tmp/private/file", false)
+        .unwrap()
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0).unwrap();
+    assert!(host.write_virtual_file_handle(writer, b"X").unwrap());
+    assert_eq!(
+        host.virtual_file("/tmp/private/file"),
+        Some(b"Xefore".as_slice())
+    );
+}
+
+#[test]
 fn write_handles_follow_moves_and_preserve_unlinked_writes() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\a", b"abcdef").unwrap();

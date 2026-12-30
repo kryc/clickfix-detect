@@ -75,13 +75,14 @@ impl VirtualHost {
             .and_then(|id| self.file_paths_by_id.get(&id).cloned())
             .unwrap_or_else(|| normalized.clone());
         let display = self.display_path(&display_path_for(self.platform, path));
-        self.ensure_parent_directories(&display);
+        self.ensure_parent_directories(&display)?;
         let now = self.virtual_time().unix_millis;
         if let Some(id) = new_id {
-            self.files.insert(
-                storage_key.clone(),
-                VirtualFile::new(id, Vec::new(), false, false, display.clone(), now),
-            );
+            let mut file = VirtualFile::new(id, Vec::new(), false, false, display.clone(), now);
+            if let Some(mask) = self.creation_umask() {
+                file.posix_mode = 0o666 & !mask;
+            }
+            self.files.insert(storage_key.clone(), file);
             self.file_paths_by_id.insert(id, normalized.clone());
             self.file_links_by_id
                 .entry(id)

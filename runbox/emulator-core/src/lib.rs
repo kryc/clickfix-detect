@@ -1433,10 +1433,14 @@ impl VirtualHost {
             })
     }
 
-    fn remember_parent_directory(&mut self, current: &mut String) {
+    fn remember_parent_directory(&mut self, current: &mut String) -> Result<(), HostError> {
         let key = self.normalize_path(current);
         let is_new = !self.directories.contains_key(&key);
+        if is_new && (self.parent_search_denied(current) || self.parent_write_denied(current)) {
+            return Err(HostError::AccessDenied);
+        }
         let now = self.virtual_time().unix_millis;
+        let mode = 0o777 & !self.creation_umask().unwrap_or(0o022);
         let directory = self
             .directories
             .entry(key.clone())
@@ -1444,13 +1448,14 @@ impl VirtualHost {
                 baseline: false,
                 display_path: current.clone(),
                 attributes: VirtualDirectoryAttributes::default(),
-                posix_mode: 0o755,
+                posix_mode: mode,
                 timestamps: VirtualTimestamps::at(now),
             });
         current.clone_from(&directory.display_path);
         if is_new {
             self.mark_parent_directory_modified(&key);
         }
+        Ok(())
     }
 
     fn mark_parent_directory_modified(&mut self, path: &str) {
@@ -1475,10 +1480,10 @@ impl VirtualHost {
         }
     }
 
-    fn ensure_parent_directories(&mut self, path: &str) {
+    fn ensure_parent_directories(&mut self, path: &str) -> Result<(), HostError> {
         let separator = self.path_separator();
         let Some((parent, _)) = path.rsplit_once(separator) else {
-            return;
+            return Ok(());
         };
         if matches!(self.platform, HostPlatform::MacOs | HostPlatform::Linux) {
             let mut current = String::from(if parent.starts_with('/') { "/" } else { "" });
@@ -1488,10 +1493,17 @@ impl VirtualHost {
                 }
                 current.push_str(part);
                 if part != ".." {
-                    self.remember_parent_directory(&mut current);
+                    self.remember_parent_directory(&mut current)?;
                 }
             }
-            return;
+            let normalized = self.normalize_path(path);
+            if !self.is_file_path(&normalized)
+                && !self.directories.contains_key(&normalized)
+                && (self.parent_search_denied(path) || self.parent_write_denied(path))
+            {
+                return Err(HostError::AccessDenied);
+            }
+            return Ok(());
         }
         let mut current = String::new();
         for (index, part) in parent.split('\\').enumerate() {
@@ -1506,9 +1518,10 @@ impl VirtualHost {
                     current.push('\\');
                 }
                 current.push_str(part);
-                self.remember_parent_directory(&mut current);
+                self.remember_parent_directory(&mut current)?;
             }
         }
+        Ok(())
     }
 
     /// Check that a baseline file's existing bytes fit the reportable budget

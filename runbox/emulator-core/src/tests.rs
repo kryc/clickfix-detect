@@ -1287,12 +1287,16 @@ fn process_creation_umasks_are_inherited_and_isolated() {
     assert!(host.set_creation_umask(0o002));
     assert!(host.begin_process(child));
     assert_eq!(host.creation_umask(), Some(0o077));
+    host.add_virtual_file("/tmp/child-mask", b"").unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/child-mask"), Some(0o600));
     assert!(host.set_creation_umask(0o000));
     assert!(host.finish_process(child, Some(0)));
     assert_eq!(host.creation_umask(), Some(0o002));
     assert!(host.suspend_process(first));
     assert!(host.begin_process(second));
     assert_eq!(host.creation_umask(), Some(0o027));
+    host.add_virtual_file("/tmp/second-mask", b"").unwrap();
+    assert_eq!(host.virtual_file_mode("/tmp/second-mask"), Some(0o640));
     assert!(host.finish_process(second, Some(0)));
     assert!(host.resume_process(first));
     assert_eq!(host.creation_umask(), Some(0o002));
