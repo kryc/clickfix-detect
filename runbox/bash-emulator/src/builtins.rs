@@ -274,16 +274,14 @@ fn consumes_stdin(name: &str, arguments: &[String]) -> bool {
     match name {
         "grep" | "head" | "tail" | "sort" | "uniq" | "wc" => {
             let mut paths = text_operands(name, arguments);
-            if name == "grep" {
-                if paths.is_empty() {
-                    return false;
-                }
-                paths.remove(0);
+            if name == "grep" && paths.next().is_none() {
+                return false;
             }
             if name == "uniq" {
-                paths.truncate(1);
+                return paths.next().is_none_or(|path| path.as_str() == "-");
             }
-            paths.is_empty() || paths.iter().any(|path| path.as_str() == "-")
+            paths.next().is_none_or(|path| path.as_str() == "-")
+                || paths.any(|path| path.as_str() == "-")
         }
         "tee" => true,
         "cat" => {

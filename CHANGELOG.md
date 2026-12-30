@@ -23,6 +23,8 @@ move the relevant entries into a dated section.
 
 - Reserve Bash `wc` lossy decoding and output lines against the shared memory limit.
 
+- Account Bash text operand and source metadata in the shared memory budget.
+
 - Group Runbox Windows and POSIX dispatch integration tests by platform.
 
 - Group Runbox process context, stream I/O, and stdin integration tests.

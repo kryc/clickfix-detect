@@ -565,7 +565,7 @@ pub(super) fn read_utility_file_reserved(
     Ok(Ok((bytes, reservation)))
 }
 
-fn reserve_bash_memory(
+pub(super) fn reserve_bash_memory(
     reservation: &mut Option<MemoryReservation>,
     additional: usize,
     host: &mut dyn Host,
@@ -691,7 +691,7 @@ pub(super) fn append_output_line_parts(
     Ok(())
 }
 
-fn bash_memory_error(host: &mut dyn Host, depth: usize, message: &str) -> BashError {
+pub(super) fn bash_memory_error(host: &mut dyn Host, depth: usize, message: &str) -> BashError {
     host.record_resource_limit(Engine::Bash, depth, message);
     HostError::MemoryLimit.into()
 }

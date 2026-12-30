@@ -1,6 +1,7 @@
 use super::failure;
 use super::files::{
-    append_lossy_lines, append_output_line_parts, append_reserved_bytes, read_utility_file_reserved,
+    append_lossy_lines, append_output_line_parts, append_reserved_bytes, bash_memory_error,
+    read_utility_file_reserved, reserve_bash_memory,
 };
 use crate::{BashEmulator, BashError, CommandOutput};
 use emulator_core::memory::decode_utf8_lossy_reserved;
@@ -14,61 +15,111 @@ pub(super) struct Stdin<'a> {
 }
 
 /// Content read from one operand of a text tool.
-struct Source {
-    name: String,
+struct Source<'a> {
+    name: &'a str,
     bytes: Vec<u8>,
     _reservation: Option<MemoryReservation>,
 }
 
-/// Operands (non-option arguments) of a command. Options listed in
-/// `with_value` consume the following argument; `-` is an operand.
-fn operands<'a>(arguments: &'a [String], with_value: &[&str]) -> Vec<&'a String> {
-    let mut result = Vec::new();
-    let mut arguments = arguments.iter();
-    let mut options = true;
-    while let Some(argument) = arguments.next() {
-        if options && argument == "--" {
-            options = false;
-        } else if options && argument.starts_with('-') && argument != "-" {
-            if with_value.contains(&argument.as_str()) {
-                arguments.next();
-            }
-        } else {
-            result.push(argument);
-        }
-    }
-    result
+struct TextInput<'a> {
+    operands: Vec<&'a String>,
+    pattern: Option<&'a String>,
+    uniq_output: Option<&'a String>,
+    sources: Vec<Source<'a>>,
+    _operands_reservation: Option<MemoryReservation>,
+    _source_reservation: Option<MemoryReservation>,
 }
 
-pub(super) fn text_operands<'a>(name: &str, arguments: &'a [String]) -> Vec<&'a String> {
+pub(super) struct TextOperands<'a> {
+    arguments: std::slice::Iter<'a, String>,
+    with_value: &'static [&'static str],
+    options: bool,
+}
+
+impl<'a> Iterator for TextOperands<'a> {
+    type Item = &'a String;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let argument = self.arguments.next()?;
+            if self.options && argument == "--" {
+                self.options = false;
+            } else if self.options && argument.starts_with('-') && argument != "-" {
+                if self.with_value.contains(&argument.as_str()) {
+                    self.arguments.next();
+                }
+            } else {
+                return Some(argument);
+            }
+        }
+    }
+}
+
+pub(super) fn text_operands<'a>(name: &str, arguments: &'a [String]) -> TextOperands<'a> {
     let with_value: &[&str] = match name {
         "head" | "tail" => &["-n", "-c"],
         "grep" => &["-m", "-A", "-B", "-C"],
         _ => &[],
     };
-    operands(arguments, with_value)
+    TextOperands {
+        arguments: arguments.iter(),
+        with_value,
+        options: true,
+    }
+}
+
+fn collect_text_operands<'a>(
+    name: &str,
+    arguments: &'a [String],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(Vec<&'a String>, Option<MemoryReservation>), BashError> {
+    let count = text_operands(name, arguments).count();
+    let mut result = Vec::new();
+    let mut reservation = None;
+    reserve_text_vec(
+        &mut result,
+        count,
+        &mut reservation,
+        host,
+        depth,
+        "text operand memory limit reached",
+    )?;
+    result.extend(text_operands(name, arguments));
+    Ok((result, reservation))
 }
 
 /// Read file operands (or stdin for `-` or no operands), reporting access errors.
-fn read_sources(
+#[allow(clippy::too_many_arguments)]
+fn read_sources<'a>(
     emulator: &BashEmulator,
     command: &str,
-    operands: &[&String],
+    operands: &[&'a String],
     stdin: &Stdin<'_>,
     output: &mut CommandOutput,
+    source_reservation: &mut Option<MemoryReservation>,
     host: &mut dyn Host,
     depth: usize,
-) -> Result<Vec<Source>, BashError> {
+) -> Result<Vec<Source<'a>>, BashError> {
+    let mut sources = Vec::new();
     if operands.is_empty() {
         output.causes.extend_from_slice(stdin.causes);
         let (bytes, reservation) = copy_stdin_reserved(stdin.raw.unwrap_or_default(), host, depth)?;
-        return Ok(vec![Source {
-            name: "-".into(),
+        reserve_text_vec(
+            &mut sources,
+            1,
+            source_reservation,
+            host,
+            depth,
+            "text source memory limit reached",
+        )?;
+        sources.push(Source {
+            name: "-",
             bytes,
             _reservation: reservation,
-        }]);
+        });
+        return Ok(sources);
     }
-    let mut sources = Vec::new();
     let mut read_stdin = false;
     for operand in operands {
         if *operand == "-" {
@@ -78,8 +129,16 @@ fn read_sources(
             } else {
                 copy_stdin_reserved(stdin.raw.unwrap_or_default(), host, depth)?
             };
+            reserve_text_vec(
+                &mut sources,
+                1,
+                source_reservation,
+                host,
+                depth,
+                "text source memory limit reached",
+            )?;
             sources.push(Source {
-                name: "-".into(),
+                name: "-",
                 bytes,
                 _reservation: reservation,
             });
@@ -95,8 +154,16 @@ fn read_sources(
         match read_utility_file_reserved(host, command, &path, missing, depth)? {
             Ok((bytes, reservation)) => {
                 output.causes.push(CausalEntity::VirtualFile { path });
+                reserve_text_vec(
+                    &mut sources,
+                    1,
+                    source_reservation,
+                    host,
+                    depth,
+                    "text source memory limit reached",
+                )?;
                 sources.push(Source {
-                    name: (*operand).clone(),
+                    name: operand,
                     bytes,
                     _reservation: reservation,
                 });
@@ -110,6 +177,44 @@ fn read_sources(
     output.causes.sort();
     output.causes.dedup();
     Ok(sources)
+}
+
+fn reserve_text_vec<T>(
+    output: &mut Vec<T>,
+    additional: usize,
+    reservation: &mut Option<MemoryReservation>,
+    host: &mut dyn Host,
+    depth: usize,
+    message: &str,
+) -> Result<(), BashError> {
+    let needed = output
+        .len()
+        .checked_add(additional)
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    let old_capacity = output.capacity();
+    let required_growth = needed
+        .saturating_sub(old_capacity)
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    reserve_bash_memory(reservation, required_growth, host, depth, message)?;
+    output
+        .try_reserve_exact(additional)
+        .map_err(|_| bash_memory_error(host, depth, message))?;
+    let actual_growth = output
+        .capacity()
+        .saturating_sub(old_capacity)
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| bash_memory_error(host, depth, message))?;
+    if actual_growth > required_growth {
+        reserve_bash_memory(
+            reservation,
+            actual_growth - required_growth,
+            host,
+            depth,
+            message,
+        )?;
+    }
+    Ok(())
 }
 
 fn copy_stdin_reserved(
@@ -128,6 +233,52 @@ fn copy_stdin_reserved(
         "text input memory limit reached",
     )?;
     Ok((bytes, reservation))
+}
+
+fn read_text_input<'a>(
+    emulator: &BashEmulator,
+    name: &str,
+    arguments: &'a [String],
+    stdin: &Stdin<'_>,
+    output: &mut CommandOutput,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Option<TextInput<'a>>, BashError> {
+    let (mut operands, operands_reservation) = collect_text_operands(name, arguments, host, depth)?;
+    let pattern = if name == "grep" {
+        if operands.is_empty() {
+            return Ok(None);
+        }
+        Some(operands.remove(0))
+    } else {
+        None
+    };
+    let uniq_output = if name == "uniq" && operands.len() > 1 {
+        let target = operands.get(1).copied();
+        operands.truncate(1);
+        target
+    } else {
+        None
+    };
+    let mut source_reservation = None;
+    let sources = read_sources(
+        emulator,
+        name,
+        &operands,
+        stdin,
+        output,
+        &mut source_reservation,
+        host,
+        depth,
+    )?;
+    Ok(Some(TextInput {
+        operands,
+        pattern,
+        uniq_output,
+        sources,
+        _operands_reservation: operands_reservation,
+        _source_reservation: source_reservation,
+    }))
 }
 
 fn append_source_lines(
@@ -153,33 +304,28 @@ pub(super) fn text_tool(
     depth: usize,
 ) -> Result<CommandOutput, BashError> {
     let mut output = CommandOutput::default();
-    let mut operands = text_operands(name, arguments);
-    let pattern = if name == "grep" {
-        if operands.is_empty() {
-            return Ok(failure("grep: missing pattern"));
-        }
-        Some(operands.remove(0))
-    } else {
-        None
+    let Some(input) = read_text_input(emulator, name, arguments, stdin, &mut output, host, depth)?
+    else {
+        return Ok(failure("grep: missing pattern"));
     };
-    let uniq_output = (name == "uniq" && operands.len() > 1).then(|| operands.split_off(1));
-    let sources = read_sources(emulator, name, &operands, stdin, &mut output, host, depth)?;
     match name {
         "grep" => grep(
             arguments,
-            pattern.map_or("", String::as_str),
-            operands.len() > 1,
-            &sources,
+            input.pattern.map_or("", String::as_str),
+            input.operands.len() > 1,
+            &input.sources,
             &mut output,
             host,
             depth,
         )?,
-        "head" | "tail" => head_tail(name, arguments, &sources, &mut output, host, depth)?,
+        "head" | "tail" => {
+            head_tail(name, arguments, &input.sources, &mut output, host, depth)?;
+        }
         "sort" => {
             let mut lines = Vec::new();
             let mut lines_reservation = None;
             append_source_lines(
-                &sources,
+                &input.sources,
                 &mut lines,
                 &mut lines_reservation,
                 host,
@@ -193,7 +339,7 @@ pub(super) fn text_tool(
             let mut lines = Vec::new();
             let mut lines_reservation = None;
             append_source_lines(
-                &sources,
+                &input.sources,
                 &mut lines,
                 &mut lines_reservation,
                 host,
@@ -201,7 +347,7 @@ pub(super) fn text_tool(
                 "uniq memory limit reached",
             )?;
             lines.dedup();
-            if let Some(target) = uniq_output.as_deref().and_then(<[_]>::first) {
+            if let Some(target) = input.uniq_output {
                 let mut bytes = Vec::new();
                 let mut bytes_reservation = None;
                 for line in &lines {
@@ -247,7 +393,7 @@ pub(super) fn text_tool(
                 output.stdout = lines;
             }
         }
-        _ => wc(arguments, &sources, &mut output, host, depth)?,
+        _ => wc(arguments, &input.sources, &mut output, host, depth)?,
     }
     Ok(output)
 }
@@ -307,7 +453,7 @@ fn grep(
             } else {
                 append_output_line_parts(
                     &mut output.stdout,
-                    &[&source.name, ":", &line],
+                    &[source.name, ":", &line],
                     &mut output_reservation,
                     host,
                     depth,
@@ -367,7 +513,7 @@ fn head_tail(
             let label = if source.name == "-" {
                 "standard input"
             } else {
-                &source.name
+                source.name
             };
             for part in [b"==> ".as_slice(), label.as_bytes(), b" <==\n"] {
                 append_reserved_bytes(
@@ -492,7 +638,7 @@ fn wc(
             &mut output.stdout,
             &mut output_reservation,
             counts,
-            named.then_some(source.name.as_str()),
+            named.then_some(source.name),
             selected,
             host,
             depth,

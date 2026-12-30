@@ -317,12 +317,16 @@ fn abandoning_a_pipeline_preserves_caller_state_and_consumed_stdin() {
 #[test]
 fn bash_pipeline_buffers_respect_the_memory_budget() {
     let wc_output = std::mem::size_of::<String>() + 1;
+    let source_metadata = std::mem::size_of::<&str>()
+        + std::mem::size_of::<Vec<u8>>()
+        + std::mem::size_of::<Option<emulator_core::memory::MemoryReservation>>();
+    let wc_inline = 10 + wc_output + source_metadata;
     for (script, size) in [
-        ("printf hello | wc -c", 10 + wc_output),
-        ("echo hi | wc -c", 6 + wc_output),
+        ("printf hello | wc -c", wc_inline),
+        ("echo hi | wc -c", 6 + wc_output + source_metadata),
         (
             "printf hello | cat | wc -c",
-            3 * 5 + std::mem::size_of::<String>(),
+            wc_inline.max(3 * 5 + std::mem::size_of::<String>()),
         ),
     ] {
         for enough in [false, true] {
@@ -360,11 +364,14 @@ fn bash_pipeline_buffers_respect_the_memory_budget() {
 #[test]
 fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
     let source = "{ printf hello | wc -c; } < /tmp/input";
+    let source_metadata = std::mem::size_of::<&str>()
+        + std::mem::size_of::<Vec<u8>>()
+        + std::mem::size_of::<Option<emulator_core::memory::MemoryReservation>>();
     for scheduled in [false, true] {
         let threshold = if scheduled {
             11
         } else {
-            15 + std::mem::size_of::<String>() + 1
+            15 + std::mem::size_of::<String>() + 1 + source_metadata
         };
         for limit in [threshold - 1, threshold] {
             let mut host = VirtualHost::linux(AnalysisLimits {
@@ -4975,6 +4982,38 @@ fn wc_output_respects_the_shared_memory_budget() {
     host.add_virtual_file(path, contents).unwrap();
     assert!(matches!(
         BashEmulator::new().emulate("wc -c /tmp/wc-output-input", &mut host, 0),
+        Err(bash_emulator::BashError::Host(
+            emulator_core::HostError::MemoryLimit
+        ))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}
+
+#[test]
+fn text_source_metadata_respects_the_shared_memory_budget() {
+    let paths: Vec<_> = (0..8)
+        .map(|index| format!("/tmp/empty-source-{index}"))
+        .collect();
+    let mut probe = VirtualHost::linux(AnalysisLimits::default());
+    for path in &paths {
+        probe.add_virtual_file(path, b"").unwrap();
+    }
+    let retained = probe.memory_budget().unwrap().used();
+    let mut operand_refs = Vec::<&String>::new();
+    operand_refs.try_reserve_exact(paths.len()).unwrap();
+    let operand_bytes = operand_refs.capacity() * std::mem::size_of::<&String>();
+
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + operand_bytes),
+        ..AnalysisLimits::default()
+    });
+    for path in &paths {
+        host.add_virtual_file(path, b"").unwrap();
+    }
+    let command = format!("sort {}", paths.join(" "));
+    assert!(matches!(
+        BashEmulator::new().emulate(&command, &mut host, 0),
         Err(bash_emulator::BashError::Host(
             emulator_core::HostError::MemoryLimit
         ))
