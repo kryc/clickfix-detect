@@ -9,7 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
-- Account PowerShell string `Chars` property staging against the memory budget.
+- Account PowerShell `Chars` member-expression staging against the memory budget.
 - Avoid materializing entire PowerShell strings for UTF-16 indexing.
 - Prevent directory creation from shadowing virtual POSIX symbolic links.
 - Model basic Bash `readlink` for virtual POSIX symbolic links.
