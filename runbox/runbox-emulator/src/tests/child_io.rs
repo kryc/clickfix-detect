@@ -2266,7 +2266,7 @@ fn direct_bash_subshell_children_inherit_the_scoped_environment() {
 #[test]
 fn cooperative_wc_byte_count_streams_bounded_producer_output() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(64),
+        max_accounted_memory_bytes: Some(128),
         max_trace_events: 0,
         max_pipe_buffer_bytes: 4,
         ..AnalysisLimits::default()
@@ -2292,7 +2292,7 @@ fn cooperative_wc_byte_count_streams_bounded_producer_output() {
 #[test]
 fn cooperative_wc_byte_count_supports_stdout_redirection() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
-        max_accounted_memory_bytes: Some(64),
+        max_accounted_memory_bytes: Some(128),
         max_pipe_buffer_bytes: 4,
         ..AnalysisLimits::default()
     });

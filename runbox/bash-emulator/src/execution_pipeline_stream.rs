@@ -3,6 +3,7 @@ use super::{
     PipelineConsumer, PipelineContinuation, PipelineSink, PipelineStream, Program, RedirectKind,
     Redirection, Repetition,
 };
+use emulator_core::memory::MemoryReservation;
 use emulator_core::pipe::{PipeRead, PipeWrite};
 use emulator_core::{Engine, EventKind, HostError, TraceEvent};
 
@@ -529,8 +530,9 @@ impl BashExecution {
                 arguments,
                 redirections,
             } => {
+                let (stdout, _reservation) = PipelineStream::format_wc_count(*count, host, depth)?;
                 let mut output = CommandOutput {
-                    stdout: vec![count.to_string()],
+                    stdout,
                     causes: std::mem::take(&mut stream.all_causes),
                     ..CommandOutput::default()
                 };
@@ -702,6 +704,80 @@ impl PipelineStream {
             self.pending = None;
         }
         Ok(())
+    }
+
+    fn format_wc_count(
+        count: usize,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(Vec<String>, Option<MemoryReservation>), BashError> {
+        let mut digits = [0; 20];
+        let mut start = digits.len();
+        let mut value = count;
+        loop {
+            start -= 1;
+            digits[start] = b'0'
+                + u8::try_from(value % 10).expect("remainder of division by ten fits in a digit");
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        let line_len = digits.len() - start;
+        let required = std::mem::size_of::<String>()
+            .checked_add(line_len)
+            .ok_or_else(|| Self::wc_output_memory_error(host, depth))?;
+        let mut reservation = None;
+        Self::reserve_wc_output_memory(&mut reservation, required, host, depth)?;
+
+        let mut stdout = Vec::new();
+        stdout
+            .try_reserve_exact(1)
+            .map_err(|_| Self::wc_output_memory_error(host, depth))?;
+        let mut line = String::new();
+        line.try_reserve_exact(line_len)
+            .map_err(|_| Self::wc_output_memory_error(host, depth))?;
+        let actual = stdout
+            .capacity()
+            .checked_mul(std::mem::size_of::<String>())
+            .and_then(|bytes| bytes.checked_add(line.capacity()))
+            .ok_or_else(|| Self::wc_output_memory_error(host, depth))?;
+        if actual > required {
+            Self::reserve_wc_output_memory(&mut reservation, actual - required, host, depth)?;
+        }
+        line.push_str(
+            std::str::from_utf8(&digits[start..]).expect("wc byte count digits are valid UTF-8"),
+        );
+        stdout.push(line);
+        Ok((stdout, reservation))
+    }
+
+    fn reserve_wc_output_memory(
+        reservation: &mut Option<MemoryReservation>,
+        additional: usize,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<(), HostError> {
+        if additional == 0 {
+            return Ok(());
+        }
+        if let Some(reservation) = reservation {
+            reservation
+                .grow(additional)
+                .map_err(|_| Self::wc_output_memory_error(host, depth))?;
+        } else if let Some(budget) = host.memory_budget() {
+            *reservation = Some(
+                budget
+                    .reserve(additional)
+                    .map_err(|_| Self::wc_output_memory_error(host, depth))?,
+            );
+        }
+        Ok(())
+    }
+
+    fn wc_output_memory_error(host: &mut dyn Host, depth: usize) -> HostError {
+        host.record_resource_limit(Engine::Bash, depth, "wc output memory limit reached");
+        HostError::MemoryLimit
     }
 
     fn memory_error(host: &mut dyn Host, depth: usize) -> HostError {

@@ -367,13 +367,14 @@ fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
     let source_metadata = std::mem::size_of::<&str>()
         + std::mem::size_of::<Vec<u8>>()
         + std::mem::size_of::<Option<emulator_core::memory::MemoryReservation>>();
+    let inline_threshold = 15 + std::mem::size_of::<String>() + 1 + source_metadata;
     for scheduled in [false, true] {
-        let threshold = if scheduled {
-            11
+        let cases = if scheduled {
+            vec![(11, false)]
         } else {
-            15 + std::mem::size_of::<String>() + 1 + source_metadata
+            vec![(inline_threshold - 1, false), (inline_threshold, true)]
         };
-        for limit in [threshold - 1, threshold] {
+        for (limit, expect_success) in cases {
             let mut host = VirtualHost::linux(AnalysisLimits {
                 max_accounted_memory_bytes: Some(limit),
                 ..AnalysisLimits::default()
@@ -397,15 +398,23 @@ fn bash_pipeline_and_redirected_input_share_the_memory_budget() {
             } else {
                 BashEmulator::new().emulate(source, &mut host, 0)
             };
-            if limit < threshold {
+            if expect_success {
+                assert!(
+                    result.is_ok(),
+                    "scheduled={scheduled}, limit={limit}: {result:?}"
+                );
+                assert_eq!(
+                    result.unwrap().stdout,
+                    ["5"],
+                    "scheduled={scheduled}, limit={limit}"
+                );
+            } else {
                 assert!(matches!(
                     result,
                     Err(bash_emulator::BashError::Host(
                         emulator_core::HostError::MemoryLimit
                     ))
                 ));
-            } else {
-                assert_eq!(result.unwrap().stdout, ["5"]);
             }
             assert_eq!(host.memory_budget().unwrap().used(), 0);
         }

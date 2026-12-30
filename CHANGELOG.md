@@ -21,7 +21,7 @@ move the relevant entries into a dated section.
 
 - Enforce the shared memory limit for Bash text-tool inputs, line buffers, and output-file staging.
 
-- Reserve Bash `wc` lossy decoding and output lines against the shared memory limit.
+- Reserve Bash `wc` lossy decoding and output lines, including streamed pipeline counts, against the shared memory limit.
 
 - Account Bash text operand and source metadata in the shared memory budget.
 

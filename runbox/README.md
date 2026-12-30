@@ -137,8 +137,8 @@ Bash `cat` reserves file reads and fallible raw and text output allocations.
 Bash `head` and `tail` reserve selected raw output and decoded lines.
 Bash text tools keep reserved file/stdin inputs and line buffers while
 processing, including operand/source metadata; `wc` reserves lossy UTF-8
-word-count conversion and output lines, and `uniq` also accounts for
-output-file staging.
+word-count conversion and output lines, including cooperative pipeline counts,
+and `uniq` also accounts for output-file staging.
 Windows Script text-stream handling is maintained separately from COM dispatch.
 Leased and unleased text reads have separate implementations behind that dispatch.
 Text-write staging is also separated from stream dispatch.
