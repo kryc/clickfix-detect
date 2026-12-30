@@ -9,6 +9,8 @@ test Runbox, or `cargo run -p runbox-emulator` to start its interactive shell.
 Bounded-stack subprocess tests verify that their selected child test actually ran.
 PowerShell repetition and array-concatenation helpers live in
 `powershell-emulator/src/engine_operators/repetition.rs`.
+PowerShell user-function execution helpers live in
+`powershell-emulator/src/engine_commands/functions.rs`.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 Virtual handle identities and leases live in `emulator-core/src/handle_identity.rs`.

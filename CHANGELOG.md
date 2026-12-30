@@ -7,6 +7,9 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Move PowerShell function execution helpers into a focused module without
+  changing behavior.
+
 - Add configurable Runbox accounted-memory limits to the WASM analysis API.
 
 - Propagate service-unit read failures from modeled `systemctl`.
