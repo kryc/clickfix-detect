@@ -509,7 +509,10 @@ impl BashEmulator {
                 return false;
             };
             !item.background
-                && matches!(name, ":" | "true" | "false" | "cat" | "echo" | "printf")
+                && matches!(
+                    name,
+                    ":" | "true" | "false" | "cat" | "echo" | "printf" | "read"
+                )
                 && !self.runtime.functions.contains_key(name)
         })
     }

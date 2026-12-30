@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Stream redirected Bash groups containing `read`, preserving shell scope.
 - Align cooperative scheduling documentation with supported Bash group commands.
 - Restore Bash `env` assignments after command execution or errors.
 - Forward inherited stdin through Bash `env` commands.

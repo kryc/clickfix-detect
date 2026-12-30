@@ -239,6 +239,39 @@ fn redirected_group_streams_across_conditional_status_commands() {
 }
 
 #[test]
+fn redirected_group_streams_around_read_and_preserves_shell_state() {
+    for (script, expected) in [
+        (
+            r#"{ printf A; read value; printf "$(cat /tmp/out)$value"; } > /tmp/out; echo "$value""#,
+            &b"B\n"[..],
+        ),
+        (
+            r#"( printf A; read value; printf "$(cat /tmp/out)$value"; ) > /tmp/out; echo "$value""#,
+            &b"\n"[..],
+        ),
+    ] {
+        for scheduled in [false, true] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            let mut intent = scheduled_bash(script);
+            intent.stdin = b"B\n".to_vec();
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.stdout, expected);
+            assert_eq!(result.stdin_consumed, Some(2));
+            assert_eq!(runbox.host().virtual_file("/tmp/out"), Some(&b"AAB"[..]));
+        }
+    }
+}
+
+#[test]
 fn redirected_empty_bash_group_preserves_file_write_trace() {
     let script = "{ printf ''; printf ''; } > /tmp/empty";
     let mut direct = Runbox::new_linux(AnalysisLimits::default());
