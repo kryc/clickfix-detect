@@ -117,27 +117,34 @@ fn execute_range_inner(
                 depth,
             )?;
             let block_end = find_terminator(lines, index + 1, end, "next")?;
-            let mut values = match collection {
+            let values = match collection {
                 Value::Array(values) => values.lock().unwrap().clone(),
                 Value::Object(values) => values.lock().unwrap().values().cloned().collect(),
                 _ => Vec::new(),
             };
             let loop_limit = host.limits().max_loop_iterations;
-            for iteration in 0..values.len() {
-                if iteration == loop_limit {
-                    return Err(ScriptError::LoopLimit { limit: loop_limit });
+            let count = values.len();
+            runtime.enter_collection_loop(values);
+            let result = (|| {
+                for iteration in 0..count {
+                    if iteration == loop_limit {
+                        return Err(ScriptError::LoopLimit { limit: loop_limit });
+                    }
+                    let value = runtime.take_collection_loop_value(iteration);
+                    runtime.set_variable(name, value, host, depth);
+                    match execute_range(lines, index + 1, block_end, runtime, host, depth)? {
+                        Flow::Continue => {}
+                        Flow::Break => break,
+                        flow => return Ok(flow),
+                    }
+                    runtime.collect_after_statement(host);
                 }
-                let value = std::mem::replace(&mut values[iteration], Value::Undefined);
-                runtime.set_variable(name, value, host, depth);
-                runtime.enter_collection_loop_body();
-                let result = execute_range(lines, index + 1, block_end, runtime, host, depth);
-                runtime.leave_collection_loop_body();
-                match result? {
-                    Flow::Continue => {}
-                    Flow::Break => break,
-                    flow => return Ok(flow),
-                }
-                runtime.collect_after_statement_with_roots(host, &values[iteration + 1..]);
+                Ok(Flow::Continue)
+            })();
+            runtime.leave_collection_loop();
+            let flow = result?;
+            if flow != Flow::Continue {
+                return Ok(flow);
             }
             index = block_end + 1;
             continue;

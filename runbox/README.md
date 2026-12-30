@@ -40,8 +40,7 @@ launch environments. The older intent-only methods do not include environments.
 Starting a queued process by ID removes it from the pending queue.
 Windows Script reclaims unreachable cyclic text streams at safe statement and
 loop boundaries when open-file capacity is exhausted. It preserves unvisited
-collection values; collection-loop bodies and nested function/eval execution
-remain conservative.
+collection values; nested function/eval execution remains conservative.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 Filesystem integration tests are grouped in

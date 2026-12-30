@@ -224,7 +224,7 @@ impl Parser<'_> {
                 self.host,
                 self.depth,
             )?;
-            let mut values = match values {
+            let values = match values {
                 Value::Array(values) => values.lock().unwrap().clone(),
                 Value::Object(values) => values
                     .lock()
@@ -236,25 +236,27 @@ impl Parser<'_> {
                 _ => Vec::new(),
             };
             let limit = self.host.limits().max_loop_iterations;
-            for iteration in 0..values.len() {
-                if iteration == limit {
-                    return Err(ScriptError::LoopLimit { limit });
+            let count = values.len();
+            self.runtime.enter_collection_loop(values);
+            let result = (|| {
+                for iteration in 0..count {
+                    if iteration == limit {
+                        return Err(ScriptError::LoopLimit { limit });
+                    }
+                    let value = self.runtime.take_collection_loop_value(iteration);
+                    self.runtime
+                        .set_variable(name, value, self.host, self.depth);
+                    match execute(&body, self.runtime, self.host, self.depth)? {
+                        Flow::Continue => {}
+                        Flow::Break => break,
+                        flow => return Ok(flow),
+                    }
+                    self.runtime.collect_after_statement(self.host);
                 }
-                let value = std::mem::replace(&mut values[iteration], Value::Undefined);
-                self.runtime
-                    .set_variable(name, value, self.host, self.depth);
-                self.runtime.enter_collection_loop_body();
-                let result = execute(&body, self.runtime, self.host, self.depth);
-                self.runtime.leave_collection_loop_body();
-                match result? {
-                    Flow::Continue => {}
-                    Flow::Break => break,
-                    flow => return Ok(flow),
-                }
-                self.runtime
-                    .collect_after_statement_with_roots(self.host, &values[iteration + 1..]);
-            }
-            return Ok(Flow::Continue);
+                Ok(Flow::Continue)
+            })();
+            self.runtime.leave_collection_loop();
+            return result;
         }
         let parts = split_top_level(&controls, ';');
         let initializer = parts.first().map_or("", String::as_str).trim();

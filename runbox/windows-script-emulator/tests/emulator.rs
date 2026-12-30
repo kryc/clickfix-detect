@@ -400,6 +400,80 @@ input.Close"#,
 }
 
 #[test]
+fn collection_loop_bodies_reclaim_discarded_cycles() {
+    let scripts = [
+        (
+            ScriptLanguage::JScript,
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+for (var i in [1, 2]) {
+  var a = [f.OpenTextFile("C:\\file.txt", 1)]; a.push(a); a = null;
+  var input = f.OpenTextFile("C:\\file.txt", 1); WScript.Echo(input.ReadAll()); input.Close();
+}"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+For Each i In Array(1, 2)
+Set a = Array(f.OpenTextFile("C:\file.txt", 1))
+a.push a
+Set a = Nothing
+Set input = f.OpenTextFile("C:\file.txt", 1)
+WScript.Echo input.ReadAll()
+input.Close
+Next"#,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (language, script) in scripts {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 1,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+        match WindowsScriptEmulator::new().emulate(
+            script,
+            language,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        ) {
+            Ok(result) => assert_eq!(result.stdout, ["data", "data"], "{language:?}"),
+            Err(error) => failures.push(format!("{language:?}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn nested_collection_loops_preserve_outer_unvisited_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_open_virtual_files: 2,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+    let result = WindowsScriptEmulator::new()
+        .emulate(
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+for (var outer in [0, f.OpenTextFile("C:\\file.txt", 1)]) {
+  if (outer == 0) {
+    for (var inner in [1]) {
+      var a = [f.OpenTextFile("C:\\file.txt", 1)]; a.push(a); a = null;
+      var temporary = f.OpenTextFile("C:\\file.txt", 1); temporary.Close();
+    }
+  } else { WScript.Echo(outer.ReadAll()); }
+}"#,
+            ScriptLanguage::JScript,
+            ScriptHost::CScript,
+            &[] as &[String],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(result.stdout, ["data"]);
+}
+
+#[test]
 fn nested_script_statements_reclaim_discarded_cycles() {
     let scripts = [
         (
@@ -443,6 +517,46 @@ End If"#,
         }
     }
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn failed_collection_loops_release_unvisited_streams() {
+    for (language, script) in [
+        (
+            ScriptLanguage::JScript,
+            r#"var f = new ActiveXObject("Scripting.FileSystemObject");
+for (var i in [1, f.OpenTextFile("C:\\file.txt", 1)]) { f.OpenTextFile("C:\\file.txt", 1); }"#,
+        ),
+        (
+            ScriptLanguage::VBScript,
+            r#"Set f = CreateObject("Scripting.FileSystemObject")
+For Each i In Array(1, f.OpenTextFile("C:\file.txt", 1))
+Set input = f.OpenTextFile("C:\file.txt", 1)
+Next"#,
+        ),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_open_virtual_files: 1,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\file.txt", b"data").unwrap();
+        let mut emulator = WindowsScriptEmulator::new();
+        assert!(emulator
+            .emulate(
+                script,
+                language,
+                ScriptHost::CScript,
+                &[] as &[String],
+                &mut host,
+                0,
+            )
+            .is_err());
+        let handle = host
+            .open_virtual_file_read(r"C:\file.txt")
+            .unwrap()
+            .unwrap();
+        assert!(host.close_virtual_file_handle(handle), "{language:?}");
+    }
 }
 
 #[test]

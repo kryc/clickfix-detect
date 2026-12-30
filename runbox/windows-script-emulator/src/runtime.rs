@@ -35,7 +35,7 @@ pub(crate) struct Runtime {
     source_depth: usize,
     jscript_depth: usize,
     vbscript_depth: usize,
-    collection_loop_depth: usize,
+    collection_loop_values: Vec<Vec<Value>>,
 }
 
 impl Clone for Runtime {
@@ -58,7 +58,7 @@ impl Clone for Runtime {
             source_depth: 0,
             jscript_depth: 0,
             vbscript_depth: 0,
-            collection_loop_depth: 0,
+            collection_loop_values: Vec::new(),
         }
     }
 }
@@ -102,13 +102,11 @@ impl Runtime {
     }
 
     pub fn collect_garbage(&mut self) {
-        self.collect_garbage_with_roots(&[]);
-    }
-
-    fn collect_garbage_with_roots(&mut self, roots: &[Value]) {
-        let reachable = self
-            .heap
-            .collect(self.variables.values().chain(roots.iter()));
+        let reachable = self.heap.collect(
+            self.variables
+                .values()
+                .chain(self.collection_loop_values.iter().flatten()),
+        );
         self.open_text_files.retain(|id| {
             if reachable.contains(id) {
                 return true;
@@ -144,21 +142,23 @@ impl Runtime {
         self.vbscript_depth -= 1;
     }
 
-    pub fn enter_collection_loop_body(&mut self) {
-        self.collection_loop_depth += 1;
+    pub fn enter_collection_loop(&mut self, values: Vec<Value>) {
+        self.collection_loop_values.push(values);
     }
 
-    pub fn leave_collection_loop_body(&mut self) {
-        self.collection_loop_depth -= 1;
+    pub fn take_collection_loop_value(&mut self, index: usize) -> Value {
+        std::mem::replace(
+            &mut self.collection_loop_values.last_mut().expect("active loop")[index],
+            Value::Undefined,
+        )
+    }
+
+    pub fn leave_collection_loop(&mut self) {
+        self.collection_loop_values.pop().expect("active loop");
     }
 
     pub fn collect_after_statement(&mut self, host: &dyn Host) {
-        self.collect_after_statement_with_roots(host, &[]);
-    }
-
-    pub fn collect_after_statement_with_roots(&mut self, host: &dyn Host, roots: &[Value]) {
         if self.source_depth == 1
-            && self.collection_loop_depth == 0
             && ((self.jscript_depth > 0 && self.vbscript_depth == 0)
                 || (self.vbscript_depth > 0 && self.jscript_depth == 0))
             && host
@@ -166,7 +166,7 @@ impl Runtime {
                 .is_none_or(|count| count >= host.limits().max_open_virtual_files)
             && !self.open_text_files.is_empty()
         {
-            self.collect_garbage_with_roots(roots);
+            self.collect_garbage();
         }
     }
 
