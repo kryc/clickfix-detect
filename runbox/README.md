@@ -128,7 +128,9 @@ UTF-16 units; `-csplit` supports Unicode literals too. Other regex separator
 forms still use the lossy text fallback.
 The `-replace` operator accounts for literal and capture-reference replacement
 results, including invalid-regex fallback; regex and input-conversion allocations
-are not yet comprehensively accounted.
+are not yet comprehensively accounted. For UTF-16 strings, `-creplace` preserves
+isolated units with nonempty literal patterns and replacements without `$`;
+other regex replacements still use lossy text conversion.
 `Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple

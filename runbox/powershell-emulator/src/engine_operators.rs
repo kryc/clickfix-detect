@@ -513,6 +513,23 @@ impl PowerShellEmulator {
                 let replacement = replacement_parts
                     .get(1)
                     .map_or_else(String::new, Value::as_string);
+                if normalized == "-creplace"
+                    && matches!(left, Value::Utf16String(_))
+                    && matches!(replacement_parts.first(), Some(Value::String(_)))
+                    && !pattern.is_empty()
+                    && pattern
+                        .chars()
+                        .all(|character| !".^$|?*+()[]{}\\".contains(character))
+                    && !replacement.contains('$')
+                {
+                    return crate::dotnet::replace_format_value(
+                        &left,
+                        pattern,
+                        replacement_parts.get(1).unwrap_or(&Value::Null),
+                        host,
+                        depth,
+                    );
+                }
                 let mut builder = regex::RegexBuilder::new(&pattern);
                 builder.case_insensitive(normalized != "-creplace");
                 let text = left.as_string();
