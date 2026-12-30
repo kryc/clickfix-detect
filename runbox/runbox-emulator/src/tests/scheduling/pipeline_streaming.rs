@@ -187,6 +187,78 @@ fn loop_pipeline_writes_before_later_iterations_run() {
 }
 
 #[test]
+fn while_and_arithmetic_pipeline_producers_stream_between_iterations() {
+    for (script, stdin, expected) in [
+        (
+            "while read x; do printf \"$x\"; printf \"$x\" >> /tmp/progress; done | cat > /tmp/streamed",
+            &b"A\nB\nC\n"[..],
+            &b"ABC"[..],
+        ),
+        (
+            "for ((i=0; i<3; i++)); do printf \"$i\"; printf \"$i\" >> /tmp/progress; done | cat > /tmp/streamed",
+            &b""[..],
+            &b"012"[..],
+        ),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        let mut intent = scheduled_bash(script);
+        intent.stdin = stdin.to_vec();
+        runbox.process_intent(intent).unwrap();
+        let mut observed_partial = false;
+        loop {
+            let slice = runbox.run_next_process_slice().unwrap().unwrap();
+            if let Some(result) = slice.result {
+                assert_eq!(result.exit_code, 0, "{script}");
+                break;
+            }
+            if runbox.host().virtual_file("/tmp/streamed") == Some(&expected[..1])
+                && runbox.host().virtual_file("/tmp/progress") != Some(expected)
+            {
+                observed_partial = true;
+            }
+        }
+        assert!(observed_partial, "{script}");
+        assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(expected));
+    }
+}
+
+#[test]
+fn streamed_loop_conditions_preserve_output_and_stdin_consumption() {
+    for (script, stdin, expected) in [
+        (
+            "while { printf C; read x; }; do printf \"$x\"; done | cat",
+            &b"A\nB\n"[..],
+            &b"CACBC"[..],
+        ),
+        (
+            "x=start; until test \"$x\" = end; do read x; printf \"$x\"; done | cat",
+            &b"A\nend\n"[..],
+            &b"Aend"[..],
+        ),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        let mut intent = scheduled_bash(script);
+        intent.stdin = stdin.to_vec();
+        runbox.process_intent(intent).unwrap();
+        let result = loop {
+            if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                break result;
+            }
+        };
+        assert_eq!(result.stdout, expected, "{script}");
+        assert_eq!(result.stdin_consumed, Some(stdin.len()), "{script}");
+        assert_eq!(result.exit_code, 0, "{script}");
+        assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    }
+}
+
+#[test]
 fn interrupting_streamed_loop_releases_resources() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 1,

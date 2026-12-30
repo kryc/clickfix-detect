@@ -72,6 +72,10 @@ impl BashExecution {
         let mut execution = *active.execution;
         repetition.output.append_stdout(&mut execution.aggregate);
         repetition.output.append_stderr(&mut execution.aggregate);
+        repetition
+            .output
+            .causes
+            .append(&mut execution.aggregate.causes);
         if repetition.in_condition {
             let selected = if repetition.until {
                 execution.aggregate.code != 0

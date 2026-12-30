@@ -537,6 +537,7 @@ impl BashEmulator {
             name,
             ":" | "true"
                 | "false"
+                | "["
                 | "cat"
                 | "cd"
                 | "echo"
@@ -548,6 +549,7 @@ impl BashEmulator {
                 | "read"
                 | "sort"
                 | "tail"
+                | "test"
                 | "uniq"
                 | "wc"
         ) && !self.runtime.functions.contains_key(name)

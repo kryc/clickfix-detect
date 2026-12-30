@@ -185,6 +185,58 @@ fn streamed_loop_pipeline_preserves_all_input_causes() {
 }
 
 #[test]
+fn streamed_while_and_arithmetic_loops_preserve_input_causes() {
+    for (script, stdin, expected, sources) in [
+        (
+            "while { cat /tmp/c; read x; }; do cat /tmp/$x; done | cat > /tmp/streamed",
+            &b"a\n"[..],
+            &b"CAC"[..],
+            &["/tmp/c", "/tmp/a"][..],
+        ),
+        (
+            "for ((i=0; i<2; i++)); do cat /tmp/$i; done | cat > /tmp/streamed",
+            &b""[..],
+            &b"AB"[..],
+            &["/tmp/0", "/tmp/1"][..],
+        ),
+    ] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits {
+            max_pipe_buffer_bytes: 1,
+            ..AnalysisLimits::default()
+        });
+        for (path, bytes) in [
+            ("/tmp/c", &b"C"[..]),
+            ("/tmp/a", &b"A"[..]),
+            ("/tmp/0", &b"A"[..]),
+            ("/tmp/1", &b"B"[..]),
+        ] {
+            runbox.host_mut().add_virtual_file(path, bytes).unwrap();
+        }
+        let mut intent = scheduled_bash(script);
+        intent.stdin = stdin.to_vec();
+        runbox.process_intent(intent).unwrap();
+        while runbox.run_next_process_slice().unwrap().is_some() {}
+        assert_eq!(runbox.host().virtual_file("/tmp/streamed"), Some(expected));
+        let edges = runbox.host().snapshot().causal_edges;
+        for path in sources {
+            assert!(
+                edges.iter().any(|edge| {
+                    edge.from
+                        == emulator_core::CausalEntity::VirtualFile {
+                            path: (*path).into(),
+                        }
+                        && edge.to
+                            == emulator_core::CausalEntity::VirtualFile {
+                                path: "/tmp/streamed".into(),
+                            }
+                }),
+                "{script}: {path}: {edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn shadowed_loop_command_uses_buffered_fallback() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox

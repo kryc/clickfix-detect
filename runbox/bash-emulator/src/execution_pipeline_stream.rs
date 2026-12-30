@@ -1,6 +1,6 @@
 use super::{
     BashEmulator, BashError, BashExecution, Command, CommandOutput, Host, Pipeline, PipelineSink,
-    PipelineStream, RedirectKind, Redirection, Repetition,
+    PipelineStream, Program, RedirectKind, Redirection, Repetition,
 };
 use emulator_core::pipe::{PipeRead, PipeWrite};
 use emulator_core::{Engine, EventKind, HostError, TraceEvent};
@@ -79,19 +79,37 @@ impl BashExecution {
                         return false;
                     }
                 }
-                Command::Group { body, .. } | Command::For { body, .. } => {
-                    for item in &body.items {
-                        let [command] = item.pipeline.commands.as_slice() else {
-                            return false;
-                        };
-                        if item.background {
-                            return false;
-                        }
-                        pending.push(command);
+                Command::Group { body, .. }
+                | Command::For { body, .. }
+                | Command::ForArithmetic { body, .. } => {
+                    if !Self::push_stream_program(&mut pending, body) {
+                        return false;
+                    }
+                }
+                Command::While {
+                    condition, body, ..
+                } => {
+                    if !Self::push_stream_program(&mut pending, condition)
+                        || !Self::push_stream_program(&mut pending, body)
+                    {
+                        return false;
                     }
                 }
                 _ => return false,
             }
+        }
+        true
+    }
+
+    fn push_stream_program<'a>(pending: &mut Vec<&'a Command>, body: &'a Program) -> bool {
+        for item in &body.items {
+            let [command] = item.pipeline.commands.as_slice() else {
+                return false;
+            };
+            if item.background {
+                return false;
+            }
+            pending.push(command);
         }
         true
     }
@@ -172,8 +190,14 @@ impl BashExecution {
     fn take_stream_stdout(&mut self) -> CommandOutput {
         let mut output = Self::take_stdout(&mut self.aggregate);
         if let Some(group) = &mut self.group {
-            if let Some(Repetition::For(repetition)) = &mut group.repetition {
-                let mut completed = Self::take_stdout(&mut repetition.output);
+            let completed = match &mut group.repetition {
+                Some(Repetition::For(repetition)) => Some(&mut repetition.output),
+                Some(Repetition::While(repetition)) => Some(&mut repetition.output),
+                Some(Repetition::Arithmetic(repetition)) => Some(&mut repetition.output),
+                _ => None,
+            };
+            if let Some(completed) = completed {
+                let mut completed = Self::take_stdout(completed);
                 output.append_stdout(&mut completed);
                 output.causes.append(&mut completed.causes);
             }
