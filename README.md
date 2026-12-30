@@ -67,6 +67,7 @@ Process registration and lifecycle methods remain on `VirtualHost`.
 Virtual-file handle methods also remain on `VirtualHost`.
 Network request recording remains part of `VirtualHost`.
 PowerShell conversion builtins retain their existing behavior.
+PowerShell byte-array casts preserve individual numeric byte values.
 PowerShell memory-stream aliases and binary readers and writers share stream
 contents and position. The Rust `Value::Stream` variant has shared identity;
 serialization produces a map snapshot and deserialization does not restore

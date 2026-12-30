@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve single numeric elements in PowerShell byte-array casts.
 - Support position-aware `ReadByte` on PowerShell memory and file streams.
 - Use stable virtual handles for PowerShell FileStream reads, writes and
   resizing, preserving moved-file identity and unlinked-write evidence.

@@ -376,7 +376,12 @@ impl PowerShellEmulator {
                     values,
                 }
             }
-            "byte[]" => Value::Bytes(value.as_bytes()),
+            "byte[]" => Value::Bytes(match value {
+                Value::Number(_) | Value::Int64(_) | Value::Float(_) => {
+                    Value::Array(vec![value]).as_bytes()
+                }
+                value => value.as_bytes(),
+            }),
             "int32[]" | "int64[]" | "string[]" | "bool[]" | "double[]" | "object[]" => {
                 let element = type_name.trim_end_matches("[]");
                 let values = match value {

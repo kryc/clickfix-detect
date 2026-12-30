@@ -374,6 +374,22 @@ fn file_stream_follows_file_identity_after_move() {
 }
 
 #[test]
+fn byte_array_cast_preserves_single_numeric_element() {
+    let (stdout, _) = emulate(
+        r"
+        $bytes = [byte[]](3)
+        [Convert]::ToBase64String($bytes)
+        $stream = [IO.MemoryStream]::new($bytes)
+        $stream.ReadByte()
+        [Convert]::ToBase64String([byte[]](0))
+        [Convert]::ToBase64String([byte[]](255))
+        [Convert]::ToBase64String([byte[]]'a')
+        ",
+    );
+    assert_eq!(stdout, ["Aw==", "3", "AA==", "/w==", "YQ=="]);
+}
+
+#[test]
 fn file_and_memory_stream_readbyte_share_position_and_report_eof() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\Temp\source", b"AB").unwrap();
