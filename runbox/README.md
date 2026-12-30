@@ -187,8 +187,9 @@ on supported compound producers. Redirected file input retains its causal
 source; later input redirections replace that source. Supported simple-command
 groups can also stream with stderr redirected to a file. Modeled filesystem and
 shell-state builtins may run within supported streaming producers.
-The Bash `:`, `true`, `false`, and `echo` builtins open input redirections
-without reading their contents; function overrides retain normal input handling.
+When the host supports read leases, the Bash `:`, `true`, `false`, and `echo`
+builtins open input redirections without reading their contents; function
+overrides retain normal input handling.
 `cat` may have an optional literal `--` followed by any number of literal `-`
 operands, and optional stdout- and stderr-file
 redirections, including stderr-only redirection. Destinations
