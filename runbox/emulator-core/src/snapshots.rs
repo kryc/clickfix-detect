@@ -1,8 +1,8 @@
 use crate::{
     content, event_log, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
-    DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, HostCheckpoint,
-    HostSnapshot, TraceEvent, UnlinkedFileWrite, UnlinkedFileWriteSnapshot,
-    VirtualDirectorySnapshot, VirtualFileSnapshot, VirtualHost,
+    DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, DisplacedSymbolicLink,
+    DisplacedSymbolicLinkSnapshot, HostCheckpoint, HostSnapshot, TraceEvent, UnlinkedFileWrite,
+    UnlinkedFileWriteSnapshot, VirtualDirectorySnapshot, VirtualFileSnapshot, VirtualHost,
 };
 
 impl VirtualHost {
@@ -161,6 +161,50 @@ impl VirtualHost {
         self.evidence.read_range(*content_id, offset, length)
     }
 
+    /// Symbolic-link replacement targets in retention order.
+    #[must_use]
+    pub fn displaced_symbolic_links(&self) -> &[DisplacedSymbolicLink] {
+        &self.displaced_symbolic_links
+    }
+
+    /// Reads the complete retained target bytes of a displaced symbolic link.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn displaced_symbolic_link_content(
+        &self,
+        id: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.displaced_symbolic_link_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read(*content_id)
+    }
+
+    /// Reads a byte range of a displaced symbolic-link target.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or invalid-chunk error.
+    pub fn displaced_symbolic_link_content_range(
+        &self,
+        id: usize,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, content::ContentStoreError> {
+        let Some(content_id) = id
+            .checked_sub(1)
+            .and_then(|index| self.displaced_symbolic_link_content.get(index))
+        else {
+            return Ok(None);
+        };
+        self.evidence.read_range(*content_id, offset, length)
+    }
+
     /// Returns metadata for retained files displaced by moves.
     #[must_use]
     pub fn displaced_files(&self) -> &[DisplacedFile] {
@@ -292,6 +336,47 @@ impl VirtualHost {
             .collect()
     }
 
+    fn snapshot_deleted_symbolic_links(&self) -> Vec<DeletedSymbolicLinkSnapshot> {
+        self.deleted_symbolic_links
+            .iter()
+            .zip(&self.deleted_symbolic_link_content)
+            .map(|(link, content_id)| {
+                let target = self
+                    .evidence
+                    .read(*content_id)
+                    .expect("deleted symbolic-link target decompression failed")
+                    .expect("deleted symbolic-link target evidence exists");
+                DeletedSymbolicLinkSnapshot {
+                    id: link.id,
+                    path: link.path.clone(),
+                    size: link.size,
+                    sha256: link.sha256.clone(),
+                    target: String::from_utf8(target)
+                        .expect("symbolic-link target evidence is valid UTF-8"),
+                }
+            })
+            .collect()
+    }
+
+    fn snapshot_displaced_symbolic_links(&self) -> Vec<DisplacedSymbolicLinkSnapshot> {
+        self.displaced_symbolic_links
+            .iter()
+            .zip(&self.displaced_symbolic_link_content)
+            .map(|(link, content_id)| {
+                let target = self
+                    .evidence
+                    .read(*content_id)
+                    .expect("displaced symbolic-link target decompression failed")
+                    .expect("displaced symbolic-link target evidence exists");
+                DisplacedSymbolicLinkSnapshot {
+                    metadata: link.clone(),
+                    target: String::from_utf8(target)
+                        .expect("symbolic-link target evidence is valid UTF-8"),
+                }
+            })
+            .collect()
+    }
+
     /// # Panics
     ///
     /// Panics if a file cannot be decompressed or allocated.
@@ -353,27 +438,6 @@ impl VirtualHost {
                 target: target.clone(),
             })
             .collect();
-        let deleted_symbolic_links = self
-            .deleted_symbolic_links
-            .iter()
-            .zip(&self.deleted_symbolic_link_content)
-            .map(|(link, content_id)| {
-                let target = self
-                    .evidence
-                    .read(*content_id)
-                    .expect("deleted symbolic-link target decompression failed")
-                    .expect("deleted symbolic-link target evidence exists");
-                DeletedSymbolicLinkSnapshot {
-                    id: link.id,
-                    path: link.path.clone(),
-                    size: link.size,
-                    sha256: link.sha256.clone(),
-                    target: String::from_utf8(target)
-                        .expect("symbolic-link target evidence is valid UTF-8"),
-                }
-            })
-            .collect();
-
         HostSnapshot {
             platform: self.platform,
             clock_source: self.clock_source,
@@ -387,7 +451,8 @@ impl VirtualHost {
             unlinked_file_writes: self.snapshot_unlinked_file_writes(),
             virtual_directories,
             virtual_symbolic_links,
-            deleted_symbolic_links,
+            deleted_symbolic_links: self.snapshot_deleted_symbolic_links(),
+            displaced_symbolic_links: self.snapshot_displaced_symbolic_links(),
             binary_inspections: self.binary_inspections.values().cloned().collect(),
             script_signatures: self.script_signatures.values().cloned().collect(),
             causal_edges: self.causal_edges.clone(),

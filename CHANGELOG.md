@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Move symbolic links over symbolic links, reporting displaced-target evidence.
 - Move Bash `touch` implementation into a focused module.
 - Move symbolic links over regular files while retaining displaced evidence.
 - Preserve tight-memory buffered fallback for stderr-redirected Bash pipelines.

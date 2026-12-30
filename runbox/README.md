@@ -304,12 +304,14 @@ not modeled. Its output is bounded by the artifact limit and its staging is
 charged against the soft memory budget. Bash `ls` lists dangling and live
 links, displays targets in long format and follows linked directory operands.
 Symbolic links can be moved without following their targets, including over
-regular files whose displaced content is retained as evidence. Replacing a
-symbolic-link destination remains unsupported. Bash `ls -d` and
+regular files or other symbolic links. Displaced contents and link targets are
+retained as evidence; an exhausted evidence budget stops the move before
+replacement. Moving a regular file over a symbolic link remains unsupported.
+Bash `ls -d` and
 `--directory` list directory operands without reading their contents;
 `ls -F`/`--classify` marks directories, executable files, and symbolic links;
 `ls -L` and `ln -f` are not yet modeled.
-Bash `mv` reports unsupported occupied link destinations as command failures
+Bash `mv` reports unsupported regular-file moves over link destinations as failures
 rather than interrupting the shell.
 Active link targets, path bytes and an estimated fixed-size index entry count
 against the soft memory budget. Index allocation overhead and snapshot copies

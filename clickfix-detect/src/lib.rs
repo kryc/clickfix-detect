@@ -29,10 +29,11 @@ pub use report_binary::{
     ReportSignatureValidation, ReportSignatureValidationStatus,
 };
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
+use report_files::map_displaced_symbolic_links as map_displaced_links;
 pub use report_files::{
     ReportArtifact, ReportArtifactKind, ReportDeletedFile, ReportDeletedSymbolicLink,
-    ReportDisplacedFile, ReportExtendedAttribute, ReportUnlinkedFileWrite, ReportVirtualDirectory,
-    ReportVirtualFile, ReportVirtualSymbolicLink,
+    ReportDisplacedFile, ReportDisplacedSymbolicLink, ReportExtendedAttribute,
+    ReportUnlinkedFileWrite, ReportVirtualDirectory, ReportVirtualFile, ReportVirtualSymbolicLink,
 };
 pub use report_network::{ReportNetworkActivity, ReportNetworkOutcome};
 pub use report_platform::ReportHostPlatform;
@@ -179,6 +180,8 @@ pub struct AnalysisReport {
     pub virtual_symbolic_links: Vec<ReportVirtualSymbolicLink>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deleted_symbolic_links: Vec<ReportDeletedSymbolicLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub displaced_symbolic_links: Vec<ReportDisplacedSymbolicLink>,
     #[serde(default)]
     pub binary_inspections: Vec<BinaryInspectionRecord>,
     #[serde(default)]
@@ -782,6 +785,7 @@ impl Detector {
             deleted_symbolic_links: report_files::map_deleted_symbolic_links(
                 snapshot.deleted_symbolic_links,
             ),
+            displaced_symbolic_links: map_displaced_links(snapshot.displaced_symbolic_links),
             binary_inspections: binary_classification::classify_inspections(
                 snapshot.binary_inspections,
             ),
@@ -1145,6 +1149,7 @@ fn prefilter_benign_report(
         virtual_directories: Vec::new(),
         virtual_symbolic_links: Vec::new(),
         deleted_symbolic_links: Vec::new(),
+        displaced_symbolic_links: Vec::new(),
         binary_inspections: Vec::new(),
         script_signatures: Vec::new(),
         causal_edges: Vec::new(),

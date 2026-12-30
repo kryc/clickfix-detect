@@ -239,6 +239,29 @@ impl From<emulator_core::DeletedSymbolicLinkSnapshot> for ReportDeletedSymbolicL
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportDisplacedSymbolicLink {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub move_completed: bool,
+    pub target: String,
+}
+
+impl From<emulator_core::DisplacedSymbolicLinkSnapshot> for ReportDisplacedSymbolicLink {
+    fn from(link: emulator_core::DisplacedSymbolicLinkSnapshot) -> Self {
+        Self {
+            id: link.metadata.id,
+            path: link.metadata.path,
+            size: link.metadata.size,
+            sha256: link.metadata.sha256,
+            move_completed: link.metadata.move_completed,
+            target: link.target,
+        }
+    }
+}
+
 pub(crate) fn map_artifacts(artifacts: Vec<emulator_core::Artifact>) -> Vec<ReportArtifact> {
     artifacts.into_iter().map(ReportArtifact::from).collect()
 }
@@ -283,6 +306,12 @@ pub(crate) fn map_symbolic_links(
 pub(crate) fn map_deleted_symbolic_links(
     links: Vec<emulator_core::DeletedSymbolicLinkSnapshot>,
 ) -> Vec<ReportDeletedSymbolicLink> {
+    links.into_iter().map(Into::into).collect()
+}
+
+pub(crate) fn map_displaced_symbolic_links(
+    links: Vec<emulator_core::DisplacedSymbolicLinkSnapshot>,
+) -> Vec<ReportDisplacedSymbolicLink> {
     links.into_iter().map(Into::into).collect()
 }
 

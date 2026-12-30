@@ -124,6 +124,25 @@ pub struct DeletedSymbolicLink {
     pub sha256: String,
 }
 
+/// Metadata for a symbolic-link target retained during a move.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplacedSymbolicLink {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    #[serde(default = "default_true")]
+    pub move_completed: bool,
+}
+
+/// A displaced symbolic link and its fully retained target.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplacedSymbolicLinkSnapshot {
+    #[serde(flatten)]
+    pub metadata: DisplacedSymbolicLink,
+    pub target: String,
+}
+
 /// Metadata for a replacement target retained during a move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplacedFile {

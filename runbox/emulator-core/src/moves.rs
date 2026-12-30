@@ -1,8 +1,8 @@
 use crate::virtual_host::read_file_staging;
 use crate::{
-    content, display_path_for, probe_format, script_extension_supported, DisplacedFile, Engine,
-    EventKind, Host, HostError, Observable, ObservableKind, OrphanedFile, TraceEvent,
-    VirtualFileId, VirtualHost,
+    content, display_path_for, probe_format, script_extension_supported, DisplacedFile,
+    DisplacedSymbolicLink, Engine, EventKind, Host, HostError, Observable, ObservableKind,
+    OrphanedFile, TraceEvent, VirtualFileId, VirtualHost,
 };
 
 struct PendingDisplacement {
@@ -65,9 +65,6 @@ impl VirtualHost {
         if self.directories.contains_key(destination) {
             return Err(HostError::IsDirectory);
         }
-        if self.symbolic_links.contains_key(destination) {
-            return Err(HostError::AlreadyExists);
-        }
         if self
             .parent_directory_key(destination)
             .is_some_and(|parent| !self.directories.contains_key(&parent))
@@ -88,6 +85,7 @@ impl VirtualHost {
             return Err(HostError::MemoryLimit);
         }
         stored_path.push_str(destination);
+        self.retain_and_remove_move_link_destination(destination, depth)?;
         let displacement = self.retain_move_destination(destination, engine, depth)?;
         if let Some(displaced) = displacement {
             self.remove_displaced_file_entry(destination, &displaced);
@@ -117,6 +115,47 @@ impl VirtualHost {
             .with_data("destination", destination),
         );
         Ok(true)
+    }
+
+    fn retain_and_remove_move_link_destination(
+        &mut self,
+        destination: &str,
+        depth: usize,
+    ) -> Result<(), HostError> {
+        let Some(target) = self.symbolic_links.get(destination) else {
+            return Ok(());
+        };
+        let mut metadata = DisplacedSymbolicLink {
+            id: self.displaced_symbolic_links.len() + 1,
+            path: destination.to_owned(),
+            size: target.len(),
+            sha256: crate::sha256_hex(target.as_bytes()),
+            move_completed: true,
+        };
+        let Ok(content_id) = self.evidence.retain(target.as_bytes()) else {
+            self.record_evidence_limit(depth);
+            return Err(HostError::EvidenceLimit);
+        };
+        if self.evidence.is_exhausted() {
+            metadata.move_completed = false;
+            self.displaced_symbolic_links.push(metadata);
+            self.displaced_symbolic_link_content.push(content_id);
+            self.record_evidence_limit(depth);
+            return Err(HostError::EvidenceLimit);
+        }
+        let removed = self
+            .symbolic_links
+            .remove(destination)
+            .expect("destination link exists");
+        self.symbolic_link_index.remove(destination);
+        self.retained_file_bytes -= removed.len();
+        self.volume_used_bytes -= removed.len();
+        self.memory_budget.release_retained(
+            removed.len() + destination.len() + crate::links::SYMBOLIC_LINK_INDEX_BYTES,
+        );
+        self.displaced_symbolic_links.push(metadata);
+        self.displaced_symbolic_link_content.push(content_id);
+        Ok(())
     }
 
     fn remove_displaced_file_entry(&mut self, destination: &str, displaced: &PendingDisplacement) {

@@ -53,10 +53,11 @@ pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use extended_attributes::AccountedAttributeNames;
 pub use file_models::{
     Artifact, ArtifactKind, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
-    DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, UnlinkedFileWrite,
-    UnlinkedFileWriteSnapshot, VirtualDirectoryAttributes, VirtualDirectorySnapshot,
-    VirtualExtendedAttributeSnapshot, VirtualFileAttributes, VirtualFileSnapshot,
-    VirtualSymbolicLinkSnapshot, VirtualTimestamps, VirtualVolume,
+    DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, DisplacedSymbolicLink,
+    DisplacedSymbolicLinkSnapshot, UnlinkedFileWrite, UnlinkedFileWriteSnapshot,
+    VirtualDirectoryAttributes, VirtualDirectorySnapshot, VirtualExtendedAttributeSnapshot,
+    VirtualFileAttributes, VirtualFileSnapshot, VirtualSymbolicLinkSnapshot, VirtualTimestamps,
+    VirtualVolume,
 };
 pub use host::{with_execution, Host};
 pub use network::{
@@ -322,6 +323,8 @@ pub struct VirtualHost {
     deleted_file_content: Vec<content::ContentId>,
     deleted_symbolic_links: Vec<DeletedSymbolicLink>,
     deleted_symbolic_link_content: Vec<content::ContentId>,
+    displaced_symbolic_links: Vec<DisplacedSymbolicLink>,
+    displaced_symbolic_link_content: Vec<content::ContentId>,
     displaced_files: Vec<DisplacedFile>,
     displaced_file_content: Vec<content::ContentId>,
     binary_inspections: BTreeMap<String, BinaryInspectionRecord>,
@@ -593,6 +596,8 @@ impl VirtualHost {
             deleted_file_content: Vec::new(),
             deleted_symbolic_links: Vec::new(),
             deleted_symbolic_link_content: Vec::new(),
+            displaced_symbolic_links: Vec::new(),
+            displaced_symbolic_link_content: Vec::new(),
             displaced_files: Vec::new(),
             displaced_file_content: Vec::new(),
             binary_inspections: BTreeMap::new(),

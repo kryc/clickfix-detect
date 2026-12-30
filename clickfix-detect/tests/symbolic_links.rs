@@ -48,3 +48,36 @@ fn partial_report_preserves_the_link_that_exhausted_evidence() {
     let json = serde_json::to_value(report).unwrap();
     assert_eq!(json["deleted_symbolic_links"][0]["target"], "long-target");
 }
+
+#[test]
+fn report_preserves_displaced_symbolic_link_targets_on_success_and_interruption() {
+    let script =
+        "ln -s old /tmp/destination; ln -s new /tmp/source; mv /tmp/source /tmp/destination";
+    for exhausted in [false, true] {
+        let detector = Detector::new(AnalysisLimits {
+            max_total_evidence_bytes: if exhausted { 3 } else { 4 },
+            ..AnalysisLimits::default()
+        });
+        let report = detector
+            .analyze_full(DetectorInput::linux_shell_script(script))
+            .unwrap();
+        if exhausted {
+            assert!(matches!(report.analysis_status, AnalysisStatus::Partial));
+        }
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["displaced_symbolic_links"][0]["target"], "old");
+        assert_eq!(
+            json["displaced_symbolic_links"][0]["move_completed"],
+            !exhausted
+        );
+        assert!(json.get("deleted_symbolic_links").is_none());
+        let _: AnalysisReport = serde_json::from_value(json.clone()).unwrap();
+        let mut legacy = json;
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("displaced_symbolic_links");
+        let restored: AnalysisReport = serde_json::from_value(legacy).unwrap();
+        assert!(restored.displaced_symbolic_links.is_empty());
+    }
+}

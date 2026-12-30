@@ -882,8 +882,10 @@ safe-source correlation instead of relying on trace order.
 Detector platform, trace events, causal edges, artifacts, network activity, and
 virtual file and directory records are ClickFix-owned report types, mapped from
 Runbox facts. When present, `virtual_symbolic_links` records live POSIX link
-paths and targets, and `deleted_symbolic_links` retains deleted link targets,
-including the item that exhausts the evidence budget. `deleted_files` and
+paths and targets, and `deleted_symbolic_links` retains deleted link targets.
+`displaced_symbolic_links` includes replacement targets and indicates whether
+the move completed, including the item that exhausts the evidence budget.
+`deleted_files` and
 `displaced_files` and `unlinked_file_writes` contain retained file metadata and
 complete UTF-8 text when available, including evidence from interrupted moves.
 Binary bytes remain queryable through Runbox's content accessors, not the JSON

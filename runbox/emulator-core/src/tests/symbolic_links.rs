@@ -459,6 +459,74 @@ fn move_symbolic_link_over_file_is_atomic_when_evidence_staging_exceeds_memory()
 }
 
 #[test]
+fn move_symbolic_link_replaces_another_link_without_following_targets() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.create_symbolic_link("source-target", "/tmp/source")
+        .unwrap();
+    host.create_symbolic_link("destination-target", "/tmp/destination")
+        .unwrap();
+    let before = host.virtual_volume().used_bytes;
+    assert!(host
+        .move_file("/tmp/source", "/tmp/destination", Engine::Runbox, 0)
+        .unwrap());
+    assert!(host.symbolic_link_target("/tmp/source").is_none());
+    assert_eq!(
+        host.symbolic_link_target("/tmp/destination"),
+        Some("source-target")
+    );
+    assert_eq!(
+        host.displaced_symbolic_link_content(1).unwrap(),
+        Some(b"destination-target".to_vec())
+    );
+    assert_eq!(
+        host.displaced_symbolic_link_content_range(1, 0, 11)
+            .unwrap(),
+        Some(b"destination".to_vec())
+    );
+    assert!(host.displaced_symbolic_links()[0].move_completed);
+    assert_eq!(
+        host.virtual_volume().used_bytes,
+        before - "destination-target".len() as u64
+    );
+    let snapshot = host.snapshot();
+    assert_eq!(
+        snapshot.displaced_symbolic_links[0].target,
+        "destination-target"
+    );
+    assert!(snapshot.deleted_symbolic_links.is_empty());
+}
+
+#[test]
+fn move_symbolic_link_stops_before_replacing_link_when_evidence_is_exhausted() {
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_evidence_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.create_symbolic_link("first", "/tmp/source").unwrap();
+    host.create_symbolic_link("old", "/tmp/destination")
+        .unwrap();
+    let volume = host.virtual_volume().used_bytes;
+    let memory = host.memory_budget.used();
+    assert!(matches!(
+        host.move_file("/tmp/source", "/tmp/destination", Engine::Runbox, 0),
+        Err(HostError::EvidenceLimit)
+    ));
+    assert_eq!(host.symbolic_link_target("/tmp/source"), Some("first"));
+    assert_eq!(host.symbolic_link_target("/tmp/destination"), Some("old"));
+    assert_eq!(host.virtual_volume().used_bytes, volume);
+    assert_eq!(host.memory_budget.used(), memory);
+    assert_eq!(
+        host.displaced_symbolic_link_content(1).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert!(!host.displaced_symbolic_links()[0].move_completed);
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.displaced_symbolic_links[0].target, "old");
+    assert!(!snapshot.displaced_symbolic_links[0].metadata.move_completed);
+    assert!(snapshot.deleted_symbolic_links.is_empty());
+}
+
+#[test]
 fn move_symbolic_link_preserves_target_and_resource_accounting() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/from").unwrap();
@@ -501,10 +569,6 @@ fn move_symbolic_link_checks_destinations_and_permissions() {
     assert!(host
         .move_file("/tmp/link", "/tmp/link", Engine::Runbox, 0)
         .unwrap());
-    assert!(matches!(
-        host.move_file("/tmp/link", "/tmp/occupied", Engine::Runbox, 0),
-        Err(HostError::AlreadyExists)
-    ));
     assert!(matches!(
         host.move_file("/tmp/link", "/tmp/locked", Engine::Runbox, 0),
         Err(HostError::IsDirectory)
