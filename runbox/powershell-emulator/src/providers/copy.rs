@@ -258,6 +258,15 @@ impl PowerShellEmulator {
                     return Ok(Some(Value::String(destination_root)));
                 }
                 Ok(false) | Err(HostError::UnsupportedOperation) => {}
+                Err(HostError::AccessDenied) => {
+                    self.file_operation_error(
+                        format!("Move-Item: access denied: {source_root}"),
+                        arguments,
+                        host,
+                        depth,
+                    )?;
+                    return Ok(Some(Value::Null));
+                }
                 Err(error) => return Err(error.into()),
             }
         }

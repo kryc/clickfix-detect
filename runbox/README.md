@@ -84,12 +84,13 @@ directories without copying their named streams. Modeled .NET `File.Copy` uses
 the same file stream-copy behavior. PowerShell directory moves and renames
 stage directory streams before removing their source. If inspection staging
 reaches the shared memory limit, the move fails without creating a destination
-or removing the source. An inaccessible POSIX directory can still trigger the
-provider's copy fallback, which is not atomic and may need temporary capacity.
-Other supported trees move without copying stored contents, preserving
-symbolic links, junctions, hard links, open handles and associated data.
-Baseline files become reportable and must fit the configured virtual-file
-quotas; inspections include the destination path.
+or removing the source. POSIX trees containing inaccessible files or symbolic
+links report access denied before mutating either tree. Other unsupported
+shapes can still trigger the provider's copy fallback, which is not atomic and
+may need temporary capacity. Supported trees move without copying stored
+contents, preserving symbolic links, junctions, hard links, open handles and
+associated data. Baseline files become reportable and must fit the configured
+virtual-file quotas; inspections include the destination path.
 Existing inspections are shared by content even when a file has not previously
 been inspected under its current name.
 Hard links retain their shared identity and do not consume additional file quota.

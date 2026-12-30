@@ -7,6 +7,9 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Prevent partial PowerShell directory moves when POSIX subtrees are
+  inaccessible.
+
 - Stream cooperative Bash `wc -c` pipelines with bounded memory.
 
 - Keep PowerShell directory moves atomic when inspection staging reaches the

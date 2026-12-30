@@ -476,7 +476,7 @@ impl VirtualHost {
                     && directory.posix_mode & 0o500 != 0o500
             })
         {
-            return Err(HostError::UnsupportedOperation);
+            return Err(HostError::AccessDenied);
         }
         let (count, temporary, retained) = links.clone().fold(
             (0usize, 0usize, 0usize),
@@ -563,7 +563,7 @@ impl VirtualHost {
                     && directory.posix_mode & 0o500 != 0o500
             })
         {
-            return Err(HostError::UnsupportedOperation);
+            return Err(HostError::AccessDenied);
         }
         let source_display = &self.directories[source_key].display_path;
         let destination_display = self.display_path(destination);

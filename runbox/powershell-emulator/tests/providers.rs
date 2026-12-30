@@ -643,6 +643,33 @@ fn move_item_tree_staging_memory_limit_does_not_create_partial_destination() {
 }
 
 #[test]
+fn move_item_posix_tree_with_inaccessible_subtree_does_not_partially_move() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/tree/available/file.txt", b"available")
+        .unwrap();
+    host.add_virtual_file("/tmp/tree/private/secret.txt", b"private")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/tree/private", 0o300)
+        .unwrap();
+
+    let mut emulator = PowerShellEmulator::new();
+    let result = emulator.emulate("Move-Item '/tmp/tree' '/tmp/moved'", &mut host, 0);
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(emulator.drain_stderr()[0].contains("access denied"));
+    assert!(host.directory_exists("/tmp/tree"));
+    assert_eq!(
+        host.virtual_file("/tmp/tree/available/file.txt"),
+        Some(b"available".as_slice())
+    );
+    assert_eq!(
+        host.virtual_file("/tmp/tree/private/secret.txt"),
+        Some(b"private".as_slice())
+    );
+    assert!(!host.directory_exists("/tmp/moved"));
+}
+
+#[test]
 fn rename_item_moves_directories_and_their_streams() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\tree\nested\file", b"file")
@@ -2380,7 +2407,7 @@ fn recursive_copy_preserves_nonwritable_directory_mode_after_copying_contents() 
 }
 
 #[test]
-fn recursive_copy_and_move_skip_unreadable_source_directories() {
+fn recursive_copy_skips_unreadable_source_directories_and_move_is_atomic() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_file("/tmp/tree/open/visible.txt", b"open")
         .unwrap();
@@ -2400,13 +2427,21 @@ fn recursive_copy_and_move_skip_unreadable_source_directories() {
         let script = format!(r#"{command} "/tmp/tree" "{destination}" -Recurse"#);
         emulator.emulate(&script, &mut host, 0).unwrap();
         assert!(emulator.drain_stderr()[0].contains("access denied"));
-        assert_eq!(
-            host.virtual_file(&format!("{destination}/open/visible.txt")),
-            Some(&b"open"[..])
-        );
-        assert!(host
-            .virtual_file(&format!("{destination}/locked/secret.txt"))
-            .is_none());
+        if command == "Copy-Item" {
+            assert_eq!(
+                host.virtual_file(&format!("{destination}/open/visible.txt")),
+                Some(&b"open"[..])
+            );
+            assert!(host
+                .virtual_file(&format!("{destination}/locked/secret.txt"))
+                .is_none());
+        } else {
+            assert!(!host.directory_exists(destination));
+            assert_eq!(
+                host.virtual_file("/tmp/tree/open/visible.txt"),
+                Some(&b"open"[..])
+            );
+        }
         assert_eq!(
             host.virtual_file("/tmp/tree/locked/secret.txt"),
             Some(&b"secret"[..])
