@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn extended_attributes_do_not_traverse_missing_posix_parents() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/file", b"data").unwrap();
+        host.add_virtual_directory("/tmp/directory").unwrap();
+        for (path, target) in [
+            ("/tmp/missing/../file", "/tmp/file"),
+            ("/tmp/missing/../directory", "/tmp/directory"),
+        ] {
+            host.set_extended_attribute(target, "user.test", b"before", Engine::Runbox, 0)
+                .unwrap();
+            assert!(host.list_extended_attributes(path).unwrap().is_none());
+            assert!(host
+                .list_extended_attributes_accounted(path, 0)
+                .unwrap()
+                .is_none());
+            assert!(host
+                .read_extended_attribute(path, "user.test")
+                .unwrap()
+                .is_none());
+            assert!(!host
+                .set_extended_attribute(path, "user.test", b"changed", Engine::Runbox, 0)
+                .unwrap());
+            assert!(!host
+                .remove_extended_attribute(path, "user.test", Engine::Runbox, 0)
+                .unwrap());
+            assert_eq!(
+                host.read_extended_attribute(target, "user.test").unwrap(),
+                Some(b"before".to_vec())
+            );
+        }
+    }
+}
+
+#[test]
 fn attributes_follow_hard_links_and_keep_removed_values_as_evidence() {
     let mut host = VirtualHost::macos(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"data").unwrap();

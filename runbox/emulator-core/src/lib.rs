@@ -763,6 +763,19 @@ impl VirtualHost {
             .any(|(index, _)| self.is_file_path(&self.normalize_path(&spelling[..index])))
     }
 
+    /// Check directories traversed before `..` in a POSIX path.
+    ///
+    /// Returns false for a missing traversed directory. This does not check
+    /// the final path or missing components after the final `..`; Windows
+    /// paths are left unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access error or an error for a file-valued component.
+    pub fn check_posix_parent_traversal(&self, path: &str) -> Result<bool, HostError> {
+        self.existing_posix_parents(path)
+    }
+
     fn existing_posix_parents(&self, path: &str) -> Result<bool, HostError> {
         if self.platform == HostPlatform::Windows || !path.split('/').any(|part| part == "..") {
             return Ok(true);

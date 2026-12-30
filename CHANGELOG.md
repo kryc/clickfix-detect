@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject extended-attribute operations through missing POSIX parents.
 - Reject file and directory metadata updates through missing POSIX parents.
 - Reject whole-file writes through missing POSIX parent components.
 - Reject missing POSIX parent traversal for file handles, deletion, moves and hard links.

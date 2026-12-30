@@ -533,7 +533,17 @@ impl Runbox {
         errors: &mut XattrOutput,
     ) -> Result<(), RunboxError> {
         let root = self.resolve_launch_access_path(execution.current_directory, path);
-        if let Err(error) = self.host.check_path_search(&root) {
+        let access = self
+            .host
+            .check_posix_parent_traversal(&root)
+            .and_then(|exists| {
+                if exists {
+                    self.host.check_path_search(&root)
+                } else {
+                    Err(HostError::NotFound)
+                }
+            });
+        if let Err(error) = access {
             self.append_xattr_error(
                 errors,
                 format_args!("xattr: {path}: {error}"),

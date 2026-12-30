@@ -44,6 +44,51 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
 }
 
 #[test]
+fn macos_recursive_xattr_does_not_skip_missing_parent_components() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/tree/file", b"")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "xattr".into(),
+            args: vec![
+                "-wr".into(),
+                "user.test".into(),
+                "value".into(),
+                "/tmp/missing/../tree".into(),
+            ],
+            command_line: "xattr -wr user.test value /tmp/missing/../tree".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_ne!(result.exit_code, 0);
+        for path in ["/tmp/tree", "/tmp/tree/file"] {
+            assert!(runbox
+                .host_mut()
+                .read_extended_attribute(path, "user.test")
+                .unwrap()
+                .is_none());
+        }
+    }
+}
+
+#[test]
 fn macos_xattr_recursive_writes_stay_inside_the_requested_tree() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());

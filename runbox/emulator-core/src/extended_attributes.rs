@@ -45,6 +45,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<Option<AccountedAttributeNames>, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(None);
+        }
         self.check_path_search(path)?;
         let key = self.normalize_path(path);
         self.check_extended_attribute_access(&key, false)?;
@@ -108,6 +111,9 @@ impl VirtualHost {
     /// Returns an access, path, or analysis-limit error.
     pub fn list_extended_attributes(&self, path: &str) -> Result<Option<Vec<String>>, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(None);
+        }
         self.check_path_search(path)?;
         let key = self.normalize_path(path);
         self.check_extended_attribute_access(&key, false)?;
@@ -132,6 +138,9 @@ impl VirtualHost {
         name: &str,
     ) -> Result<Option<Vec<u8>>, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(None);
+        }
         self.check_path_search(path)?;
         let key = self.normalize_path(path);
         self.check_extended_attribute_access(&key, false)?;
@@ -190,6 +199,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         self.check_path_search(path)?;
         if name.is_empty() || name.contains('\0') {
             return Err(HostError::InvalidExtendedAttributeName);
@@ -284,6 +296,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         self.check_path_search(path)?;
         let key = self.normalize_path(path);
         self.check_extended_attribute_access(&key, true)?;
