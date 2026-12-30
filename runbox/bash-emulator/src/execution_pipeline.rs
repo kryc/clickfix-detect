@@ -60,13 +60,19 @@ impl BashExecution {
         &self,
         pipeline: &Pipeline,
     ) -> Option<(Vec<Redirection>, &'static str)> {
-        let [Command::Group { body, .. }, Command::Simple(sink)] = pipeline.commands.as_slice()
-        else {
+        let [producer, Command::Simple(sink)] = pipeline.commands.as_slice() else {
             return None;
         };
-        if !self.emulator.can_stream_output_group(&self.document, body)
-            || self.emulator.runtime.functions.contains_key("cat")
-        {
+        let supported = match producer {
+            Command::Group { body, .. } => {
+                self.emulator.can_stream_output_group(&self.document, body)
+            }
+            Command::Simple(command) => self
+                .emulator
+                .can_stream_output_simple(&self.document, command),
+            _ => false,
+        };
+        if !supported || self.emulator.runtime.functions.contains_key("cat") {
             return None;
         }
         let (word, arguments) = match sink.words.as_slice() {
@@ -314,6 +320,10 @@ impl PipelineStream {
     ) -> Result<bool, BashError> {
         if !self.producer_finished && self.pending.is_none() {
             self.producer_finished = execution.step(host)?.is_some();
+            if self.producer_finished {
+                // The pipeline uses the stage state, not its cached result copy.
+                execution.result = None;
+            }
             let mut output = execution.take_stream_stdout();
             self.causes = std::mem::take(&mut output.causes);
             if matches!(self.sink, PipelineSink::Redirected(_)) {

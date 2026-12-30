@@ -518,26 +518,24 @@ impl BashEmulator {
             let [Command::Simple(command)] = item.pipeline.commands.as_slice() else {
                 return false;
             };
-            let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
-                return false;
-            };
-            let Some(name) = document.source().get(span.start..span.end) else {
-                return false;
-            };
-            !item.background
-                && matches!(
-                    name,
-                    ":" | "true"
-                        | "false"
-                        | "cat"
-                        | "cd"
-                        | "echo"
-                        | "export"
-                        | "printf"
-                        | "pwd"
-                        | "read"
-                )
-                && !self.runtime.functions.contains_key(name)
+            !item.background && self.can_stream_output_simple(document, command)
         })
+    }
+
+    pub(super) fn can_stream_output_simple(
+        &self,
+        document: &super::ParsedDocument,
+        command: &SimpleCommand,
+    ) -> bool {
+        let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
+            return false;
+        };
+        let Some(name) = document.source().get(span.start..span.end) else {
+            return false;
+        };
+        matches!(
+            name,
+            ":" | "true" | "false" | "cat" | "cd" | "echo" | "export" | "printf" | "pwd" | "read"
+        ) && !self.runtime.functions.contains_key(name)
     }
 }

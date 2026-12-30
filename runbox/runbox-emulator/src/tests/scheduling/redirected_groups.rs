@@ -28,6 +28,78 @@ fn pipeline_cat_writes_before_the_producer_group_finishes() {
 }
 
 #[test]
+fn simple_builtin_pipeline_streams_over_multiple_slices() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("printf ABCDE | cat > /tmp/streamed"))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"ABCDE"[..])
+    );
+}
+
+#[test]
+fn simple_cat_pipeline_streams_binary_stdin_and_reports_consumption() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    let mut intent = scheduled_bash("cat | cat - > /tmp/streamed");
+    intent.stdin = b"a\0bcdef".to_vec();
+    runbox.process_intent(intent).unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"a\0"[..])
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdin_consumed, Some(7));
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"a\0bcdef"[..])
+    );
+}
+
+#[test]
+fn shadowed_producer_uses_buffered_pipeline_fallback() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "printf() { echo shadowed; }; printf A | cat > /tmp/streamed",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"shadowed\n"[..])
+    );
+}
+
+#[test]
 fn another_process_observes_streamed_pipeline_output_between_slices() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_pipe_buffer_bytes: 2,
