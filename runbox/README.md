@@ -85,8 +85,8 @@ the same file stream-copy behavior. PowerShell directory moves and renames stage
 directory streams before removing their source; this is not atomic and needs
 temporary capacity, unlike a same-volume native directory rename. Directory moves
 reject an existing destination entry rather than merging or replacing it. Nested
-symbolic links move as links without traversing their targets. Windows
-`Host` file reads, writes
+symbolic links move as links without traversing their targets. File renames also
+reject distinct existing destination entries. Windows `Host` file reads, writes
 and size lookups route named and default data-stream paths; Cmd `type` and
 output redirection use those paths. Named-stream writes require an existing
 owner. Named-stream path deletion preserves the owner and evidence; deleting

@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Prevent PowerShell Rename-Item from overwriting existing files or symbolic links.
+
 - Reject PowerShell directory moves that would overwrite an existing destination tree.
 
 - Preserve Cmd trace output when a loop-dependent redirected input file is missing.

@@ -148,6 +148,19 @@ impl PowerShellEmulator {
                 || host.virtual_file_size(&source).is_some()
                 || host.read_file(&source, Engine::PowerShell, depth).is_some())
         {
+            if host.same_directory_entry(&source, &destination) != Some(true)
+                && (host.directory_exists(&destination)
+                    || host.virtual_file_size(&destination).is_some()
+                    || host.is_symbolic_link(&destination))
+            {
+                self.file_operation_error(
+                    format!("Rename-Item: destination already exists: {destination}"),
+                    arguments,
+                    host,
+                    depth,
+                )?;
+                return Ok(Value::Null);
+            }
             if !host.move_file(&source, &destination, Engine::PowerShell, depth)? {
                 return Err(PowerShellError::Evaluation(
                     "virtual file rename failed".into(),

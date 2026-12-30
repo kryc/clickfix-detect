@@ -343,6 +343,56 @@ fn rename_item_does_not_replace_existing_directory() {
 }
 
 #[test]
+fn rename_item_does_not_replace_existing_files_or_links() {
+    for link in [false, true] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        host.add_virtual_file(r"C:\source", b"source").unwrap();
+        if link {
+            assert!(host
+                .create_symbolic_link(r"C:\missing", r"C:\destination")
+                .unwrap());
+        } else {
+            host.add_virtual_file(r"C:\destination", b"destination")
+                .unwrap();
+        }
+        let result = run(
+            &mut PowerShellEmulator::new(),
+            &mut host,
+            r"try { Rename-Item 'C:\source' 'destination' -ErrorAction Stop } catch { 'caught' }",
+        );
+        assert_eq!(result, Some(Value::String("caught".into())));
+        assert_eq!(host.virtual_file(r"C:\source"), Some(&b"source"[..]));
+        if link {
+            assert_eq!(
+                host.symbolic_link_target(r"C:\destination"),
+                Some(r"C:\missing")
+            );
+        } else {
+            assert_eq!(
+                host.virtual_file(r"C:\destination"),
+                Some(&b"destination"[..])
+            );
+        }
+    }
+}
+
+#[test]
+fn rename_item_allows_a_case_only_file_rename() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\old.txt", b"contents").unwrap();
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Rename-Item 'C:\old.txt' 'OLD.txt'",
+    );
+    assert_eq!(
+        host.virtual_file_display_path(r"C:\old.txt"),
+        Some(r"C:\OLD.txt")
+    );
+    assert_eq!(host.virtual_file(r"C:\old.txt"), Some(&b"contents"[..]));
+}
+
+#[test]
 fn rename_item_moves_directory_symlinks_without_touching_targets() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
