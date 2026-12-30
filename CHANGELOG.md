@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Delete Windows named-stream paths without deleting their owning files.
+
 - Route Windows virtual-file writes and Cmd redirection to named streams.
 
 - Read Windows named and default data streams through virtual file paths.

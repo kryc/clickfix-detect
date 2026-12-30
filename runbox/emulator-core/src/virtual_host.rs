@@ -24,6 +24,29 @@ pub(super) fn read_file_staging(
 }
 
 impl VirtualHost {
+    fn delete_stream_path(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+        force: bool,
+    ) -> Option<Result<bool, HostError>> {
+        if self.platform != HostPlatform::Windows {
+            return None;
+        }
+        let stream = match crate::windows::split_windows_stream_path(path) {
+            Ok(Some(stream)) => stream,
+            Ok(None) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        Some(match stream.stream {
+            crate::windows::WindowsStreamName::Default => Err(HostError::UnsupportedOperation),
+            crate::windows::WindowsStreamName::Named(name) => {
+                self.remove_alternate_stream_internal(stream.owner, name, engine, depth, force)
+            }
+        })
+    }
+
     fn remove_directory_descendants(
         &mut self,
         prefix: &str,
@@ -757,6 +780,9 @@ impl Host for VirtualHost {
     }
 
     fn delete_file(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        if let Some(result) = self.delete_stream_path(path, engine, depth, false) {
+            return result.unwrap_or(false);
+        }
         if self.is_junction(path) || self.is_directory_symbolic_link(path) {
             return false;
         }
@@ -770,6 +796,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        if let Some(result) = self.delete_stream_path(path, engine, depth, false) {
+            return result;
+        }
         self.reject_unlink_directory_syntax(path)?;
         if self.is_junction(path) || self.is_directory_symbolic_link(path) {
             return Err(HostError::IsDirectory);
@@ -794,6 +823,9 @@ impl Host for VirtualHost {
     }
 
     fn delete_file_force(&mut self, path: &str, engine: Engine, depth: usize) -> bool {
+        if let Some(result) = self.delete_stream_path(path, engine, depth, true) {
+            return result.unwrap_or(false);
+        }
         if self.is_junction(path) || self.is_directory_symbolic_link(path) {
             return false;
         }

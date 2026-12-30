@@ -126,6 +126,60 @@ fn stream_path_append_memory_exhaustion_preserves_content() {
 }
 
 #[test]
+fn deleting_named_stream_paths_preserves_owner_and_evidence() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host
+        .try_delete_file(r"C:\file:NAME:$DATA", Engine::Cmd, 0)
+        .unwrap());
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        None
+    );
+    assert_eq!(host.artifact_content(1).unwrap(), Some(b"value".to_vec()));
+    assert!(matches!(
+        host.try_delete_file(r"C:\file::$DATA", Engine::Cmd, 0),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+}
+
+#[test]
+fn forced_stream_path_deletion_honors_file_readonly_attributes() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\file",
+        VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        host.try_delete_file(r"C:\file:name", Engine::Cmd, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert!(host.delete_file_force(r"C:\file:name", Engine::Cmd, 0));
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+}
+
+#[test]
+fn posix_file_deletion_preserves_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file:name", b"posix").unwrap();
+    assert!(host
+        .try_delete_file("/tmp/file:name", Engine::Bash, 0)
+        .unwrap());
+    assert_eq!(host.virtual_file("/tmp/file:name"), None);
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();

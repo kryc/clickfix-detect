@@ -79,7 +79,9 @@ reading its bytes or changing its owner. Stream path syntax, stream handles and
 other stream commands are not yet modeled. Windows `Host` file reads, writes
 and size lookups route named and default data-stream paths; Cmd `type` and
 output redirection use those paths. Named-stream writes require an existing
-owner. Stream-path deletion and handles are not yet routed.
+owner. Named-stream path deletion preserves the owner and evidence; deleting
+the default stream through `::$DATA` is unsupported. Stream handles are not yet
+routed.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

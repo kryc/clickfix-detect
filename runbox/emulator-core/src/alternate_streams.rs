@@ -411,12 +411,23 @@ impl VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        self.remove_alternate_stream_internal(path, name, engine, depth, false)
+    }
+
+    pub(super) fn remove_alternate_stream_internal(
+        &mut self,
+        path: &str,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+        force: bool,
+    ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
         validate_name(name)?;
         let Some(key) = self.alternate_stream_key(path)? else {
             return Ok(false);
         };
-        self.check_alternate_stream_access(&key, true)?;
+        self.check_alternate_stream_access(&key, !force)?;
         let Some(streams) = self.alternate_streams_mut(&key) else {
             return Ok(false);
         };
