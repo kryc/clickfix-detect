@@ -817,6 +817,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Follow symbolic links for virtual extended-attribute operations.
 - Avoid reading existing files when opening write-only PowerShell file streams.
 - Preserve redirected Bash input-file provenance and clear overridden sources.
 - Report partial analysis when recursive PowerShell file traversal is limited.

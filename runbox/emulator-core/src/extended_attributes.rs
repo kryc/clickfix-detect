@@ -45,11 +45,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<Option<AccountedAttributeNames>, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let Some(key) = self.extended_attribute_key(path)? else {
             return Ok(None);
-        }
-        self.check_path_search(path)?;
-        let key = self.normalize_path(path);
+        };
         self.check_extended_attribute_access(&key, false)?;
         let attributes = self
             .file_at(&key)
@@ -111,11 +109,9 @@ impl VirtualHost {
     /// Returns an access, path, or analysis-limit error.
     pub fn list_extended_attributes(&self, path: &str) -> Result<Option<Vec<String>>, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let Some(key) = self.extended_attribute_key(path)? else {
             return Ok(None);
-        }
-        self.check_path_search(path)?;
-        let key = self.normalize_path(path);
+        };
         self.check_extended_attribute_access(&key, false)?;
         Ok(self
             .file_at(&key)
@@ -138,11 +134,9 @@ impl VirtualHost {
         name: &str,
     ) -> Result<Option<Vec<u8>>, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let Some(key) = self.extended_attribute_key(path)? else {
             return Ok(None);
-        }
-        self.check_path_search(path)?;
-        let key = self.normalize_path(path);
+        };
         self.check_extended_attribute_access(&key, false)?;
         let attribute = self
             .file_at(&key)
@@ -199,14 +193,12 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let Some(key) = self.extended_attribute_key(path)? else {
             return Ok(false);
-        }
-        self.check_path_search(path)?;
+        };
         if name.is_empty() || name.contains('\0') {
             return Err(HostError::InvalidExtendedAttributeName);
         }
-        let key = self.normalize_path(path);
         let file = self.file_at(&key);
         let directory = self.directories.get(&key);
         if file.is_none() && directory.is_none() {
@@ -296,11 +288,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
-        if !self.existing_posix_parents(path)? {
+        let Some(key) = self.extended_attribute_key(path)? else {
             return Ok(false);
-        }
-        self.check_path_search(path)?;
-        let key = self.normalize_path(path);
+        };
         self.check_extended_attribute_access(&key, true)?;
         let attribute = if let Some(file) = self.file_at_mut(&key) {
             file.extended_attributes.remove(name)
@@ -325,6 +315,19 @@ impl VirtualHost {
             .with_data("name", name),
         );
         Ok(true)
+    }
+
+    fn extended_attribute_key(&self, path: &str) -> Result<Option<String>, HostError> {
+        let resolved = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&resolved)? {
+            return Ok(None);
+        }
+        self.check_path_search(&resolved)?;
+        Ok(Some(self.normalize_path(&resolved)))
     }
 
     fn check_extended_attribute_access(&self, key: &str, write: bool) -> Result<(), HostError> {

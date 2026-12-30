@@ -36,6 +36,90 @@ fn extended_attributes_do_not_traverse_missing_posix_parents() {
 }
 
 #[test]
+fn extended_attributes_follow_symbolic_links_to_files_and_directories() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/tree/file", b"data").unwrap();
+        host.create_symbolic_link("tree/file", "/tmp/file-link")
+            .unwrap();
+        host.create_symbolic_link("tree", "/tmp/tree-link").unwrap();
+        for (link, target) in [
+            ("/tmp/file-link", "/tmp/tree/file"),
+            ("/tmp/tree-link/file", "/tmp/tree/file"),
+            ("/tmp/tree-link", "/tmp/tree"),
+        ] {
+            assert!(host
+                .set_extended_attribute(link, "user.test", b"value", Engine::Runbox, 0)
+                .unwrap());
+            assert_eq!(
+                host.read_extended_attribute(target, "user.test").unwrap(),
+                Some(b"value".to_vec())
+            );
+            assert_eq!(
+                host.list_extended_attributes(link).unwrap(),
+                Some(vec!["user.test".to_owned()])
+            );
+            assert_eq!(
+                host.list_extended_attributes_accounted(link, 0)
+                    .unwrap()
+                    .unwrap()
+                    .as_slice(),
+                &["user.test"]
+            );
+            assert!(host
+                .remove_extended_attribute(link, "user.test", Engine::Runbox, 0)
+                .unwrap());
+            assert_eq!(
+                host.read_extended_attribute(target, "user.test").unwrap(),
+                None
+            );
+        }
+        host.create_symbolic_link("missing", "/tmp/dangling")
+            .unwrap();
+        assert_eq!(
+            host.list_extended_attributes("/tmp/dangling").unwrap(),
+            None
+        );
+        assert!(!host
+            .set_extended_attribute("/tmp/dangling", "user.test", b"x", Engine::Runbox, 0)
+            .unwrap());
+    }
+}
+
+#[test]
+fn extended_attribute_symlink_resolution_enforces_search_and_detects_loops() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/private/file", b"data").unwrap();
+    host.add_virtual_directory("/tmp/links").unwrap();
+    host.create_symbolic_link("../private/file", "/tmp/links/file")
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/private", 0o600)
+        .unwrap();
+    assert!(matches!(
+        host.set_extended_attribute("/tmp/links/file", "x", b"v", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+    assert!(matches!(
+        host.list_extended_attributes("/tmp/links/file"),
+        Err(HostError::AccessDenied)
+    ));
+    host.set_virtual_directory_mode("/tmp/private", 0o700)
+        .unwrap();
+    host.set_virtual_directory_mode("/tmp/links", 0o600)
+        .unwrap();
+    assert!(matches!(
+        host.read_extended_attribute("/tmp/links/file", "x"),
+        Err(HostError::AccessDenied)
+    ));
+    host.create_symbolic_link("loop-b", "/tmp/loop-a").unwrap();
+    host.create_symbolic_link("loop-a", "/tmp/loop-b").unwrap();
+    assert!(matches!(
+        host.list_extended_attributes("/tmp/loop-a"),
+        Err(HostError::TooManySymbolicLinks)
+    ));
+}
+
+#[test]
 fn attributes_follow_hard_links_and_keep_removed_values_as_evidence() {
     let mut host = VirtualHost::macos(AnalysisLimits::default());
     host.add_virtual_file("/tmp/file", b"data").unwrap();

@@ -44,6 +44,58 @@ fn macos_xattr_reports_unmodeled_operations_in_both_execution_modes() {
 }
 
 #[test]
+fn macos_xattr_follows_symbolic_links_in_both_execution_modes() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_macos(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        runbox
+            .host_mut()
+            .create_symbolic_link("file", "/tmp/link")
+            .unwrap();
+        for (args, expected) in [
+            (vec!["-w", "user.test", "value", "/tmp/link"], ""),
+            (vec!["-p", "user.test", "/tmp/link"], "value\n"),
+            (vec!["-d", "user.test", "/tmp/link"], ""),
+        ] {
+            let intent = ProcessIntent {
+                program: "xattr".into(),
+                command_line: format!("xattr {}", args.join(" ")),
+                args: args.into_iter().map(str::to_owned).collect(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: "/".into(),
+                causes: Vec::new(),
+            };
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                runbox
+                    .run_next_process_slice()
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, 0);
+            assert_eq!(result.stdout, expected.as_bytes());
+            assert!(result.stderr.is_empty());
+        }
+        assert_eq!(
+            runbox
+                .host_mut()
+                .read_extended_attribute("/tmp/file", "user.test")
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
 fn macos_recursive_xattr_does_not_skip_missing_parent_components() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_macos(AnalysisLimits::default());

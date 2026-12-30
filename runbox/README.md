@@ -36,7 +36,8 @@ before normalizing paths.
 Legacy `Host::finish_file_move` also checks traversed POSIX parents.
 
 Virtual files and directories support named extended-attribute values; hard
-links share them. Complete values are retained as artifacts and count against
+links share them and symbolic-link paths follow their targets. Complete values
+are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports
 list, print, write, delete and clear operations over one or more paths,
 including `-l` long output, `-x` hexadecimal values, `-v` filename prefixes
