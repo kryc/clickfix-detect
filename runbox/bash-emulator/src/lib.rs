@@ -351,8 +351,9 @@ impl BashExecution {
     ///
     /// With cooperative background enabled, unredirected standalone brace
     /// groups, subshell groups, loops, `if`/`case` statements, and literal
-    /// unredirected function calls can yield within their bodies. Other
-    /// compound commands and individual pipeline stages still run to completion.
+    /// unredirected function calls (including assignment prefixes) can yield
+    /// within their bodies. Other compound commands and individual pipeline
+    /// stages still run to completion.
     ///
     /// # Errors
     ///

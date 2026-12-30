@@ -1,7 +1,7 @@
 use super::{
-    is_assignment_word, is_declaration_word, ActiveGroup, BashEmulator, BashError, BashExecution,
-    BashFunction, Command, Engine, EventKind, FlowControl, FunctionContinuation, Host, ListItem,
-    Repetition, SimpleCommand, TraceEvent,
+    is_assignment_word, is_declaration_word, parse_assignment, ActiveGroup, BashEmulator,
+    BashError, BashExecution, BashFunction, Command, Engine, EventKind, FlowControl,
+    FunctionContinuation, Host, ListItem, Repetition, SimpleCommand, TraceEvent,
 };
 
 impl BashExecution {
@@ -19,7 +19,12 @@ impl BashExecution {
         if !command.redirections.is_empty() {
             return None;
         }
-        let [span] = command.words.first()?.fragments.as_slice() else {
+        let assignment_count = command
+            .words
+            .iter()
+            .take_while(|word| is_assignment_word(&self.document, word))
+            .count();
+        let [span] = command.words.get(assignment_count)?.fragments.as_slice() else {
             return None;
         };
         let name = self.document.source().get(span.start..span.end)?;
@@ -45,9 +50,14 @@ impl BashExecution {
     ) -> Result<(), BashError> {
         let result = (|| {
             host.consume_step(Engine::Bash, self.depth, "executing Bash command")?;
+            let assignment_count = command
+                .words
+                .iter()
+                .take_while(|word| is_assignment_word(&self.document, word))
+                .count();
             let mut arguments = Vec::new();
-            let declaration = is_declaration_word(&self.document, &command.words[0]);
-            for word in &command.words[1..] {
+            let declaration = is_declaration_word(&self.document, &command.words[assignment_count]);
+            for word in &command.words[assignment_count + 1..] {
                 if declaration && is_assignment_word(&self.document, word) {
                     arguments.push(self.emulator.expand_word(
                         &self.document,
@@ -64,10 +74,21 @@ impl BashExecution {
                     )?);
                 }
             }
+            for word in &command.words[..assignment_count] {
+                let word = self
+                    .emulator
+                    .expand_word(&self.document, word, host, self.depth)?;
+                if let Some((name, value)) = parse_assignment(&word) {
+                    self.emulator.assign_variable(name, value, host, self.depth);
+                }
+            }
             let name = self
                 .document
                 .source()
-                .get(command.words[0].fragments[0].start..command.words[0].fragments[0].end)
+                .get(
+                    command.words[assignment_count].fragments[0].start
+                        ..command.words[assignment_count].fragments[0].end,
+                )
                 .expect("function name span is valid");
             let pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
             host.emit(

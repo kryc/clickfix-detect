@@ -8213,6 +8213,48 @@ fn cooperative_bash_function_body_yields_between_pipelines() {
 }
 
 #[test]
+fn cooperative_bash_function_with_assignment_prefix_yields() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash(
+            "f() { printf \"$value:$1;\" >> /tmp/function-prefix; printf B >> /tmp/function-prefix; }; value=old; value=new f \"$value\"; echo \"$value\"",
+        ))
+        .unwrap();
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(runbox
+        .run_next_process_slice()
+        .unwrap()
+        .unwrap()
+        .result
+        .is_none());
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/function-prefix"),
+        Some(&b"new:old;"[..])
+    );
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, b"new\n");
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/function-prefix"),
+        Some(&b"new:old;B"[..])
+    );
+}
+
+#[test]
 fn cooperative_bash_function_waits_for_its_background_job() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox
