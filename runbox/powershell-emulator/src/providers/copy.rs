@@ -185,11 +185,11 @@ impl PowerShellEmulator {
             )?;
             return Ok(Some(Value::Null));
         }
-        if !recurse {
+        if !recurse && !move_item {
             host.unsupported(
                 Engine::PowerShell,
                 depth,
-                "Copy-Item and Move-Item require -Recurse for virtual directories",
+                "Copy-Item requires -Recurse for virtual directories",
             );
             return Ok(Some(Value::Null));
         }

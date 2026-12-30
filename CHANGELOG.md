@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Move PowerShell directories without requiring the Copy-Item `-Recurse` switch.
+
 - Prevent PowerShell Rename-Item from overwriting existing files or symbolic links.
 
 - Reject PowerShell directory moves that would overwrite an existing destination tree.

@@ -208,6 +208,35 @@ fn move_item_preserves_directory_alternate_streams() {
 }
 
 #[test]
+fn move_item_moves_directory_without_recurse_switch() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\tree\nested\file", b"contents")
+        .unwrap();
+    host.set_alternate_stream(
+        r"C:\tree",
+        "name",
+        b"stream",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Move-Item 'C:\tree' 'C:\moved'",
+    );
+    assert!(!host.directory_exists(r"C:\tree"));
+    assert_eq!(
+        host.virtual_file(r"C:\moved\nested\file"),
+        Some(&b"contents"[..])
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\moved", "name").unwrap(),
+        Some(b"stream".to_vec())
+    );
+}
+
+#[test]
 fn move_item_directory_collision_preserves_both_trees() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\tree\file", b"source").unwrap();
