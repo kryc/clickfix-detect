@@ -1188,7 +1188,7 @@ the slice, single-process, or drain API first.
 An embedding can interrupt a suspended process with
 `interrupt_suspended_process` without executing its remaining commands.
 If a suspended process is externally finished, the scheduler releases its
-redirection handles when it detects the invalid state.
+redirection handles when a resume or interrupt detects the invalid state.
 The cooperative API runs top-level Bash background pipelines and conditional
 lists as separate children with isolated shell state and a shared execution
 budget; their output is returned with the child's result. Nested background

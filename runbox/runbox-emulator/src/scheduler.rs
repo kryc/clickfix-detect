@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use bash_emulator::{BashEmulator, BashExecution, BashResult};
 use emulator_core::memory::MemoryReservation;
 use emulator_core::{
-    Engine, EventKind, Host, ProcessId, ProcessIntent, ProcessResult, SuspendedExecution,
-    TraceEvent,
+    Engine, EventKind, Host, ProcessId, ProcessIntent, ProcessResult, ProcessState,
+    SuspendedExecution, TraceEvent,
 };
 
 use crate::{BashError, CmdError, PowerShellError, Runbox, RunboxError, ScriptError};
@@ -75,6 +75,24 @@ impl Runbox {
             return Err(RunboxError::SchedulerBusy);
         }
         if !self.host.resume_process(id) {
+            let finished = self
+                .host
+                .processes()
+                .iter()
+                .find(|record| record.id == id)
+                .is_none_or(|record| {
+                    matches!(
+                        record.state,
+                        ProcessState::Exited(_)
+                            | ProcessState::Interrupted
+                            | ProcessState::HandedOff
+                    )
+                });
+            if finished {
+                process.execution.cancel(&mut self.host);
+                self.host.end_execution();
+                return Err(RunboxError::SchedulerState);
+            }
             if let Some(scope) = self.host.suspend_execution_scope() {
                 process.scope = scope;
                 self.scheduler.suspended.insert(index, process);

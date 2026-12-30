@@ -372,6 +372,46 @@ fn externally_finished_suspended_bash_releases_redirect_handle() {
 }
 
 #[test]
+fn interrupting_externally_finished_bash_releases_redirect_handle() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_open_virtual_files: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("{ printf A; printf B; } > /tmp/redirect"))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert!(runbox.host_mut().resume_process(first.id));
+    assert!(runbox.host_mut().finish_process(first.id, Some(0)));
+    assert!(matches!(
+        runbox.interrupt_suspended_process(first.id),
+        Err(RunboxError::SchedulerState)
+    ));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}
+
+#[test]
+fn interrupting_externally_running_bash_retains_suspended_execution() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .process_intent(scheduled_bash("{ printf A; printf B; } > /tmp/redirect"))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert!(runbox.host_mut().resume_process(first.id));
+    assert!(matches!(
+        runbox.interrupt_suspended_process(first.id),
+        Err(RunboxError::SchedulerBusy)
+    ));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(1));
+    assert!(runbox.host_mut().suspend_process(first.id));
+    assert!(runbox.interrupt_suspended_process(first.id).unwrap());
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+}
+
+#[test]
 fn redirected_bash_group_stops_and_closes_handle_on_write_failure() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits {
