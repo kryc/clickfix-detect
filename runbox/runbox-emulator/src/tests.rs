@@ -2742,6 +2742,58 @@ fn powershell_file_stream_read_limit_propagates_through_dispatch() {
 }
 
 #[test]
+fn powershell_static_file_read_limit_propagates_through_dispatch() {
+    for method in ["ReadAllText", "ReadAllBytes"] {
+        let command = format!("[IO.File]::{method}('C:\\source')");
+        for scheduled in [false, true] {
+            for spare in [3, 4] {
+                let mut runbox = Runbox::new(AnalysisLimits {
+                    max_accounted_memory_bytes: Some(command.len() + spare),
+                    ..AnalysisLimits::default()
+                });
+                runbox
+                    .host_mut()
+                    .add_virtual_file(r"C:\source", b"data")
+                    .unwrap();
+                let intent = ProcessIntent {
+                    program: "powershell.exe".into(),
+                    args: vec!["-Command".into(), command.clone()],
+                    command_line: "powershell static file read test".into(),
+                    origin: "test".into(),
+                    depth: 0,
+                    stdin: Vec::new(),
+                    current_directory: r"C:\".into(),
+                    causes: Vec::new(),
+                };
+                let result = if scheduled {
+                    runbox.process_intent(intent).unwrap();
+                    runbox
+                        .run_next_process_slice()
+                        .map(|slice| slice.unwrap().result.unwrap())
+                        .map_err(|error| {
+                            matches!(
+                                error,
+                                RunboxError::Host(emulator_core::HostError::MemoryLimit)
+                            )
+                        })
+                } else {
+                    runbox
+                        .process_request(intent)
+                        .map(|result| result.unwrap())
+                        .map_err(|error| matches!(error, emulator_core::HostError::MemoryLimit))
+                };
+                if spare == 3 {
+                    assert!(result.unwrap_err());
+                } else {
+                    assert_eq!(result.unwrap().stdout, b"data\n");
+                }
+                assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn powershell_child_stdout_preserves_no_newline() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_trace_events: 0,

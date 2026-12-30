@@ -1776,6 +1776,52 @@ fn archive_file_reads_propagate_memory_exhaustion() {
 }
 
 #[test]
+fn static_file_reads_propagate_memory_exhaustion() {
+    for method in ["ReadAllText", "ReadAllBytes"] {
+        let script = format!("[IO.File]::{method}('/tmp/input')");
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(3),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/input", b"data").unwrap();
+        let result = PowerShellEmulator::new().emulate(&script, &mut host, 0);
+        assert!(matches!(
+            result,
+            Err(PowerShellError::Host(HostError::MemoryLimit))
+        ));
+        assert_eq!(host.snapshot().limits_reached, 1);
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+
+        let mut host = VirtualHost::linux(AnalysisLimits {
+            max_accounted_memory_bytes: Some(4),
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file("/tmp/input", b"data").unwrap();
+        let result = PowerShellEmulator::new()
+            .emulate(&script, &mut host, 0)
+            .unwrap();
+        assert_eq!(result.stdout, ["data"]);
+        if method == "ReadAllBytes" {
+            assert!(
+                matches!(result.last_value, Some(powershell_emulator::Value::Bytes(bytes)) if bytes == b"data")
+            );
+        }
+
+        for inaccessible in [false, true] {
+            let mut host = VirtualHost::linux(AnalysisLimits::default());
+            if inaccessible {
+                host.add_virtual_file("/tmp/input", b"data").unwrap();
+                host.set_file_mode("/tmp/input", 0, Engine::PowerShell, 0)
+                    .unwrap();
+            }
+            assert!(PowerShellEmulator::new()
+                .emulate(&script, &mut host, 0)
+                .is_ok());
+        }
+    }
+}
+
+#[test]
 fn zip_expansion_respects_virtual_file_count_before_writing() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::FileOptions::default();

@@ -7,6 +7,19 @@ use super::{
 };
 use crate::ast::{Expression, ExpressionKind};
 use crate::parser::ParsedSource;
+use emulator_core::HostError;
+
+fn read_static_file(
+    host: &mut dyn Host,
+    path: &str,
+    depth: usize,
+) -> Result<Option<Vec<u8>>, PowerShellError> {
+    match host.try_read_file(path, Engine::PowerShell, depth) {
+        Ok(bytes) => Ok(bytes),
+        Err(HostError::AccessDenied | HostError::IsDirectory | HostError::NotDirectory) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
 
 fn static_member_default(
     type_name: &str,
@@ -771,15 +784,12 @@ impl PowerShellEmulator {
             }
             ("io.file", "readalltext") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Ok(host
-                    .read_file(&path, Engine::PowerShell, depth)
+                Ok(read_static_file(host, &path, depth)?
                     .map_or(Value::Null, |bytes| Value::String(decode_utf8(&bytes))))
             }
             ("io.file", "readallbytes") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Ok(host
-                    .read_file(&path, Engine::PowerShell, depth)
-                    .map_or(Value::Null, Value::Bytes))
+                Ok(read_static_file(host, &path, depth)?.map_or(Value::Null, Value::Bytes))
             }
             ("io.file", "writealltext" | "writeallbytes") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
