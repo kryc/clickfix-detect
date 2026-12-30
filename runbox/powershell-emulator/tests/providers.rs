@@ -472,6 +472,42 @@ fn move_item_updates_cached_nested_directory_paths() {
 }
 
 #[test]
+fn move_item_reuses_shared_inspection_without_staging_file_bytes() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 8195,
+        max_total_virtual_file_bytes: 8195,
+        max_accounted_memory_bytes: Some(2048),
+        ..AnalysisLimits::default()
+    });
+    let bytes = vec![b'x'; 4096];
+    host.add_virtual_file(r"C:\inspected.ps1", &bytes).unwrap();
+    host.add_virtual_file(r"C:\source.tmp", &bytes).unwrap();
+    host.add_virtual_directory(r"C:\tree").unwrap();
+    host.create_hard_link(r"C:\source.tmp", r"C:\tree\file.ps1")
+        .unwrap();
+    host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
+        .unwrap();
+    let result = PowerShellEmulator::new().emulate(r"Move-Item C:\tree C:\moved", &mut host, 0);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        host.virtual_file(r"C:\moved\file.ps1"),
+        Some(bytes.as_slice())
+    );
+    let snapshot = host.snapshot();
+    assert!(snapshot.script_signatures[0]
+        .sources
+        .iter()
+        .any(|source| source.name == r"c:\moved\file.ps1"));
+    let digest = &snapshot.script_signatures[0].sha256;
+    for path in [r"c:\source.tmp", r"c:\moved\file.ps1"] {
+        assert!(snapshot.virtual_files.iter().any(|file| {
+            file.path.eq_ignore_ascii_case(path)
+                && file.script_signature_sha256.as_ref() == Some(digest)
+        }));
+    }
+}
+
+#[test]
 fn move_item_uncached_script_tree_at_full_capacity() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_virtual_volume_bytes: 7,

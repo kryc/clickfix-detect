@@ -22,6 +22,7 @@ struct FileMovePath {
     promote: bool,
     binary_inspection: bool,
     script_inspection: bool,
+    cached_digest: Option<String>,
     inspection_bytes: Option<(Vec<u8>, crate::memory::MemoryReservation)>,
 }
 
@@ -327,6 +328,7 @@ impl VirtualHost {
                     &path.observable,
                     path.binary_inspection,
                     path.script_inspection,
+                    path.cached_digest.as_deref().expect("cached digest exists"),
                     engine,
                     depth,
                 );
@@ -345,28 +347,24 @@ impl VirtualHost {
         path: &str,
         binary_inspection: bool,
         script_inspection: bool,
+        sha256: &str,
         engine: Engine,
         depth: usize,
     ) {
         if binary_inspection {
-            let sha256 = self
-                .file_at(path)
-                .unwrap()
-                .binary_inspection_sha256
-                .clone()
-                .unwrap();
-            let reused = self.reuse_binary_inspection(&sha256, path, engine, depth);
+            let reused = self.reuse_binary_inspection(sha256, path, engine, depth);
             debug_assert!(reused);
         }
         if script_inspection {
-            let sha256 = self
-                .file_at(path)
-                .unwrap()
-                .script_signature_sha256
-                .clone()
-                .unwrap();
-            let reused = self.reuse_script_inspection(&sha256, path, engine, depth);
+            let reused = self.reuse_script_inspection(sha256, path, engine, depth);
             debug_assert!(reused);
+        }
+        let file = self.file_at_mut(path).expect("moved file exists");
+        if binary_inspection {
+            file.binary_inspection_sha256 = Some(sha256.to_owned());
+        }
+        if script_inspection {
+            file.script_signature_sha256 = Some(sha256.to_owned());
         }
     }
 
@@ -607,7 +605,7 @@ impl VirtualHost {
                 .saturating_add(path.len())
                 .saturating_add(new_len.saturating_mul(6))
                 .saturating_add(display_len.saturating_mul(2))
-                .saturating_add(if binary || script.is_some() { 128 } else { 0 });
+                .saturating_add(if binary || script.is_some() { 256 } else { 0 });
         }
         if self
             .retained_virtual_entry_count()
@@ -665,13 +663,13 @@ impl VirtualHost {
                     .map(|(_, extension)| extension)
                     .filter(|extension| script_extension_supported(extension));
                 let script_inspection = extension.is_some();
+                let digest = (binary_inspection || script_inspection).then(|| file.sha256());
                 let binary_cached = !binary_inspection
-                    || file
-                        .binary_inspection_sha256
+                    || digest
                         .as_ref()
                         .is_some_and(|sha256| self.binary_inspections.contains_key(sha256));
                 let script_cached = extension.is_none_or(|extension| {
-                    file.script_signature_sha256.as_ref().is_some_and(|sha256| {
+                    digest.as_ref().is_some_and(|sha256| {
                         self.script_signatures.keys().any(|key| {
                             key.strip_prefix(sha256.as_str())
                                 .and_then(|suffix| suffix.strip_prefix(':'))
@@ -708,6 +706,11 @@ impl VirtualHost {
                     promote: file.baseline,
                     binary_inspection,
                     script_inspection,
+                    cached_digest: if binary_cached && script_cached {
+                        digest
+                    } else {
+                        None
+                    },
                     inspection_bytes,
                 });
             }

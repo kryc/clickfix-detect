@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Reuse shared content-addressed inspections without staging duplicate file bytes.
+
 - Group core process lifecycle tests in a dedicated module.
 
 - Separate virtual directory-move implementation from file-move handling.
