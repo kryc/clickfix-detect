@@ -42,6 +42,211 @@ fn batch_for_group_redirects_per_iteration() {
 }
 
 #[test]
+fn redirected_literal_batch_calls_do_not_need_native_recursion() {
+    use emulator_core::EventKind::{Command, FileWrite, Output};
+
+    let script = "call :body > C:\\out.txt 2> C:\\err.txt\n\
+                  echo after\n\
+                  goto :eof\n\
+                  :body\n\
+                  echo message\n\
+                  echo failure 1>&2\n\
+                  exit /b 7\n";
+    let mut limited = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    let actual = CmdEmulator::new()
+        .emulate_batch(script, &mut limited, 0)
+        .unwrap();
+    assert_eq!(actual.stdout, ["after"]);
+    assert!(actual.stderr.is_empty());
+    assert_eq!(actual.exit_code, 0);
+    assert_eq!(
+        limited.virtual_file(r"C:\out.txt"),
+        Some(&b"message\r\n"[..])
+    );
+    assert_eq!(
+        limited.virtual_file(r"C:\err.txt"),
+        Some(&b"failure\r\n"[..])
+    );
+    let snapshot = limited.snapshot();
+    let events = snapshot
+        .trace
+        .iter()
+        .map(|event| {
+            (
+                event.depth,
+                event.kind,
+                event
+                    .data
+                    .get("command")
+                    .map_or(event.message.as_str(), String::as_str),
+                event.data.get("stream").map(String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (0, Command, "call :body", None),
+            (1, Command, "echo message", None),
+            (1, Output, "message", Some("stdout")),
+            (1, Command, "echo failure", None),
+            (1, Output, "failure", Some("stderr")),
+            (1, Command, "exit /b 7", None),
+            (0, FileWrite, r"wrote virtual file c:\err.txt", None),
+            (0, FileWrite, r"wrote virtual file c:\out.txt", None),
+            (0, Command, "echo after", None),
+            (0, Output, "after", Some("stdout")),
+            (0, Command, "goto :eof", None),
+        ]
+    );
+}
+
+#[test]
+fn redirected_literal_calls_preserve_streams_arguments_and_expansion() {
+    let cases = [
+        (
+            "call :body > C:\\out.txt\necho after\ngoto :eof\n:body\necho message\necho failure 1>&2\nexit /b 7\n",
+            r"C:\out.txt",
+            &b"message\r\n"[..],
+            vec!["after"],
+            vec!["failure"],
+        ),
+        (
+            "call :body >> C:\\out.txt 2>&1\ngoto :eof\n:body\necho message\necho failure 1>&2\nexit /b 7\n",
+            r"C:\out.txt",
+            &b"message\r\nfailure\r\n"[..],
+            vec![],
+            vec![],
+        ),
+        (
+            "set F=old.txt\ncall :body > C:\\%F%\ngoto :eof\n:body\nset F=new.txt\necho message\nexit /b 7\n",
+            r"C:\new.txt",
+            &b"message\r\n"[..],
+            vec![],
+            vec![],
+        ),
+        (
+            "call :body alpha > C:\\out.txt\ngoto :eof\n:body\necho %1\nexit /b 7\n",
+            r"C:\out.txt",
+            &b"alpha\r\n"[..],
+            vec![],
+            vec![],
+        ),
+    ];
+    for (script, path, contents, stdout, stderr) in cases {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_cmd_native_call_depth: 0,
+            ..AnalysisLimits::default()
+        });
+        let actual = CmdEmulator::new()
+            .emulate_batch(script, &mut host, 0)
+            .unwrap();
+        assert_eq!(actual.stdout, stdout, "{script}");
+        assert_eq!(actual.stderr, stderr, "{script}");
+        assert_eq!(host.virtual_file(path), Some(contents), "{script}");
+        if path == r"C:\new.txt" {
+            assert_eq!(host.virtual_file(r"C:\old.txt"), None);
+        }
+    }
+}
+
+#[test]
+fn redirected_literal_call_propagates_write_failure_and_restores_state() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file(r"C:\locked.txt", b"original")
+        .unwrap();
+    host.set_virtual_file_attributes(
+        r"C:\locked.txt",
+        emulator_core::VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut emulator = CmdEmulator::new();
+    assert!(matches!(
+        emulator.emulate_batch(
+            "call :body > C:\\locked.txt\ngoto :eof\n:body\necho changed\nexit /b\n",
+            &mut host,
+            0
+        ),
+        Err(CmdError::Host(HostError::AccessDenied))
+    ));
+    assert_eq!(host.virtual_file(r"C:\locked.txt"), Some(&b"original"[..]));
+    assert_eq!(
+        emulator
+            .emulate_batch("echo recovered", &mut host, 0)
+            .unwrap()
+            .stdout,
+        ["recovered"]
+    );
+}
+
+#[test]
+fn deeply_nested_redirected_calls_use_bounded_native_stack() {
+    const CHILD: &str = "RUNBOX_TEST_REDIRECTED_NATIVE_LIMIT";
+    if std::env::var_os(CHILD).is_some() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut script = String::from("call :level0 > C:\\level0.txt\ngoto :eof\n");
+                for index in 0..400 {
+                    script.push_str(&format!(
+                        ":level{index}\ncall :level{} > C:\\level{}.txt\nexit /b\n",
+                        index + 1,
+                        index + 1
+                    ));
+                }
+                script.push_str(":level400\necho reached\nexit /b\n");
+                let mut host = VirtualHost::new(AnalysisLimits {
+                    max_cmd_native_call_depth: 0,
+                    max_depth: 500,
+                    max_trace_events: 0,
+                    max_virtual_files: 1024,
+                    ..AnalysisLimits::default()
+                });
+                let result = CmdEmulator::new()
+                    .emulate_batch(&script, &mut host, 0)
+                    .unwrap();
+                assert!(result.stdout.is_empty());
+                assert_eq!(
+                    host.virtual_file(r"C:\level400.txt"),
+                    Some(&b"reached\r\n"[..])
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "deeply_nested_redirected_calls_use_bounded_native_stack",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child did not run exactly one test: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
 fn batch_arguments_shift_and_path_modifiers_work() {
     let mut host = host();
     let mut emulator = CmdEmulator::new();

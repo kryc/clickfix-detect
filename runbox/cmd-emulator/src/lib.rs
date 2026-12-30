@@ -163,12 +163,21 @@ pub(crate) struct BatchForContinuation {
     previous: Vec<(char, Option<String>)>,
 }
 
+struct BatchRedirect {
+    document: ParsedDocument,
+    redirections: Vec<ast::Redirection>,
+    stdout_start: usize,
+    stderr_start: usize,
+    depth: usize,
+}
+
 enum BatchResume {
     Program(BatchContinuation),
     For(BatchForContinuation),
     GroupTraces(Vec<(usize, usize, usize)>),
     Pipe(BatchContinuation, usize),
     RestorePipe(Option<PipeInput>),
+    Redirect(BatchRedirect),
 }
 
 struct BatchCallCandidate<'a> {

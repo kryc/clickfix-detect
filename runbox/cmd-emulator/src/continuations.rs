@@ -1,9 +1,9 @@
 use super::{
     ast, batch_call_candidate, emit_group_command, plain_batch_call, render_core, syntax,
     unquote_and_unescape, BatchAction, BatchCallCandidate, BatchCallStart, BatchContinuation,
-    BatchForContinuation, BatchResume, ChainOperator, CmdEmulator, CmdError, Command, CommandKind,
-    CommandOutput, Engine, EventKind, GroupTrace, Host, ParsedDocument, PendingBatchCall,
-    PipeInput, Program, SecondBatchExpansion, TraceEvent, VecDeque,
+    BatchForContinuation, BatchRedirect, BatchResume, ChainOperator, CmdEmulator, CmdError,
+    Command, CommandKind, CommandOutput, Engine, EventKind, GroupTrace, Host, ParsedDocument,
+    PendingBatchCall, PipeInput, Program, SecondBatchExpansion, TraceEvent, VecDeque,
 };
 
 mod for_loop;
@@ -324,6 +324,11 @@ impl CmdEmulator {
         pending: &mut Vec<PendingBatchCall>,
         host: &mut dyn Host,
     ) -> Result<BatchCallStart, CmdError> {
+        let redirected =
+            self.start_redirected_batch_call(document, program, depth, result, pending, host)?;
+        if !matches!(redirected, BatchCallStart::NotHandled) {
+            return Ok(redirected);
+        }
         let conditional =
             self.start_if_batch_call(document, program, depth, result, pending, host)?;
         if !matches!(conditional, BatchCallStart::NotHandled) {
@@ -344,6 +349,64 @@ impl CmdEmulator {
             return Ok(for_loop);
         }
         self.start_chained_batch_call(document, program, depth, result, pending, host)
+    }
+
+    fn start_redirected_batch_call(
+        &mut self,
+        document: &ParsedDocument,
+        program: &Program,
+        depth: usize,
+        result: &CommandOutput,
+        pending: &mut Vec<PendingBatchCall>,
+        host: &mut dyn Host,
+    ) -> Result<BatchCallStart, CmdError> {
+        let [part] = program.parts.as_slice() else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        let command = &part.command;
+        if part.operator != ChainOperator::Always
+            || command.group.is_some()
+            || command.redirections.is_empty()
+            || command
+                .redirections
+                .iter()
+                .any(|redirection| redirection.stream == syntax::Stream::Stdin)
+        {
+            return Ok(BatchCallStart::NotHandled);
+        }
+        let raw = render_core(document, command);
+        if raw.contains(['%', '!']) {
+            return Ok(BatchCallStart::NotHandled);
+        }
+        let call_document = ParsedDocument::parse(&raw);
+        let Some((candidate, _)) = plain_batch_call(&call_document) else {
+            return Ok(BatchCallStart::NotHandled);
+        };
+        if !self.batch_call_has_label(&call_document, candidate) {
+            return Ok(BatchCallStart::NotHandled);
+        }
+        let stdout_start = result.stdout.len();
+        let stderr_start = result.stderr.len();
+        let started = self.start_plain_batch_call(
+            &call_document,
+            depth,
+            (stdout_start, stderr_start),
+            pending,
+            host,
+        )?;
+        if matches!(started, BatchCallStart::Started) {
+            let call = pending.last_mut().expect("pending call exists");
+            call.trace_layers = 0;
+            call.continuations
+                .push_front(BatchResume::Redirect(BatchRedirect {
+                    document: document.clone(),
+                    redirections: command.redirections.clone(),
+                    stdout_start,
+                    stderr_start,
+                    depth,
+                }));
+        }
+        Ok(started)
     }
 
     fn start_chained_batch_call(
@@ -817,6 +880,9 @@ impl CmdEmulator {
         while let Some(frame) = continuations.pop_front() {
             match frame {
                 BatchResume::GroupTraces(traces) => Self::emit_batch_traces(traces, result, host)?,
+                BatchResume::Redirect(redirect) => {
+                    self.resume_redirected_batch_call(&redirect, result, host)?;
+                }
                 BatchResume::For(continuation) => {
                     resumed = true;
                     if result.exited || self.has_batch_action() {
@@ -895,6 +961,32 @@ impl CmdEmulator {
             self.apply_batch_action(action, result);
         }
         Ok(false)
+    }
+
+    fn resume_redirected_batch_call(
+        &mut self,
+        redirect: &BatchRedirect,
+        result: &mut CommandOutput,
+        host: &mut dyn Host,
+    ) -> Result<(), CmdError> {
+        let mut output = CommandOutput {
+            stdout: result.stdout.split_off(redirect.stdout_start),
+            stderr: result.stderr.split_off(redirect.stderr_start),
+            code: result.code,
+            exited: result.exited,
+        };
+        host.check_analysis_limit()?;
+        self.apply_ast_redirections(
+            &mut output,
+            &redirect.document,
+            &redirect.redirections,
+            host,
+            redirect.depth,
+        )?;
+        Self::emit_command_output(&output, host, redirect.depth);
+        result.stdout.extend(output.stdout);
+        result.stderr.extend(output.stderr);
+        Ok(())
     }
 
     fn resume_batch_pipe(

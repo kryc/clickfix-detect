@@ -35,6 +35,47 @@ fn associated_vbscript_reclaims_cyclic_streams_between_loop_iterations() {
 }
 
 #[test]
+fn redirected_literal_batch_calls_complete_without_native_recursion() {
+    for trace_cap in [0, 1, 100] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_cmd_native_call_depth: 0,
+            max_trace_events: trace_cap,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(
+                r"C:\test.bat",
+                b"call :body > C:\\out.txt\necho after\ngoto :eof\n:body\necho inner\nexit /b\n",
+            )
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: r"C:\test.bat".into(),
+                args: Vec::new(),
+                command_line: r"C:\test.bat".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: String::new(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdout_lines(), ["after"]);
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(
+            runbox.host().virtual_file(r"C:\out.txt"),
+            Some(&b"inner\r\n"[..])
+        );
+        assert_eq!(
+            runbox.host().processes()[0].state,
+            emulator_core::ProcessState::Exited(0)
+        );
+    }
+}
+
+#[test]
 fn synchronous_batch_native_call_limit_interrupts_the_process() {
     let mut runbox = Runbox::new(AnalysisLimits {
         max_cmd_native_call_depth: 0,

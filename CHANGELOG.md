@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Resume standalone literal Cmd label calls with output redirection without native recursion.
+
 - Preserve isolated UTF-16 character units during mixed concatenation.
 
 - Preserve isolated UTF-16 units for PowerShell `-split` with simple literal separators.
