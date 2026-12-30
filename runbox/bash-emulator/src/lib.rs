@@ -230,6 +230,7 @@ enum PipelineSink {
         reservation: Option<emulator_core::memory::MemoryReservation>,
         arguments: String,
         redirections: Option<OutputRedirections>,
+        buffered: Option<CommandOutput>,
     },
     Failed(CommandOutput),
 }

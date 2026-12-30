@@ -138,8 +138,8 @@ that process-substitution targets use the buffered fallback. These stages are
 interleaved within the Bash process, not registered as separate child
 processes. Unredirected output is captured until completion; each producer
 command also buffers its own output. An unredirected sink falls back to
-buffered execution if no pipe memory is available; without redirections it can
-also fall back if a completed producer's output fits only without the pipe. Other Bash
+buffered execution if no pipe memory is available or if a completed producer's
+output fits the memory budget only without the pipe. Other Bash
 pipeline forms remain sequential and buffered.
 
 The cmd emulator keeps filesystem command implementations in

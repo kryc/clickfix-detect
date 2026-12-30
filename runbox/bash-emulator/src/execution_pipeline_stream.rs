@@ -279,6 +279,7 @@ impl BashExecution {
                 reservation,
                 arguments: arguments.into(),
                 redirections,
+                buffered: None,
             }
         };
         Ok(PipelineStream {
@@ -346,6 +347,7 @@ impl BashExecution {
         bytes: &mut Vec<u8>,
         arguments: &str,
         redirections: &mut Option<super::OutputRedirections>,
+        buffered: &mut Option<CommandOutput>,
         causes: &mut Vec<emulator_core::CausalEntity>,
         host: &mut dyn Host,
         depth: usize,
@@ -362,12 +364,17 @@ impl BashExecution {
             host.consume_step(Engine::Bash, depth, "executing Bash command")?;
             Self::emit_stream_cat_command(host, depth, arguments);
         }
-        let bytes = std::mem::take(bytes);
-        let output = CommandOutput {
-            stdout: super::bytes_to_lines(&bytes),
-            raw_stdout: Some(bytes),
-            causes: std::mem::take(causes),
-            ..CommandOutput::default()
+        let output = if let Some(mut output) = buffered.take() {
+            output.code = 0;
+            output
+        } else {
+            let bytes = std::mem::take(bytes);
+            CommandOutput {
+                stdout: super::bytes_to_lines(&bytes),
+                raw_stdout: Some(bytes),
+                causes: std::mem::take(causes),
+                ..CommandOutput::default()
+            }
         };
         BashEmulator::emit_command_output(&output, host, depth);
         Ok(output)
@@ -434,12 +441,14 @@ impl BashExecution {
                         bytes,
                         arguments,
                         redirections,
+                        buffered,
                         ..
                     } => {
                         match Self::finish_captured_stream(
                             bytes,
                             arguments,
                             redirections,
+                            buffered,
                             &mut stream.all_causes,
                             host,
                             self.depth,
@@ -489,6 +498,15 @@ impl PipelineStream {
             }
             let mut output = execution.take_stream_stdout();
             if self.needs_buffered_fallback(&output, host) {
+                if let PipelineSink::Captured {
+                    redirections: Some(_),
+                    buffered,
+                    ..
+                } = &mut self.sink
+                {
+                    *buffered = Some(output);
+                    return Ok(StreamStep::Complete);
+                }
                 return Ok(StreamStep::Buffered(output));
             }
             self.causes = std::mem::take(&mut output.causes);
@@ -512,7 +530,7 @@ impl PipelineStream {
 
     fn needs_buffered_fallback(&self, output: &CommandOutput, host: &dyn Host) -> bool {
         if !self.producer_finished
-            || !matches!(&self.sink, PipelineSink::Captured { bytes, redirections: None, .. } if bytes.is_empty())
+            || !matches!(&self.sink, PipelineSink::Captured { bytes, .. } if bytes.is_empty())
         {
             return false;
         }

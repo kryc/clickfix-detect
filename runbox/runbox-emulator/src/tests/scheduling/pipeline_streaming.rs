@@ -214,6 +214,27 @@ fn unredirected_cat_falls_back_when_only_buffered_input_fits() {
 }
 
 #[test]
+fn stderr_redirected_cat_falls_back_when_only_buffered_input_fits() {
+    let script = "printf hello | cat 2>/tmp/errors";
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(script.len() + 5),
+        ..AnalysisLimits::default()
+    });
+    runbox.process_intent(scheduled_bash(script)).unwrap();
+    let result = loop {
+        if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout, b"hello");
+    assert_eq!(runbox.host().virtual_file("/tmp/errors"), Some(&b""[..]));
+    assert_eq!(runbox.host().open_virtual_file_count(), Some(0));
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+    assert_eq!(runbox.host().snapshot().limits_reached, 0);
+}
+
+#[test]
 fn empty_unredirected_pipeline_runs_when_no_pipe_memory_is_available() {
     let script = "true | cat";
     let mut runbox = Runbox::new_linux(AnalysisLimits {
