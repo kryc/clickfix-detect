@@ -25,6 +25,9 @@ impl VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(source)? || !self.existing_posix_parents(destination)? {
+            return Ok(false);
+        }
         if self.parent_is_file(source) || self.parent_is_file(destination) {
             return Err(HostError::NotDirectory);
         }

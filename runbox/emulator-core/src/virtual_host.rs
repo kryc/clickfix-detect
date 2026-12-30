@@ -379,6 +379,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualWriteLease>, HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Ok(None);
+        }
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }
@@ -417,6 +420,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualWriteLease>, HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Ok(None);
+        }
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }
@@ -507,7 +513,7 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<VirtualReadLease>, HostError> {
-        if !self.existing_posix_read_parents(path)? {
+        if !self.existing_posix_parents(path)? {
             return Ok(None);
         }
         if self.parent_is_file(path) {
@@ -794,7 +800,7 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
         let normalized = self.normalize_path(path);
-        let traversal = self.existing_posix_read_parents(path);
+        let traversal = self.existing_posix_parents(path);
         if !matches!(traversal, Ok(true)) {
             let mut event = TraceEvent::new(
                 depth,
@@ -885,6 +891,9 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<bool, HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         if self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }
@@ -920,6 +929,9 @@ impl Host for VirtualHost {
         depth: usize,
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
+        if !self.existing_posix_parents(source)? || !self.existing_posix_parents(destination)? {
+            return Ok(false);
+        }
         let source_key = self.normalize_path(source);
         let destination_key = self.normalize_path(destination);
         if self.parent_is_file(source) || self.parent_is_file(destination) {

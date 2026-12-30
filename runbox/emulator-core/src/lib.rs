@@ -761,7 +761,7 @@ impl VirtualHost {
             .any(|(index, _)| self.is_file_path(&self.normalize_path(&spelling[..index])))
     }
 
-    fn existing_posix_read_parents(&self, path: &str) -> Result<bool, HostError> {
+    fn existing_posix_parents(&self, path: &str) -> Result<bool, HostError> {
         if self.platform == HostPlatform::Windows || !path.split('/').any(|part| part == "..") {
             return Ok(true);
         }

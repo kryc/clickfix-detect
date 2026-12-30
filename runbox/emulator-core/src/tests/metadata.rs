@@ -590,6 +590,55 @@ fn posix_reads_do_not_skip_missing_directories_before_parent_components() {
 }
 
 #[test]
+fn posix_existing_file_operations_do_not_skip_missing_parents() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/data", b"evidence").unwrap();
+        let path = "/tmp/missing/../data";
+        assert!(host.open_virtual_file_write(path, false).unwrap().is_none());
+        for create in [false, true] {
+            assert!(host
+                .lease_virtual_file_write(path, false, true, create, Engine::Bash, 0)
+                .unwrap()
+                .is_none());
+            assert!(host
+                .lease_virtual_file_read_write(path, true, create, Engine::Bash, 0)
+                .unwrap()
+                .is_none());
+        }
+        assert!(!host.try_delete_file(path, Engine::Bash, 0).unwrap());
+        assert!(!host.move_file(path, "/tmp/moved", Engine::Bash, 0).unwrap());
+        assert!(!host
+            .move_file("/tmp/data", "/tmp/missing/../moved", Engine::Bash, 0)
+            .unwrap());
+        assert!(!host.create_hard_link(path, "/tmp/alias").unwrap());
+        assert!(!host
+            .create_hard_link("/tmp/data", "/tmp/missing/../alias")
+            .unwrap());
+        assert_eq!(host.virtual_file("/tmp/data"), Some(&b"evidence"[..]));
+        assert!(host.virtual_file("/tmp/moved").is_none());
+        assert!(host.virtual_file("/tmp/alias").is_none());
+        host.add_virtual_directory("/tmp/present").unwrap();
+        assert!(host
+            .create_hard_link("/tmp/present/../data", "/tmp/alias")
+            .unwrap());
+        assert!(host
+            .try_delete_file("/tmp/present/../alias", Engine::Bash, 0)
+            .unwrap());
+        assert_eq!(host.virtual_file("/tmp/data"), Some(&b"evidence"[..]));
+        host.set_virtual_directory_mode("/tmp/present", 0o400)
+            .unwrap();
+        assert!(matches!(
+            host.try_delete_file("/tmp/present/missing/../data", Engine::Bash, 0),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(!host
+            .try_delete_file("/tmp/missing/../present/../data", Engine::Bash, 0)
+            .unwrap());
+    }
+}
+
+#[test]
 fn posix_directory_attribute_writes_require_parent_search_permission() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);

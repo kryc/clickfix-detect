@@ -247,6 +247,9 @@ impl VirtualHost {
         depth: usize,
         force: bool,
     ) -> Result<bool, HostError> {
+        if !self.existing_posix_parents(path)? {
+            return Ok(false);
+        }
         if self.parent_search_denied(path)
             || self.parent_write_denied(path)
             || (!force && self.write_protected_path(path))
