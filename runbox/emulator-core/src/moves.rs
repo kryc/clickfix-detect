@@ -210,6 +210,7 @@ impl VirtualHost {
             self.memory_budget.release_retained(
                 crate::extended_attributes::attribute_metadata_bytes(&removed.extended_attributes),
             );
+            drop(removed);
             if self.open_file_counts.contains_key(&id) {
                 self.orphaned_file_content.insert(
                     id,

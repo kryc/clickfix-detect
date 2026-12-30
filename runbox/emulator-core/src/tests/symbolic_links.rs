@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn symbolic_link_replacement_reclaims_displaced_file_chunks() {
+    let mut host = VirtualHost::macos(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", &vec![7; crate::content::CHUNK_SIZE])
+        .unwrap();
+    assert_eq!(host.live_chunks.len(), 1);
+    host.create_symbolic_link("missing", "/tmp/link").unwrap();
+    assert!(host
+        .move_file("/tmp/link", "/tmp/file", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(host.live_chunks.len(), 0);
+    assert_eq!(
+        host.displaced_file_content(1).unwrap().unwrap().len(),
+        crate::content::CHUNK_SIZE
+    );
+}
+
+#[test]
 fn directory_metadata_follows_final_and_parent_symbolic_links() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/real/child").unwrap();

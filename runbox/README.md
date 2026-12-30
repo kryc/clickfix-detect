@@ -51,7 +51,8 @@ links share them and symbolic-link paths follow their targets. Complete values
 are retained as artifacts and count against
 file, volume, artifact and evidence budgets. Live attribute names and estimated
 entry metadata count against shared memory; other attribute-related allocations
-are not yet fully accounted. The macOS `xattr` model supports
+are not yet fully accounted. Moving a symbolic link over a file releases obsolete
+live chunks while retaining displaced-file evidence. The macOS `xattr` model supports
 list, print, write, delete and clear operations over one or more paths,
 including `-l` long output, `-x` hexadecimal values, `-v` filename prefixes
 and recursive operations with `-r`. Hex input must contain complete byte pairs;

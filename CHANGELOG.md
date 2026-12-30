@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Reclaim displaced live file chunks after symbolic-link replacement.
+
 - Account retained extended-attribute names and estimated entry metadata.
 
 - Account ordinary PowerShell string joins against the shared memory budget.
