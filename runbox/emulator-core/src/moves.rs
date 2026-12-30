@@ -27,6 +27,7 @@ struct FileMovePath {
     link: String,
     observable: String,
     canonical: Option<(String, String, String)>,
+    promote: bool,
 }
 
 struct LinkMovePath {
@@ -302,6 +303,11 @@ impl VirtualHost {
             if let Some((storage_key, canonical_path, display)) = path.canonical {
                 let mut file = self.files.remove(&path.old).expect("file data exists");
                 file.display_path = display;
+                if path.promote {
+                    file.baseline = false;
+                    self.retained_file_count += 1;
+                    self.retained_file_bytes += file.content.len();
+                }
                 self.files.insert(storage_key, file);
                 self.file_paths_by_id.insert(id, canonical_path);
             }
@@ -515,17 +521,29 @@ impl VirtualHost {
         let destination_display = self.display_path(destination);
         let mut allocation = 0usize;
         let mut count = 0usize;
+        let mut promotion_count = 0usize;
+        let mut promotion_bytes = 0usize;
         for (path, id) in files.clone() {
             let file = &self.files[&self.file_paths_by_id[id]];
             let display = &self.file_display_paths_by_path[path];
-            if file.baseline
-                || probe_format(&file.prefix).is_some()
+            if probe_format(&file.prefix).is_some()
                 || path
                     .rsplit_once('.')
                     .is_some_and(|(_, extension)| script_extension_supported(extension))
                 || !display.starts_with(source_display)
             {
                 return Err(HostError::UnsupportedOperation);
+            }
+            if file.baseline {
+                if self.file_links_by_id[id].len() != 1 {
+                    return Err(HostError::UnsupportedOperation);
+                }
+                if file.content.len() > self.limits.max_artifact_bytes {
+                    self.record_limit(engine, depth, "file move exceeds virtual file budget");
+                    return Err(HostError::DiskFull);
+                }
+                promotion_count = promotion_count.saturating_add(1);
+                promotion_bytes = promotion_bytes.saturating_add(file.content.len());
             }
             count = count.saturating_add(1);
             let new_len = destination_key
@@ -539,6 +557,20 @@ impl VirtualHost {
                 .saturating_add(path.len())
                 .saturating_add(new_len.saturating_mul(6))
                 .saturating_add(display_len.saturating_mul(2));
+        }
+        if self
+            .retained_virtual_entry_count()
+            .saturating_add(promotion_count)
+            > self.limits.max_virtual_files
+        {
+            self.record_limit(engine, depth, "virtual file limit reached");
+            return Err(HostError::FileLimit);
+        }
+        if self.retained_file_bytes.saturating_add(promotion_bytes)
+            > self.limits.max_total_virtual_file_bytes
+        {
+            self.record_limit(engine, depth, "file move exceeds virtual file budget");
+            return Err(HostError::DiskFull);
         }
         if count
             > self
@@ -579,6 +611,7 @@ impl VirtualHost {
                     link: join_move_path(destination_key, suffix)?,
                     observable: join_move_path(destination_key, suffix)?,
                     canonical,
+                    promote: self.files[&self.file_paths_by_id[id]].baseline,
                 });
             }
             Ok::<_, std::collections::TryReserveError>(())

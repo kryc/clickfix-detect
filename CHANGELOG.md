@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Promote baseline files atomically when moving supported directory trees.
+
 - Preserve symbolic links and junctions in capacity-safe directory tree moves.
 
 - Move supported virtual file trees without copying contents, preserving hard-link and handle identity.

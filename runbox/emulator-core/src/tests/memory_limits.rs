@@ -1,6 +1,81 @@
 use super::*;
 
 #[test]
+fn directory_move_promotes_baseline_files_without_copying() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    let original = host.virtual_file("/etc/os-release").unwrap().to_vec();
+    assert!(host.snapshot().virtual_files.is_empty());
+    assert!(host
+        .move_directory("/etc", "/renamed", Engine::Runbox, 0)
+        .unwrap());
+    assert_eq!(
+        host.virtual_file("/renamed/os-release"),
+        Some(original.as_slice())
+    );
+    assert!(host.virtual_file("/etc/os-release").is_none());
+    assert!(host
+        .snapshot()
+        .virtual_files
+        .iter()
+        .any(|file| file.path == "/renamed/os-release" && !file.truncated));
+}
+
+#[test]
+fn directory_move_baseline_promotion_checks_total_budget_atomically() {
+    let defaults = VirtualHost::linux(AnalysisLimits::default());
+    let largest = ["/etc/os-release", "/etc/passwd", "/etc/hosts"]
+        .into_iter()
+        .map(|path| defaults.virtual_file(path).unwrap().len())
+        .max()
+        .unwrap();
+    let mut host = VirtualHost::linux(AnalysisLimits {
+        max_total_virtual_file_bytes: largest,
+        ..AnalysisLimits::default()
+    });
+    let original = host.virtual_file("/etc/os-release").unwrap().to_vec();
+    assert!(matches!(
+        host.move_directory("/etc", "/renamed", Engine::Runbox, 0),
+        Err(HostError::DiskFull)
+    ));
+    assert_eq!(
+        host.virtual_file("/etc/os-release"),
+        Some(original.as_slice())
+    );
+    assert!(!host.directory_exists("/renamed"));
+    assert!(host.snapshot().virtual_files.is_empty());
+}
+
+#[test]
+fn directory_move_baseline_promotion_checks_entry_and_artifact_limits() {
+    for (limits, expected) in [
+        (
+            AnalysisLimits {
+                max_virtual_files: 2,
+                ..AnalysisLimits::default()
+            },
+            "entries",
+        ),
+        (
+            AnalysisLimits {
+                max_artifact_bytes: 1,
+                ..AnalysisLimits::default()
+            },
+            "artifact",
+        ),
+    ] {
+        let mut host = VirtualHost::linux(limits);
+        let result = host.move_directory("/etc", "/renamed", Engine::Runbox, 0);
+        match expected {
+            "entries" => assert!(matches!(result, Err(HostError::FileLimit))),
+            _ => assert!(matches!(result, Err(HostError::DiskFull))),
+        }
+        assert!(host.virtual_file("/etc/os-release").is_some());
+        assert!(!host.directory_exists("/renamed"));
+        assert!(host.snapshot().virtual_files.is_empty());
+    }
+}
+
+#[test]
 fn directory_file_move_staging_failure_preserves_entire_tree() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_accounted_memory_bytes: Some(1024),
