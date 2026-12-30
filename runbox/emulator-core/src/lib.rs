@@ -1162,6 +1162,17 @@ impl VirtualHost {
             }
             return Ok(());
         }
+        if let Some(parent) = parent.strip_prefix("\\\\") {
+            let mut current = String::from("\\\\");
+            for part in parent.split('\\').filter(|part| !part.is_empty()) {
+                if !current.ends_with('\\') {
+                    current.push('\\');
+                }
+                current.push_str(part);
+                self.remember_parent_directory(&mut current)?;
+            }
+            return Ok(());
+        }
         let mut current = String::new();
         for (index, part) in parent.split('\\').enumerate() {
             if index == 0 {

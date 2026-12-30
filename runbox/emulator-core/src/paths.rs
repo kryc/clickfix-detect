@@ -52,8 +52,13 @@ pub(crate) fn display_path_for(platform: HostPlatform, path: &str) -> String {
 
 fn display_windows_path(path: &str) -> String {
     let mut normalized = path.trim().trim_matches('"').replace('/', "\\");
+    let unc = normalized.starts_with("\\\\");
     while normalized.contains("\\\\") {
         normalized = normalized.replace("\\\\", "\\");
+    }
+    if unc {
+        normalized.insert(0, '\\');
+        return normalize_unc_path(normalized);
     }
     if normalized.as_bytes().get(1) != Some(&b':')
         || normalized.as_bytes().get(2) != Some(&b'\\')
@@ -76,6 +81,39 @@ fn display_windows_path(path: &str) -> String {
     let mut result = normalized[..3].to_owned();
     result.push_str(&parts.join("\\"));
     if !parts.is_empty() && normalized.ends_with('\\') {
+        result.push('\\');
+    }
+    result
+}
+
+fn normalize_unc_path(normalized: String) -> String {
+    let mut components = normalized[2..].split('\\');
+    let (Some(server), Some(share)) = (components.next(), components.next()) else {
+        return normalized;
+    };
+    if matches!(server, "." | "?") {
+        return normalized;
+    }
+    let remaining: Vec<_> = components.collect();
+    if !remaining.iter().any(|part| matches!(*part, "." | "..")) {
+        return normalized;
+    }
+    let mut parts = Vec::new();
+    for part in remaining {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    let mut result = format!("\\\\{server}\\{share}");
+    for part in parts {
+        result.push('\\');
+        result.push_str(part);
+    }
+    if normalized.ends_with('\\') {
         result.push('\\');
     }
     result

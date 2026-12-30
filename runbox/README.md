@@ -60,6 +60,10 @@ character sets and remove whitespace when called without arguments.
 Shared string allocation and transformation helpers live in
 `powershell-emulator/src/dotnet/strings.rs`.
 
+Windows virtual paths distinguish UNC share paths from rooted paths and resolve
+dot components without traversing above the server/share root. This is lexical
+virtual filesystem behavior; it does not connect to network shares.
+
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
 listing and rendering are handled separately.

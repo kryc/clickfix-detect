@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn powershell_file_paths_preserve_unc_share_identity() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_directory(r"\\Server\Share\Folder")
+            .unwrap();
+        let command = r"[IO.File]::WriteAllText('\\Server\Share\Folder\..\Note.txt', 'data')";
+        let intent = ProcessIntent {
+            program: "powershell".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell UNC path test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: r"C:\Temp".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(
+            runbox.host().virtual_file(r"\\server\share\note.txt"),
+            Some(&b"data"[..])
+        );
+        assert_eq!(runbox.host().virtual_file(r"\server\share\note.txt"), None);
+    }
+}
+
+#[test]
 fn powershell_file_paths_resolve_windows_dot_components() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new(AnalysisLimits::default());

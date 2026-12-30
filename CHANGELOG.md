@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve UNC share identity and resolve its virtual path dot components.
 - Report unsupported PowerShell string comparison and casing overloads.
 - Reject missing or unmodeled PowerShell `Replace` overload arguments.
 - Organize Runbox string and stream behavior documentation.

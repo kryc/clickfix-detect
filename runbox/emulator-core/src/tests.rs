@@ -2163,6 +2163,34 @@ fn windows_absolute_paths_resolve_dot_components_and_preserve_spelling() {
 }
 
 #[test]
+fn windows_unc_paths_preserve_share_roots_and_are_distinct_from_rooted_paths() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"\\Server\Share\Folder")
+        .unwrap();
+    host.add_virtual_file(r"\\server\share\Folder\..\Note.txt", b"unc")
+        .unwrap();
+    host.add_virtual_file(r"\server\share\Note.txt", b"rooted")
+        .unwrap();
+
+    assert_eq!(
+        host.virtual_file(r"\\SERVER\SHARE\Note.txt"),
+        Some(&b"unc"[..])
+    );
+    assert_eq!(
+        host.virtual_file(r"\server\share\Note.txt"),
+        Some(&b"rooted"[..])
+    );
+    assert_eq!(
+        host.virtual_file_display_path(r"\\server\share\NOTE.TXT"),
+        Some(r"\\Server\Share\Note.txt")
+    );
+    assert_eq!(
+        normalize_windows_path(r"\\Server\Share\..\..\Folder\.\File"),
+        r"\\server\share\folder\file"
+    );
+}
+
+#[test]
 fn windows_paths_preserve_creation_case_and_parent_spelling() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"C:\MiXeD\Sub").unwrap();
