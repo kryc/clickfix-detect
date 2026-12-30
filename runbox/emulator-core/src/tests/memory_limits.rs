@@ -6,12 +6,13 @@ fn empty_directory_move_respects_memory_limit_without_mutation() {
         max_accounted_memory_bytes: Some(0),
         ..AnalysisLimits::default()
     });
-    host.add_virtual_directory(r"C:\source").unwrap();
+    host.add_virtual_directory(r"C:\source\child").unwrap();
     assert!(matches!(
         host.move_directory(r"C:\source", r"C:\destination", Engine::Runbox, 0),
         Err(HostError::MemoryLimit)
     ));
     assert!(host.directory_exists(r"C:\source"));
+    assert!(host.directory_exists(r"C:\source\child"));
     assert!(!host.directory_exists(r"C:\destination"));
 }
 

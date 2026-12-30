@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Move directory-only trees without copying their named streams or extended attributes.
+
 - Move empty virtual directories, including named streams, without copying their contents.
 
 - Honor evidence exhaustion in the default directory-move host operation.

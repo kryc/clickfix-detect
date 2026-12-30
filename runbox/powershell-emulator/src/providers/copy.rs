@@ -250,9 +250,11 @@ impl PowerShellEmulator {
         if move_item {
             match host.move_directory(&source.path, &destination_root, Engine::PowerShell, depth) {
                 Ok(true) => {
-                    self.directories.remove(&source_root);
-                    self.directories
-                        .insert(normalized_destination.clone(), normalized_destination);
+                    self.update_moved_directories(
+                        &source_root,
+                        &source_prefix,
+                        &normalized_destination,
+                    );
                     return Ok(Some(Value::String(destination_root)));
                 }
                 Ok(false) | Err(HostError::UnsupportedOperation) => {}
@@ -474,6 +476,22 @@ impl PowerShellEmulator {
                 Ok(false)
             }
             Err(error) => Err(error.into()),
+        }
+    }
+
+    fn update_moved_directories(&mut self, source: &str, prefix: &str, destination: &str) {
+        let paths = self
+            .directories
+            .keys()
+            .filter(|path| path.as_str() == source || path.starts_with(prefix))
+            .map(|path| format!("{destination}{}", &path[source.len()..]))
+            .collect::<Vec<_>>();
+        self.directories
+            .retain(|path, _| path != source && !path.starts_with(prefix));
+        self.directories
+            .insert(destination.to_owned(), destination.to_owned());
+        for path in paths {
+            self.directories.insert(path.clone(), path);
         }
     }
 

@@ -1654,19 +1654,23 @@ fn powershell_renames_directories_through_dispatch() {
 }
 
 #[test]
-fn powershell_moves_streamed_empty_directory_at_full_capacity() {
+fn powershell_moves_streamed_directory_tree_at_full_capacity() {
     let mut runbox = Runbox::new(AnalysisLimits {
-        max_virtual_volume_bytes: 3,
-        max_total_virtual_file_bytes: 3,
+        max_virtual_volume_bytes: 6,
+        max_total_virtual_file_bytes: 6,
         ..AnalysisLimits::default()
     });
     runbox
         .host_mut()
-        .add_virtual_directory(r"C:\source")
+        .add_virtual_directory(r"C:\source\nested")
         .unwrap();
     runbox
         .host_mut()
         .set_alternate_stream(r"C:\source", "name", b"one", Engine::Runbox, 0)
+        .unwrap();
+    runbox
+        .host_mut()
+        .set_alternate_stream(r"C:\source\nested", "name", b"two", Engine::Runbox, 0)
         .unwrap();
     runbox
         .emulate(RunboxInput::PowerShellScript(
@@ -1680,6 +1684,13 @@ fn powershell_moves_streamed_empty_directory_at_full_capacity() {
             .read_alternate_stream(r"C:\destination", "name")
             .unwrap(),
         Some(b"one".to_vec())
+    );
+    assert_eq!(
+        runbox
+            .host_mut()
+            .read_alternate_stream(r"C:\destination\nested", "name")
+            .unwrap(),
+        Some(b"two".to_vec())
     );
 }
 

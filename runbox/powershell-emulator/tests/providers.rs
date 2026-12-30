@@ -359,6 +359,64 @@ fn move_item_directory_at_full_capacity_preserves_contents_and_streams() {
 }
 
 #[test]
+fn move_item_empty_directory_tree_at_full_capacity_preserves_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_virtual_volume_bytes: 6,
+        max_total_virtual_file_bytes: 6,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_directory(r"C:\tree\nested").unwrap();
+    host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
+        .unwrap();
+    host.set_alternate_stream(
+        r"C:\tree\nested",
+        "name",
+        b"two",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    let result = PowerShellEmulator::new().emulate(r"Move-Item 'C:\tree' 'C:\moved'", &mut host, 0);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!host.directory_exists(r"C:\tree"));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\moved", "name").unwrap(),
+        Some(b"one".to_vec())
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\moved\nested", "name")
+            .unwrap(),
+        Some(b"two".to_vec())
+    );
+}
+
+#[test]
+fn move_item_updates_cached_nested_directory_paths() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    let mut emulator = PowerShellEmulator::new();
+    run(
+        &mut emulator,
+        &mut host,
+        r"New-Item 'C:\tree\nested' -ItemType Directory",
+    );
+    run(&mut emulator, &mut host, r"Move-Item 'C:\tree' 'C:\moved'");
+    run(
+        &mut emulator,
+        &mut host,
+        r"New-Item 'C:\tree' -ItemType Directory",
+    );
+    let old = emulator
+        .emulate(r"Get-ChildItem 'C:\tree' -Recurse -Name", &mut host, 0)
+        .unwrap();
+    assert!(!old.stdout.iter().any(|name| name == "nested"));
+    emulator.drain_stdout();
+    let moved = emulator
+        .emulate(r"Get-ChildItem 'C:\moved' -Recurse -Name", &mut host, 0)
+        .unwrap();
+    assert!(moved.stdout.iter().any(|name| name == "nested"));
+}
+
+#[test]
 fn move_item_stream_capacity_failure_retains_source_directory() {
     let mut host = VirtualHost::new(AnalysisLimits {
         max_total_virtual_file_bytes: 4,

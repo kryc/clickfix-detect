@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn directory_tree_move_preserves_nested_modes_and_sibling_boundaries() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/tree/locked").unwrap();
+    host.add_virtual_directory("/tmp/tree-other/kept").unwrap();
+    host.set_virtual_directory_mode("/tmp/tree/locked", 0)
+        .unwrap();
+    host.set_extended_attribute("/tmp/tree", "user.name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    assert!(host
+        .move_directory("/tmp/tree", "/tmp/moved", Engine::Runbox, 0)
+        .unwrap());
+    assert!(!host.directory_exists("/tmp/tree"));
+    assert!(host.directory_exists("/tmp/tree-other/kept"));
+    assert!(!host.can_search_path("/tmp/moved/locked/file"));
+    assert!(host
+        .set_virtual_directory_mode("/tmp/moved/locked", 0o700)
+        .unwrap());
+    assert!(host.can_search_path("/tmp/moved/locked/file"));
+    assert_eq!(
+        host.read_extended_attribute("/tmp/moved", "user.name")
+            .unwrap(),
+        Some(b"value".to_vec())
+    );
+}
+
+#[test]
 fn empty_directory_move_preserves_posix_metadata_and_attributes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/source").unwrap();

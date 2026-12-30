@@ -12,6 +12,21 @@ struct PendingDisplacement {
     metadata: DisplacedFile,
 }
 
+struct DirectoryMovePath {
+    old: String,
+    new: String,
+    display: String,
+    denied: Option<String>,
+}
+
+fn join_move_path(prefix: &str, suffix: &str) -> Result<String, std::collections::TryReserveError> {
+    let mut path = String::new();
+    path.try_reserve_exact(prefix.len().saturating_add(suffix.len()))?;
+    path.push_str(prefix);
+    path.push_str(suffix);
+    Ok(path)
+}
+
 fn windows_volume(path: &str) -> Option<&str> {
     if let Some(unc) = path.strip_prefix("\\\\") {
         let server_end = unc.find('\\')?;
@@ -40,7 +55,7 @@ impl VirtualHost {
         let key = self.normalize_path(&source);
         let destination_key = self.normalize_path(&destination);
         if key != destination_key {
-            return self.move_empty_directory(
+            return self.move_directory_tree_without_files(
                 &source,
                 &key,
                 &destination,
@@ -123,7 +138,7 @@ impl VirtualHost {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn move_empty_directory(
+    fn move_directory_tree_without_files(
         &mut self,
         source: &str,
         source_key: &str,
@@ -169,10 +184,6 @@ impl VirtualHost {
         let prefix = format!("{}{separator}", source_key.trim_end_matches(separator));
         if destination_key.starts_with(&prefix)
             || self
-                .directories
-                .keys()
-                .any(|path| path.starts_with(&prefix))
-            || self
                 .file_ids_by_path
                 .keys()
                 .any(|path| path.starts_with(&prefix))
@@ -183,29 +194,26 @@ impl VirtualHost {
         {
             return Err(HostError::UnsupportedOperation);
         }
-        let _reservation = self
-            .memory_budget
-            .reserve(destination_key.len().saturating_mul(2))
-            .map_err(|_| {
-                self.record_limit(
-                    engine,
-                    depth,
-                    "directory move exceeds accounted memory limit",
-                );
-                HostError::MemoryLimit
-            })?;
-        let display = self.display_path(destination);
-        let mut directory = self
-            .directories
-            .remove(source_key)
-            .expect("source directory exists");
-        directory.display_path = display;
-        directory.baseline = false;
-        self.directories
-            .insert(destination_key.to_owned(), directory);
-        if self.denied_search_directories.remove(source_key) {
-            self.denied_search_directories
-                .insert(destination_key.to_owned());
+        let (plan, _reservation) = self.stage_directory_tree_move(
+            source_key,
+            destination,
+            destination_key,
+            &prefix,
+            engine,
+            depth,
+        )?;
+        for path in plan {
+            let mut directory = self
+                .directories
+                .remove(&path.old)
+                .expect("source directory exists");
+            directory.display_path = path.display;
+            directory.baseline = false;
+            self.directories.insert(path.new, directory);
+            if self.denied_search_directories.remove(&path.old) {
+                self.denied_search_directories
+                    .insert(path.denied.expect("denied path staged"));
+            }
         }
         self.mark_parent_directory_modified(source_key);
         self.mark_parent_directory_modified(destination_key);
@@ -222,6 +230,88 @@ impl VirtualHost {
             .with_data("destination", destination_key),
         );
         Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_directory_tree_move(
+        &mut self,
+        source_key: &str,
+        destination: &str,
+        destination_key: &str,
+        prefix: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<(Vec<DirectoryMovePath>, crate::memory::MemoryReservation), HostError> {
+        let source_display = &self.directories[source_key].display_path;
+        let destination_display = self.display_path(destination);
+        let directories = self
+            .directories
+            .iter()
+            .filter(|(path, _)| path.as_str() == source_key || path.starts_with(prefix));
+        if directories
+            .clone()
+            .any(|(_, directory)| !directory.display_path.starts_with(source_display))
+        {
+            return Err(HostError::UnsupportedOperation);
+        }
+        let (count, allocation) =
+            directories
+                .clone()
+                .fold((0usize, 0usize), |(count, bytes), (path, directory)| {
+                    let suffix = path.len().saturating_sub(source_key.len());
+                    let display_suffix = directory
+                        .display_path
+                        .len()
+                        .saturating_sub(source_display.len());
+                    let new_len = destination_key.len().saturating_add(suffix);
+                    let display_len = destination_display.len().saturating_add(display_suffix);
+                    (
+                        count.saturating_add(1),
+                        bytes
+                            .saturating_add(std::mem::size_of::<DirectoryMovePath>())
+                            .saturating_add(path.len())
+                            .saturating_add(new_len.saturating_mul(2))
+                            .saturating_add(display_len),
+                    )
+                });
+        if count > self.limits.max_loop_iterations {
+            return Err(HostError::UnsupportedOperation);
+        }
+        let Ok(reservation) = self.memory_budget.reserve(allocation) else {
+            self.record_limit(
+                engine,
+                depth,
+                "directory move exceeds accounted memory limit",
+            );
+            return Err(HostError::MemoryLimit);
+        };
+        let mut plan = Vec::new();
+        let staged = (|| {
+            plan.try_reserve_exact(count)?;
+            for (path, directory) in directories {
+                let new = join_move_path(destination_key, &path[source_key.len()..])?;
+                let denied = self
+                    .denied_search_directories
+                    .contains(path)
+                    .then(|| join_move_path(&new, ""))
+                    .transpose()?;
+                plan.push(DirectoryMovePath {
+                    old: join_move_path(path, "")?,
+                    new,
+                    display: join_move_path(
+                        &destination_display,
+                        &directory.display_path[source_display.len()..],
+                    )?,
+                    denied,
+                });
+            }
+            Ok::<_, std::collections::TryReserveError>(())
+        })();
+        if staged.is_err() {
+            self.record_limit(engine, depth, "directory move path allocation failed");
+            return Err(HostError::MemoryLimit);
+        }
+        Ok((plan, reservation))
     }
 
     fn retain_move_destination(
