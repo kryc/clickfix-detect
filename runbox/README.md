@@ -41,6 +41,7 @@ text and compression utilities without constructing an intermediate line list.
 Bash signed integer division and remainder wrap the minimum integer divided
 by -1, including compound assignments.
 Synchronous Bash pipelines restore inherited causal context on failure.
+PowerShell session, alias and variable builtins have a separate dispatcher.
 Copies passed as stdin to external Bash commands are fallibly allocated and
 accounted against the shared memory budget while the child request runs.
 Sourced Bash script bytes and any lossy UTF-8 conversion are accounted while

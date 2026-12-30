@@ -219,7 +219,8 @@ Missing `Copy-Item` and `Move-Item` sources also report an error.
 `Get-Random -Count` is bounded by the configured iteration limit and records
 limit exhaustion even when tracing is disabled.
 PowerShell pipeline collection builtins are organized separately from the
-remaining extended commands.
+remaining extended commands. Session, alias and variable commands also have a
+separate dispatcher.
 Standalone batch `CALL :label` lines use iterative continuations, including
 ordinary expansion and supported double-expanded labels. Label calls in
 non-pipeline command chains can also use continuations, including successive
