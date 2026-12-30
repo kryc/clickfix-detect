@@ -50,6 +50,7 @@ Evidence integration tests are grouped in
 `runbox-emulator/src/tests/evidence.rs`.
 Profile, network, and process lifecycle tests have dedicated modules in the
 same directory.
+Batch-call integration tests are grouped in `runbox-emulator/src/tests/batch_calls.rs`.
 Virtual-file write and deletion internals live in
 `emulator-core/src/filesystem.rs`.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.
