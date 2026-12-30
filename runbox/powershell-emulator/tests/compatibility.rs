@@ -3025,7 +3025,6 @@ fn dotnet_insert_rejects_invalid_indices_and_arguments() {
     for expression in [
         "'abc'.Insert(-1, 'x')",
         "'abc'.Insert(4, 'x')",
-        "'abc'.Insert(1, $null)",
         "'abc'.Insert(1)",
         "'abc'.Insert(1, 'x', 'y')",
     ] {
@@ -3042,6 +3041,7 @@ fn dotnet_insert_rejects_invalid_indices_and_arguments() {
     for (expression, expected) in [
         ("'abc'.Insert(3, 'x')", "abcx"),
         ("'abc'.Insert($null, 'x')", "xabc"),
+        ("'abc'.Insert(1, $null)", "abc"),
         ("'a🦀b'.Insert(3, 'x')", "a🦀xb"),
     ] {
         let mut host = VirtualHost::new(AnalysisLimits::default());

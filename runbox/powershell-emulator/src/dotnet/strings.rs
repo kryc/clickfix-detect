@@ -60,7 +60,7 @@ pub(super) fn eval_instance_string_call(
                 .ok_or_else(invalid)?;
             let insertion = match insertion {
                 Value::String(text) => Cow::Borrowed(text.as_str()),
-                Value::Null => return Err(invalid()),
+                Value::Null => Cow::Borrowed(""),
                 value => Cow::Owned(value.as_string()),
             };
             string_from_utf16_units(
