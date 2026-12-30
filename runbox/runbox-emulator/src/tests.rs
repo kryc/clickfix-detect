@@ -2144,6 +2144,39 @@ fn bash_rm_continues_after_an_operand_error() {
 }
 
 #[test]
+fn bash_cd_to_file_reports_type_error_and_preserves_directory() {
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        runbox
+            .host_mut()
+            .add_virtual_file("/tmp/file", b"")
+            .unwrap();
+        let intent = ProcessIntent {
+            program: "bash".into(),
+            args: vec!["-c".into(), "cd /tmp/file; pwd".into()],
+            command_line: "bash -c 'cd /tmp/file; pwd'".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            loop {
+                if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                    break result;
+                }
+            }
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"/\n", "scheduled={scheduled}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Not a directory"));
+    }
+}
+
+#[test]
 fn linux_systemd_unit_and_enable_are_modeled_as_persistence() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     let result = runbox

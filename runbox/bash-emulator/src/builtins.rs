@@ -288,6 +288,9 @@ fn cd(
     };
     match host.check_directory_access(&path, false, true) {
         Ok(true) => {}
+        Ok(false) if host.virtual_file_size(&path).is_some() => {
+            return Ok(failure(format!("bash: cd: {target}: Not a directory")));
+        }
         Ok(false) => {
             return Ok(failure(format!(
                 "bash: cd: {target}: No such file or directory"
@@ -328,6 +331,9 @@ fn popd(emulator: &mut BashEmulator, host: &dyn Host) -> Result<CommandOutput, B
     };
     match host.check_directory_access(path, false, true) {
         Ok(true) => {}
+        Ok(false) if host.virtual_file_size(path).is_some() => {
+            return Ok(failure(format!("bash: popd: {path}: Not a directory")));
+        }
         Ok(false) => {
             return Ok(failure(format!(
                 "bash: popd: {path}: No such file or directory"

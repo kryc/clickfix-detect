@@ -662,6 +662,7 @@ the directories it must traverse before deleting any entries.
 Bash `ls` requires directory read permission, while `cd` requires search
 permission.
 Bash `popd` preserves its stack when search permission is denied.
+Bash `cd` and `popd` also report file targets without changing directory state.
 Bash file tests and explicit `ls` targets require searchable parent directories.
 Long Bash directory listings display the virtual POSIX permission and special bits.
 Changing virtual modes requires search permission on ancestor directories.

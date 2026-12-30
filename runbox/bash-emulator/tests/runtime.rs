@@ -1060,6 +1060,34 @@ fn cd_reports_file_parent_without_changing_directory() {
 }
 
 #[test]
+fn cd_and_popd_report_file_targets_without_changing_state() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/file", b"file").unwrap();
+    host.add_virtual_directory("/tmp/old").unwrap();
+    host.add_virtual_directory("/tmp/new").unwrap();
+    let mut emulator = BashEmulator::new();
+    emulator.set_current_directory("/tmp/old");
+    let result = emulator.emulate("cd /tmp/file; pwd", &mut host, 0).unwrap();
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Not a directory")));
+    assert_eq!(result.stdout, ["/tmp/old"]);
+
+    emulator.emulate("cd /tmp/new", &mut host, 0).unwrap();
+    assert!(host.delete_directory("/tmp/old", false, emulator_core::Engine::Bash, 0));
+    host.add_virtual_file("/tmp/old", b"replacement").unwrap();
+    for _ in 0..2 {
+        let result = emulator.emulate("popd; pwd", &mut host, 0).unwrap();
+        assert!(result
+            .stderr
+            .iter()
+            .any(|line| line.contains("Not a directory")));
+        assert_eq!(result.stdout, ["/tmp/new"]);
+    }
+}
+
+#[test]
 fn chmod_empty_operand_does_not_change_working_directory() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/work").unwrap();
