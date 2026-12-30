@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 pub(crate) use file_stream::construct_file_stream;
 pub(crate) use filesystem::temporary_path;
 pub(crate) use strings::{
-    join_text_values, join_text_values_with_separator, join_utf8_text_values,
+    join_text_values, join_text_values_with_separator, join_utf8_text_values, replace_format_value,
     replace_literal_string, replace_string, require_string_arity, split_string,
     string_from_utf16_units, string_parts_to_array, to_char_array, transform_string, trim_string,
 };

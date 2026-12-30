@@ -4187,6 +4187,30 @@ fn dotnet_replace_rejects_empty_search_text() {
 }
 
 #[test]
+fn format_operator_preserves_isolated_utf16_units() {
+    let (stdout, _) = emulate(
+        "$h = [char]55358; $l = [char]56704; \
+         $x = '{0}{1}' -f $h, $l; $x -eq '🦀'; \
+         $x = 'a{0}b' -f $h; [int]($x[1]); \
+         $x = ($h.ToString() + '{0}') -f $l; $x -eq '🦀'; \
+         $x = $h.ToString() -f 'ignored'; [int]($x[0]); \
+         '{0}-{1}' -f 42, 'ok'",
+    );
+    assert_eq!(stdout, ["True", "55358", "True", "55358", "42-ok"]);
+
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'{0}' -f [char]55358", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert!(host.snapshot().limits_reached > 0);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn replace_operator_capture_replacements_respect_accounted_memory() {
     for (limit, succeeds) in [(3, false), (4, true)] {
         let mut host = VirtualHost::new(AnalysisLimits {

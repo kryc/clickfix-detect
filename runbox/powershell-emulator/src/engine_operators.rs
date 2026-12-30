@@ -555,17 +555,23 @@ impl PowerShellEmulator {
                     Value::Array(values) | Value::TypedArray { values, .. } => values,
                     other => vec![other],
                 };
-                let mut output = left.as_string();
+                let mut output = match left {
+                    Value::String(_) | Value::Utf16String(_) => left,
+                    Value::Char(unit) if (0xd800..=0xdfff).contains(&unit) => {
+                        crate::dotnet::string_from_utf16_units(std::iter::once(unit), host, depth)?
+                    }
+                    other => Value::String(other.as_string()),
+                };
                 for (index, value) in arguments.iter().enumerate() {
-                    output = crate::dotnet::replace_literal_string(
+                    output = crate::dotnet::replace_format_value(
                         &output,
-                        &format!("{{{index}}}"),
-                        &value.as_string(),
+                        format!("{{{index}}}"),
+                        value,
                         host,
                         depth,
                     )?;
                 }
-                Value::String(output)
+                output
             }
             ".." => {
                 let start = left.as_i64().unwrap_or_default();

@@ -566,6 +566,16 @@ pub(super) fn replace_utf16(
             "invalid string replacement arguments".into(),
         ));
     };
+    replace_utf16_parts(units, from, to, host, depth)
+}
+
+pub(super) fn replace_utf16_parts(
+    units: &[u16],
+    from: &Value,
+    to: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
     let (from, _from_reservation) = comparison_units(from, host, depth)?;
     if from.is_empty() {
         return Err(PowerShellError::Evaluation(

@@ -111,8 +111,8 @@ Their implementation is organized under `dotnet/strings/join.rs`.
 Mixed-value string concatenation also accounts its result and conversion staging.
 Substring and related string operations retain isolated surrogate units for
 indexing, joining (including separators), string searches, replacement, splitting,
-trimming, padding, reversal (including `Emulator.Transforms`), case conversion and
-selected casts; rendering to Rust strings is lossy,
+trimming, padding, reversal (including `Emulator.Transforms`), formatting,
+case conversion and selected casts; rendering to Rust strings is lossy,
 and unmodeled string methods currently use a lossy fallback. General UTF-16
 string fidelity remains incomplete.
 Growing string replacement is bounded by the artifact limit, its complete

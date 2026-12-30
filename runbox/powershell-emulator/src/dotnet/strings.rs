@@ -13,7 +13,7 @@ pub(super) use utf16::reverse_utf16;
 
 use utf16::{
     compare_utf16_search, comparison_units, eval_utf16_string_call, pad_utf16, replace_utf16,
-    trim_needs_utf16, trim_unit, trim_utf16, utf16_prefix, Utf16Matches,
+    replace_utf16_parts, trim_needs_utf16, trim_unit, trim_utf16, utf16_prefix, Utf16Matches,
 };
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -464,6 +464,31 @@ pub(crate) fn replace_literal_string(
         output.push_str(part);
     }
     Ok(output)
+}
+
+pub(crate) fn replace_format_value(
+    text: &Value,
+    from: String,
+    to: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    if matches!(text, Value::Utf16String(_))
+        || matches!(to, Value::Utf16String(_))
+        || matches!(to, Value::Char(unit) if (0xd800..=0xdfff).contains(unit))
+    {
+        let (units, _reservation) = comparison_units(text, host, depth)?;
+        return replace_utf16_parts(&units, &Value::String(from), to, host, depth);
+    }
+    let text = match text {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        other => Cow::Owned(other.as_string()),
+    };
+    let to = match to {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        other => Cow::Owned(other.as_string()),
+    };
+    replace_literal_string(&text, &from, &to, host, depth).map(Value::String)
 }
 
 fn string_array<'a>(
