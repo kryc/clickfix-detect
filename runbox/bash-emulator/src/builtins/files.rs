@@ -604,15 +604,38 @@ pub(super) fn append_lossy_lines(
             .map_err(|_| bash_memory_error(host, depth, message))?;
         (Cow::Owned(text), reservation)
     };
-    let (line_count, line_bytes) = text
-        .lines()
-        .try_fold((0usize, 0usize), |(count, total), line| {
-            Some((count.checked_add(1)?, total.checked_add(line.len())?))
-        })
+    for line in text.lines() {
+        append_output_line(lines, line, reservation, host, depth, message)?;
+    }
+    Ok(())
+}
+
+pub(super) fn append_output_line(
+    lines: &mut Vec<String>,
+    line: &str,
+    reservation: &mut Option<MemoryReservation>,
+    host: &mut dyn Host,
+    depth: usize,
+    message: &str,
+) -> Result<(), BashError> {
+    append_output_line_parts(lines, &[line], reservation, host, depth, message)
+}
+
+pub(super) fn append_output_line_parts(
+    lines: &mut Vec<String>,
+    parts: &[&str],
+    reservation: &mut Option<MemoryReservation>,
+    host: &mut dyn Host,
+    depth: usize,
+    message: &str,
+) -> Result<(), BashError> {
+    let line_len = parts
+        .iter()
+        .try_fold(0usize, |total, part| total.checked_add(part.len()))
         .ok_or_else(|| bash_memory_error(host, depth, message))?;
     let new_len = lines
         .len()
-        .checked_add(line_count)
+        .checked_add(1)
         .ok_or_else(|| bash_memory_error(host, depth, message))?;
     let vector_bytes = new_len
         .checked_mul(std::mem::size_of::<String>())
@@ -622,14 +645,18 @@ pub(super) fn append_lossy_lines(
         .checked_mul(std::mem::size_of::<String>())
         .ok_or_else(|| bash_memory_error(host, depth, message))?;
     let vector_growth = vector_bytes.saturating_sub(current_vector_bytes);
-    let requested = vector_growth
-        .checked_add(line_bytes)
-        .ok_or_else(|| bash_memory_error(host, depth, message))?;
-    reserve_bash_memory(reservation, requested, host, depth, message)?;
-
+    reserve_bash_memory(
+        reservation,
+        vector_growth
+            .checked_add(line_len)
+            .ok_or_else(|| bash_memory_error(host, depth, message))?,
+        host,
+        depth,
+        message,
+    )?;
     let old_capacity = lines.capacity();
     lines
-        .try_reserve_exact(line_count)
+        .try_reserve_exact(1)
         .map_err(|_| bash_memory_error(host, depth, message))?;
     let actual_growth = lines
         .capacity()
@@ -644,23 +671,23 @@ pub(super) fn append_lossy_lines(
             message,
         )?;
     }
-    for line in text.lines() {
-        let mut owned = String::new();
-        owned
-            .try_reserve_exact(line.len())
-            .map_err(|_| bash_memory_error(host, depth, message))?;
-        if owned.capacity() > line.len() {
-            reserve_bash_memory(
-                reservation,
-                owned.capacity() - line.len(),
-                host,
-                depth,
-                message,
-            )?;
-        }
-        owned.push_str(line);
-        lines.push(owned);
+    let mut owned = String::new();
+    owned
+        .try_reserve_exact(line_len)
+        .map_err(|_| bash_memory_error(host, depth, message))?;
+    if owned.capacity() > line_len {
+        reserve_bash_memory(
+            reservation,
+            owned.capacity() - line_len,
+            host,
+            depth,
+            message,
+        )?;
     }
+    for part in parts {
+        owned.push_str(part);
+    }
+    lines.push(owned);
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 use super::failure;
-use super::files::{append_lossy_lines, append_reserved_bytes};
+use super::files::{append_lossy_lines, append_output_line_parts, append_reserved_bytes};
 use crate::{BashEmulator, BashError, CommandOutput};
 use emulator_core::memory::MemoryReservation;
 use emulator_core::{CausalEntity, Engine, Host, HostError};
@@ -145,7 +145,9 @@ pub(super) fn text_tool(
             operands.len() > 1,
             &sources,
             &mut output,
-        ),
+            host,
+            depth,
+        )?,
         "head" | "tail" => head_tail(name, arguments, &sources, &mut output, host, depth)?,
         "sort" => {
             let mut lines = sources.iter().flat_map(Source::lines).collect::<Vec<_>>();
@@ -197,7 +199,9 @@ fn grep(
     prefix: bool,
     sources: &[Source],
     output: &mut CommandOutput,
-) {
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<(), BashError> {
     let ignore_case = arguments.iter().any(|argument| argument == "-i");
     let invert = arguments.iter().any(|argument| argument == "-v");
     let needle = if ignore_case {
@@ -206,6 +210,7 @@ fn grep(
         pattern.to_owned()
     };
     let mut matched = false;
+    let mut output_reservation = None;
     for source in sources {
         for line in source.lines() {
             let haystack = if ignore_case {
@@ -217,13 +222,34 @@ fn grep(
                 continue;
             }
             matched = true;
-            output.stdout.push(if !prefix {
-                line
+            if !prefix {
+                append_output_line_parts(
+                    &mut output.stdout,
+                    &[&line],
+                    &mut output_reservation,
+                    host,
+                    depth,
+                    "grep output memory limit reached",
+                )?;
             } else if source.name == "-" {
-                format!("(standard input):{line}")
+                append_output_line_parts(
+                    &mut output.stdout,
+                    &["(standard input):", &line],
+                    &mut output_reservation,
+                    host,
+                    depth,
+                    "grep output memory limit reached",
+                )?;
             } else {
-                format!("{}:{line}", source.name)
-            });
+                append_output_line_parts(
+                    &mut output.stdout,
+                    &[&source.name, ":", &line],
+                    &mut output_reservation,
+                    host,
+                    depth,
+                    "grep output memory limit reached",
+                )?;
+            }
         }
     }
     output.code = if output.code != 0 {
@@ -231,6 +257,7 @@ fn grep(
     } else {
         i32::from(!matched)
     };
+    Ok(())
 }
 
 fn head_tail(
