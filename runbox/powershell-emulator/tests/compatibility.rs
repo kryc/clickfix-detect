@@ -3135,6 +3135,35 @@ fn dotnet_substring_rejects_out_of_range_arguments() {
 }
 
 #[test]
+fn dotnet_split_converts_floating_point_counts() {
+    for (expression, expected) in [
+        ("'a,b,c'.Split(',', 1.6) -join '|'", "a|b,c"),
+        ("'a,b,c'.Split(',', 2.5) -join '|'", "a|b,c"),
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::String(expected.into())),
+            "{expression}"
+        );
+    }
+
+    for expression in ["'a,b'.Split(',', -0.6)", "'a,b'.Split(',', 2147483648)"] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        assert!(
+            matches!(
+                PowerShellEmulator::new().emulate(expression, &mut host, 0),
+                Err(PowerShellError::Evaluation(_))
+            ),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn dotnet_split_supports_options_with_count() {
     let mut failures = Vec::new();
     for (expression, expected) in [

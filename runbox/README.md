@@ -47,6 +47,7 @@ is rejected. `Split` returns a typed
 separators when called without arguments. Character arrays, multiple
 character separators, a maximum substring count, and `RemoveEmptyEntries` and
 `TrimEntries` options are supported; other overloads remain incomplete.
+Floating-point substring counts use nearest-even integer conversion.
 Unmodeled array overloads are rejected rather than silently ignoring arguments.
 The .NET string instance methods share a focused internal dispatcher.
 The Bash `cat` model reads `-` operands from standard input in operand order.

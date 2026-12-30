@@ -11,7 +11,10 @@ fn utf16_index(value: &Value) -> Option<usize> {
             let rounded = value.round_ties_even();
             (rounded >= 0.0 && rounded <= f64::from(i32::MAX)).then_some(rounded as usize)
         }
-        value => value.as_i64().and_then(|value| usize::try_from(value).ok()),
+        value => value
+            .as_i64()
+            .filter(|value| i32::try_from(*value).is_ok())
+            .and_then(|value| usize::try_from(value).ok()),
     }
 }
 
@@ -486,9 +489,9 @@ pub(crate) fn split_string(
     depth: usize,
 ) -> Result<Value, PowerShellError> {
     let count = match args.get(1) {
-        Some(Value::Number(count) | Value::Int64(count)) => Some(
-            usize::try_from(*count)
-                .map_err(|_| PowerShellError::Evaluation("invalid string split count".into()))?,
+        Some(count @ (Value::Number(_) | Value::Int64(_) | Value::Float(_))) => Some(
+            utf16_index(count)
+                .ok_or_else(|| PowerShellError::Evaluation("invalid string split count".into()))?,
         ),
         _ => None,
     };
