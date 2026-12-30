@@ -188,7 +188,10 @@ impl Runbox {
             return Ok(());
         };
         let path = resolve_process_path(&intent.current_directory, path);
-        let Some(bytes) = self.host.read_file(&path, Engine::Runbox, intent.depth) else {
+        let Some(bytes) = self
+            .host
+            .try_read_file(&path, Engine::Runbox, intent.depth)?
+        else {
             self.emit_utility_result(&[], &[format!("INF not found: {path}")], 1, intent.depth);
             return Ok(());
         };

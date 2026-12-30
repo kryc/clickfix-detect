@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Propagate CMSTP profile read failures instead of reporting them missing.
+
 - Keep Bash shared-memory regression tests independent of allocator-specific
   byte thresholds.
 
