@@ -204,6 +204,9 @@ evaluated lazily. `FOR` continuation handling is
 organized in `cmd-emulator/src/continuations/for_loop.rs`. Reaching the limit
 stops execution and reports a resource limit; increasing it can
 exhaust the native stack.
+For simple loop-variable expansion, iterative `FOR` output traces include the
+outer layers. Trace parity for complex expansions and active nested variables
+is still incomplete.
 Runbox tests verify that recursive fallback exhaustion interrupts the process.
 Its `copy` and `move` commands recognize destination directories supplied
 by the virtual host, including directories created outside the cmd session.

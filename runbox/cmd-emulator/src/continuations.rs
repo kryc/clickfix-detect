@@ -883,13 +883,14 @@ impl CmdEmulator {
                 BatchResume::Redirect(redirect) => {
                     self.resume_redirected_batch_call(&redirect, result, host)?;
                 }
-                BatchResume::For(continuation) => {
+                BatchResume::For(mut continuation) => {
                     resumed = true;
                     if result.exited || self.has_batch_action() {
                         Self::restore_loop_variables(
                             &mut self.loop_variables,
-                            continuation.previous,
+                            std::mem::take(&mut continuation.previous),
                         );
+                        Self::finish_for_batch_loop(&continuation, result, host)?;
                         continue;
                     }
                     let started =

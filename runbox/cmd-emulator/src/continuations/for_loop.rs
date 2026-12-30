@@ -4,6 +4,31 @@ use super::{
     ParsedDocument, PendingBatchCall, Program, TraceEvent,
 };
 
+fn for_trace_command(raw: String, variable: char, active: bool) -> (String, usize) {
+    let upper = format!("%%{}", variable.to_ascii_uppercase());
+    let lower = format!("%%{}", variable.to_ascii_lowercase());
+    let remaining = raw.replace(&upper, "").replace(&lower, "");
+    let safe_expansion = [&upper, &lower].into_iter().all(|marker| {
+        raw.match_indices(marker).all(|(index, _)| {
+            raw[index + marker.len()..]
+                .chars()
+                .next()
+                .is_none_or(|next| {
+                    !next.is_ascii_alphanumeric() && !matches!(next, '_' | ':' | '~' | '%')
+                })
+        })
+    });
+    if safe_expansion && !remaining.contains(['%', '!']) && !active {
+        let normalized = raw
+            .replace(&upper, &format!("%{}", variable.to_ascii_uppercase()))
+            .replace(&lower, &format!("%{}", variable.to_ascii_lowercase()));
+        let layers = usize::from(raw != normalized) + 1;
+        (normalized, layers)
+    } else {
+        (raw, 0)
+    }
+}
+
 impl CmdEmulator {
     pub(super) fn start_for_batch_call(
         &mut self,
@@ -27,6 +52,14 @@ impl CmdEmulator {
             return Ok(BatchCallStart::NotHandled);
         }
 
+        let variable = statement.variable;
+        let (command, trace_layers) = for_trace_command(
+            render_core(document, &part.command),
+            variable,
+            self.loop_variables.contains_key(&variable),
+        );
+        let stdout_start = result.stdout.len();
+        let stderr_start = result.stderr.len();
         host.consume_step(Engine::Cmd, depth, "executing cmd command")?;
         host.emit(
             TraceEvent::new(
@@ -35,7 +68,7 @@ impl CmdEmulator {
                 EventKind::Command,
                 "emulated cmd command",
             )
-            .with_data("command", render_core(document, &part.command)),
+            .with_data("command", command),
         );
         let set = document.text(statement.set);
         let mut prelude = CommandOutput {
@@ -78,6 +111,9 @@ impl CmdEmulator {
                 next_index: 0,
                 depth,
                 previous: Vec::new(),
+                stdout_start,
+                stderr_start,
+                trace_layers,
             },
             result,
             pending,
@@ -184,7 +220,25 @@ impl CmdEmulator {
                 break;
             }
         }
+        Self::finish_for_batch_loop(&continuation, result, host)?;
         Ok(false)
+    }
+
+    pub(super) fn finish_for_batch_loop(
+        continuation: &BatchForContinuation,
+        result: &CommandOutput,
+        host: &mut dyn Host,
+    ) -> Result<(), CmdError> {
+        Self::emit_batch_traces(
+            std::iter::repeat((
+                continuation.depth,
+                continuation.stdout_start,
+                continuation.stderr_start,
+            ))
+            .take(continuation.trace_layers),
+            result,
+            host,
+        )
     }
 
     fn program_contains_batch_call(document: &ParsedDocument, program: &Program) -> bool {

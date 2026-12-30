@@ -35,6 +35,39 @@ fn associated_vbscript_reclaims_cyclic_streams_between_loop_iterations() {
 }
 
 #[test]
+fn iterative_batch_for_trace_does_not_change_process_output() {
+    for trace_cap in [0, 1, 100] {
+        let mut runbox = Runbox::new(AnalysisLimits {
+            max_cmd_native_call_depth: 0,
+            max_trace_events: trace_cap,
+            ..AnalysisLimits::default()
+        });
+        runbox
+            .host_mut()
+            .add_virtual_file(
+                r"C:\test.bat",
+                b"for %%A in (one two) do call :body %%A\ngoto :eof\n:body\necho %1\nexit /b\n",
+            )
+            .unwrap();
+        let result = runbox
+            .process_request(ProcessIntent {
+                program: r"C:\test.bat".into(),
+                args: Vec::new(),
+                command_line: r"C:\test.bat".into(),
+                origin: "test".into(),
+                depth: 0,
+                stdin: Vec::new(),
+                current_directory: String::new(),
+                causes: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stdout_lines(), ["one", "two"]);
+        assert_eq!(result.exit_code, 0);
+    }
+}
+
+#[test]
 fn redirected_literal_batch_calls_complete_without_native_recursion() {
     for trace_cap in [0, 1, 100] {
         let mut runbox = Runbox::new(AnalysisLimits {

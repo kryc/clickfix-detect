@@ -247,6 +247,65 @@ fn deeply_nested_redirected_calls_use_bounded_native_stack() {
 }
 
 #[test]
+fn iterative_for_calls_preserve_outer_output_trace() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    let output = CmdEmulator::new()
+        .emulate_batch(
+            "for %%A in (one two) do call :body %%A\ngoto :eof\n:body\necho %1\nexit /b\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.stdout, ["one", "two"]);
+    let snapshot = host.snapshot();
+    let first = &snapshot.trace[0];
+    assert_eq!(
+        first.data.get("command").map(String::as_str),
+        Some("for %A in (one two) do call :body %A")
+    );
+    let output_events = snapshot
+        .trace
+        .iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output && event.depth == 0)
+        .map(|event| event.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(output_events, ["one", "two", "one", "two"]);
+}
+
+#[test]
+fn iterative_for_calls_preserve_stderr_trace_and_status() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_cmd_native_call_depth: 0,
+        ..AnalysisLimits::default()
+    });
+    let output = CmdEmulator::new()
+        .emulate_batch(
+            "for %%A in (one two) do call :body\ngoto :eof\n:body\necho failure 1>&2\nexit /b 7\n",
+            &mut host,
+            0,
+        )
+        .unwrap();
+    assert_eq!(output.stderr, ["failure", "failure"]);
+    let snapshot = host.snapshot();
+    let events = snapshot
+        .trace
+        .iter()
+        .filter(|event| event.kind == emulator_core::EventKind::Output && event.depth == 0)
+        .map(|event| {
+            (
+                event.message.as_str(),
+                event.data.get("stream").map(String::as_str),
+                event.data.get("exit_code").map(String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(events, [("failure", Some("stderr"), Some("7")); 4]);
+}
+
+#[test]
 fn batch_arguments_shift_and_path_modifiers_work() {
     let mut host = host();
     let mut emulator = CmdEmulator::new();
@@ -1950,7 +2009,7 @@ exit /b
 }
 
 #[test]
-fn for_batch_call_trace_matches_fallback() {
+fn for_batch_call_trace_preserves_nested_and_outer_layers() {
     let script = r"for %%A in (one two) do call :body %%A
 echo done
 goto :eof
@@ -1958,16 +2017,11 @@ goto :eof
 echo body-%1
 exit /b
 ";
-    let fallback = script.replace("call :body %%A", "call :body %%A%UNSET%");
     let mut actual_host = host();
     let actual = CmdEmulator::new()
         .emulate_batch(script, &mut actual_host, 0)
         .unwrap();
-    let mut fallback_host = host();
-    let expected = CmdEmulator::new()
-        .emulate_batch(&fallback, &mut fallback_host, 0)
-        .unwrap();
-    assert_eq!(actual.stdout, expected.stdout);
+    assert_eq!(actual.stdout, ["body-one", "body-two", "done"]);
     let actual_trace = actual_host
         .snapshot()
         .trace
@@ -1975,14 +2029,24 @@ exit /b
         .filter(|event| event.kind == emulator_core::EventKind::Output)
         .map(|event| (event.depth, event.message))
         .collect::<Vec<_>>();
-    let expected_trace = fallback_host
-        .snapshot()
-        .trace
-        .into_iter()
-        .filter(|event| event.kind == emulator_core::EventKind::Output)
-        .map(|event| (event.depth, event.message))
-        .collect::<Vec<_>>();
-    assert_eq!(actual_trace, expected_trace);
+    assert_eq!(
+        actual_trace,
+        [
+            (1, "body-one".into()),
+            (1, "body-one".into()),
+            (1, "body-one".into()),
+            (1, "body-one".into()),
+            (1, "body-two".into()),
+            (1, "body-two".into()),
+            (1, "body-two".into()),
+            (1, "body-two".into()),
+            (0, "body-one".into()),
+            (0, "body-two".into()),
+            (0, "body-one".into()),
+            (0, "body-two".into()),
+            (0, "done".into()),
+        ]
+    );
 }
 
 #[test]

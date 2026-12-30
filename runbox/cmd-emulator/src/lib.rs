@@ -161,6 +161,9 @@ pub(crate) struct BatchForContinuation {
     next_index: usize,
     depth: usize,
     previous: Vec<(char, Option<String>)>,
+    stdout_start: usize,
+    stderr_start: usize,
+    trace_layers: usize,
 }
 
 struct BatchRedirect {

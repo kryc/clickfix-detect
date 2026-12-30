@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve outer Cmd FOR output trace layers for simple loop-variable expansion.
+
 - Resume standalone literal Cmd label calls with output redirection without native recursion.
 
 - Preserve isolated UTF-16 character units during mixed concatenation.
