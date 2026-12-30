@@ -8,6 +8,9 @@ From this directory, run `cargo test --locked --workspace --all-targets` to
 test Runbox, or `cargo run -p runbox-emulator` to start its interactive shell.
 The parent ClickFix workspace uses these crates through local path dependencies.
 
+Drive-absolute Windows virtual paths resolve `.` and `..` components while
+preserving path spelling for display.
+
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against
 file, volume, artifact and evidence budgets. The macOS `xattr` model supports

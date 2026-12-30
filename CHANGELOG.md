@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Resolve dot components in drive-absolute Windows virtual paths.
 - Reject out-of-range PowerShell `Remove` arguments.
 - Reject invalid PowerShell `Insert` arguments.
 - Reject out-of-range PowerShell `Substring` arguments.

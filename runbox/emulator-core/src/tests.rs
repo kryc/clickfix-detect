@@ -2126,6 +2126,43 @@ fn read_handle_limit_and_exhausted_deletion_keep_evidence_queryable() {
 }
 
 #[test]
+fn windows_absolute_paths_resolve_dot_components_and_preserve_spelling() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\Temp\Folder").unwrap();
+    host.write_file(
+        r"C:\Temp\Folder\..\Note.txt",
+        b"data",
+        false,
+        Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    assert_eq!(host.virtual_file(r"c:\temp\note.txt"), Some(&b"data"[..]));
+    assert_eq!(
+        host.virtual_file_display_path(r"C:\TEMP\.\note.txt"),
+        Some(r"C:\Temp\Note.txt")
+    );
+    assert_eq!(
+        host.try_read_file(r"C:\Temp\Folder\..\Note.txt", Engine::Runbox, 0)
+            .unwrap(),
+        Some(b"data".to_vec())
+    );
+    assert_eq!(
+        normalize_windows_path(r"C:\..\Temp\.\Folder\"),
+        r"c:\temp\folder\"
+    );
+    assert_eq!(
+        normalize_windows_path(r"C:\Temp\name..txt"),
+        r"c:\temp\name..txt"
+    );
+    assert_eq!(normalize_windows_path(r"..\Relative"), r"..\relative");
+    assert_eq!(
+        normalize_windows_path(r"C:Relative\..\File"),
+        r"c:relative\..\file"
+    );
+}
+
+#[test]
 fn windows_paths_preserve_creation_case_and_parent_spelling() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_directory(r"C:\MiXeD\Sub").unwrap();

@@ -55,5 +55,28 @@ fn display_windows_path(path: &str) -> String {
     while normalized.contains("\\\\") {
         normalized = normalized.replace("\\\\", "\\");
     }
-    normalized
+    if normalized.as_bytes().get(1) != Some(&b':')
+        || normalized.as_bytes().get(2) != Some(&b'\\')
+        || !normalized[3..]
+            .split('\\')
+            .any(|part| matches!(part, "." | ".."))
+    {
+        return normalized;
+    }
+    let mut parts = Vec::new();
+    for part in normalized[3..].split('\\') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    let mut result = normalized[..3].to_owned();
+    result.push_str(&parts.join("\\"));
+    if !parts.is_empty() && normalized.ends_with('\\') {
+        result.push('\\');
+    }
+    result
 }
