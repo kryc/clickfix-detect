@@ -817,6 +817,7 @@ move the relevant entries into a dated section.
 
 ### Fixed
 
+- Include symbolic links in modeled POSIX `find` results without traversing them.
 - Include symbolic-link entries in PowerShell directory listings.
 - Enumerate linked directory roots in PowerShell `Get-ChildItem`.
 - Follow symbolic links for virtual directory metadata.

@@ -39,6 +39,8 @@ before normalizing paths.
 PowerShell `Get-ChildItem` follows linked directory roots while preserving the
 requested path in returned item names. Listings include symbolic-link entries
 without recursively traversing linked directories.
+Modeled POSIX `find` lists symbolic links without descending through them; a
+trailing slash on a linked root follows the target directory.
 Legacy `Host::finish_file_move` also checks traversed POSIX parents.
 
 Virtual files and directories support named extended-attribute values; hard

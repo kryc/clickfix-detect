@@ -536,7 +536,7 @@ impl Runbox {
     }
 
     fn emulate_linux_find(&mut self, intent: &ProcessIntent) -> Result<(), RunboxError> {
-        let root = intent
+        let mut root = intent
             .args
             .first()
             .filter(|argument| !argument.starts_with('-'))
@@ -544,6 +544,9 @@ impl Runbox {
                 || resolve_linux_access_path(&intent.current_directory, "."),
                 |path| resolve_linux_access_path(&intent.current_directory, path),
             );
+        if intent.args.first().is_some_and(|path| path.ends_with('/')) && !root.ends_with('/') {
+            root.push('/');
+        }
         let pattern = intent
             .args
             .windows(2)
@@ -552,9 +555,20 @@ impl Runbox {
         if !self.linux_search_path(&root, &root, "find", 1, intent.depth)? {
             return Ok(());
         }
-        let root = emulator_core::normalize_posix_path(&root);
-        let is_directory = self.host.directory_exists(&root);
-        if !is_directory && self.host.virtual_file_id(&root).is_none() {
+        let is_link = self.host.is_symbolic_link(&root);
+        let is_directory = !is_link && self.host.directory_exists(&root);
+        let physical_root = if is_directory {
+            Some(self.host.resolve_symbolic_links(&root)?)
+        } else {
+            None
+        };
+        let is_file = self.host.virtual_file_id(&root).is_some();
+        let root = if root.split('/').any(|component| component == "..") {
+            root.trim_end_matches('/').to_owned()
+        } else {
+            emulator_core::normalize_posix_path(&root)
+        };
+        if !is_directory && !is_link && !is_file {
             self.emit_linux_output(
                 &[],
                 &[format!("find: {root}: No such file or directory")],
@@ -565,12 +579,14 @@ impl Runbox {
         }
 
         let mut paths = vec![root.clone()];
-        let mut directories = if is_directory { vec![root] } else { Vec::new() };
+        let mut directories = physical_root
+            .map(|physical| vec![(root, emulator_core::normalize_posix_path(&physical))])
+            .unwrap_or_default();
         let mut errors = Vec::new();
-        while let Some(directory) = directories.pop() {
+        while let Some((directory, physical)) = directories.pop() {
             self.host
                 .consume_step(Engine::Runbox, intent.depth, "traversing find directory")?;
-            match self.host.access_directory_for_read(&directory, true) {
+            match self.host.access_directory_for_read(&physical, true) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(HostError::AccessDenied) => {
@@ -583,26 +599,32 @@ impl Runbox {
                 }
                 Err(error) => return Err(error.into()),
             }
-            let prefix = format!("{}/", directory.trim_end_matches('/'));
+            let prefix = format!("{}/", physical.trim_end_matches('/'));
+            let display_child = |path: &str| {
+                let name = path.strip_prefix(&prefix)?;
+                (!name.is_empty() && !name.contains('/'))
+                    .then(|| format!("{}/{}", directory.trim_end_matches('/'), name))
+            };
             let children = self
                 .host
-                .list_directories(&directory, Engine::Runbox, intent.depth)
+                .list_directories(&physical, Engine::Runbox, intent.depth)
                 .into_iter()
-                .filter(|path| {
-                    path.strip_prefix(&prefix)
-                        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+                .filter_map(|path| {
+                    let display = display_child(&path)?;
+                    Some((display, path))
                 })
                 .collect::<Vec<_>>();
-            paths.extend(children.iter().cloned());
+            paths.extend(children.iter().map(|(display, _)| display.clone()));
             directories.extend(children);
             paths.extend(
                 self.host
-                    .list_files(&directory, Engine::Runbox, intent.depth)
+                    .list_files(&physical, Engine::Runbox, intent.depth)
                     .into_iter()
-                    .filter(|path| {
-                        path.strip_prefix(&prefix)
-                            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
-                    }),
+                    .chain(
+                        self.host
+                            .list_symbolic_links(&physical, Engine::Runbox, intent.depth),
+                    )
+                    .filter_map(|path| display_child(&path)),
             );
         }
         if let Some(pattern) = pattern {
