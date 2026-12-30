@@ -159,6 +159,38 @@ fn file_utility_producers_stream_before_their_group_finishes() {
 }
 
 #[test]
+fn pipeline_producer_assignments_stream_and_stay_isolated() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash(
+            "x=outer; { x=A; TMP=value printf \"$x\"; printf Z > /tmp/progress; x=B; printf \"$x\"; } | cat > /tmp/streamed; printf \"$x\"",
+        ))
+        .unwrap();
+    let mut observed = false;
+    let result = loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        if let Some(result) = slice.result {
+            break result;
+        }
+        if runbox.host().virtual_file("/tmp/streamed") == Some(&b"A"[..])
+            && runbox.host().virtual_file("/tmp/progress").is_none()
+        {
+            observed = true;
+        }
+    };
+    assert!(observed);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"AB"[..])
+    );
+    assert_eq!(result.stdout, b"outer");
+    assert_eq!(result.exit_code, 0);
+}
+
+#[test]
 fn for_loop_pipeline_producers_stream_before_completion() {
     for (script, expected) in [
         (

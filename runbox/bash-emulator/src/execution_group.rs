@@ -527,7 +527,14 @@ impl BashEmulator {
         document: &super::ParsedDocument,
         command: &SimpleCommand,
     ) -> bool {
-        let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
+        let Some(word) = command
+            .words
+            .iter()
+            .find(|word| !super::is_assignment_word(document, word))
+        else {
+            return !command.words.is_empty();
+        };
+        let [span] = word.fragments.as_slice() else {
             return false;
         };
         let Some(name) = document.source().get(span.start..span.end) else {

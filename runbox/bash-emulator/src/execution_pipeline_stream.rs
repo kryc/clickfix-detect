@@ -131,7 +131,12 @@ impl BashExecution {
     }
 
     fn can_stream_loop_control(&self, command: &super::SimpleCommand) -> bool {
-        let Some([span]) = command.words.first().map(|word| word.fragments.as_slice()) else {
+        let Some([span]) = command
+            .words
+            .iter()
+            .find(|word| !super::is_assignment_word(&self.document, word))
+            .map(|word| word.fragments.as_slice())
+        else {
             return false;
         };
         let Some(name) = self.document.source().get(span.start..span.end) else {
