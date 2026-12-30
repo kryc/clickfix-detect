@@ -25,11 +25,11 @@ pub(super) fn mkdir(
                     current.push('\\');
                 }
                 current.push_str(part);
+                host.create_directory(&current, Engine::Cmd, depth)?;
                 emulator
                     .runtime
                     .directories
                     .insert(emulator_core::normalize_windows_path(&current));
-                host.create_directory(&current, Engine::Cmd, depth)?;
             }
         }
     }

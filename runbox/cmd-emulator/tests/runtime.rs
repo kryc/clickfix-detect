@@ -119,6 +119,20 @@ fn copy_and_move_target_directories_created_by_host() {
 }
 
 #[test]
+fn failed_mkdir_does_not_create_a_phantom_directory() {
+    let mut host = host();
+    host.add_virtual_file(r"C:\blocked", b"data").unwrap();
+    let mut emulator = CmdEmulator::new();
+    assert!(matches!(
+        emulator.emulate(r"mkdir C:\blocked", &mut host, 0),
+        Err(cmd_emulator::CmdError::Host(HostError::AlreadyExists))
+    ));
+    let result = emulator.emulate(r"cd C:\blocked", &mut host, 0).unwrap();
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(host.virtual_file(r"C:\blocked"), Some(&b"data"[..]));
+}
+
+#[test]
 fn file_stream_chunks_are_joined_before_decoding_lines() {
     let mut host = host();
     host.add_virtual_file(r"C:\one", b"first").unwrap();
