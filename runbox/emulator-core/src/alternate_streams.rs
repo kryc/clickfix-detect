@@ -176,6 +176,27 @@ impl VirtualHost {
             .ok_or(HostError::NotFound)
     }
 
+    pub(super) fn create_alternate_stream_exclusive(
+        &mut self,
+        path: &str,
+        name: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        self.check_analysis_limit()?;
+        validate_name(name)?;
+        let key = self
+            .alternate_stream_key(path)?
+            .ok_or(HostError::NotFound)?;
+        let streams = self.alternate_streams(&key).ok_or(HostError::NotFound)?;
+        if find_stream(streams, name).is_some() {
+            return Ok(false);
+        }
+        self.set_alternate_stream(&key, name, &[], engine, depth)?
+            .then_some(true)
+            .ok_or(HostError::NotFound)
+    }
+
     /// Lists named streams on a Windows file or directory.
     ///
     /// The returned allocation is unaccounted; use

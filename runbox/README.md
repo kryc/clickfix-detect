@@ -81,7 +81,9 @@ output redirection use those paths. Named-stream writes require an existing
 owner. Named-stream path deletion preserves the owner and evidence; deleting
 the default stream through `::$DATA` is unsupported. Default-stream handles
 address the owning file; named-stream handles return `UnsupportedOperation`.
-Other stream commands are not yet modeled.
+Exclusive creation checks or creates the named stream without replacing an
+existing stream or creating a literal colon-named file. Other stream commands
+are not yet modeled.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them and symbolic-link paths follow their targets. Complete values

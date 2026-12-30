@@ -286,6 +286,81 @@ fn posix_handles_preserve_literal_colon_names() {
 }
 
 #[test]
+fn exclusive_stream_creation_targets_stream_not_literal_file() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    assert_eq!(
+        host.create_empty_file_exclusive(r"C:\file:name", Engine::Runbox, 0)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(Vec::new())
+    );
+    host.set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    assert_eq!(
+        host.create_empty_file_exclusive(r"C:\file:NAME:$DATA", Engine::Runbox, 0)
+            .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"value".to_vec())
+    );
+    assert!(matches!(
+        host.create_empty_file_exclusive(r"C:\missing:name", Engine::Runbox, 0),
+        Err(HostError::NotFound)
+    ));
+    assert_eq!(
+        host.create_empty_file_exclusive(r"C:\file::$DATA", Engine::Runbox, 0)
+            .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        host.create_empty_file_exclusive(r"C:\new::$DATA", Engine::Runbox, 0)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert_eq!(host.virtual_file(r"C:\new"), Some(&b""[..]));
+    assert!(host
+        .snapshot()
+        .virtual_files
+        .iter()
+        .all(|file| !file.path.contains(":name")));
+    host.set_virtual_file_attributes(
+        r"C:\file",
+        VirtualFileAttributes {
+            read_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        host.create_empty_file_exclusive(r"C:\file:name", Engine::Runbox, 0)
+            .unwrap(),
+        Some(false)
+    );
+    assert!(matches!(
+        host.create_empty_file_exclusive(r"C:\file:other", Engine::Runbox, 0),
+        Err(HostError::AccessDenied)
+    ));
+}
+
+#[test]
+fn posix_exclusive_creation_preserves_literal_colon_names() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    assert_eq!(
+        host.create_empty_file_exclusive("/tmp/file:name", Engine::Runbox, 0)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(host.virtual_file("/tmp/file:name"), Some(&b""[..]));
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();

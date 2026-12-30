@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Route exclusive Windows stream creation to the stream rather than a literal colon-named file.
+
 - Reject unsupported named-stream handles without modifying files or panicking; route default-stream handles to their owners.
 
 - Delete Windows named-stream paths without deleting their owning files.

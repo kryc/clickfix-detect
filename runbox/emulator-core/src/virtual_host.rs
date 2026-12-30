@@ -588,6 +588,18 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<Option<bool>, HostError> {
+        if self.platform == HostPlatform::Windows {
+            if let Some(stream) = crate::windows::split_windows_stream_path(path)? {
+                return match stream.stream {
+                    crate::windows::WindowsStreamName::Default => {
+                        self.create_empty_file_exclusive(stream.owner, engine, depth)
+                    }
+                    crate::windows::WindowsStreamName::Named(name) => self
+                        .create_alternate_stream_exclusive(stream.owner, name, engine, depth)
+                        .map(Some),
+                };
+            }
+        }
         self.check_analysis_limit()?;
         let path = self.resolve_symbolic_link_path(path, false)?;
         if !self.existing_posix_parents(&path)? {
