@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Organize Runbox file and artifact models without changing their public exports.
 - Separate the Bash read builtin and its field-splitting helpers.
 - Prevent stack overflow in deeply nested Bash command and builtin wrappers.
 - Clean up externally finished Bash processes during interruption requests.

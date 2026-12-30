@@ -43,6 +43,7 @@ by -1, including compound assignments.
 Synchronous Bash pipelines restore inherited causal context on failure.
 Nested Bash `command` and `builtin` wrappers dispatch with bounded native stack use.
 Bash `read` and its field-splitting helpers are in a separate builtin module.
+File, directory and artifact report models retain their crate-root exports.
 PowerShell session and archive builtins have separate dispatchers.
 Copies passed as stdin to external Bash commands are fallibly allocated and
 accounted against the shared memory budget while the child request runs.

@@ -1,0 +1,150 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactKind {
+    DecodedText,
+    Script,
+    VirtualFile,
+    ExtendedAttribute,
+    Binary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Artifact {
+    pub id: usize,
+    pub kind: ArtifactKind,
+    pub name: String,
+    pub media_type: String,
+    pub size: usize,
+    pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Whether the preview was limited. `VirtualHost` retains complete bytes separately.
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary_inspection_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_signature_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualExtendedAttributeSnapshot {
+    pub name: String,
+    pub size: usize,
+    pub artifact_id: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualFileSnapshot {
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
+    #[serde(default)]
+    pub attributes: VirtualFileAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extended_attributes: Vec<VirtualExtendedAttributeSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub truncated: bool,
+    #[serde(default)]
+    pub executable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary_inspection_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_signature_sha256: Option<String>,
+}
+
+/// Windows-style file attributes. These are currently metadata only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct VirtualFileAttributes {
+    pub read_only: bool,
+    pub hidden: bool,
+    pub system: bool,
+    pub archive: bool,
+}
+
+/// Windows-style directory attributes, recorded without access enforcement.
+pub type VirtualDirectoryAttributes = VirtualFileAttributes;
+
+/// Virtual file times in milliseconds since the Unix epoch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualTimestamps {
+    pub created_millis: i64,
+    pub modified_millis: i64,
+    pub accessed_millis: i64,
+}
+
+impl VirtualTimestamps {
+    pub(super) const fn at(unix_millis: i64) -> Self {
+        Self {
+            created_millis: unix_millis,
+            modified_millis: unix_millis,
+            accessed_millis: unix_millis,
+        }
+    }
+}
+
+/// Metadata for a file retained after its removal from the virtual filesystem.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletedFile {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub executable: bool,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
+    #[serde(default)]
+    pub attributes: VirtualFileAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
+}
+
+/// Metadata for an open replacement target retained during a move.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplacedFile {
+    pub id: usize,
+    pub path: String,
+    pub size: usize,
+    pub sha256: String,
+    pub executable: bool,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
+    #[serde(default)]
+    pub attributes: VirtualFileAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
+    /// False if the evidence budget stopped the move before replacement.
+    #[serde(default = "default_true")]
+    pub move_completed: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualDirectorySnapshot {
+    pub path: String,
+    #[serde(default)]
+    pub timestamps: VirtualTimestamps,
+    #[serde(default)]
+    pub attributes: VirtualDirectoryAttributes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posix_mode: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extended_attributes: Vec<VirtualExtendedAttributeSnapshot>,
+}
+
+/// Logical capacity of the host's single virtual volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualVolume {
+    pub capacity_bytes: u64,
+    pub used_bytes: u64,
+}
