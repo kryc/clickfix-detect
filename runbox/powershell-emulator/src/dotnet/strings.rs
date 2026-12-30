@@ -4,6 +4,8 @@ use emulator_core::{Engine, Host, HostError};
 use std::borrow::Cow;
 
 mod split;
+#[cfg(test)]
+mod tests;
 mod utf16;
 
 use utf16::{
@@ -915,14 +917,123 @@ fn join_text_values_parts(
             });
         string_from_utf16_units(units, host, depth)
     } else {
-        Ok(Value::String(
-            values
-                .iter()
-                .map(Value::as_string)
-                .collect::<Vec<_>>()
-                .join(separator),
-        ))
+        join_utf8_text_values(values, separator, host, depth)
     }
+}
+
+fn join_utf8_text_values(
+    values: &[Value],
+    separator: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    if values.iter().all(|value| matches!(value, Value::String(_))) {
+        return join_utf8_parts(
+            values.iter().map(|value| match value {
+                Value::String(text) => text.as_str(),
+                _ => unreachable!("checked above"),
+            }),
+            values.len(),
+            separator,
+            host,
+            depth,
+        );
+    }
+
+    let staging_size = values
+        .len()
+        .checked_mul(std::mem::size_of::<Cow<'_, str>>());
+    let mut reservation = staging_size
+        .and_then(|size| {
+            host.memory_budget()
+                .map(|budget| budget.reserve(size))
+                .transpose()
+                .ok()
+        })
+        .ok_or_else(|| join_memory_error(host, depth))?;
+    let mut parts = Vec::new();
+    parts
+        .try_reserve_exact(values.len())
+        .map_err(|_| join_memory_error(host, depth))?;
+    if let Some(reservation) = &mut reservation {
+        let extra = (parts.capacity() - values.len())
+            .checked_mul(std::mem::size_of::<Cow<'_, str>>())
+            .ok_or_else(|| join_memory_error(host, depth))?;
+        reservation
+            .grow(extra)
+            .map_err(|_| join_memory_error(host, depth))?;
+    }
+    for value in values {
+        let part = match value {
+            Value::String(text) => Cow::Borrowed(text.as_str()),
+            Value::Null => Cow::Borrowed(""),
+            value => {
+                let text = value.as_string();
+                if let Some(reservation) = &mut reservation {
+                    reservation
+                        .grow(text.capacity())
+                        .map_err(|_| join_memory_error(host, depth))?;
+                }
+                Cow::Owned(text)
+            }
+        };
+        parts.push(part);
+    }
+    join_utf8_parts(
+        parts.iter().map(AsRef::as_ref),
+        parts.len(),
+        separator,
+        host,
+        depth,
+    )
+}
+
+fn join_utf8_parts<'a>(
+    parts: impl Iterator<Item = &'a str> + Clone,
+    count: usize,
+    separator: &str,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let size = separator
+        .len()
+        .checked_mul(count.saturating_sub(1))
+        .and_then(|size| {
+            parts
+                .clone()
+                .try_fold(size, |size, part| size.checked_add(part.len()))
+        })
+        .ok_or_else(|| join_memory_error(host, depth))?;
+    let mut reservation = host
+        .memory_budget()
+        .map(|budget| budget.reserve(size))
+        .transpose()
+        .map_err(|_| join_memory_error(host, depth))?;
+    let mut result = String::new();
+    result
+        .try_reserve_exact(size)
+        .map_err(|_| join_memory_error(host, depth))?;
+    if let Some(reservation) = &mut reservation {
+        reservation
+            .grow(result.capacity() - size)
+            .map_err(|_| join_memory_error(host, depth))?;
+    }
+    for (index, part) in parts.enumerate() {
+        if index != 0 {
+            result.push_str(separator);
+        }
+        result.push_str(part);
+    }
+    Ok(Value::String(result))
+}
+
+fn join_memory_error(host: &mut dyn Host, depth: usize) -> PowerShellError {
+    host.record_resource_limit(
+        Engine::PowerShell,
+        depth,
+        "string join exceeds the accounted memory limit",
+    );
+    HostError::MemoryLimit.into()
 }
 
 fn join_utf16_text_values(

@@ -1577,6 +1577,16 @@ fn substring_preserves_individual_utf16_surrogate_units() {
 }
 
 #[test]
+fn ordinary_join_preserves_empty_unicode_and_mixed_values() {
+    let (stdout, _) = emulate(
+        "(@('a', '🦀', '') -join ':') -eq 'a:🦀:'; \
+         (@(1, $null, 2) -join ':') -eq '1::2'; \
+         [string]::Join(':', @('a', 'b')); [string]::Concat('a', 'b')",
+    );
+    assert_eq!(stdout, ["True", "True", "a:b", "ab"]);
+}
+
+#[test]
 fn joining_preserves_utf16_separator_units() {
     let (stdout, _) = emulate(
         "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \

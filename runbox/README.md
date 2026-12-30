@@ -88,6 +88,7 @@ Padding validates widths and UTF-16 character arguments.
 `ToCharArray`, `[char[]]` casts and string indexing split supplementary
 characters into UTF-16 code units; surrogate units are represented as
 `Value::Char(u16)`. Joining paired units reconstructs the original text.
+String joins account result and top-level mixed-value staging against the shared budget.
 Substring and related string operations retain isolated surrogate units for
 indexing, joining (including separators), string searches, replacement, splitting,
 trimming, padding, reversal, case conversion and selected casts; rendering to Rust strings is lossy,

@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account ordinary PowerShell string joins against the shared memory budget.
+
 - Preserve UTF-16 code units in PowerShell join separators.
 
 - Move PowerShell UTF-16 string operations into a focused module.
