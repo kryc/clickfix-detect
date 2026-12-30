@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn powershell_string_edits_handle_unicode_in_both_execution_modes() {
-    let script = "Write-Output ('a🦀b'.Remove(1, 2))";
+    let script = "Write-Output ('a🦀b'.Remove(1, 2)); Write-Output ('a🦀b'.Substring(1, 2))";
     for scheduled in [false, true] {
         let mut runbox = Runbox::default();
         let intent = ProcessIntent {
@@ -26,7 +26,7 @@ fn powershell_string_edits_handle_unicode_in_both_execution_modes() {
         } else {
             runbox.process_request(intent).unwrap().unwrap()
         };
-        assert_eq!(result.stdout, b"ab\n");
+        assert_eq!(result.stdout, "ab\n🦀\n".as_bytes());
     }
 }
 

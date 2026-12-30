@@ -24,8 +24,9 @@ The Bash `env` builtin forwards inherited stdin to its nested command and
 restores its explicit environment assignments when that command finishes.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
-PowerShell string `Insert` and `Remove` use UTF-16 indices. When an edit
-leaves an unpaired surrogate, the UTF-8 string representation uses U+FFFD.
+PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.
+When an operation leaves an unpaired surrogate, the UTF-8 string
+representation uses U+FFFD.
 
 `VirtualHost::create_hard_link` creates a second path for the same virtual
 file without copying data or charging file/byte quotas twice. Linked paths

@@ -26,6 +26,15 @@ fn dotnet_string_insert_and_remove_handle_unicode_indices() {
 }
 
 #[test]
+fn dotnet_substring_uses_utf16_indices() {
+    let (stdout, _) = emulate(
+        "Write-Output ('a🦀b'.Substring(1, 2)); \
+         Write-Output ('a🦀b'.Substring(3))",
+    );
+    assert_eq!(stdout, ["🦀", "b"]);
+}
+
+#[test]
 fn native_command_stdin_tracks_deferred_and_pipeline_inputs() {
     let mut emulator = PowerShellEmulator::new();
     let mut host = VirtualHost::new(AnalysisLimits::default());

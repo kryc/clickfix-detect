@@ -581,17 +581,15 @@ impl PowerShellEmulator {
                 let start = args.first().and_then(Value::as_i64).unwrap_or_default();
                 let start = usize::try_from(start.max(0)).unwrap_or_default();
                 let length = args.get(1).and_then(Value::as_i64);
-                let characters = value.chars().collect::<Vec<_>>();
+                let characters = value.encode_utf16().collect::<Vec<_>>();
                 let end = length.map_or(characters.len(), |length| {
                     start.saturating_add(usize::try_from(length.max(0)).unwrap_or_default())
                 });
-                Value::String(
+                Value::String(String::from_utf16_lossy(
                     characters
                         .get(start..end.min(characters.len()))
-                        .unwrap_or_default()
-                        .iter()
-                        .collect(),
-                )
+                        .unwrap_or_default(),
+                ))
             }
             (Value::String(value), "tochararray") => Value::Array(
                 value
