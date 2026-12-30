@@ -93,46 +93,77 @@ pub(crate) fn replace_string(
     Ok(Value::String(output))
 }
 
-fn to_char_array(text: &str, host: &mut dyn Host, depth: usize) -> Result<Value, PowerShellError> {
-    let count = text.chars().count();
-    let size = count
-        .checked_mul(std::mem::size_of::<Value>())
-        .and_then(|size| size.checked_add(text.len()));
-    let reservation = size.and_then(|size| {
+fn string_array<'a>(
+    parts: impl Iterator<Item = &'a str> + Clone,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let size = parts
+        .clone()
+        .try_fold((0usize, 0usize), |(count, bytes), part| {
+            Some((count.checked_add(1)?, bytes.checked_add(part.len())?))
+        })
+        .and_then(|(count, bytes)| {
+            count
+                .checked_mul(std::mem::size_of::<Value>())
+                .and_then(|size| size.checked_add(bytes))
+                .map(|size| (count, size))
+        });
+    let reservation = size.and_then(|(count, size)| {
         host.memory_budget()
             .map(|budget| budget.reserve(size))
             .transpose()
             .ok()
+            .map(|reservation| (count, reservation))
     });
-    let Some(_reservation) = reservation else {
+    let Some((count, _reservation)) = reservation else {
         host.record_resource_limit(
             Engine::PowerShell,
             depth,
-            "character array exceeds the accounted memory limit",
+            "string array exceeds the accounted memory limit",
         );
         return Err(HostError::MemoryLimit.into());
     };
     let allocation_error = |host: &mut dyn Host| {
-        host.record_resource_limit(
-            Engine::PowerShell,
-            depth,
-            "character array allocation failed",
-        );
+        host.record_resource_limit(Engine::PowerShell, depth, "string array allocation failed");
         PowerShellError::Host(HostError::MemoryLimit)
     };
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
         .map_err(|_| allocation_error(host))?;
-    for character in text.chars() {
+    for part in parts {
         let mut value = String::new();
         value
-            .try_reserve_exact(character.len_utf8())
+            .try_reserve_exact(part.len())
             .map_err(|_| allocation_error(host))?;
-        value.push(character);
+        value.push_str(part);
         values.push(Value::String(value));
     }
     Ok(Value::Array(values))
+}
+
+pub(crate) fn split_string(
+    text: &str,
+    args: &[Value],
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let separator = match args.first() {
+        Some(Value::String(text)) => Cow::Borrowed(text.as_str()),
+        Some(value) => Cow::Owned(value.as_string()),
+        None => Cow::Borrowed(""),
+    };
+    string_array(text.split(separator.as_ref()), host, depth)
+}
+
+fn to_char_array(text: &str, host: &mut dyn Host, depth: usize) -> Result<Value, PowerShellError> {
+    string_array(
+        text.char_indices()
+            .map(|(index, character)| &text[index..index + character.len_utf8()]),
+        host,
+        depth,
+    )
 }
 
 fn string_from_utf16_units<I>(

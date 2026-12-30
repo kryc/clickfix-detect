@@ -849,15 +849,7 @@ impl PowerShellEmulator {
                 Ok(Value::String(value.to_ascii_uppercase()))
             }
             (Value::String(value), "trim") => Ok(Value::String(value.trim().into())),
-            (Value::String(value), "split") => {
-                let separator = args.first().map_or_else(String::new, Value::as_string);
-                Ok(Value::Array(
-                    value
-                        .split(&separator)
-                        .map(|part| Value::String(part.into()))
-                        .collect(),
-                ))
-            }
+            (Value::String(value), "split") => dotnet::split_string(value, args, host, depth),
             (Value::Object(type_name), "downloadstring")
                 if type_name.to_ascii_lowercase().contains("webclient") =>
             {

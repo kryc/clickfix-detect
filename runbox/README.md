@@ -33,7 +33,8 @@ UTF-8 result allocations against the shared memory budget without staging a
 UTF-16 buffer. `ToCharArray` also accounts its result elements and strings, but
 still splits Unicode scalar values rather than individual UTF-16 code units.
 Growing string replacement is bounded by the artifact limit, and its complete
-result allocation is accounted against shared memory.
+result allocation is accounted against shared memory. String splitting also
+accounts the result elements and their contents.
 
 The cmd emulator keeps filesystem command implementations in
 `cmd-emulator/src/builtins/files.rs`, separate from command dispatch; directory
