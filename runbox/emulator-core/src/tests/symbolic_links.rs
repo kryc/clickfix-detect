@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn directory_access_follows_symbolic_links_and_updates_target_time() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_directory("/tmp/real/child").unwrap();
+        host.create_symbolic_link("real", "/tmp/link").unwrap();
+        let original = VirtualTimestamps {
+            created_millis: 100,
+            accessed_millis: 200,
+            modified_millis: 300,
+        };
+        host.set_virtual_directory_timestamps("/tmp/real/child", original)
+            .unwrap();
+        assert!(host
+            .check_directory_access("/tmp/link", true, true)
+            .unwrap());
+        assert!(host
+            .access_directory_for_read("/tmp/link/child", true)
+            .unwrap());
+        let updated = host
+            .virtual_directory_timestamps("/tmp/real/child")
+            .unwrap();
+        assert_eq!(updated.created_millis, original.created_millis);
+        assert_eq!(updated.modified_millis, original.modified_millis);
+        assert_eq!(updated.accessed_millis, host.virtual_time().unix_millis);
+        host.set_virtual_directory_mode("/tmp/real/child", 0o300)
+            .unwrap();
+        assert!(matches!(
+            host.check_directory_access("/tmp/link/child", true, true),
+            Err(HostError::AccessDenied)
+        ));
+        assert!(host
+            .check_directory_access("/tmp/link/child", false, true)
+            .unwrap());
+        host.create_symbolic_link("missing", "/tmp/dangling")
+            .unwrap();
+        assert!(!host
+            .access_directory_for_read("/tmp/dangling", true)
+            .unwrap());
+        host.create_symbolic_link("loop", "/tmp/loop").unwrap();
+        assert!(matches!(
+            host.check_directory_access("/tmp/loop", true, true),
+            Err(HostError::TooManySymbolicLinks)
+        ));
+    }
+}
+
+#[test]
 fn directory_removal_follows_linked_parents_but_not_final_links() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.add_virtual_directory("/tmp/real/child").unwrap();

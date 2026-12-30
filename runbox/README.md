@@ -30,6 +30,8 @@ enforce missing intermediate directories. Embedders can check this case with
 `VirtualHost::check_posix_parent_traversal`. Host metadata lookups apply the
 same check; `Host::check_path_search` reports missing traversed parents.
 Direct virtual-file evidence inspection remains available.
+Directory access checks follow symbolic links and update the target directory's
+access time after successful reads.
 PowerShell content writes report missing traversed parents through their normal
 error-action handling; copy and move check source and destination parents
 before normalizing paths.

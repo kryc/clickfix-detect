@@ -989,16 +989,21 @@ impl Host for VirtualHost {
         read: bool,
         search: bool,
     ) -> Result<bool, HostError> {
-        if !self.existing_posix_parents(path)? {
+        let path = match self.resolve_symbolic_link_path(path, true) {
+            Ok(path) => path,
+            Err(HostError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !self.existing_posix_parents(&path)? {
             return Ok(false);
         }
-        if self.parent_is_file(path) {
+        if self.parent_is_file(&path) {
             return Err(HostError::NotDirectory);
         }
-        if self.parent_search_denied(path) {
+        if self.parent_search_denied(&path) {
             return Err(HostError::AccessDenied);
         }
-        let Some(directory) = self.directories.get(&self.normalize_path(path)) else {
+        let Some(directory) = self.directories.get(&self.normalize_path(&path)) else {
             return Ok(false);
         };
         if self.platform != HostPlatform::Windows
@@ -1014,7 +1019,8 @@ impl Host for VirtualHost {
         if !self.check_directory_access(path, true, search)? {
             return Ok(false);
         }
-        let normalized = self.normalize_path(path);
+        let resolved = self.resolve_symbolic_link_path(path, true)?;
+        let normalized = self.normalize_path(&resolved);
         let now = self.virtual_time().unix_millis;
         if let Some(directory) = self.directories.get_mut(&normalized) {
             if directory.timestamps.accessed_millis != now {

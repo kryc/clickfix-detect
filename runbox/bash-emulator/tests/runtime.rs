@@ -3747,6 +3747,22 @@ fn ls_lists_live_and_dangling_links() {
 }
 
 #[test]
+fn cd_follows_directory_symlinks_and_checks_target_permissions() {
+    let mut host = linked_listing_host();
+    let result = run_ls(&mut host, "cd /tmp/dirlink; pwd; cat file");
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert_eq!(result.stdout, ["/tmp/dirlink", "data"]);
+
+    host.set_virtual_directory_mode("/tmp/real", 0o600).unwrap();
+    let result = run_ls(&mut host, "cd /tmp/dirlink");
+    assert_ne!(result.exit_code, 0);
+    assert!(result
+        .stderr
+        .iter()
+        .any(|line| line.contains("Permission denied")));
+}
+
+#[test]
 fn ls_follows_directory_links_except_as_long_format_operands() {
     let mut host = linked_listing_host();
     for script in [
