@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn background_launched_from_cooperative_subshell_inherits_its_environment() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox.host_mut().set_environment("TEST", "host");
+    runbox
+        .process_intent(scheduled_bash(
+            "export TEST=outer; (export TEST=inner; bash -c 'echo $TEST > /tmp/child-env' & wait); bash -c 'echo $TEST > /tmp/parent-env'",
+        ))
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash(
+            "export TEST=sibling; bash -c 'echo $TEST > /tmp/sibling-env'",
+        ))
+        .unwrap();
+    while runbox.run_next_process_slice().unwrap().is_some() {}
+    for (path, expected) in [
+        ("/tmp/child-env", &b"inner\n"[..]),
+        ("/tmp/parent-env", &b"outer\n"[..]),
+        ("/tmp/sibling-env", &b"sibling\n"[..]),
+    ] {
+        assert_eq!(runbox.host().virtual_file(path), Some(expected), "{path}");
+    }
+    assert_eq!(runbox.host().environment("TEST"), Some("host"));
+}
+
+#[test]
+fn cooperative_shell_forks_keep_environment_across_slices() {
+    for script in [
+        "export TEST=outer; (export TEST=inner; bash -c 'echo child:$TEST'); bash -c 'echo parent:$TEST'",
+        "export TEST=outer; (export TEST=inner; echo \"$TEST\") > /tmp/out; bash -c 'echo parent:$TEST'",
+        "export TEST=outer; { export TEST=inner; echo \"$TEST\"; } | cat; bash -c 'echo parent:$TEST'",
+    ] {
+        let mut direct = Runbox::new_linux(AnalysisLimits::default());
+        let expected = direct.process_request(scheduled_bash(script)).unwrap().unwrap();
+        let mut scheduled = Runbox::new_linux(AnalysisLimits::default());
+        scheduled.process_intent(scheduled_bash(script)).unwrap();
+        let actual = loop {
+            let slice = scheduled.run_next_process_slice().unwrap().unwrap();
+            if let Some(result) = slice.result {
+                break result;
+            }
+        };
+        assert_eq!(actual.stdout, expected.stdout, "{script}");
+        assert_eq!(actual.exit_code, expected.exit_code, "{script}");
+        assert_eq!(
+            scheduled.host().virtual_file("/tmp/out"),
+            direct.host().virtual_file("/tmp/out"),
+            "{script}"
+        );
+    }
+}
+
+#[test]
 fn scheduled_process_environments_are_inherited_and_isolated() {
     let mut runbox = Runbox::new_linux(AnalysisLimits::default());
     runbox.host_mut().set_environment("TEST", "host");

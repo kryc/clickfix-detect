@@ -178,6 +178,9 @@ impl BashExecution {
             });
             let mut execution = self.group_execution(emulator, body);
             execution.depth = self.depth.saturating_add(2);
+            if subshell {
+                execution.environment = Some(host.environment_entries());
+            }
             self.group = Some(ActiveGroup {
                 execution: Box::new(execution),
                 negated,
@@ -328,8 +331,12 @@ impl BashExecution {
         } else {
             std::mem::take(&mut self.emulator)
         };
+        let mut execution = self.group_execution(emulator, body);
+        if subshell {
+            execution.environment = Some(host.environment_entries());
+        }
         self.group = Some(ActiveGroup {
-            execution: Box::new(self.group_execution(emulator, body)),
+            execution: Box::new(execution),
             negated,
             subshell,
             repetition: None,
@@ -348,6 +355,7 @@ impl BashExecution {
         };
         Self {
             emulator,
+            environment: None,
             document: self.document.with_shared_program(body),
             next_item: 0,
             aggregate,

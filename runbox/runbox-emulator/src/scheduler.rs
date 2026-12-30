@@ -300,7 +300,11 @@ impl Runbox {
                 current_directory: background.current_directory,
                 causes: Vec::new(),
             };
-            let id = self.host.register_process_request(&intent)?;
+            let parent_environment = self.host.environment_entries();
+            self.host.replace_environment(&background.environment);
+            let registered = self.host.register_process_request(&intent);
+            self.host.replace_environment(&parent_environment);
+            let id = registered?;
             if !self.host.begin_process(id) || !self.host.suspend_process(id) {
                 return Err(RunboxError::SchedulerState);
             }

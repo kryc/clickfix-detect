@@ -4,6 +4,32 @@ use flate2::{write::GzEncoder, Compression};
 use std::io::Write;
 
 #[test]
+fn cooperative_subshell_preserves_changes_between_slices() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.set_environment("TEST", "original");
+    let mut execution = BashEmulator::new()
+        .start_execution(
+            "(export TEST=inner; echo \"$TEST\"); echo \"$TEST\"",
+            "bash",
+            &[] as &[&str],
+            &mut host,
+            0,
+        )
+        .unwrap();
+    execution.enable_cooperative_background();
+    assert!(execution.step(&mut host).unwrap().is_none());
+    assert_eq!(host.environment("TEST"), Some("original"));
+    host.set_environment("TEST", "changed");
+    let result = loop {
+        if let Some(result) = execution.step(&mut host).unwrap() {
+            break result;
+        }
+    };
+    assert_eq!(result.stdout, ["inner", "changed"]);
+    assert_eq!(host.environment("TEST"), Some("changed"));
+}
+
+#[test]
 fn cooperative_pipelines_match_synchronous_results_and_isolate_stage_state() {
     for source in [
         "printf abc | wc -c",

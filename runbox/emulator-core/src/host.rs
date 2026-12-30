@@ -621,6 +621,25 @@ pub trait Host {
     fn environment(&self, name: &str) -> Option<&str>;
     fn environment_entries(&self) -> Vec<(String, String)>;
     fn remove_environment(&mut self, name: &str) -> bool;
+
+    /// Replace the current environment with a previously captured set of entries.
+    fn replace_environment(&mut self, entries: &[(String, String)]) {
+        let wanted: std::collections::BTreeMap<_, _> = entries.iter().cloned().collect();
+        for (name, value) in self.environment_entries() {
+            match wanted.get(&name) {
+                Some(target) if target == &value => {}
+                Some(target) => self.set_environment(&name, target),
+                None => {
+                    self.remove_environment(&name);
+                }
+            }
+        }
+        for (name, value) in wanted {
+            if self.environment(&name).is_none() {
+                self.set_environment(&name, &value);
+            }
+        }
+    }
     fn write_registry(&mut self, path: &str, value: &str, engine: Engine, depth: usize);
     fn read_registry(&mut self, path: &str, engine: Engine, depth: usize) -> Option<String>;
     fn list_registry(

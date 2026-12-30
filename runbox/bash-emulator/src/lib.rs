@@ -39,22 +39,9 @@ fn with_isolated_environment<T>(
     host: &mut dyn Host,
     operation: impl FnOnce(&mut dyn Host) -> T,
 ) -> T {
-    let before: std::collections::BTreeMap<_, _> = host.environment_entries().into_iter().collect();
+    let before = host.environment_entries();
     let result = operation(host);
-    for (name, value) in host.environment_entries() {
-        match before.get(&name) {
-            Some(original) if original == &value => {}
-            Some(original) => host.set_environment(&name, original),
-            None => {
-                host.remove_environment(&name);
-            }
-        }
-    }
-    for (name, value) in before {
-        if host.environment(&name).is_none() {
-            host.set_environment(&name, &value);
-        }
-    }
+    host.replace_environment(&before);
     result
 }
 
@@ -116,6 +103,7 @@ pub struct BashEmulator {
 #[derive(Debug)]
 pub struct BashExecution {
     emulator: BashEmulator,
+    environment: Option<Vec<(String, String)>>,
     document: ParsedDocument,
     next_item: usize,
     aggregate: CommandOutput,
@@ -257,6 +245,8 @@ enum WaitOptionError {
 pub struct BashBackground {
     pub command: String,
     pub current_directory: String,
+    /// Environment inherited when the job was launched.
+    pub environment: Vec<(String, String)>,
     pub execution: BashExecution,
 }
 
@@ -343,8 +333,9 @@ impl OutputRedirections {
 impl BashExecution {
     /// Enable background extraction and cooperative top-level `wait`.
     ///
-    /// The caller must register extracted jobs, assign their process IDs, and
-    /// provide their states through [`Host::process_state`].
+    /// The caller must register extracted jobs with their captured environment,
+    /// assign their process IDs, and provide their states through
+    /// [`Host::process_state`].
     pub fn enable_cooperative_background(&mut self) {
         self.cooperative_background = true;
     }
@@ -380,6 +371,18 @@ impl BashExecution {
     ///
     /// Returns an error when a command or configured host limit fails.
     pub fn step(&mut self, host: &mut dyn Host) -> Result<Option<BashResult>, BashError> {
+        if let Some(environment) = self.environment.take() {
+            let parent = host.environment_entries();
+            host.replace_environment(&environment);
+            let result = self.step_inner(host);
+            self.environment = Some(host.environment_entries());
+            host.replace_environment(&parent);
+            return result;
+        }
+        self.step_inner(host)
+    }
+
+    fn step_inner(&mut self, host: &mut dyn Host) -> Result<Option<BashResult>, BashError> {
         if self.failed {
             return Err(BashError::ExecutionStopped);
         }
@@ -421,7 +424,7 @@ impl BashExecution {
             }
             if self.cooperative_background && item.pipeline.commands.len() > 1 {
                 let pipeline = item.pipeline.clone();
-                self.start_cooperative_pipeline(pipeline);
+                self.start_cooperative_pipeline(pipeline, host);
                 if !self.step_started_control(host)? {
                     return Ok(None);
                 }
@@ -531,7 +534,7 @@ impl BashExecution {
         }
         let items = self.document.program().items[self.next_item..=end].to_vec();
         self.next_item = end + 1;
-        self.spawn_background(items);
+        self.spawn_background(items, host.environment_entries());
         self.aggregate.code = 0;
         self.emulator.runtime.last_status = 0;
         Ok(())
@@ -557,7 +560,7 @@ impl BashExecution {
         }
     }
 
-    fn spawn_background(&mut self, mut items: Vec<ListItem>) {
+    fn spawn_background(&mut self, mut items: Vec<ListItem>, environment: Vec<(String, String)>) {
         let span = items
             .first()
             .and_then(|item| item.pipeline.span)
@@ -578,8 +581,10 @@ impl BashExecution {
         self.background.push(BashBackground {
             command,
             current_directory: emulator.current_directory().to_owned(),
+            environment,
             execution: BashExecution {
                 emulator,
+                environment: None,
                 document,
                 next_item: 0,
                 aggregate: CommandOutput::default(),
@@ -706,6 +711,7 @@ impl BashEmulator {
         };
         Ok(BashExecution {
             emulator: self,
+            environment: None,
             document,
             next_item: 0,
             aggregate,

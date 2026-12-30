@@ -5,15 +5,17 @@ use super::{
 use std::sync::Arc;
 
 impl BashExecution {
-    pub(super) fn start_cooperative_pipeline(&mut self, pipeline: Pipeline) {
+    pub(super) fn start_cooperative_pipeline(&mut self, pipeline: Pipeline, host: &mut dyn Host) {
         let previous_causes = std::mem::take(&mut self.emulator.pipe_causes);
         self.emulator.pipe_causes.clone_from(&previous_causes);
         let mut remaining = pipeline.commands.into_iter();
         let first = remaining.next().expect("pipeline has stages");
         let mut emulator = self.emulator.clone();
         emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
+        let mut execution = self.pipeline_stage(emulator, first);
+        execution.environment = Some(host.environment_entries());
         self.group = Some(ActiveGroup {
-            execution: Box::new(self.pipeline_stage(emulator, first)),
+            execution: Box::new(execution),
             negated: pipeline.negated,
             subshell: false,
             repetition: Some(Repetition::Pipeline(PipelineContinuation {
@@ -70,7 +72,9 @@ impl BashExecution {
             emulator.stdin = Some(input);
             emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
             pipeline.stage += 1;
-            active.execution = Box::new(self.pipeline_stage(emulator, next));
+            let mut execution = self.pipeline_stage(emulator, next);
+            execution.environment = Some(host.environment_entries());
+            active.execution = Box::new(execution);
             active.repetition = Some(Repetition::Pipeline(pipeline));
             self.group = Some(active);
             return Ok(false);

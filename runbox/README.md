@@ -24,10 +24,10 @@ The Bash `env` builtin forwards inherited stdin to its nested command and
 restores its explicit environment assignments when that command finishes.
 Managed processes inherit an environment snapshot at launch. Their changes
 remain local across child execution and cooperative scheduling; the virtual
-host's environment is unchanged when they exit. Synchronous Bash subshells,
-pipeline stages, and command/process substitutions restore the caller's
-environment even on errors. Cooperative subshell groups and pipeline stages do
-not yet have independent environment scopes.
+host's environment is unchanged when they exit. Bash subshells, pipeline
+stages, and command/process substitutions isolate their environments;
+cooperative stages retain their own values between slices. Background jobs
+inherit the environment at launch.
 Runbox archive integration tests are grouped in
 `runbox-emulator/src/tests/archives.rs`.
 PowerShell string `Insert`, `Remove`, and `Substring` use UTF-16 indices.

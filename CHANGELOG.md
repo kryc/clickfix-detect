@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Isolate cooperative Bash subshell and pipeline environments across slices.
 - Isolate synchronous Bash subshell, pipeline, and substitution environments.
 - Isolate managed process environments across child launches and scheduler slices.
 - Count UTF-16 code units for PowerShell string length and padding.
