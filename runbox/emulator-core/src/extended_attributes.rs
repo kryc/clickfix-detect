@@ -27,6 +27,20 @@ impl AccountedAttributeNames {
     }
 }
 
+/// An extended attribute value and its shared-memory reservation.
+#[derive(Debug)]
+pub struct AccountedAttributeValue {
+    value: Vec<u8>,
+    _reservation: crate::memory::MemoryReservation,
+}
+
+impl AccountedAttributeValue {
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.value
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct StoredAttribute {
     artifact_id: usize,
@@ -181,16 +195,17 @@ impl VirtualHost {
             }))
     }
 
-    /// Reads the complete retained value of an extended attribute.
+    /// Reads the complete retained value while accounting for the returned allocation.
     ///
     /// # Errors
     ///
     /// Returns an access, path, allocation, or analysis-limit error.
-    pub fn read_extended_attribute(
+    pub fn read_extended_attribute_accounted(
         &mut self,
         path: &str,
         name: &str,
-    ) -> Result<Option<Vec<u8>>, HostError> {
+        depth: usize,
+    ) -> Result<Option<AccountedAttributeValue>, HostError> {
         self.check_analysis_limit()?;
         let Some(key) = self.extended_attribute_key(path)? else {
             return Ok(None);
@@ -209,10 +224,10 @@ impl VirtualHost {
         };
         let id = self.artifact_content[attribute.artifact_id - 1];
         let reservation = self.memory_budget.reserve(attribute.size);
-        let Ok(_reservation) = reservation else {
+        let Ok(mut reservation) = reservation else {
             self.record_limit(
                 Engine::Runbox,
-                0,
+                depth,
                 "extended attribute read memory limit reached",
             );
             return Err(HostError::MemoryLimit);
@@ -221,17 +236,52 @@ impl VirtualHost {
             .evidence
             .read_range_with_budget(id, 0, usize::MAX, &self.memory_budget)
         {
-            Ok(value) => Ok(value),
+            Ok(Some(value)) => {
+                if reservation
+                    .grow(value.capacity().saturating_sub(attribute.size))
+                    .is_err()
+                {
+                    self.record_limit(
+                        Engine::Runbox,
+                        depth,
+                        "extended attribute read memory limit reached",
+                    );
+                    return Err(HostError::MemoryLimit);
+                }
+                Ok(Some(AccountedAttributeValue {
+                    value,
+                    _reservation: reservation,
+                }))
+            }
+            Ok(None) => Ok(None),
             Err(content::ContentStoreError::MemoryLimit) => {
                 self.record_limit(
                     Engine::Runbox,
-                    0,
+                    depth,
                     "extended attribute read memory limit reached",
                 );
                 Err(HostError::MemoryLimit)
             }
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Reads the complete retained value of an extended attribute.
+    ///
+    /// The returned allocation is not budgeted; use
+    /// [`Self::read_extended_attribute_accounted`] when enforcing the shared budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns an access, path, allocation, or analysis-limit error.
+    pub fn read_extended_attribute(
+        &mut self,
+        path: &str,
+        name: &str,
+    ) -> Result<Option<Vec<u8>>, HostError> {
+        Ok(self
+            .read_extended_attribute_accounted(path, name, 0)?
+            .map(|attribute| attribute.value))
     }
 
     /// Sets an extended attribute on a live file or directory.

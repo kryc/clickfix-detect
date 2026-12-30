@@ -48,7 +48,7 @@ pub use error::HostError;
 pub use events::{Engine, EventKind, Observable, ObservableKind, TraceEvent};
 pub use execution_scope::SuspendedExecution;
 use execution_scope::{ExecutionCounter, ExecutionIdentity};
-pub use extended_attributes::AccountedAttributeNames;
+pub use extended_attributes::{AccountedAttributeNames, AccountedAttributeValue};
 pub use file_models::{
     Artifact, ArtifactKind, DeletedFile, DeletedFileSnapshot, DeletedSymbolicLink,
     DeletedSymbolicLinkSnapshot, DisplacedFile, DisplacedFileSnapshot, DisplacedSymbolicLink,

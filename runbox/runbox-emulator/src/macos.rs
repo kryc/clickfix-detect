@@ -272,26 +272,30 @@ impl Runbox {
                 intent.depth,
             )?,
             "list" => self.xattr_single_list(&resolved, &mut output, intent.depth)?,
-            "print" => match self.host.read_extended_attribute(&resolved, name) {
-                Ok(Some(value)) => {
-                    let output_length = if hex {
-                        value
-                            .len()
-                            .checked_mul(3)
-                            .and_then(|length| length.checked_add(value.len().div_ceil(16)))
-                    } else {
-                        value.len().checked_add(1)
-                    };
-                    _memory_reservation =
-                        Some(self.reserve_xattr_memory(value.len(), intent.depth)?);
-                    self.reserve_xattr_output(&mut output, output_length, intent.depth)?;
-                    append_xattr_output(&mut output.bytes, &value, hex);
-                    Ok(true)
+            "print" => {
+                match self
+                    .host
+                    .read_extended_attribute_accounted(&resolved, name, intent.depth)
+                {
+                    Ok(Some(value)) => {
+                        let value = value.as_slice();
+                        let output_length = if hex {
+                            value
+                                .len()
+                                .checked_mul(3)
+                                .and_then(|length| length.checked_add(value.len().div_ceil(16)))
+                        } else {
+                            value.len().checked_add(1)
+                        };
+                        self.reserve_xattr_output(&mut output, output_length, intent.depth)?;
+                        append_xattr_output(&mut output.bytes, value, hex);
+                        Ok(true)
+                    }
+                    Ok(None) => Ok(false),
+                    Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
+                    Err(error) => Err(error),
                 }
-                Ok(None) => Ok(false),
-                Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
-                Err(error) => Err(error),
-            },
+            }
             "write" => {
                 let mut decoded = Vec::new();
                 if hex {
@@ -694,16 +698,19 @@ impl Runbox {
         output: &mut XattrOutput,
         depth: usize,
     ) -> Result<Result<bool, HostError>, RunboxError> {
-        let value = match self.host.read_extended_attribute(target, name) {
+        let value = match self
+            .host
+            .read_extended_attribute_accounted(target, name, depth)
+        {
             Ok(Some(value)) => value,
             Ok(None) => return Ok(Ok(false)),
             Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
             Err(error) => return Ok(Err(error)),
         };
-        let _reservation = self.reserve_xattr_memory(value.len(), depth)?;
+        let value = value.as_slice();
         let mut count = XattrByteCount(0);
         if hex {
-            write_xattr_hex_dump(&mut count, &value).map_err(|_| self.xattr_memory_error(depth))?;
+            write_xattr_hex_dump(&mut count, value).map_err(|_| self.xattr_memory_error(depth))?;
         } else {
             count.0 = value
                 .iter()
@@ -730,7 +737,7 @@ impl Runbox {
         output.bytes.push(b':');
         if hex {
             output.bytes.push(b'\n');
-            write_xattr_hex_dump(&mut XattrByteWriter(&mut output.bytes), &value)
+            write_xattr_hex_dump(&mut XattrByteWriter(&mut output.bytes), value)
                 .expect("writing to a reserved byte buffer cannot fail");
         } else {
             output.bytes.push(b' ');
@@ -775,13 +782,16 @@ impl Runbox {
             }
             return Ok(Ok(true));
         }
-        let value = match self.host.read_extended_attribute(target, name) {
+        let value = match self
+            .host
+            .read_extended_attribute_accounted(target, name, depth)
+        {
             Ok(Some(value)) => value,
             Ok(None) => return Ok(Ok(false)),
             Err(HostError::MemoryLimit) => return Err(HostError::MemoryLimit.into()),
             Err(error) => return Ok(Err(error)),
         };
-        let _value_reservation = self.reserve_xattr_memory(value.len(), depth)?;
+        let value = value.as_slice();
         let length = if hex {
             value
                 .len()
@@ -798,7 +808,7 @@ impl Runbox {
         if hex {
             output.bytes.push(b'\n');
         }
-        append_xattr_output(&mut output.bytes, &value, hex);
+        append_xattr_output(&mut output.bytes, value, hex);
         Ok(Ok(true))
     }
 

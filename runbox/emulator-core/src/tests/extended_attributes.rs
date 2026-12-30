@@ -498,3 +498,33 @@ fn extended_attribute_reads_respect_accounted_memory() {
     assert!(host.snapshot().limits_reached > 0);
     assert_eq!(host.artifact_content(1).unwrap(), Some(b"123".to_vec()));
 }
+
+#[test]
+fn accounted_attribute_values_hold_and_release_their_budget() {
+    let retained = crate::extended_attributes::ATTRIBUTE_ENTRY_BYTES + "a".len();
+    let mut host = VirtualHost::macos(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + 3),
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_file("/tmp/file", b"").unwrap();
+    host.set_extended_attribute("/tmp/file", "a", b"123", Engine::Runbox, 0)
+        .unwrap();
+    let value = host
+        .read_extended_attribute_accounted("/tmp/file", "a", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(value.as_slice(), b"123");
+    assert_eq!(host.memory_budget().unwrap().used(), retained + 3);
+    assert!(matches!(
+        host.read_extended_attribute_accounted("/tmp/file", "a", 7),
+        Err(HostError::MemoryLimit)
+    ));
+    assert!(host
+        .snapshot()
+        .trace
+        .iter()
+        .any(|event| event.kind == EventKind::LimitReached && event.depth == 7));
+    assert_eq!(host.memory_budget().unwrap().used(), retained + 3);
+    drop(value);
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}

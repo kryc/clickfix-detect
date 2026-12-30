@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Keep extended-attribute read values reserved against shared memory while in use.
+
 - Resume Cmd FOR label calls with static input redirection without native recursion.
 
 - Resume literal Cmd batch calls with input redirection without native recursion.
