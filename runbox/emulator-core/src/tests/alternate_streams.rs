@@ -491,6 +491,28 @@ fn posix_executable_registration_preserves_literal_colon_names() {
 }
 
 #[test]
+fn symbolic_links_to_windows_stream_paths_are_rejected() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_file(r"C:\file", b"base").unwrap();
+    host.set_alternate_stream(r"C:\file", "name", b"before", Engine::Runbox, 0)
+        .unwrap();
+    assert!(matches!(
+        host.create_symbolic_link(r"C:\file:name", r"C:\link"),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert!(matches!(
+        host.create_file_symbolic_link(r"C:\file::$DATA", r"C:\link"),
+        Err(HostError::UnsupportedOperation)
+    ));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\file", "name").unwrap(),
+        Some(b"before".to_vec())
+    );
+    assert_eq!(host.virtual_file(r"C:\file"), Some(&b"base"[..]));
+    assert!(host.symbolic_link_target(r"C:\link").is_none());
+}
+
+#[test]
 fn named_stream_operations_are_available_through_host_trait_objects() {
     let mut virtual_host = VirtualHost::new(AnalysisLimits::default());
     virtual_host.add_virtual_file(r"C:\file", b"").unwrap();

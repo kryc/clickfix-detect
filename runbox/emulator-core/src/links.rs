@@ -669,6 +669,7 @@ impl VirtualHost {
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
         self.reject_stream_path(link_path)?;
+        self.reject_stream_path(target)?;
         if self.platform != HostPlatform::Windows {
             return Ok(false);
         }
@@ -715,6 +716,7 @@ impl VirtualHost {
     ) -> Result<bool, HostError> {
         self.check_analysis_limit()?;
         self.reject_stream_path(link_path)?;
+        self.reject_stream_path(target)?;
         if self.platform == HostPlatform::Windows {
             // Windows virtual reparse points are modeled here as symbolic links.
         } else if !matches!(self.platform, HostPlatform::Linux | HostPlatform::MacOs) {

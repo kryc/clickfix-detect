@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Reject symbolic links targeting Windows stream paths until stream-aware link resolution is implemented.
+
 - Prevent executable registration from creating literal Windows stream-path files.
 
 - Reject Windows stream paths when creating virtual directories.
