@@ -70,6 +70,12 @@ impl PowerShellEmulator {
                 })();
                 match result {
                     Ok(()) => {}
+                    Err(HostError::NotFound) => self.file_operation_error(
+                        format!("{command}: path not found: {}", target.path),
+                        arguments,
+                        host,
+                        depth,
+                    )?,
                     Err(HostError::NotDirectory) => self.file_operation_error(
                         format!(
                             "{command}: path component is not a directory: {}",

@@ -111,6 +111,33 @@ fn temporary_file_collisions_consume_the_execution_budget() {
 }
 
 #[test]
+fn content_writes_report_missing_traversed_parent_without_stopping_the_script() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_file("/tmp/data", b"before").unwrap();
+    let mut emulator = PowerShellEmulator::new();
+    for command in ["Set-Content", "Add-Content"] {
+        let script = format!("{command} '/tmp/missing/../data' 'changed'; 'continued'");
+        assert_eq!(
+            run(&mut emulator, &mut host, &script),
+            Some(Value::String("continued".into()))
+        );
+        assert!(emulator.drain_stderr()[0].contains("path not found"));
+        assert_eq!(host.virtual_file("/tmp/data"), Some(b"before".as_slice()));
+    }
+    let error = emulator
+        .emulate(
+            "Set-Content '/tmp/missing/../data' 'changed' -ErrorAction Stop",
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Evaluation(_)
+    ));
+}
+
+#[test]
 fn clear_content_requires_an_existing_file_without_read_permission() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     let mut emulator = PowerShellEmulator::new();

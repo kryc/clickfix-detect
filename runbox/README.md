@@ -19,6 +19,8 @@ enforce missing intermediate directories. Embedders can check this case with
 `VirtualHost::check_posix_parent_traversal`. Host metadata lookups apply the
 same check; `Host::check_path_search` reports missing traversed parents.
 Direct virtual-file evidence inspection remains available.
+PowerShell content writes report missing traversed parents through their normal
+error-action handling.
 
 Virtual files and directories support named extended-attribute values; hard
 links share them. Complete values are retained as artifacts and count against
