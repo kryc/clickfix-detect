@@ -54,6 +54,7 @@ impl BashExecution {
                 let mode = match arguments.as_slice() {
                     ["-c"] => WcMode::Bytes,
                     ["-l"] => WcMode::Lines,
+                    ["-w"] => WcMode::Words,
                     _ => return None,
                 };
                 PipelineConsumer::Wc {
@@ -285,6 +286,7 @@ impl BashExecution {
             PipelineSink::CountWc {
                 count: 0,
                 mode,
+                word_counter: super::WcWordCounter::default(),
                 arguments,
                 redirections,
             }
@@ -530,11 +532,17 @@ impl BashExecution {
             ),
             PipelineSink::CountWc {
                 count,
+                word_counter,
                 arguments,
                 redirections,
                 ..
             } => {
-                let (stdout, _reservation) = PipelineStream::format_wc_count(*count, host, depth)?;
+                let trailing_words = word_counter.finish();
+                let Some(count) = count.checked_add(trailing_words) else {
+                    host.record_resource_limit(Engine::Bash, depth, "wc count overflow");
+                    return Err(HostError::DiskFull.into());
+                };
+                let (stdout, _reservation) = PipelineStream::format_wc_count(count, host, depth)?;
                 let mut output = CommandOutput {
                     stdout,
                     causes: std::mem::take(&mut stream.all_causes),
@@ -695,10 +703,16 @@ impl PipelineStream {
                     .map_err(|_| Self::memory_error(host, depth))?;
                 bytes.extend_from_slice(&buffer[..read]);
             }
-            PipelineSink::CountWc { count, mode, .. } => {
+            PipelineSink::CountWc {
+                count,
+                mode,
+                word_counter,
+                ..
+            } => {
                 let increment = match mode {
                     WcMode::Bytes => read,
                     WcMode::Lines => count_newlines(&buffer[..read]),
+                    WcMode::Words => word_counter.count_words(&buffer[..read]),
                 };
                 let Some(total) = count.checked_add(increment) else {
                     host.record_resource_limit(Engine::Bash, depth, "wc count overflow");
@@ -812,6 +826,72 @@ impl PipelineStream {
                 redirections: None, ..
             }
             | PipelineSink::Failed(_) => {}
+        }
+    }
+}
+
+impl super::WcWordCounter {
+    fn count_words(&mut self, bytes: &[u8]) -> usize {
+        let mut combined = [0; 4099];
+        let len = self.pending_len + bytes.len();
+        combined[..self.pending_len].copy_from_slice(&self.pending[..self.pending_len]);
+        combined[self.pending_len..len].copy_from_slice(bytes);
+        self.pending_len = 0;
+
+        let mut cursor = 0;
+        let mut words = 0;
+        while cursor < len {
+            match std::str::from_utf8(&combined[cursor..len]) {
+                Ok(text) => {
+                    words += self.count_text_words(text);
+                    break;
+                }
+                Err(error) => {
+                    let valid = error.valid_up_to();
+                    if valid > 0 {
+                        let text = std::str::from_utf8(&combined[cursor..cursor + valid])
+                            .expect("UTF-8 validation returned a valid prefix");
+                        words += self.count_text_words(text);
+                        cursor += valid;
+                    }
+                    if let Some(invalid) = error.error_len() {
+                        words += self.count_character('\u{fffd}');
+                        cursor += invalid;
+                    } else {
+                        let pending_len = len - cursor;
+                        self.pending[..pending_len].copy_from_slice(&combined[cursor..len]);
+                        self.pending_len = pending_len;
+                        break;
+                    }
+                }
+            }
+        }
+        words
+    }
+
+    fn finish(&mut self) -> usize {
+        if self.pending_len == 0 {
+            return 0;
+        }
+        self.pending_len = 0;
+        self.count_character('\u{fffd}')
+    }
+
+    fn count_text_words(&mut self, text: &str) -> usize {
+        text.chars()
+            .map(|character| self.count_character(character))
+            .sum()
+    }
+
+    fn count_character(&mut self, character: char) -> usize {
+        if character.is_whitespace() {
+            self.in_word = false;
+            0
+        } else if self.in_word {
+            0
+        } else {
+            self.in_word = true;
+            1
         }
     }
 }

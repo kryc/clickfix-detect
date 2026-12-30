@@ -31,6 +31,8 @@ evidence accessors.
 Snapshot content copies are not yet comprehensively memory-accounted.
 Bash output accumulation updates unfinished lines incrementally, including
 split or invalid UTF-8 chunks, while retaining the exact output bytes.
+Cooperative Bash `wc -w` pipelines count Unicode whitespace incrementally
+across bounded pipe chunks.
 
 Drive-absolute Windows virtual paths resolve `.` and `..` components while
 preserving path spelling for display.

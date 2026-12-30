@@ -2317,6 +2317,33 @@ fn direct_bash_subshell_children_inherit_the_scoped_environment() {
 }
 
 #[test]
+fn cooperative_wc_word_count_streams_bounded_producer_output() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_accounted_memory_bytes: Some(128),
+        max_trace_events: 0,
+        max_pipe_buffer_bytes: 1,
+        ..AnalysisLimits::default()
+    });
+    let separator = '\u{00a0}';
+    let script = format!("for i in {{1..100}}; do printf 'x{separator}'; done | wc -w");
+    runbox.process_intent(scheduled_bash(&script)).unwrap();
+    let result = loop {
+        match runbox.run_next_process_slice() {
+            Ok(Some(completion)) => {
+                if let Some(result) = completion.result {
+                    break result;
+                }
+            }
+            Err(error) => panic!("{error:?}"),
+            Ok(None) => panic!("scheduled process yielded without a result"),
+        }
+    };
+    assert_eq!(result.stdout, b"100\n");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(runbox.host().memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn cooperative_wc_byte_count_streams_bounded_producer_output() {
     let mut runbox = Runbox::new_linux(AnalysisLimits {
         max_accounted_memory_bytes: Some(128),

@@ -7,6 +7,9 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Stream cooperative Bash `wc -w` pipelines with bounded memory and
+  UTF-8-safe word counts.
+
 - Move PowerShell function execution helpers into a focused module without
   changing behavior.
 

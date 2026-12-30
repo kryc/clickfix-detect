@@ -236,6 +236,7 @@ enum PipelineSink {
     CountWc {
         count: usize,
         mode: WcMode,
+        word_counter: WcWordCounter,
         arguments: String,
         redirections: Option<OutputRedirections>,
     },
@@ -252,6 +253,14 @@ enum PipelineConsumer {
 enum WcMode {
     Bytes,
     Lines,
+    Words,
+}
+
+#[derive(Debug, Default)]
+struct WcWordCounter {
+    in_word: bool,
+    pending: [u8; 3],
+    pending_len: usize,
 }
 
 #[derive(Debug)]
