@@ -269,6 +269,8 @@ Bash `ln` creates hard links and, on Linux and macOS, symbolic links with
 `-s`. Symbolic links retain their target text, can dangle, and resolve relative
 targets from their parent directory; cycles stop after 40 traversals. Link
 entries and target bytes count against virtual-file and volume limits.
+Directory creation follows linked parents and refuses to replace a link with
+a directory; dangling linked parents are not implicitly created.
 Snapshots include live links and deleted targets; deleting a link retains the
 complete target under the evidence budget, including the item that triggers
 exhaustion. Hard links through intermediate symbolic links are supported, but

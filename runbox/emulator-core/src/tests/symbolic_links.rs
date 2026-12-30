@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn directory_creation_respects_symbolic_link_entries_and_parents() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
+    host.create_symbolic_link("/tmp/absent", "/tmp/dangling")
+        .unwrap();
+    assert!(matches!(
+        host.add_virtual_directory("/tmp/link"),
+        Err(HostError::AlreadyExists)
+    ));
+    assert!(!host.directories.contains_key("/tmp/link"));
+    host.add_virtual_directory("/tmp/link/new").unwrap();
+    assert!(host.directories.contains_key("/tmp/real/new"));
+    assert!(!host.directories.contains_key("/tmp/link"));
+    assert!(matches!(
+        host.add_virtual_directory("/tmp/dangling/new"),
+        Err(HostError::NotFound)
+    ));
+    assert!(!host.directories.contains_key("/tmp/dangling"));
+    assert!(!host.directories.contains_key("/tmp/absent"));
+}
+
+#[test]
 fn symbolic_links_share_file_and_entry_quotas_and_release_them_on_unlink() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_virtual_files: 1,

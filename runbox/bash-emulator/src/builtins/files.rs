@@ -41,6 +41,9 @@ pub(super) fn mkdir(
                         return Ok(failure(format!("mkdir: {current}: Permission denied")));
                     }
                     Err(HostError::AlreadyExists) => {
+                        if host.directory_exists(&current) {
+                            continue;
+                        }
                         return Ok(failure(format!("mkdir: {current}: File exists")));
                     }
                     Err(HostError::NotDirectory) => {

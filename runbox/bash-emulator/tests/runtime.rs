@@ -3576,6 +3576,19 @@ fn readlink_prints_the_stored_target_without_following_it() {
 }
 
 #[test]
+fn mkdir_parents_follows_directory_links_without_shadowing_them() {
+    let mut host = VirtualHost::linux(AnalysisLimits::default());
+    host.add_virtual_directory("/tmp/real").unwrap();
+    host.create_symbolic_link("/tmp/real", "/tmp/link").unwrap();
+    let result = BashEmulator::new()
+        .emulate("mkdir -p /tmp/link/new", &mut host, 0)
+        .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.stderr);
+    assert!(host.directory_exists("/tmp/real/new"));
+    assert_eq!(host.symbolic_link_target("/tmp/link"), Some("/tmp/real"));
+}
+
+#[test]
 fn readlink_handles_missing_entries_and_directory_suffixes() {
     let mut host = VirtualHost::linux(AnalysisLimits::default());
     host.create_symbolic_link("missing", "/tmp/-link").unwrap();

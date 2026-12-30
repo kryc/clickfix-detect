@@ -1186,6 +1186,9 @@ impl VirtualHost {
 
     fn remember_parent_directory(&mut self, current: &mut String) -> Result<(), HostError> {
         let key = self.normalize_path(current);
+        if self.symbolic_links.contains_key(&key) {
+            return Err(HostError::NotDirectory);
+        }
         let is_new = !self.directories.contains_key(&key);
         if is_new && (self.parent_search_denied(current) || self.parent_write_denied(current)) {
             return Err(HostError::AccessDenied);

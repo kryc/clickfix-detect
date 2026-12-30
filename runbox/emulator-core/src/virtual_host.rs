@@ -792,6 +792,15 @@ impl Host for VirtualHost {
         engine: Engine,
         depth: usize,
     ) -> Result<(), HostError> {
+        let resolved = self.resolve_symbolic_link_path(path, false)?;
+        if resolved != path
+            && resolved.rsplit_once('/').is_some_and(|(parent, _)| {
+                !parent.is_empty() && !self.directories.contains_key(&self.normalize_path(parent))
+            })
+        {
+            return Err(HostError::NotFound);
+        }
+        let path = resolved.as_str();
         if !self.existing_posix_parents(path)? {
             return Err(HostError::NotFound);
         }
@@ -804,7 +813,7 @@ impl Host for VirtualHost {
         {
             return Err(HostError::AccessDenied);
         }
-        if self.is_file_path(&normalized) {
+        if self.is_file_path(&normalized) || self.symbolic_links.contains_key(&normalized) {
             return Err(HostError::AlreadyExists);
         }
         let is_new = !self.directories.contains_key(&normalized);
