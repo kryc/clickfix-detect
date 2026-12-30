@@ -59,10 +59,7 @@ impl PowerShellEmulator {
                     named_or_positional(arguments, &["-expandproperty"], usize::MAX)
                 {
                     let property = property.trim_matches(['\'', '"']);
-                    let expanded = values
-                        .into_iter()
-                        .map(|value| Self::read_member(value, property))
-                        .collect::<Vec<_>>();
+                    let expanded = Self::read_members_accounted(values, property, host, depth)?;
                     if expanded.len() == 1 {
                         expanded.into_iter().next()
                     } else {

@@ -348,86 +348,104 @@ impl PowerShellEmulator {
         host: &mut dyn Host,
         depth: usize,
     ) -> Result<Value, PowerShellError> {
-        fn read(
-            receiver: Value,
-            member: &str,
-            budget: Option<&emulator_core::memory::MemoryBudget>,
-            reservation: &mut Option<emulator_core::memory::MemoryReservation>,
-        ) -> Result<Value, ()> {
-            if member.eq_ignore_ascii_case("result") {
-                return Ok(receiver);
-            }
-            match receiver {
-                Value::Stream(stream) => Ok(stream
-                    .member_accounted(member, budget, reservation)?
-                    .unwrap_or(Value::Null)),
-                Value::String(text) if member.eq_ignore_ascii_case("chars") => {
-                    let count = text.encode_utf16().count();
-                    let string_bytes = text
-                        .chars()
-                        .filter(|character| character.len_utf16() == 1)
-                        .map(char::len_utf8)
-                        .try_fold(0usize, usize::checked_add)
-                        .ok_or(())?;
-                    let size = count
-                        .checked_mul(std::mem::size_of::<Value>())
-                        .and_then(|size| size.checked_add(string_bytes))
-                        .ok_or(())?;
-                    if let Some(budget) = budget {
-                        if let Some(reservation) = reservation {
-                            reservation.grow(size).map_err(|_| ())?;
-                        } else {
-                            *reservation = Some(budget.reserve(size).map_err(|_| ())?);
-                        }
-                    }
-                    let mut values = Vec::new();
-                    values.try_reserve_exact(count).map_err(|_| ())?;
-                    for character in text.chars() {
-                        if character.len_utf16() == 1 {
-                            let mut value = String::new();
-                            value
-                                .try_reserve_exact(character.len_utf8())
-                                .map_err(|_| ())?;
-                            value.push(character);
-                            values.push(Value::String(value));
-                        } else {
-                            values.extend(
-                                character
-                                    .encode_utf16(&mut [0; 2])
-                                    .iter()
-                                    .copied()
-                                    .map(Value::Char),
-                            );
-                        }
-                    }
-                    Ok(Value::Array(values))
-                }
-                Value::Array(values) | Value::TypedArray { values, .. }
-                    if !member.eq_ignore_ascii_case("length")
-                        && !member.eq_ignore_ascii_case("count") =>
-                {
-                    let mut result = Vec::new();
-                    for value in values {
-                        let value = read(value, member, budget, reservation)?;
-                        if !matches!(value, Value::Null) {
-                            result.push(value);
-                        }
-                    }
-                    Ok(Value::Array(result))
-                }
-                other => Ok(PowerShellEmulator::read_member(other, member)),
-            }
-        }
+        let result = Self::read_member_reserved(receiver, member, host.memory_budget(), &mut None);
+        result.map_err(|()| Self::member_memory_error(host, depth))
+    }
 
-        let result = read(receiver, member, host.memory_budget(), &mut None);
-        result.map_err(|()| {
-            host.record_resource_limit(
-                Engine::PowerShell,
-                depth,
-                "member property staging memory limit reached",
-            );
-            HostError::MemoryLimit.into()
-        })
+    pub(crate) fn read_members_accounted(
+        values: Vec<Value>,
+        member: &str,
+        host: &mut dyn Host,
+        depth: usize,
+    ) -> Result<Vec<Value>, PowerShellError> {
+        let mut reservation = None;
+        let result = values
+            .into_iter()
+            .map(|value| {
+                Self::read_member_reserved(value, member, host.memory_budget(), &mut reservation)
+            })
+            .collect::<Result<Vec<_>, ()>>();
+        result.map_err(|()| Self::member_memory_error(host, depth))
+    }
+
+    fn member_memory_error(host: &mut dyn Host, depth: usize) -> PowerShellError {
+        host.record_resource_limit(
+            Engine::PowerShell,
+            depth,
+            "member property staging memory limit reached",
+        );
+        HostError::MemoryLimit.into()
+    }
+
+    fn read_member_reserved(
+        receiver: Value,
+        member: &str,
+        budget: Option<&emulator_core::memory::MemoryBudget>,
+        reservation: &mut Option<emulator_core::memory::MemoryReservation>,
+    ) -> Result<Value, ()> {
+        if member.eq_ignore_ascii_case("result") {
+            return Ok(receiver);
+        }
+        match receiver {
+            Value::Stream(stream) => Ok(stream
+                .member_accounted(member, budget, reservation)?
+                .unwrap_or(Value::Null)),
+            Value::String(text) if member.eq_ignore_ascii_case("chars") => {
+                let count = text.encode_utf16().count();
+                let string_bytes = text
+                    .chars()
+                    .filter(|character| character.len_utf16() == 1)
+                    .map(char::len_utf8)
+                    .try_fold(0usize, usize::checked_add)
+                    .ok_or(())?;
+                let size = count
+                    .checked_mul(std::mem::size_of::<Value>())
+                    .and_then(|size| size.checked_add(string_bytes))
+                    .ok_or(())?;
+                if let Some(budget) = budget {
+                    if let Some(reservation) = reservation {
+                        reservation.grow(size).map_err(|_| ())?;
+                    } else {
+                        *reservation = Some(budget.reserve(size).map_err(|_| ())?);
+                    }
+                }
+                let mut values = Vec::new();
+                values.try_reserve_exact(count).map_err(|_| ())?;
+                for character in text.chars() {
+                    if character.len_utf16() == 1 {
+                        let mut value = String::new();
+                        value
+                            .try_reserve_exact(character.len_utf8())
+                            .map_err(|_| ())?;
+                        value.push(character);
+                        values.push(Value::String(value));
+                    } else {
+                        values.extend(
+                            character
+                                .encode_utf16(&mut [0; 2])
+                                .iter()
+                                .copied()
+                                .map(Value::Char),
+                        );
+                    }
+                }
+                Ok(Value::Array(values))
+            }
+            Value::Array(values) | Value::TypedArray { values, .. }
+                if !member.eq_ignore_ascii_case("length")
+                    && !member.eq_ignore_ascii_case("count") =>
+            {
+                let mut result = Vec::new();
+                for value in values {
+                    let value = Self::read_member_reserved(value, member, budget, reservation)?;
+                    if !matches!(value, Value::Null) {
+                        result.push(value);
+                    }
+                }
+                Ok(Value::Array(result))
+            }
+            other => Ok(PowerShellEmulator::read_member(other, member)),
+        }
     }
 
     pub(crate) fn read_member(receiver: Value, member: &str) -> Value {

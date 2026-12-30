@@ -257,6 +257,9 @@ String indexing selects UTF-16 units without materializing the entire string as
 an array of values.
 Member-expression reads of `Chars` account character-array staging against
 the soft memory budget, including when accessed across a collection.
+`Select-Object -ExpandProperty` also shares that budget across selected `Chars`
+arrays and stream-byte properties; other property copies remain incompletely
+accounted.
 When an operation leaves an unpaired surrogate, the UTF-8 string
 representation uses U+FFFD.
 
