@@ -467,13 +467,21 @@ pub(crate) fn replace_literal_string(
 }
 
 fn string_array<'a>(
-    parts: impl Iterator<Item = &'a str> + Clone,
+    parts: &(impl Iterator<Item = &'a str> + Clone),
     type_name: &str,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    let size = parts
-        .clone()
+    string_parts_to_array(|| parts.clone(), Some(type_name), host, depth)
+}
+
+pub(crate) fn string_parts_to_array<'a, I: Iterator<Item = &'a str>>(
+    parts: impl Fn() -> I,
+    type_name: Option<&str>,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let size = parts()
         .try_fold((0usize, 0usize), |(count, bytes), part| {
             Some((count.checked_add(1)?, bytes.checked_add(part.len())?))
         })
@@ -481,7 +489,7 @@ fn string_array<'a>(
             count
                 .checked_mul(std::mem::size_of::<Value>())
                 .and_then(|size| size.checked_add(bytes))
-                .and_then(|size| size.checked_add(type_name.len()))
+                .and_then(|size| size.checked_add(type_name.map_or(0, str::len)))
                 .map(|size| (count, size))
         });
     let reservation = size.and_then(|(count, size)| {
@@ -507,7 +515,7 @@ fn string_array<'a>(
     values
         .try_reserve_exact(count)
         .map_err(|_| allocation_error(host))?;
-    for part in parts {
+    for part in parts() {
         let mut value = String::new();
         value
             .try_reserve_exact(part.len())
@@ -515,14 +523,18 @@ fn string_array<'a>(
         value.push_str(part);
         values.push(Value::String(value));
     }
-    let mut name = String::new();
-    name.try_reserve_exact(type_name.len())
-        .map_err(|_| allocation_error(host))?;
-    name.push_str(type_name);
-    Ok(Value::TypedArray {
-        type_name: name,
-        values,
-    })
+    if let Some(type_name) = type_name {
+        let mut name = String::new();
+        name.try_reserve_exact(type_name.len())
+            .map_err(|_| allocation_error(host))?;
+        name.push_str(type_name);
+        Ok(Value::TypedArray {
+            type_name: name,
+            values,
+        })
+    } else {
+        Ok(Value::Array(values))
+    }
 }
 
 #[derive(Clone)]
@@ -590,7 +602,7 @@ fn split_array(
     depth: usize,
 ) -> Result<Value, PowerShellError> {
     string_array(
-        SplitParts {
+        &SplitParts {
             text,
             separators: separators.peekable(),
             position: 0,
@@ -747,7 +759,8 @@ pub(crate) fn to_char_array(
 ) -> Result<Value, PowerShellError> {
     if text.chars().all(|character| character.len_utf16() == 1) {
         return string_array(
-            text.char_indices()
+            &text
+                .char_indices()
                 .map(|(index, character)| &text[index..index + character.len_utf8()]),
             "char[]",
             host,

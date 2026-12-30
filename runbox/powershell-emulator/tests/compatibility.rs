@@ -4187,6 +4187,59 @@ fn dotnet_replace_rejects_empty_search_text() {
 }
 
 #[test]
+fn split_operator_respects_accounted_memory() {
+    let cases = [
+        ("'a,,é' -split ','", vec!["a", "", "é"]),
+        (r"'a1b22c' -split '\d+'", vec!["a", "b", "c"]),
+        ("'a[b' -split '['", vec!["a", "b"]),
+        ("'ab' -split ''", vec!["", "a", "b", ""]),
+    ];
+    for (expression, expected) in cases {
+        let required = expected.len() * std::mem::size_of::<powershell_emulator::Value>()
+            + expected.iter().map(|part| part.len()).sum::<usize>();
+        for (limit, succeeds) in [(required - 1, false), (required, true)] {
+            let mut host = VirtualHost::new(AnalysisLimits {
+                max_accounted_memory_bytes: Some(limit),
+                ..AnalysisLimits::default()
+            });
+            let result = PowerShellEmulator::new().emulate(expression, &mut host, 0);
+            if succeeds {
+                assert_eq!(
+                    result.unwrap().last_value,
+                    Some(powershell_emulator::Value::Array(
+                        expected
+                            .iter()
+                            .map(|part| powershell_emulator::Value::String((*part).into()))
+                            .collect()
+                    )),
+                    "{expression}"
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(PowerShellError::Host(HostError::MemoryLimit))),
+                    "{expression}"
+                );
+                assert!(host.snapshot().limits_reached > 0);
+            }
+            assert_eq!(host.memory_budget().unwrap().used(), 0);
+        }
+    }
+    let required = 3 * std::mem::size_of::<powershell_emulator::Value>() + 3;
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(required),
+        ..AnalysisLimits::default()
+    });
+    let held = host.memory_budget().unwrap().reserve(1).unwrap();
+    assert!(matches!(
+        PowerShellEmulator::new().emulate("'a,,é' -split ','", &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 1);
+    drop(held);
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
+
+#[test]
 fn format_operator_respects_accounted_memory() {
     for (limit, succeeds) in [(3, false), (4, true)] {
         let mut host = VirtualHost::new(AnalysisLimits {

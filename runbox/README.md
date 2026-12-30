@@ -120,6 +120,8 @@ result allocation is accounted against shared memory, and empty search text
 is rejected. Unmodeled replacement overloads are reported instead of ignored.
 The `-f` formatting operator uses the same limits for each replacement result;
 conversion of non-string format values is not yet comprehensively accounted.
+The `-split` operator accounts for its result array and string contents; its
+input conversion and regex allocations are not yet comprehensively accounted.
 `Split` returns a typed `string[]`, accounts its result elements
 and contents, and uses whitespace
 separators when called without arguments. Character arrays, multiple

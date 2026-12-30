@@ -521,19 +521,20 @@ impl PowerShellEmulator {
                 let pattern = right.as_string();
                 let mut builder = regex::RegexBuilder::new(&pattern);
                 builder.case_insensitive(normalized != "-csplit");
+                let text = left.as_string();
                 match builder.build() {
-                    Ok(regex) => Value::Array(
-                        regex
-                            .split(&left.as_string())
-                            .map(|part| Value::String(part.into()))
-                            .collect(),
-                    ),
-                    Err(_) => Value::Array(
-                        left.as_string()
-                            .split(&pattern)
-                            .map(|part| Value::String(part.into()))
-                            .collect(),
-                    ),
+                    Ok(regex) => crate::dotnet::string_parts_to_array(
+                        || regex.split(&text),
+                        None,
+                        host,
+                        depth,
+                    )?,
+                    Err(_) => crate::dotnet::string_parts_to_array(
+                        || text.split(&pattern),
+                        None,
+                        host,
+                        depth,
+                    )?,
                 }
             }
             "-f" => {

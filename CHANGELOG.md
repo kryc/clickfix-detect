@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Account PowerShell split-operator result arrays and strings against the shared memory budget.
+
 - Bound PowerShell format-operator replacement results by the configured artifact and memory limits.
 
 - Extract Runbox Windows attrib utility into a focused module.
