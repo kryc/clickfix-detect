@@ -1339,19 +1339,31 @@ impl Host for VirtualHost {
     }
 
     fn virtual_file_size(&self, path: &str) -> Option<usize> {
+        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+            return None;
+        }
         self.file_at(&self.normalize_path(path))
             .map(|file| file.content.len())
     }
 
     fn file_attributes(&self, path: &str) -> Option<VirtualFileAttributes> {
+        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+            return None;
+        }
         self.virtual_file_attributes(path)
     }
 
     fn file_mode(&self, path: &str) -> Option<u16> {
+        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+            return None;
+        }
         self.virtual_file_mode(path)
     }
 
     fn file_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+            return None;
+        }
         self.virtual_file_timestamps(path)
     }
 
@@ -1464,6 +1476,9 @@ impl Host for VirtualHost {
     }
 
     fn directory_timestamps(&self, path: &str) -> Option<VirtualTimestamps> {
+        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+            return None;
+        }
         self.virtual_directory_timestamps(path)
     }
 
@@ -1534,10 +1549,16 @@ impl Host for VirtualHost {
     }
 
     fn directory_attributes(&self, path: &str) -> Option<VirtualDirectoryAttributes> {
+        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+            return None;
+        }
         self.virtual_directory_attributes(path)
     }
 
     fn directory_mode(&self, path: &str) -> Option<u16> {
+        if !matches!(self.existing_posix_parents(path), Ok(true)) {
+            return None;
+        }
         self.virtual_directory_mode(path)
     }
 

@@ -676,6 +676,40 @@ fn posix_rm_does_not_remove_directory_through_missing_parent_components() {
 }
 
 #[test]
+fn posix_touch_checks_metadata_through_missing_parent_components() {
+    for scheduled in [false, true] {
+        for (script, expected) in [
+            ("touch -c /tmp/missing/../data", 0),
+            ("touch -r /tmp/missing/../data /tmp/other", 1),
+        ] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/data", b"data")
+                .unwrap();
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/other", b"other")
+                .unwrap();
+            let before = runbox.host().virtual_file_timestamps("/tmp/other");
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_eq!(result.exit_code, expected, "{script}");
+            assert_eq!(runbox.host().virtual_file_timestamps("/tmp/other"), before);
+        }
+    }
+}
+
+#[test]
 fn posix_touch_does_not_update_metadata_through_missing_parent_components() {
     for scheduled in [false, true] {
         let mut runbox = Runbox::new_linux(AnalysisLimits::default());

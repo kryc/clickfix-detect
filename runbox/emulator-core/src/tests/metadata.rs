@@ -639,6 +639,30 @@ fn posix_existing_file_operations_do_not_skip_missing_parents() {
 }
 
 #[test]
+fn posix_metadata_lookups_do_not_skip_missing_parents() {
+    for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
+        let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
+        host.add_virtual_file("/tmp/data", b"evidence").unwrap();
+        host.add_virtual_directory("/tmp/directory").unwrap();
+        let file = "/tmp/missing/../data";
+        let directory = "/tmp/missing/../directory";
+        assert_eq!(host.virtual_file_size(file), None);
+        assert_eq!(host.file_attributes(file), None);
+        assert_eq!(host.file_mode(file), None);
+        assert_eq!(host.file_timestamps(file), None);
+        assert_eq!(host.directory_attributes(directory), None);
+        assert_eq!(host.directory_mode(directory), None);
+        assert_eq!(host.directory_timestamps(directory), None);
+        assert_eq!(host.virtual_file("/tmp/data"), Some(&b"evidence"[..]));
+        host.add_virtual_directory("/tmp/present").unwrap();
+        assert_eq!(host.virtual_file_size("/tmp/present/../data"), Some(8));
+        assert!(host
+            .directory_timestamps("/tmp/present/../directory")
+            .is_some());
+    }
+}
+
+#[test]
 fn posix_metadata_updates_do_not_skip_missing_parents() {
     for platform in [HostPlatform::Linux, HostPlatform::MacOs] {
         let mut host = VirtualHost::with_platform(AnalysisLimits::default(), platform);
