@@ -177,6 +177,56 @@ fn dotnet_file_copy_preserves_alternate_streams() {
 }
 
 #[test]
+fn move_item_preserves_directory_alternate_streams() {
+    let mut host = VirtualHost::new(AnalysisLimits::default());
+    host.add_virtual_directory(r"C:\tree\nested").unwrap();
+    host.set_alternate_stream(r"C:\tree", "root", b"one", emulator_core::Engine::Runbox, 0)
+        .unwrap();
+    host.set_alternate_stream(
+        r"C:\tree\nested",
+        "child",
+        b"two",
+        emulator_core::Engine::Runbox,
+        0,
+    )
+    .unwrap();
+    run(
+        &mut PowerShellEmulator::new(),
+        &mut host,
+        r"Move-Item 'C:\tree' 'C:\moved' -Recurse",
+    );
+    assert!(!host.directory_exists(r"C:\tree"));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\moved", "root").unwrap(),
+        Some(b"one".to_vec())
+    );
+    assert_eq!(
+        host.read_alternate_stream(r"C:\moved\nested", "child")
+            .unwrap(),
+        Some(b"two".to_vec())
+    );
+}
+
+#[test]
+fn move_item_stream_capacity_failure_retains_source_directory() {
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_total_virtual_file_bytes: 3,
+        ..AnalysisLimits::default()
+    });
+    host.add_virtual_directory(r"C:\tree").unwrap();
+    host.set_alternate_stream(r"C:\tree", "name", b"one", emulator_core::Engine::Runbox, 0)
+        .unwrap();
+    let result =
+        PowerShellEmulator::new().emulate(r"Move-Item 'C:\tree' 'C:\moved' -Recurse", &mut host, 0);
+    assert!(result.is_err());
+    assert!(host.directory_exists(r"C:\tree"));
+    assert_eq!(
+        host.read_alternate_stream(r"C:\tree", "name").unwrap(),
+        Some(b"one".to_vec())
+    );
+}
+
+#[test]
 fn get_content_reads_named_stream_not_default_file() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\file", b"default").unwrap();

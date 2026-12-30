@@ -326,6 +326,15 @@ impl PowerShellEmulator {
                 }
                 Err(error) => return Err(error.into()),
             }
+            if move_item {
+                emulator_core::copy_file_alternate_streams(
+                    host,
+                    directory,
+                    &target,
+                    Engine::PowerShell,
+                    depth,
+                )?;
+            }
             self.directories.insert(target.clone(), target);
         }
         for file in &files {
