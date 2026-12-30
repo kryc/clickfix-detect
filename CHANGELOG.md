@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Reject whole-file writes through missing POSIX parent components.
 - Reject missing POSIX parent traversal for file handles, deletion, moves and hard links.
 - Reject POSIX file reads that traverse a missing directory before `..`.
 - Stream Bash `cat` sinks with both stdout and stderr redirected to files.

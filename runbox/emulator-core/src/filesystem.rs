@@ -101,6 +101,9 @@ impl VirtualHost {
         depth: usize,
         existing_handle: bool,
     ) -> Result<(), HostError> {
+        if !existing_handle && !self.existing_posix_parents(path)? {
+            return Err(HostError::NotFound);
+        }
         if !existing_handle && self.parent_is_file(path) {
             return Err(HostError::NotDirectory);
         }

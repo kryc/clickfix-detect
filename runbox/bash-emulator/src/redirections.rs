@@ -393,6 +393,13 @@ impl BashEmulator {
                         ..CommandOutput::default()
                     }));
                 }
+                Err(HostError::NotFound) => {
+                    return Ok(Some(CommandOutput {
+                        stderr: vec![format!("bash: {path}: No such file or directory")],
+                        code: 1,
+                        ..CommandOutput::default()
+                    }));
+                }
                 Err(error) => return Err(error.into()),
             };
             let index = prepared.files.len();

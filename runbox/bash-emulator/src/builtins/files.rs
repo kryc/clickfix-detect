@@ -268,6 +268,7 @@ fn touch_error(output: &mut CommandOutput, path: &str, error: HostError) -> Resu
     let message = match error {
         HostError::AccessDenied => "Permission denied",
         HostError::NotDirectory => "Not a directory",
+        HostError::NotFound => "No such file or directory",
         error => return Err(error.into()),
     };
     output.stderr.push(format!("touch: {path}: {message}"));

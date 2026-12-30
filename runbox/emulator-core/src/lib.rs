@@ -244,6 +244,8 @@ pub enum HostError {
     AlreadyExists,
     #[error("path component is not a directory")]
     NotDirectory,
+    #[error("path does not exist")]
+    NotFound,
     #[error("child process limit reached")]
     ChildProcessLimit,
     #[error("process record limit reached")]
@@ -766,6 +768,7 @@ impl VirtualHost {
             return Ok(true);
         }
         let mut current = if path.starts_with('/') { "/" } else { "." }.to_owned();
+        let mut remaining_parents = path.split('/').filter(|part| *part == "..").count();
         let mut parts = path.split('/').filter(|part| !part.is_empty()).peekable();
         while let Some(part) = parts.next() {
             if self
@@ -775,7 +778,10 @@ impl VirtualHost {
             {
                 return Err(HostError::AccessDenied);
             }
-            if parts.peek().is_none() {
+            if part == ".." {
+                remaining_parents -= 1;
+            }
+            if parts.peek().is_none() || remaining_parents == 0 {
                 break;
             }
             current = normalize_posix_path(&format!("{current}/{part}"));

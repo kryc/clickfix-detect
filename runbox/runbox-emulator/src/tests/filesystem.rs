@@ -575,6 +575,49 @@ fn posix_direct_execution_requires_owner_execute_permission() {
 }
 
 #[test]
+fn posix_redirections_do_not_write_through_missing_parent_components() {
+    for scheduled in [false, true] {
+        for script in [
+            "printf changed > /tmp/missing/../data",
+            "{ printf changed; } | cat > /tmp/missing/../data",
+        ] {
+            let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+            runbox
+                .host_mut()
+                .add_virtual_file("/tmp/data", b"evidence")
+                .unwrap();
+            assert!(matches!(
+                runbox
+                    .host_mut()
+                    .add_virtual_file("/tmp/missing/../data", b"changed"),
+                Err(emulator_core::HostError::NotFound)
+            ));
+            let intent = scheduled_bash(script);
+            let result = if scheduled {
+                runbox.process_intent(intent).unwrap();
+                loop {
+                    if let Some(result) = runbox.run_next_process_slice().unwrap().unwrap().result {
+                        break result;
+                    }
+                }
+            } else {
+                runbox.process_request(intent).unwrap().unwrap()
+            };
+            assert_ne!(result.exit_code, 0, "{script}");
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("No such file or directory"),
+                "{script}: {:?}",
+                result.stderr_lines()
+            );
+            assert_eq!(
+                runbox.host().virtual_file("/tmp/data"),
+                Some(&b"evidence"[..])
+            );
+        }
+    }
+}
+
+#[test]
 fn posix_external_utilities_check_search_before_parent_components() {
     for (mut runbox, programs) in [
         (

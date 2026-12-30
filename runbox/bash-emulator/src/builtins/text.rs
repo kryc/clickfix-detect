@@ -172,6 +172,12 @@ pub(super) fn text_tool(
                         output.stderr.push(format!("uniq: {path}: Not a directory"));
                         output.code = 1;
                     }
+                    Err(HostError::NotFound) => {
+                        output
+                            .stderr
+                            .push(format!("uniq: {path}: No such file or directory"));
+                        output.code = 1;
+                    }
                     Err(error) => return Err(error.into()),
                 }
             } else {
