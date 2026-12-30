@@ -355,7 +355,7 @@ impl Runbox {
                 .filter(|response| response.status < 400)
                 .map(|response| response.body)
         } else {
-            self.host.read_file(&package, Engine::Runbox, depth)
+            self.host.try_read_file(&package, Engine::Runbox, depth)?
         };
         let Some(bytes) = bytes else {
             self.emit_utility_result(&[], &["MSIEXEC: package unavailable".into()], 1619, depth);
