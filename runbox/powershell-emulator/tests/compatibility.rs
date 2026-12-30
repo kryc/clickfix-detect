@@ -1577,6 +1577,22 @@ fn substring_preserves_individual_utf16_surrogate_units() {
 }
 
 #[test]
+fn joining_preserves_utf16_separator_units() {
+    let (stdout, _) = emulate(
+        "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
+         $joined = @('a', 'b') -join $h; [int]($joined[1]); \
+         $joined = [string]::Join($l, @('a', 'b')); [int]($joined[1]); \
+         $joined = @($h, $l) -join $h; [int]($joined[1]); [int]($joined[2]); \
+         $joined = @(1, 2) -join $h; [int]($joined[1]); \
+         (@('a', 'b') -join ':') -eq 'a:b'",
+    );
+    assert_eq!(
+        stdout,
+        ["55358", "56704", "55358", "56704", "55358", "True"]
+    );
+}
+
+#[test]
 fn string_search_distinguishes_isolated_surrogate_code_units() {
     let (stdout, _) = emulate(
         "$high = '🦀'.Substring(0, 1); $low = '🦀'.Substring(1, 1); \

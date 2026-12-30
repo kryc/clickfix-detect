@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 pub(crate) use file_stream::construct_file_stream;
 pub(crate) use filesystem::temporary_path;
 pub(crate) use strings::{
-    join_text_values, replace_string, require_string_arity, split_string, string_from_utf16_units,
-    to_char_array, transform_string, trim_string,
+    join_text_values, join_text_values_with_separator, replace_string, require_string_arity,
+    split_string, string_from_utf16_units, to_char_array, transform_string, trim_string,
 };
 
 pub(crate) enum DotNetDispatch {

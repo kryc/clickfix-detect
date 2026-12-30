@@ -1487,6 +1487,38 @@ fn powershell_surrogate_splitting_works_in_both_execution_modes() {
 }
 
 #[test]
+fn powershell_surrogate_join_separator_works_in_both_execution_modes() {
+    let command = "$h = '🦀'.Substring(0, 1); \
+                   $a = @('a', 'b') -join $h; [int]($a[1]); \
+                   $b = [string]::Join($h, @('a', 'b')); [int]($b[1])";
+    for scheduled in [false, true] {
+        let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+        let intent = ProcessIntent {
+            program: "pwsh".into(),
+            args: vec!["-Command".into(), command.into()],
+            command_line: "powershell UTF-16 join separator test".into(),
+            origin: "test".into(),
+            depth: 0,
+            stdin: Vec::new(),
+            current_directory: "/".into(),
+            causes: Vec::new(),
+        };
+        let result = if scheduled {
+            runbox.process_intent(intent).unwrap();
+            runbox
+                .run_next_process_slice()
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+        } else {
+            runbox.process_request(intent).unwrap().unwrap()
+        };
+        assert_eq!(result.stdout, b"55358\n55358\n");
+    }
+}
+
+#[test]
 fn powershell_surrogate_reversal_works_in_both_execution_modes() {
     let command = "$h = '🦀'.Substring(0, 1); $l = '🦀'.Substring(1, 1); \
                    $v = $h + 'a'; $v = $v.Reverse(); ($v + $l) -eq 'a🦀'";

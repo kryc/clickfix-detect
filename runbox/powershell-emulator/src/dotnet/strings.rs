@@ -801,9 +801,37 @@ pub(crate) fn join_text_values(
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
-    if values
-        .iter()
-        .any(|value| matches!(value, Value::Char(_) | Value::Utf16String(_)))
+    join_text_values_parts(values, separator, None, host, depth)
+}
+
+pub(crate) fn join_text_values_with_separator(
+    values: &[Value],
+    separator: &Value,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    match separator {
+        Value::Utf16String(units) => join_text_values_parts(values, "", Some(units), host, depth),
+        Value::Char(unit) => {
+            join_text_values_parts(values, "", Some(std::slice::from_ref(unit)), host, depth)
+        }
+        Value::String(separator) => join_text_values(values, separator, host, depth),
+        separator => join_text_values(values, &separator.as_string(), host, depth),
+    }
+}
+
+fn join_text_values_parts(
+    values: &[Value],
+    separator: &str,
+    separator_units: Option<&[u16]>,
+    host: &mut dyn Host,
+    depth: usize,
+) -> Result<Value, PowerShellError> {
+    let needs_utf16 = separator_units.is_some()
+        || values
+            .iter()
+            .any(|value| matches!(value, Value::Char(_) | Value::Utf16String(_)));
+    if needs_utf16
         && values.iter().all(|value| {
             matches!(
                 value,
@@ -811,11 +839,8 @@ pub(crate) fn join_text_values(
             )
         })
     {
-        join_utf16_text_values(values, separator, host, depth)
-    } else if values
-        .iter()
-        .any(|value| matches!(value, Value::Char(_) | Value::Utf16String(_)))
-    {
+        join_utf16_text_values(values, separator, separator_units, host, depth)
+    } else if needs_utf16 {
         let size = values
             .len()
             .checked_mul(std::mem::size_of::<(Option<u16>, Cow<'_, str>, &[u16])>())
@@ -876,8 +901,14 @@ pub(crate) fn join_text_values(
             .enumerate()
             .flat_map(|(index, (unit, text, units))| {
                 let prefix = if index == 0 { "" } else { separator };
+                let prefix_units = if index == 0 {
+                    &[][..]
+                } else {
+                    separator_units.unwrap_or_default()
+                };
                 prefix
                     .encode_utf16()
+                    .chain(prefix_units.iter().copied())
                     .chain(*unit)
                     .chain(text.encode_utf16())
                     .chain(units.iter().copied())
@@ -897,11 +928,17 @@ pub(crate) fn join_text_values(
 fn join_utf16_text_values(
     values: &[Value],
     separator: &str,
+    separator_units: Option<&[u16]>,
     host: &mut dyn Host,
     depth: usize,
 ) -> Result<Value, PowerShellError> {
     let units = values.iter().enumerate().flat_map(|(index, value)| {
         let prefix = if index == 0 { "" } else { separator };
+        let prefix_units = if index == 0 {
+            &[][..]
+        } else {
+            separator_units.unwrap_or_default()
+        };
         let (unit, text, units): (_, _, &[u16]) = match value {
             Value::Char(unit) => (Some(*unit), "", &[]),
             Value::String(text) => (None, text.as_str(), &[]),
@@ -910,6 +947,7 @@ fn join_utf16_text_values(
         };
         prefix
             .encode_utf16()
+            .chain(prefix_units.iter().copied())
             .chain(unit)
             .chain(text.encode_utf16())
             .chain(units.iter().copied())

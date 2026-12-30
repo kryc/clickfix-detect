@@ -55,13 +55,17 @@ impl PowerShellEmulator {
                 Value::Number(i64::from_str_radix(input.trim(), radix).unwrap_or_default())
             }
             ("string", "join") => {
-                let separator = args.first().map_or_else(String::new, Value::as_string);
                 let values = args.get(1).cloned().unwrap_or(Value::Null);
                 let values = match values {
                     Value::Array(values) | Value::TypedArray { values, .. } => values,
                     value => vec![value],
                 };
-                super::join_text_values(&values, &separator, host, depth)?
+                super::join_text_values_with_separator(
+                    &values,
+                    args.first().unwrap_or(&Value::Null),
+                    host,
+                    depth,
+                )?
             }
             ("string", "concat") => {
                 let values = match args {

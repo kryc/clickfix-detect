@@ -1,6 +1,38 @@
 use super::*;
-use crate::dotnet::strings::compare_string;
+use crate::dotnet::strings::{compare_string, join_text_values_with_separator};
 use emulator_core::{AnalysisLimits, VirtualHost};
+
+#[test]
+fn utf16_separator_join_accounts_result_and_mixed_value_staging() {
+    let separator = Value::Char(0xd83e);
+    for (limit, succeeds) in [(5, false), (6, true)] {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_accounted_memory_bytes: Some(limit),
+            ..AnalysisLimits::default()
+        });
+        let values = [Value::String("a".into()), Value::String("b".into())];
+        let result = join_text_values_with_separator(&values, &separator, &mut host, 0);
+        if succeeds {
+            assert!(matches!(result, Ok(Value::Utf16String(units)) if units == [97, 0xd83e, 98]));
+        } else {
+            assert!(matches!(
+                result,
+                Err(PowerShellError::Host(HostError::MemoryLimit))
+            ));
+        }
+        assert_eq!(host.memory_budget().unwrap().used(), 0);
+    }
+    let mut host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(0),
+        ..AnalysisLimits::default()
+    });
+    let values = [Value::Number(1), Value::Number(2)];
+    assert!(matches!(
+        join_text_values_with_separator(&values, &separator, &mut host, 0),
+        Err(PowerShellError::Host(HostError::MemoryLimit))
+    ));
+    assert_eq!(host.memory_budget().unwrap().used(), 0);
+}
 
 #[test]
 fn utf16_search_handles_overlap_and_accounts_the_search_table() {

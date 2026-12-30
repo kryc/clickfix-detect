@@ -782,12 +782,11 @@ impl PowerShellEmulator {
             "-shl" => bitwise_shift(&left, &right, true),
             "-shr" => bitwise_shift(&left, &right, false),
             "-join" => {
-                let separator = right.as_string();
                 let values = match left {
                     Value::Array(values) | Value::TypedArray { values, .. } => values,
                     other => vec![other],
                 };
-                crate::dotnet::join_text_values(&values, &separator, host, depth)?
+                crate::dotnet::join_text_values_with_separator(&values, &right, host, depth)?
             }
             "-replace" | "-ireplace" | "-creplace" => {
                 let replacement_parts = match right {

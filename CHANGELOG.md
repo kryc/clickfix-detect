@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Preserve UTF-16 code units in PowerShell join separators.
+
 - Move PowerShell UTF-16 string operations into a focused module.
 
 - Preserve UTF-16 units during PowerShell string reversal.
