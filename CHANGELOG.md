@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Separate PowerShell provider filesystem copy and move handling into a module.
 - Propagate virtual-file resource errors from PowerShell static file reads.
 - Avoid reading file contents for Bash file tests and listings when metadata exists.
 - Account for PowerShell StreamReader read and lossy UTF-8 staging buffers.
