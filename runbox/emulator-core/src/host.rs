@@ -235,6 +235,23 @@ pub trait Host: AsDynHost {
         Err(HostError::UnsupportedOperation)
     }
 
+    /// Read a named stream with its returned allocation reserved while in use.
+    ///
+    /// Hosts without a shared memory budget may return no reservation. Callers
+    /// must keep any returned reservation alive while using the bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unsupported-operation, platform, name, access, or resource error.
+    fn read_alternate_stream_reserved(
+        &mut self,
+        _path: &str,
+        _name: &str,
+        _depth: usize,
+    ) -> Result<Option<crate::ReservedAlternateStreamRead>, HostError> {
+        Err(HostError::UnsupportedOperation)
+    }
+
     /// Replace a named stream, returning `false` if its owner is absent.
     ///
     /// # Errors

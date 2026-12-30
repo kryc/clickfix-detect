@@ -31,7 +31,7 @@ impl AccountedAttributeNames {
 #[derive(Debug)]
 pub struct AccountedAttributeValue {
     pub(super) value: Vec<u8>,
-    pub(super) _reservation: crate::memory::MemoryReservation,
+    pub(super) reservation: crate::memory::MemoryReservation,
 }
 
 impl AccountedAttributeValue {
@@ -246,10 +246,7 @@ impl VirtualHost {
                     self.record_limit(Engine::Runbox, depth, limit_message);
                     return Err(HostError::MemoryLimit);
                 }
-                Ok(Some(AccountedAttributeValue {
-                    value,
-                    _reservation: reservation,
-                }))
+                Ok(Some(AccountedAttributeValue { value, reservation }))
             }
             Ok(None) => Ok(None),
             Err(content::ContentStoreError::MemoryLimit) => {

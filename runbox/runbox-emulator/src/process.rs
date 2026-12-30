@@ -409,6 +409,15 @@ impl Host for Runbox {
         self.host.read_alternate_stream(path, name)
     }
 
+    fn read_alternate_stream_reserved(
+        &mut self,
+        path: &str,
+        name: &str,
+        depth: usize,
+    ) -> Result<Option<emulator_core::ReservedAlternateStreamRead>, HostError> {
+        Host::read_alternate_stream_reserved(&mut self.host, path, name, depth)
+    }
+
     fn set_alternate_stream(
         &mut self,
         path: &str,

@@ -32,6 +32,32 @@ fn named_stream_operations_are_available_through_host_trait_objects() {
 }
 
 #[test]
+fn host_trait_named_stream_reads_keep_memory_reserved() {
+    let retained = crate::extended_attributes::ATTRIBUTE_ENTRY_BYTES + "name".len();
+    let mut virtual_host = VirtualHost::new(AnalysisLimits {
+        max_accounted_memory_bytes: Some(retained + 5),
+        ..AnalysisLimits::default()
+    });
+    virtual_host.add_virtual_file(r"C:\file", b"").unwrap();
+    virtual_host
+        .set_alternate_stream(r"C:\file", "name", b"value", Engine::Runbox, 0)
+        .unwrap();
+    let host: &mut dyn Host = &mut virtual_host;
+    let (bytes, reservation) = host
+        .read_alternate_stream_reserved(r"C:\file", "NAME", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bytes, b"value");
+    assert_eq!(host.memory_budget().unwrap().used(), retained + 5);
+    assert!(matches!(
+        host.read_alternate_stream_reserved(r"C:\file", "name", 0),
+        Err(HostError::MemoryLimit)
+    ));
+    drop((bytes, reservation));
+    assert_eq!(host.memory_budget().unwrap().used(), retained);
+}
+
+#[test]
 fn named_streams_preserve_case_and_remain_distinct_from_attributes() {
     let mut host = VirtualHost::new(AnalysisLimits::default());
     host.add_virtual_file(r"C:\file", b"base").unwrap();

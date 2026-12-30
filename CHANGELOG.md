@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Keep named-stream reads reserved through the Host trait.
+
 - Expose named-stream operations to interpreter hosts through the Host trait.
 
 - Add a Windows named-stream host API with retained stream evidence.

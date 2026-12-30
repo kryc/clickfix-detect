@@ -577,6 +577,17 @@ impl Host for VirtualHost {
         VirtualHost::read_alternate_stream(self, path, name)
     }
 
+    fn read_alternate_stream_reserved(
+        &mut self,
+        path: &str,
+        name: &str,
+        depth: usize,
+    ) -> Result<Option<crate::ReservedAlternateStreamRead>, HostError> {
+        Ok(self
+            .read_alternate_stream_accounted(path, name, depth)?
+            .map(|value| (value.value, Some(value.reservation))))
+    }
+
     fn set_alternate_stream(
         &mut self,
         path: &str,

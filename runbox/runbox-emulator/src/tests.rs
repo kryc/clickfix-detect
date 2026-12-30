@@ -29,6 +29,15 @@ fn host_trait_named_stream_operations_reach_virtual_host() {
         host.read_alternate_stream(r"C:\file", "NAME").unwrap(),
         Some(b"value".to_vec())
     );
+    let used = host.memory_budget().unwrap().used();
+    let (bytes, reservation) = host
+        .read_alternate_stream_reserved(r"C:\file", "name", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bytes, b"value");
+    assert_eq!(host.memory_budget().unwrap().used(), used + 5);
+    drop((bytes, reservation));
+    assert_eq!(host.memory_budget().unwrap().used(), used);
     assert!(host
         .remove_alternate_stream(r"C:\file", "name", Engine::Runbox, 0)
         .unwrap());

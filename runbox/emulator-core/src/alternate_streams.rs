@@ -12,6 +12,9 @@ pub type AccountedAlternateStreamNames = AccountedAttributeNames;
 /// Named-stream bytes and their shared-memory reservation.
 pub type AccountedAlternateStreamValue = AccountedAttributeValue;
 
+/// Stream bytes and the reservation held while they are in use.
+pub type ReservedAlternateStreamRead = (Vec<u8>, Option<crate::memory::MemoryReservation>);
+
 fn validate_name(name: &str) -> Result<(), HostError> {
     if name.is_empty() || name.contains(['\0', ':', '\\', '/']) {
         Err(HostError::InvalidAlternateStreamName)

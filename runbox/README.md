@@ -64,7 +64,8 @@ ASCII-case-insensitively; hard links share streams and symbolic links follow
 their targets. Complete stream values are retained as neutral artifacts and
 count against virtual-file, volume, artifact and evidence budgets. The
 `VirtualHost` accounted list and read variants hold shared-memory reservations
-until dropped; `Host` list and read results do not. This is
+until dropped. `Host::read_alternate_stream_reserved` also returns a reservation;
+the ordinary `Host` list and read results do not. This is
 an explicit host API: stream path syntax, stream handles and interpreter
 commands are not yet modeled.
 
