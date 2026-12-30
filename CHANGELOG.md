@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 ### Improved
 
+- Preserve the `char[]` type returned by PowerShell ToCharArray.
 - Use whitespace separators for PowerShell Split with no arguments.
 - Correct and account PowerShell TrimStart and TrimEnd results.
 - Handle single-scalar Unicode case mappings in PowerShell string methods.

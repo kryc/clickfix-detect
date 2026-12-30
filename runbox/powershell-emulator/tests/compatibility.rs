@@ -3081,8 +3081,28 @@ fn string_replace_respects_output_limit() {
 }
 
 #[test]
+fn dotnet_to_char_array_preserves_array_type() {
+    for expression in [
+        "'abc'.ToCharArray() -is [char[]]",
+        "''.ToCharArray() -is [char[]]",
+        "('abc'.ToCharArray() -join '') -eq 'abc'",
+    ] {
+        let mut host = VirtualHost::new(AnalysisLimits::default());
+        let result = PowerShellEmulator::new()
+            .emulate(expression, &mut host, 0)
+            .unwrap();
+        assert_eq!(
+            result.last_value,
+            Some(powershell_emulator::Value::Bool(true)),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
 fn to_char_array_respects_accounted_memory() {
-    let required = 2 * std::mem::size_of::<powershell_emulator::Value>() + "aé".len();
+    let required =
+        2 * std::mem::size_of::<powershell_emulator::Value>() + "aé".len() + "char[]".len();
     for (limit, succeeds) in [(required - 1, false), (required, true)] {
         let mut host = VirtualHost::new(AnalysisLimits {
             max_accounted_memory_bytes: Some(limit),
@@ -3092,10 +3112,13 @@ fn to_char_array_respects_accounted_memory() {
         if succeeds {
             assert_eq!(
                 result.unwrap().last_value,
-                Some(powershell_emulator::Value::Array(vec![
-                    powershell_emulator::Value::String("a".into()),
-                    powershell_emulator::Value::String("é".into()),
-                ]))
+                Some(powershell_emulator::Value::TypedArray {
+                    type_name: "char[]".into(),
+                    values: vec![
+                        powershell_emulator::Value::String("a".into()),
+                        powershell_emulator::Value::String("é".into()),
+                    ],
+                })
             );
         } else {
             assert!(matches!(

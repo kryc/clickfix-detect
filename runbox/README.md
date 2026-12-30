@@ -30,8 +30,9 @@ temporary allocations are not yet accounted.
 
 PowerShell string substring, insert and remove operations account for their
 UTF-8 result allocations against the shared memory budget without staging a
-UTF-16 buffer. `ToCharArray` also accounts its result elements and strings, but
-still splits Unicode scalar values rather than individual UTF-16 code units.
+UTF-16 buffer. `ToCharArray` returns a typed `char[]` value and accounts its
+elements and strings, but still splits Unicode scalar values rather than
+individual UTF-16 code units.
 Growing string replacement is bounded by the artifact limit, and its complete
 result allocation is accounted against shared memory. String splitting also
 accounts the result elements and their contents; a zero-argument `Split`
