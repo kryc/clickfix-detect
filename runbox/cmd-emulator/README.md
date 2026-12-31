@@ -5,7 +5,7 @@ It expands environment variables, models common built-ins, updates a virtual
 filesystem through `emulator-core`, and emits typed process intents instead of
 starting programs.
 
-Run commands from the `runbox/` workspace root.
+Run commands from the Runbox workspace root.
 
 ```console
 cargo run -p cmd-emulator -- -c "echo hello"

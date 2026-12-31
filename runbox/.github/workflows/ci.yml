@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: target
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal \
+            --component rustfmt,clippy \
+            --target wasm32-unknown-unknown
+          rustup default 1.85.1
+
+      - name: Cache Cargo registry and build output
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --workspace --all-targets
+
+      - name: Check WebAssembly release build
+        run: cargo check --locked --workspace --lib --target wasm32-unknown-unknown --release
+
+      - name: Test WebAssembly boundary
+        run: |
+          curl -fsSL \
+            https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.117/wasm-bindgen-0.2.117-x86_64-unknown-linux-musl.tar.gz \
+            -o "$RUNNER_TEMP/wasm-bindgen.tar.gz"
+          echo "97f527f7c7956f69a88a4bdb5176142ebc4e255c2dbe3805ec4f373421028240  $RUNNER_TEMP/wasm-bindgen.tar.gz" \
+            | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/wasm-bindgen"
+          tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" \
+            -C "$RUNNER_TEMP/wasm-bindgen" --strip-components=1
+          cargo build --locked --release -p runbox-wasm-smoke \
+            --target wasm32-unknown-unknown
+          "$RUNNER_TEMP/wasm-bindgen/wasm-bindgen" --target nodejs \
+            --out-dir "$RUNNER_TEMP/runbox-wasm-node" \
+            target/wasm32-unknown-unknown/release/runbox_wasm_smoke.wasm
+          node wasm-smoke/node_smoke.cjs \
+            "$RUNNER_TEMP/runbox-wasm-node/runbox_wasm_smoke.js"
+          node wasm-smoke/node_smoke.cjs \
+            "$RUNNER_TEMP/runbox-wasm-node/runbox_wasm_smoke.js" unavailable
+
+      - name: Compile fuzz targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for manifest in \
+            binary-inspector/fuzz/Cargo.toml \
+            script-signature-inspector/fuzz/Cargo.toml \
+            bash-emulator/fuzz/Cargo.toml \
+            cmd-emulator/fuzz/Cargo.toml \
+            powershell-emulator/fuzz/Cargo.toml \
+            windows-script-emulator/fuzz/Cargo.toml
+          do
+            cargo check --locked --manifest-path "$manifest" --bins
+          done
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.22.1 --locked
+
+      - name: Audit dependencies
+        run: cargo audit --file Cargo.lock

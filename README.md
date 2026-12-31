@@ -7,9 +7,11 @@ an explicit bounded public-HTTP(S) opt-in.
 
 ## Workspace
 
-Runbox-owned crates form the `runbox/` Cargo workspace; ClickFix crates remain
-in the root workspace and use Runbox through local path dependencies. Each
-workspace has its own lockfile.
+Runbox lives in the separate [`kryc/runbox`](https://github.com/kryc/runbox)
+repository and is linked here as the `runbox/` Git submodule. ClickFix uses
+Runbox through local path dependencies. Clone with `--recurse-submodules`, or
+run `git submodule update --init --recursive` after cloning. Each workspace
+has its own lockfile.
 
 | Package | Purpose |
 | --- | --- |

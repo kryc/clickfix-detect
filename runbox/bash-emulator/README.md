@@ -28,7 +28,7 @@ Supported language surfaces include:
   `ls`, `ls -a`/`-A`, `ls -l`, and file operands for `head`, `tail`, `grep`,
   `sort`, `uniq`, and `wc`.
 
-Run commands from the `runbox/` workspace root.
+Run commands from the Runbox workspace root.
 
 ```console
 cargo run -p bash-emulator -- -c 'name=world; echo "hello $name"'

@@ -40,7 +40,8 @@ Bash file operations and umask handling live in
 `bash-emulator/src/builtins/operations.rs`.
 Bash `cd`, `pushd`, and `popd` handling lives in
 `bash-emulator/src/builtins/navigation.rs`.
-The parent ClickFix workspace uses these crates through local path dependencies.
+The ClickFix detector links this repository as a submodule and consumes its
+crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 Bounded warnings, limit events, causal edges, and retained trace recording live
 in `emulator-core/src/recording.rs`.
