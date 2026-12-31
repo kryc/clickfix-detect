@@ -736,6 +736,25 @@ pub trait Host: AsDynHost {
         None
     }
 
+    /// Checks whether a file exists, using metadata before a fallible read.
+    ///
+    /// Hosts that do not expose file sizes fall back to reading the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns access, resource, or content-storage errors from the fallback read.
+    fn try_file_exists(
+        &mut self,
+        path: &str,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<bool, HostError> {
+        if self.virtual_file_size(path).is_some() {
+            return Ok(true);
+        }
+        Ok(self.try_read_file(path, engine, depth)?.is_some())
+    }
+
     /// Returns file attributes if the host supports them.
     fn file_attributes(&self, _path: &str) -> Option<VirtualFileAttributes> {
         None

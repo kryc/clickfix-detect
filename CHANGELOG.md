@@ -7,6 +7,8 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Add a metadata-first, fallible virtual-file existence check to `Host`.
+
 - Propagate PowerShell provider size fallback read errors.
 
 - Propagate PowerShell path-existence fallback read errors.

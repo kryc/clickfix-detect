@@ -4,19 +4,6 @@ use crate::syntax::{find_switch, named_or_positional};
 use crate::{PowerShellEmulator, PowerShellError, Value};
 use emulator_core::{Engine, Host, HostPlatform};
 
-fn virtual_file_exists(
-    host: &mut dyn Host,
-    path: &str,
-    depth: usize,
-) -> Result<bool, PowerShellError> {
-    if host.virtual_file_size(path).is_some() {
-        return Ok(true);
-    }
-    Ok(host
-        .try_read_file(path, Engine::PowerShell, depth)?
-        .is_some())
-}
-
 impl PowerShellEmulator {
     pub(super) fn execute_path_builtins(
         &mut self,
@@ -85,7 +72,8 @@ impl PowerShellEmulator {
                 let path = self.eval_expression(parser, path, host, depth)?.as_string();
                 let path = self.resolve_provider_path(&path).path;
                 let exists = host.can_search_path(&path)
-                    && (host.directory_exists(&path) || virtual_file_exists(host, &path, depth)?);
+                    && (host.directory_exists(&path)
+                        || host.try_file_exists(&path, Engine::PowerShell, depth)?);
                 Some(Value::Bool(exists))
             }
             "copy-item" | "copy" | "cp" | "move-item" | "move" | "mv" => {
@@ -154,7 +142,8 @@ impl PowerShellEmulator {
             format!("{parent}/{new_name}")
         };
         if host.can_search_path(&source)
-            && (host.is_symbolic_link(&source) || virtual_file_exists(host, &source, depth)?)
+            && (host.is_symbolic_link(&source)
+                || host.try_file_exists(&source, Engine::PowerShell, depth)?)
         {
             if host.same_directory_entry(&source, &destination) != Some(true)
                 && (host.directory_exists(&destination)

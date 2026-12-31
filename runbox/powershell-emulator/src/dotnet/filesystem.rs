@@ -1,4 +1,4 @@
-use super::{Engine, Host, PowerShellEmulator, PowerShellError, Value};
+use super::{Engine, Host, HostError, PowerShellEmulator, PowerShellError, Value};
 
 impl PowerShellEmulator {
     pub(super) fn eval_static_filesystem_call(
@@ -26,11 +26,26 @@ impl PowerShellEmulator {
             }
             ("io.file", "exists") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);
-                Value::Bool(
-                    host.check_path_search(&path).is_ok()
-                        && (host.virtual_file_size(&path).is_some()
-                            || host.read_file(&path, Engine::PowerShell, depth).is_some()),
-                )
+                let exists = match host.check_path_search(&path) {
+                    Ok(()) => match host.try_file_exists(&path, Engine::PowerShell, depth) {
+                        Ok(exists) => exists,
+                        Err(
+                            HostError::AccessDenied
+                            | HostError::NotFound
+                            | HostError::NotDirectory
+                            | HostError::IsDirectory,
+                        ) => false,
+                        Err(error) => return Err(error.into()),
+                    },
+                    Err(
+                        HostError::AccessDenied
+                        | HostError::NotFound
+                        | HostError::NotDirectory
+                        | HostError::IsDirectory,
+                    ) => false,
+                    Err(error) => return Err(error.into()),
+                };
+                Value::Bool(exists)
             }
             ("io.file", "appendalltext") => {
                 let path = args.first().map_or_else(String::new, Value::as_string);

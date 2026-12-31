@@ -3134,6 +3134,22 @@ fn dotnet_file_exists_uses_metadata_without_reading_content() {
 }
 
 #[test]
+fn dotnet_file_exists_propagates_fallback_resource_errors() {
+    let mut inner = VirtualHost::new(AnalysisLimits::default());
+    inner
+        .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
+        .unwrap();
+    let mut host = HostWithoutFileSize(inner);
+    let error = PowerShellEmulator::new()
+        .emulate(r"[IO.File]::Exists('C:\Temp\listed.txt')", &mut host, 0)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Host(emulator_core::HostError::MemoryLimit)
+    ));
+}
+
+#[test]
 fn dotnet_file_move_does_not_read_file_contents() {
     let mut host = VirtualHost::linux(AnalysisLimits {
         max_accounted_memory_bytes: Some(0),
