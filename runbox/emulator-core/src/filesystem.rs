@@ -1,7 +1,8 @@
+use super::inspections::WriteInspection;
 use super::{
     content, display_path_for, virtual_host, DeletedFile, DeletedSymbolicLink, Engine, EventKind,
     Host, HostError, HostPlatform, Observable, ObservableKind, OrphanedFile, TraceEvent,
-    VirtualFile, VirtualHost, WriteInspection,
+    VirtualFile, VirtualHost,
 };
 use std::collections::BTreeMap;
 

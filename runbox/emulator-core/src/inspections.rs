@@ -1,13 +1,70 @@
 use crate::{
     content, inspect_script_signature, memory, sha256_hex, virtual_host, BinaryIndicatorKind,
-    BinaryInspectionRecord, BinaryInspectionSource, Engine, EventKind, Host, InspectionStatus,
-    Observable, ObservableKind, RetentionLimit, ScriptSignatureInspection, ScriptSignatureLimits,
-    ScriptSignatureRecord, ScriptSignatureSource, TraceEvent, VirtualHost,
+    BinaryInspectionRecord, BinaryInspectionSource, Engine, EventKind, Host, HostError,
+    InspectionStatus, Observable, ObservableKind, RetentionLimit, ScriptSignatureInspection,
+    ScriptSignatureLimits, ScriptSignatureRecord, ScriptSignatureSource, TraceEvent, VirtualHost,
 };
 use binary_inspector::{inspect as inspect_binary, probe_format, BinaryInspectionLimits};
 use script_signature_inspector::extension_supported as script_extension_supported;
 
+pub(super) enum WriteInspection {
+    None,
+    Input,
+    Staged(Vec<u8>, memory::MemoryReservation),
+}
+
 impl VirtualHost {
+    pub(super) fn prepare_write_inspection(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        append: bool,
+        new_len: usize,
+        engine: Engine,
+        depth: usize,
+    ) -> Result<WriteInspection, HostError> {
+        let existing = append.then(|| self.file_at(path)).flatten();
+        let old_prefix = existing.map_or(&[][..], |file| file.prefix.as_slice());
+        let mut prefix = [0; 4];
+        let old_prefix_len = old_prefix.len().min(prefix.len());
+        prefix[..old_prefix_len].copy_from_slice(&old_prefix[..old_prefix_len]);
+        let added = bytes.len().min(prefix.len() - old_prefix_len);
+        prefix[old_prefix_len..old_prefix_len + added].copy_from_slice(&bytes[..added]);
+        let needs_inspection = probe_format(&prefix[..old_prefix_len + added]).is_some()
+            || path
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| script_extension_supported(extension));
+        let Some(file) = existing.filter(|file| needs_inspection && !file.content.is_empty())
+        else {
+            return Ok(if needs_inspection {
+                WriteInspection::Input
+            } else {
+                WriteInspection::None
+            });
+        };
+        let Ok(reservation) = self.memory_budget.reserve(new_len) else {
+            self.record_limit(engine, depth, "file write exceeds accounted memory limit");
+            return Err(HostError::MemoryLimit);
+        };
+        let mut staged =
+            match file
+                .content
+                .read_range_with_budget(0, usize::MAX, Some(&self.memory_budget))
+            {
+                Ok(staged) => staged,
+                Err(content::ContentStoreError::MemoryLimit) => {
+                    self.record_limit(engine, depth, "file write exceeds accounted memory limit");
+                    return Err(HostError::MemoryLimit);
+                }
+                Err(error) => return Err(error.into()),
+            };
+        staged
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| content::ContentStoreError::Allocation)?;
+        staged.extend_from_slice(bytes);
+        Ok(WriteInspection::Staged(staged, reservation))
+    }
+
     pub(super) fn reuse_binary_inspection(
         &mut self,
         sha256: &str,
