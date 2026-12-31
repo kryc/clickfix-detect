@@ -7,6 +7,7 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Move ClickFix unit tests into a dedicated test module.
 - Move detector analysis and report assembly into a focused module.
 - Move ClickFix prefiltering and input-kind inference into a focused module.
 - Move PowerShell Authenticode provider handling into a focused module.

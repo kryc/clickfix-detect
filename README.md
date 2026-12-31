@@ -776,9 +776,10 @@ Clipboard text with no known signals returns a lightweight prefilter-only
 Benign report with no SHA-256 or trace. Candidate inputs alone are hashed and
 passed into runbox. Input-kind inference and candidate prefiltering are kept
 separate from analysis orchestration; full reports are assembled from Runbox
-snapshots. Use thorough analysis when a caller requires emulation regardless of
-the hot-path decision. Default CLI inputs larger than 1 MiB are rejected before
-hashing.
+snapshots. Focused unit and integration tests exercise the detector API, CLI,
+and report behavior. Use thorough analysis when a caller requires emulation
+regardless of the hot-path decision. Default CLI inputs larger than 1 MiB are
+rejected before hashing.
 
 ## Current compatibility tier
 
