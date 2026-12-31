@@ -22,6 +22,8 @@ PowerShell provider path and location handling lives in
 RFC 3161 timestamp verification lives in
 `script-signature-inspector/src/verification/timestamp.rs`.
 Bash Base64 and GZip handling lives in `bash-emulator/src/builtins/compression.rs`.
+Bash copy, move, link, and chmod handling lives in
+`bash-emulator/src/builtins/operations.rs`.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 Virtual handle identities and leases live in `emulator-core/src/handle_identity.rs`.

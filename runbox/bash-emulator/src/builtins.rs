@@ -1,6 +1,7 @@
 mod compression;
 mod files;
 mod listing;
+mod operations;
 mod read;
 mod text;
 mod touch;
@@ -9,8 +10,9 @@ use crate::runtime::FlowControl;
 use crate::{BashEmulator, BashError, CommandOutput};
 use compression::{base64_command, gzip_command};
 use emulator_core::{CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, TraceEvent};
-use files::{cat, chmod, copy, hard_link, mkdir, move_file, readlink, rm, rmdir};
+use files::{cat, mkdir, readlink, rm, rmdir};
 use listing::ls;
+use operations::{chmod, copy, hard_link, move_file};
 use read::read;
 use text::{text_operands, text_tool, Stdin};
 use touch::touch;
