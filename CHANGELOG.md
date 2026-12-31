@@ -13,6 +13,7 @@ move the relevant entries into a dated section.
 - Move RFC 3161 timestamp verification into a focused signature-inspector module.
 - Move Bash Base64 and GZip handling into a focused builtin module.
 - Move Bash copy, move, link, and chmod handlers into a focused builtin module.
+- Move CMD process-launch and nested-command handlers into a focused module.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
