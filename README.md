@@ -233,7 +233,8 @@ Parenthesized pipelines return their captured output without leaking
 intermediate pipeline output.
 Cmd `FOR` loop body redirections are evaluated on each iteration.
 Cmd `dir` uses file-size metadata rather than reading contents when available;
-`dir /b` never needs file contents.
+`dir /b` never needs file contents. Its enumeration and rendering are isolated
+from the other file builtins.
 Golden reports for inert benign and suspicious fixtures guard detector output.
 ClickFix rule evaluation is organized by input, download, and behavior rule
 families with shared causal-evidence helpers.
