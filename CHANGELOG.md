@@ -8,6 +8,7 @@ move the relevant entries into a dated section.
 ## Unreleased
 
 - Move PowerShell Authenticode provider handling into a focused module.
+- Move PowerShell provider path and location handling into a focused module.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
