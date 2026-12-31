@@ -1,0 +1,97 @@
+{
+  "schema_version": "8",
+  "analysis_mode": "thorough",
+  "analysis_status": "emulated",
+  "host_platform": "windows",
+  "input": {
+    "kind": "raw_command",
+    "size": 95,
+    "sha256": "3e59d129501f8fcd86302b290a90746645e84c4bc029ebfb8ecc49cf41bb38a5"
+  },
+  "verdict": "benign",
+  "risk": {
+    "score": 0,
+    "level": "none"
+  },
+  "confidence": {
+    "score": 100,
+    "completeness": 1.0,
+    "unsupported_operations": 0,
+    "limits_reached": 0
+  },
+  "findings": [],
+  "trace": [
+    {
+      "sequence": 1,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "input",
+      "message": "received raw command input",
+      "data": {
+        "command": "powershell.exe -NoProfile -Command \"Write-Output 'Security verification complete: SAFE-1234'\"\n\n"
+      }
+    },
+    {
+      "sequence": 2,
+      "depth": 0,
+      "engine": "runbox",
+      "kind": "command",
+      "message": "dispatching virtual executable powershell.exe",
+      "data": {
+        "command_line": "powershell.exe -NoProfile -Command \"Write-Output 'Security verification complete: SAFE-1234'\"\n\n",
+        "origin": "analysis input"
+      }
+    },
+    {
+      "sequence": 3,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "parse",
+      "message": "parsed PowerShell input with span tokenizer",
+      "data": {
+        "bytes": "56",
+        "tokens": "3"
+      }
+    },
+    {
+      "sequence": 4,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "command",
+      "message": "emulated PowerShell command write-output",
+      "data": {
+        "statement": "Write-Output 'Security verification complete: SAFE-1234'"
+      }
+    },
+    {
+      "sequence": 5,
+      "depth": 0,
+      "engine": "power_shell",
+      "kind": "output",
+      "message": "captured PowerShell output",
+      "data": {
+        "value": "Security verification complete: SAFE-1234"
+      }
+    }
+  ],
+  "iocs": [],
+  "artifacts": [],
+  "virtual_files": [],
+  "virtual_directories": [],
+  "binary_inspections": [],
+  "script_signatures": [],
+  "causal_edges": [],
+  "network_urls": [],
+  "network_activity": [],
+  "safe_network_urls": [],
+  "warnings": [],
+  "steps_used": 5,
+  "prefilter": {
+    "decision": "candidate",
+    "input_bytes": 95,
+    "signals": [
+      "command_interpreter",
+      "executable_or_script"
+    ]
+  }
+}

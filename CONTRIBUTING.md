@@ -1,5 +1,9 @@
 # Contributing
 
+Runbox is a Git submodule. Clone this repository with
+`git clone --recurse-submodules`, or initialize it in an existing checkout
+with `git submodule update --init --recursive` before building.
+
 ## Development environment
 
 The workspace MSRV is Rust 1.85. Use Rust 1.85.1 with `rustfmt`, Clippy, and the

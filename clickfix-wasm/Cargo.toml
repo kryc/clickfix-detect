@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 clickfix-detect = { path = "../clickfix-detect" }
+emulator-core = { path = "../runbox/emulator-core" }
 serde.workspace = true
 serde-wasm-bindgen.workspace = true
 wasm-bindgen.workspace = true

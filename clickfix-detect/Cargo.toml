@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 aho-corasick.workspace = true
+binary-inspector = { path = "../runbox/binary-inspector" }
 emulator-core = { path = "../runbox/emulator-core" }
 runbox-emulator = { path = "../runbox/runbox-emulator" }
 serde.workspace = true

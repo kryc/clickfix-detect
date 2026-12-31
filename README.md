@@ -7,9 +7,11 @@ an explicit bounded public-HTTP(S) opt-in.
 
 ## Workspace
 
-Runbox-owned crates form the `runbox/` Cargo workspace; ClickFix crates remain
-in the root workspace and use Runbox through local path dependencies. Each
-workspace has its own lockfile.
+Runbox lives in the separate [`kryc/runbox`](https://github.com/kryc/runbox)
+repository and is linked here as the `runbox/` Git submodule. ClickFix uses
+Runbox through local path dependencies. Clone with `--recurse-submodules`, or
+run `git submodule update --init --recursive` after cloning. Each workspace
+has its own lockfile.
 
 | Package | Purpose |
 | --- | --- |
@@ -27,9 +29,224 @@ workspace has its own lockfile.
 
 The Windows Script emulator parses JScript hexadecimal literals and reports
 unexpected trailing expression tokens as syntax errors.
+Virtual filesystem access rejects file-valued parent components, including
+components traversed before `..`; Bash reports these as ordinary path errors.
+Creating a virtual file updates its parent directory's modification time;
+deleting one does too, while rewriting an existing file does not.
+Registering a new virtual executable follows the same creation rule.
+Executable registrations rejected by resource limits leave parent directories
+and their timestamps unchanged.
+Executable registration checks parent search access and, when creating a
+file, parent write access.
+Moving a virtual file updates both source and destination parent modification
+times, except for same-path moves.
+Creating virtual directories also updates their parent modification times,
+including parents created implicitly; removing a directory updates its parent.
+Bash `ls` updates access time for successfully read directories without
+changing timestamps for denied reads or file-only operands.
+Bash file tests and listings use available file metadata without reading file
+contents or changing file access times.
+Modeled external POSIX `ls` and `find` also record successful directory reads.
+Bash glob expansion likewise records successfully read directories.
+Bash `touch -a` and `touch -m` update only the selected timestamp.
+Bash `touch -c` avoids creating missing files, and `--` ends option parsing.
+Bash `touch -r` copies selected access and modification times from a virtual
+reference file or directory; an empty reference is rejected.
+Bash `touch` updates existing file timestamps without modifying file contents.
+Bash `touch -r` distinguishes invalid parent components from denied traversal.
+Bash `touch` reports invalid target parents even with `-c`.
+Bash `ls` also distinguishes invalid parents from denied traversal.
+The modeled external POSIX `ls` and `find` report the same distinction.
+Virtual timestamp setters report invalid parent components without changing
+the normalized target; virtual mode setters do the same.
+Virtual attribute setters also reject file-valued parent components.
+Bash and external POSIX `chmod` report invalid parent components and continue
+processing other targets.
+Runbox process and network data types remain available from the `emulator-core`
+crate root.
+Runbox's built-in platform defaults remain available through `VirtualHost`.
+Its snapshot and retained-evidence accessors remain on `VirtualHost`.
+Binary and script inspection methods also remain on `VirtualHost`.
+Process registration and lifecycle methods remain on `VirtualHost`.
+Virtual-file handle methods also remain on `VirtualHost`.
+Network request recording remains part of `VirtualHost`.
+PowerShell conversion builtins retain their existing behavior.
+PowerShell provider filesystem copy and move handling is isolated in its own
+module.
+PowerShell byte-array casts preserve individual numeric byte values.
+PowerShell memory-stream aliases and binary readers and writers share stream
+contents and position. The Rust `Value::Stream` variant has shared identity;
+serialization produces a map snapshot and deserialization does not restore
+that identity. Assignments containing shared streams are rejected to prevent
+reference cycles. PowerShell FileStream aliases also share contents and position.
+For accessible existing files, FileStream uses stable virtual handles for
+BinaryReader and `ReadByte` reads, writes and resizing, including after moves
+or deletion. Static and `New-Object` FileStream constructors share this behavior.
+StreamReader `ReadToEnd` reads from and advances a shared underlying stream.
+MemoryStream also supports `ReadByte`, returning -1 at end of stream.
+Stream position assignments reject negative and nonnumeric values without
+changing the shared position.
+The static and `New-Object` FileStream constructors model `CreateNew`, `Create`,
+`Open`, `OpenOrCreate`, `Truncate` and `Append` file modes. Append streams are
+write-only and cannot seek or truncate before their original end. FileStream
+also enforces `Read`, `Write` and `ReadWrite` access modes and rejects invalid
+explicit file modes.
+Hosts without handle support and inaccessible or missing files retain path-based fallback.
+The modeled `Data` property is a snapshot. Readable handle-backed streams
+refresh it on writes and resizing; write-only streams update the cached snapshot
+without rereading the file, and unreadable files expose no content snapshot.
+Nested single-command cmd groups containing batch calls resume without growing
+the native call stack. Groups with simple command preludes followed by a
+batch call also use bounded-stack continuations, including conditional calls and
+commands following the call within the group.
+Pipeline-specific cmd batch continuation handling is isolated from other
+batch continuation logic.
+Runbox cooperative scheduler and child I/O integration tests live in dedicated
+test modules.
+Literal batch calls in supported pipelines also use bounded-stack continuations,
+including calls that receive input from earlier stages or follow simple commands.
+Supported pipelines can also resume after a preceding literal batch call and
+respect conditional chain operators, including calls after a skipped pipeline.
+Ungrouped preceding batch calls with safe positional or environment expansions
+also use bounded-stack continuations; complex expansions retain the fallback.
+Supported pipelines can contain multiple literal batch calls.
+Single-command grouped batch calls before supported pipelines also resume
+without growing the native call stack, as do groups with echo preludes and
+supported commands after the call. Groups consisting of a call and optional
+`echo` commands also support safe positional and environment expansions in the
+call and `echo` arguments. These are expanded before the group executes; other
+expanded group shapes fall back. Empty positional and unset environment values
+are supported by these safe continuation paths, as are values containing
+ASCII letters, digits, underscores, hyphens, and periods.
+Cmd `exit` and `exit /b` preserve the current status when no code is supplied.
+Cooperative Bash `wait -n` selects the first completed unwaited child when
+completion order is available.
+Top-level cooperative `wait` supports file and stream output redirections.
+Redirected input remains open while `wait` is suspended, without being read.
+On the built-in virtual host, opening that input does not emit a file-read event.
+Cooperative wait handling is organized in the Bash emulator's
+`execution_wait` module.
+Bash stream and file redirection handling is organized in its `redirections` module.
+Bash simple-command execution is organized in its `simple` module.
+Function invocation retains its positional and flow-state restoration behavior.
+Bash compound-command dispatch delegates loop forms, case and redirection to
+focused handlers in the `compound` module.
+Windows Script member operations are organized separately from runtime control
+flow.
+Bash `touch -t` accepts POSIX numeric timestamps in UTC.
+Bash `touch` treats an empty target as a missing path, not the current directory.
+Linux and macOS virtual paths preserve spaces, quotes and literal backslashes.
+Modeled POSIX `tar` resolves archive paths against the process working
+directory and preserves literal backslashes during creation and extraction.
+Windows archive extraction rejects `..` path components without rejecting
+ordinary names ending in dots.
+Bash `ls` rejects an explicitly empty operand instead of listing the current directory.
+Bash `rm` never interprets an empty operand as the current directory.
+Bash `rm` recognizes force and recursive flags only in the option portion.
+Bash `rm` refuses directories without the recursive option, including with `-f`.
+Bash `rm` reports operand errors while continuing with later operands.
+Fallible virtual-file and directory deletion report file-valued parent components.
+Directory-access checks also distinguish file-valued parents from denied access.
+Direct virtual-file handle opens likewise report file-valued parent components.
+Bash `mkdir` and `rmdir` reject empty directory operands.
+Bash `chmod` rejects empty operands without changing the current directory.
+Bash `cp` and `mv` accept virtual directories as destinations for files and
+reject empty path operands.
+Runbox file and directory snapshots include modeled attributes and POSIX mode
+bits; ClickFix's existing report schema remains unchanged.
+PowerShell direct file access resolves POSIX paths against the virtual host's
+working directory without rewriting case or literal backslashes.
+PowerShell directory enumeration preserves POSIX names and respects virtual
+directory access permissions.
+Recursive PowerShell copies and moves preserve POSIX subtree boundaries and
+virtual directory modes.
+Recursive PowerShell removal also distinguishes POSIX backslashes in filenames
+from directory separators.
+PowerShell direct POSIX access checks traversal permissions before resolving
+parent components.
+Recursive PowerShell transfers check destination traversal before normalization.
+Recursive PowerShell removal also checks the original path before deleting descendants.
+PowerShell renames preserve POSIX parent paths and literal backslashes in names.
+PowerShell path joining and splitting use the virtual host's separators.
+Modeled `.NET Path.Combine` and `GetFileName` also follow the virtual platform,
+including rooted path replacement and POSIX literal backslashes.
+Modeled `.NET Path.GetTempPath` uses the virtual environment and platform.
+PowerShell `.NET Directory.Exists` checks virtual directory metadata, including empty directories.
+PowerShell `.NET File.Exists` uses virtual metadata when the host provides it,
+without reading file content.
+PowerShell `.NET File.Move` delegates directly to the virtual host and reports
+missing sources. Modeled `.NET File.Copy` and `File.Move` reject existing
+destinations unless their overwrite argument is true.
+Modeled `.NET File.Delete` produces no output and reports deletion failures.
+PowerShell `.NET Directory.CreateDirectory` creates virtual directories and reports errors.
+PowerShell `.NET Directory.GetFiles` supports filename `*`/`?` patterns and
+top-directory or recursive searches, with directory access checks. Patterns
+containing path separators are not modeled.
+PowerShell ZIP extraction preserves POSIX directory and filename separators.
+PowerShell ZIP creation also preserves literal backslashes in POSIX filenames.
+Path normalization helpers remain available from the `emulator-core` crate root.
+Changed timestamps on baseline directories are included in Runbox snapshots.
+PowerShell casts bind before binary comparisons, including `-is` and `-isnot`.
+PowerShell distinguishes `int`/`int32` from explicitly cast `long`/`int64`
+values during type checks and modeled integer operations.
+PowerShell append operations use file-size metadata when read access is denied,
+avoiding a byte-order mark in the middle of a write-only file.
+`Get-Content`, `Import-Csv`, `Format-Hex`, and file-based `Select-String`
+distinguish missing files from access denial and support `-ErrorAction` for
+those failures and file-valued parent components.
+`Set-Content`, `Add-Content`, and `Out-File` also report file-valued parent
+components as command errors and respect `-ErrorAction`.
+PowerShell `Test-Path` checks file and directory metadata without requiring
+file-read permission, while respecting parent-directory search permissions.
+`Get-Item` and `Get-ChildItem` use file-size metadata rather than reading
+virtual file contents when the host provides it.
+`Get-ChildItem` checks read access to its requested directory and honors
+`-ErrorAction` on denial; recursive listings skip inaccessible subtrees.
+PowerShell `Move-Item` and `Rename-Item` can move unreadable files when directory
+permissions allow.
+Direct `Move-Item` operations report file-valued destination parents and
+respect `-ErrorAction`.
+PowerShell `Copy-Item` reports unreadable sources and unwritable destinations,
+including during recursive copies, and respects `-ErrorAction`. It also reports
+file-valued parent components in direct source and destination paths.
+Recursive `Copy-Item` and `Move-Item` also report file-valued destination
+parents before moving or copying directory contents.
+Recursive copies and moves skip unreadable source directories and retain
+source trees when a subtree could not be traversed.
+Recursive copies apply preserved directory permissions after copying contents,
+so nonwritable source directory modes do not block the copy itself.
+Failed `New-Item` directory creation does not leave a phantom provider entry.
+`New-Item` reports file-valued parent components and respects `-ErrorAction`.
+Missing `Copy-Item` and `Move-Item` sources also report an error.
+`Get-Random -Count` is bounded by the configured iteration limit and records
+limit exhaustion even when tracing is disabled.
+PowerShell pipeline collection builtins are organized separately from the
+remaining extended commands. Session, alias and variable commands also have a
+separate dispatcher, as do archive commands.
+Standalone batch `CALL :label` lines use iterative continuations, including
+ordinary expansion and supported double-expanded labels. Label calls in
+non-pipeline command chains can also use continuations, including successive
+label calls after skipped or unsuccessful calls. A single unexpanded label call
+in a group can also use a continuation. More complex groups, pipelines, and
+other repeated-expansion forms still use recursive execution. Batch `FOR /L`
+generates values as needed and stops at integer overflow.
+Skipped conditional call pipelines are processed without growing the native stack.
+Parenthesized pipelines return their captured output without leaking
+intermediate pipeline output.
+Cmd `FOR` loop body redirections are evaluated on each iteration.
+Cmd `dir` uses file-size metadata rather than reading contents when available;
+`dir /b` never needs file contents. Its enumeration and rendering are isolated
+from the other file builtins.
+Golden reports for inert benign and suspicious fixtures guard detector output.
+ClickFix input, download/execution, behavior, and PowerShell signature rules
+live in focused modules and share a separate causal-evidence module.
 Windows Script text-file streams keep per-stream read/write positions and
 retain file identity across moves and deletion when the host supports handles.
 Writes through an unlinked stream remain available as evidence.
+Host write handles also support resizing after moves or deletion, retaining
+unlinked changes as evidence without changing the handle position.
+Read-write leases use one handle and a shared position for reads and writes,
+and require both read and write access when opened.
 Oversized positioned writes are rejected and recorded as resource limits.
 The `AtEndOfStream` property reflects the current virtual file size.
 Like stream reads and closes, it rejects a handle used with an unrelated host.
@@ -45,6 +262,59 @@ entire virtual file.
 Dependencies flow from `clickfix-detect` to `runbox-emulator`, which dispatches
 to `powershell-emulator`, `cmd-emulator`, `bash-emulator`, and
 `windows-script-emulator`.
+Virtual-host regression tests live in `runbox/emulator-core/src/tests.rs`.
+Runbox profile and limit definitions are grouped in
+`runbox/emulator-core/src/profile.rs` and re-exported by `emulator-core`.
+The shared `Host` contract is in `runbox/emulator-core/src/host.rs`.
+Shared trace and observable models are in `runbox/emulator-core/src/events.rs`.
+Bash file utility implementations are grouped in
+`runbox/bash-emulator/src/builtins/files.rs`.
+Bash text utility implementations are in `runbox/bash-emulator/src/builtins/text.rs`.
+Cmd batch continuations are in `runbox/cmd-emulator/src/continuations.rs`.
+The `VirtualHost` host-trait implementation lives in
+`runbox/emulator-core/src/virtual_host.rs`.
+Virtual-file and directory metadata operations are in
+`runbox/emulator-core/src/file_metadata.rs`.
+Virtual-file moves avoid decompressing source contents unless the destination
+requires inspection; displaced open files still retain their contents.
+PowerShell output-command dispatch lives in
+`runbox/powershell-emulator/src/builtins/output.rs`.
+PowerShell control-flow handlers live in
+`runbox/powershell-emulator/src/engine_control/flow.rs`.
+PowerShell path-command dispatch lives in
+`runbox/powershell-emulator/src/builtins/paths.rs`.
+PowerShell .NET text and encoding dispatch lives in
+`runbox/powershell-emulator/src/dotnet/text.rs`.
+PowerShell .NET filesystem dispatch lives in
+`runbox/powershell-emulator/src/dotnet/filesystem.rs`.
+PowerShell .NET environment dispatch lives in
+`runbox/powershell-emulator/src/dotnet/environment.rs`.
+PowerShell .NET stream dispatch lives in
+`runbox/powershell-emulator/src/dotnet/streams.rs`.
+PowerShell .NET compression dispatch lives in
+`runbox/powershell-emulator/src/dotnet/compression.rs`.
+PowerShell ZIP extraction bounds staged expanded bytes and entries by the
+configured virtual-file limits and rejects over-limit archives without partial writes.
+PowerShell stream writes and length increases beyond the artifact-byte limit
+fail without changing content; shrinking existing streams remains supported.
+Failed virtual-file writes also leave the associated PowerShell stream unchanged.
+PowerShell file-stream length changes update the underlying virtual file.
+PowerShell stream writes honor the current position and zero-fill gaps.
+File-stream construction propagates source-read resource-limit errors.
+PowerShell stream operations preserve initial bytes across `New-Object` and
+static constructor forms.
+Invalid stream write ranges fail without changing content or position.
+PowerShell stream seeks support beginning, current and end origins.
+Shortening a PowerShell stream moves a past-end position to the new end.
+Invalid PowerShell stream lengths fail without changing virtual-file content.
+PowerShell `BinaryReader.ReadBytes` advances its modeled stream cursor; the
+reader's stream object does not yet share identity with the original variable.
+Invalid read counts fail without advancing the modeled cursor.
+PowerShell gzip and zlib decompression also respects the artifact-byte limit,
+including automatic decoding and modeled compression streams.
+Signature verification is isolated from script decoding and block parsing in
+`runbox/script-signature-inspector/src/verification.rs`, with RFC 3161
+timestamp verification separated from the main CMS processing routine.
 Cross-emulator Windows primitives live under `emulator_core::windows`. Every
 package uses the contracts in `emulator-core`; external commands return typed
 synchronous results when runbox has a model and remain deferred intents
@@ -61,9 +331,34 @@ is trusted embedder code, not sandboxed by Runbox.
 newlines; text-oriented models can use `stdin_lines()` for a lossy line view.
 Bash forwards inherited and redirected stdin to external processes.
 Associated shell scripts also inherit their caller's stdin bytes.
+Missing Bash script files and missing `-c` arguments produce diagnostics and
+nonzero exit statuses for both synchronous and scheduled launches.
+PowerShell launch errors likewise return diagnostics and nonzero status,
+including missing or unreadable files and invalid or missing command arguments.
+PowerShell `exit` values propagate to Runbox child process results.
+Exit values are not written to the PowerShell success stream.
+PowerShell `Write-Host -NoNewline` preserves the missing newline in child
+stdout; `PowerShellEmulator::stdout_bytes` exposes the modeled bytes while
+`drain_stdout` retains its output-item interface. Explicit Boolean switch
+values are respected.
+On POSIX platforms, explicit process paths also require searchable parent
+directories, even when the target file does not exist.
 `BashEmulator::start_execution` supports resumable submissions that yield
 between top-level pipelines. Callers must preserve one host execution scope
-across all steps. Compound commands and pipeline stages remain synchronous.
+across all steps. With cooperative background enabled, standalone brace and
+subshell groups, loops and `if`/`case` statements without output redirection,
+and literal function calls without output redirection also yield between their
+pipelines, including when negated. Multi-stage pipelines yield between stages
+and within supported compound stages; stages run sequentially with buffered
+output and do not yet have separate process records. Functions named like
+declaration builtins retain declaration-style assignment argument expansion,
+and calls can include assignment prefixes and input redirection.
+Output-redirected groups containing only literal, unshadowed `:`, `true`,
+`false`, `cat`, `cd`, `echo`, `export`, `printf`, `pwd`, and `read` commands
+write incrementally in direct and cooperative execution, emitting file-write events for their individual
+writes. They also yield between commands when cooperative execution is enabled.
+Subshell groups do not yet receive separate process records. Simple commands
+and other output-redirected compound commands remain synchronous.
 The virtual host can suspend and resume process records while preserving the
 active process context for child launches.
 Its outer execution scopes can also be suspended and resumed without resetting
@@ -77,28 +372,184 @@ process-control and file utilities leave it unread, as does POSIX Base64 when
 it reads a file operand or reports a missing file.
 Modeled crontab likewise leaves stdin unread when it reads a file or reports a
 missing file.
+POSIX Base64 and crontab distinguish unreadable files from missing files.
+Linux external `ls` checks directory access and reports explicit file operands.
+Listing the root directory does not include an empty entry for the root itself.
+Linux external `find` reports inaccessible directories without traversing them.
+Direct virtual-host path access checks search permission on directories
+encountered before `..`, even when normalization removes those components.
+Bash file utilities, predicates, `cd`, `source`, and redirections preserve those
+components for access checks.
+Bash glob expansion likewise checks search access before normalizing `..`.
+Unreadable directories do not produce Bash glob matches.
+Runbox preserves parent components when checking relative POSIX launches.
+POSIX utility file access also checks parent components before normalization.
+Bash `touch` reports denied operands and continues with subsequent operands.
+Bash `cp` reports denied destinations as command failures.
+Bash `tee` reports denied destinations while preserving stdout and other writes.
+External POSIX `chmod` reports denied operands without consuming stdin.
+Bash `uniq` reports a denied output file as a command failure.
 `ProcessResult::stdout` and `stderr` are byte streams, with lossy
 `stdout_lines()` and `stderr_lines()` helpers for text consumers.
 `BashResult` exposes `stdout_bytes` and `stderr_bytes` when available.
-Text-oriented process models reconstruct their output bytes from lines;
-Bash and POSIX Base64 preserve exact modeled binary output.
+`CmdResult` exposes byte streams alongside its lossy line views. Cmd built-in
+output uses CRLF, while child and `type` output retain their original bytes
+through pipelines and redirections. The standalone cmd CLI writes these bytes
+unchanged. Cmd, like Bash, does not preserve interleaving between independently
+collected stdout and stderr.
+Cmd `type`, `copy`, and `FOR /F` file reads propagate resource-limit errors
+instead of reporting their sources as missing.
+Cmd `IF EXIST` uses available file metadata rather than reading file contents,
+while checking parent-directory search access.
+Many text-oriented process models reconstruct their output bytes from lines;
+Bash and POSIX Base64 preserve exact modeled binary output. PowerShell's
+modeled text output uses UTF-8 and LF for output items with a newline.
 The Bash and POSIX Base64 models produce no output for empty input. Within
 Bash, stderr redirections retain binary bytes and final-newline fidelity.
 Output descriptor duplication follows redirection order; the model does not
 preserve interleaving between independently collected stdout and stderr.
 Synchronous child dispatch propagates exhausted analysis budgets to the
-caller instead of treating them as an ordinary child exit failure.
+caller, including accounted-memory exhaustion, instead of treating them as an
+ordinary child exit failure.
 Bash, cmd, and PowerShell child commands and scripts start in the caller's
 virtual directory; standalone embedders can set it with their
 `set_current_directory` methods.
 PowerShell propagates its current location through command, process, and
 modeled COM launch paths.
+PowerShell `-Command -` and `-File -` read command text from inherited stdin;
+`[Console]::ReadLine()` consumes inherited input line by line. Direct modeled
+native child commands also share that inherited cursor; pipeline objects are
+rendered as UTF-8 lines for native children without consuming inherited stdin.
+PowerShell console, pipeline and inherited native stdin staging participate in
+the optional soft memory budget.
+PowerShell StreamReader `ReadToEnd` accounts its read buffer and any additional
+lossy UTF-8 conversion buffer during staging; a failed conversion allocation
+restores the stream position. File-backed reads may also
+reserve host read buffers concurrently. Byte-backed shared-stream reads avoid
+full snapshots, but other stream snapshots remain unaccounted.
+PowerShell static `File.ReadAllText` and `File.ReadAllBytes` propagate resource
+errors from virtual-file reads.
+PowerShell ADODB streams also propagate read resource errors, while COM
+`FileExists` uses available file metadata without reading contents.
+Bash file tests and listings propagate read resource errors when a custom host
+does not provide file-size metadata.
+PowerShell script invocation and `switch -File` also propagate virtual-file
+read resource errors.
+Invoked virtual scripts and `Invoke-Expression` emit their output once,
+including when nested. Output produced while evaluating an invocation target
+or argument does not suppress the invoked command's own result; assignments
+inside invoked scripts do not create pipeline output.
+PowerShell scripts read from stdin also count their decoded text against it.
+PowerShell `-File` script text shares the budget with inherited stdin.
+PowerShell `-Command` text is also accounted alongside inherited stdin.
+The same applies when command arguments omit `-Command`.
+PowerShell encoded-command decoding accounts both its byte buffer and decoded text.
+Runbox also accounts cmd console, associated batch and native child input staging.
+Cmd command text shares that budget with inherited stdin.
+Cmd pipeline and redirected-input buffers remain accounted while in use,
+including alongside staged child input.
+Inherited Bash input staged for a cooperative process remains accounted while
+the process is suspended. Bash scripts decoded from stdin are also accounted,
+including replacement characters for invalid UTF-8.
+Bash file-redirection input buffers retain their shared memory reservation
+while in use, including across suspension; concurrent chunk staging is counted.
+Bash here-string and here-document result buffers are also accounted while in
+use. Here-document body staging is fallibly allocated and accounted alongside
+the expanded result; expansion and parsing allocations are not comprehensively
+accounted.
+Bash pipeline input buffers share the budget with live redirected input and
+other accounted allocations; producer output construction is not fully covered.
+Bash pipeline execution and command-output aggregation are organized in
+separate modules. Synchronous pipelines restore inherited causal context even
+when execution fails.
+Nested Bash `command` and `builtin` wrappers dispatch without growing the
+native stack.
+Bash `read` and its field-splitting helpers are organized separately from
+other builtins.
+Runbox file, directory and artifact report models are organized separately
+while retaining their crate-root exports.
+Output process substitution propagates virtual-file read resource errors.
+Modeled `xcopy` and `robocopy` also propagate source read resource errors.
+Virtual-file Bash script text shares that budget with inherited stdin.
+Bash `-c` command text is also accounted for the lifetime of the process.
+Associated Bash, PowerShell, batch, JScript and VBScript text is also accounted.
+WScript and MSHTA propagate virtual-file resource errors instead of treating
+them as missing files.
+Decoded WScript and MSHTA virtual-file text shares the budget with child processes.
+MSHTA launch target text is also accounted while it runs.
+Decoded remote MSHTA documents are likewise accounted during execution.
+With default field splitting, Bash `read` preserves carriage returns and
+non-ASCII whitespace in input values.
+Bash `read` uses the configured `IFS` and preserves the final variable's remainder.
+Without variable names, `read` stores the unsplit line in `REPLY`.
+At EOF, `read` clears its destination variables and returns a failure status.
+By default, `read` interprets backslash escapes and line continuations; `-r`
+preserves backslashes.
+Batch label calls with simple positional or environment expansions in pipelines
+use bounded-stack continuations when preceding commands are literal `echo` stages.
+Modeled native text utilities can also be used as pipeline stages, including
+argumentless invocations.
+PowerShell output commands enumerate incoming pipeline values without inventing
+output for an empty pipeline.
+Other PowerShell stdin uses are not yet modeled. Cmd and batch scripts pass inherited stdin
+to external children and track reported consumption, but cmd's internal pipe
+model remains line-oriented. Cmd pipeline readers share a cursor, and input
+redirection reads virtual files without consuming inherited stdin.
+Failed associated-script launches and modeled Windows Script associations also
+leave inherited stdin unread, as do modeled WScript, CScript and MSHTA launches;
+those models do not yet support inherited stdin.
+Modeled Windows `find`, `findstr`, `more` and `sort` report the stdin they
+consume; file operands and a `find` invocation without a pattern leave it unread.
+On POSIX virtual hosts these utilities also accept absolute virtual-file operands.
+Unreadable or missing file operands produce a nonzero result and diagnostic.
+Unredirected native-child stderr retains its bytes and newline boundaries
+through PowerShell process results; PowerShell redirection remains line-oriented.
 `RunboxProfile::windows()`, `macos()`, and `linux()` provide platform presets;
 `Runbox::from_profile` accepts a profile with runtime limit overrides. Profiles
 are serializable and accept partial `limits` overrides when deserialized.
+Profiles also accept an `environment` map of string values or `null` to remove
+a preset variable. Windows environment names match case-insensitively;
+Linux and macOS names are case-sensitive. Overrides are applied in sorted
+key order.
 `limits.max_input_bytes` bounds Runbox and interpreter input in bytes, defaults
 to 1 MiB, and can be raised or lowered per instance. Oversized child input
 records a resource limit and stops analysis.
+Optional `limits.max_accounted_memory_bytes` limits explicitly reserved logical
+bytes across a Runbox host. PowerShell ZIP staging, modeled archive-utility
+ZIP/TAR/CAB staging, PowerShell gzip/zlib expansion, Bash gzip expansion,
+positioned virtual-file write staging, inspectable append staging, move
+comparison and inspection, displaced- and deleted-file staging, virtual-file
+inspection, read buffers and decompressed chunks use this budget, including
+unlinked files and live-file range reads. Fallible recursive deletion reports a
+memory limit when staging a child fails; earlier deletions remain in evidence.
+Bash gzip and PowerShell gzip/zlib account for compressed input alongside
+decompressed output during expansion. Bash gzip propagates memory exhaustion
+and stops subsequent commands; exceeding its artifact-byte limit remains a
+command failure.
+PowerShell ZIP extraction also accounts for its source archive while extracted
+files are staged and written.
+PowerShell ZIP creation uses a fallible, budgeted writer and accounts for its
+source alongside the resulting archive.
+Runbox ZIP, TAR and synthetic CAB extraction do the same.
+Runbox cabinet creation reserves its source and encoded output together and
+uses fallible staging before writing the destination.
+Runbox TAR creation also uses fallible, budgeted staging for the archive and
+each source file.
+PowerShell archive commands propagate resource errors from source-file reads.
+This includes `Shell.Application` archive extraction.
+Runbox archive extraction and cabinet creation likewise propagate source-read
+resource errors instead of reporting those files as missing. TAR creation
+also stops on such errors without writing a partial archive.
+Host-trait handle reads report a host memory-limit error. The read-only range
+accessor returns a memory-limit error without recording an event. With a
+configured memory limit, unlinked-file handle reads and positioned writes bypass
+the evidence decompression cache. Archive staging is also bounded by
+virtual-file byte and count limits before extraction.
+Gzip/zlib and virtual-file read reservations end when the operation returns, so
+returned values and other allocations are not covered; this is not a total
+memory or WASM memory limit. Custom hosts must provide a shared
+`Host::memory_budget` to participate.
+
 `limits.max_steps` is a cumulative session budget; optional
 `limits.max_execution_steps` limits each top-level submission separately,
 including nested interpreters and child processes. It defaults to `None`, and
@@ -113,8 +564,13 @@ PowerShell retains its separate regex-based wildcard rules and reuses compiled
 patterns within provider and property filters.
 `emulator_core::content` provides chunk-addressed compressed storage with
 bounded decompression caching and incremental content building.
+Live-file range reads decompress only the unfinished blocks intersecting the
+requested range rather than materializing the entire unfinished chunk.
 `VirtualHost` stores captured artefacts in this compressed store and exposes
 their complete bytes through `artifact_content` and `artifact_content_range`.
+Executable path lookup uses file metadata, and binary inspection probes the
+stored prefix before decompressing a virtual file.
+Virtual file and directory prefix listings seek directly to the matching range.
 Deleted virtual files also remain available through `deleted_files`,
 `deleted_file_content`, and `deleted_file_content_range`, while freeing their
 virtual-disk capacity. Artefacts and deleted files share the runtime-configurable
@@ -153,16 +609,42 @@ unresolved leading `..` components are preserved during normalization.
 `virtual_directory_display_path` expose preserved path spelling; lookup and
 existing report paths retain their platform-specific normalization.
 `VirtualHost::virtual_file_id` exposes a host-local identity that survives
-moves and changes when a file is removed and recreated.
+moves and changes when a file is removed and recreated. Use
+`VirtualHost::create_hard_link` or `Host::create_hard_link` to add another
+path for the same file on Windows, Linux, and macOS. Hard links share content,
+metadata, and identity; linked paths to an already-retained file do not consume
+additional file or byte quota. Linking a baseline file promotes its shared
+identity once under the normal retained-file quotas so its paths appear in
+snapshots. `AnalysisLimits::max_virtual_hard_links` bounds the total number of
+additional link paths beyond each file's first path (default 4,096), independent
+of content and volume accounting. Unlinking or replacing a link frees a slot.
+Unlinking one path leaves the other links and open handles attached to the same
+file, while removing its final path preserves open-handle behavior.
+Bash `ln` supports hard-link operands, including multiple sources targeting a
+directory and `--`; options such as `-s` and `-f` are not modeled.
+Cmd `mklink /H` creates hard links; symbolic-link and junction modes are not
+modeled.
 `VirtualHost` can query and set Windows-style read-only, hidden, system, and
 archive attributes on files and directories; file attributes follow identity
 across moves and are retained in deleted and displaced file metadata.
+Runbox records file creation, modification, and access times in milliseconds,
+using the configured virtual clock. They follow file identity across moves and
+are retained in Runbox file snapshots and deleted/displaced metadata. ClickFix's
+existing report format does not yet include these timestamps.
+Runbox also stores directory timestamps and initializes them on creation;
+directory reads and entry changes do not yet update them automatically.
+File writes, executable registration, and moves reject directory destinations;
+directory creation rejects an existing file at the same path.
 PowerShell recursive directory copies and moves retain directory attributes and
 empty directories; PowerShell file copies retain file attributes. Directory
 traversal is bounded by the loop-iteration limit and stops before copying if
 that bound is exceeded. When a recursive file move hits its traversal limit, the
-report is partial and source directories remain available. These flags are
-metadata only: they do not yet restrict operations or update automatically.
+report is partial and source directories remain available. On Windows,
+read-only files reject new writes, write handles, and replacement by a move;
+handles opened before the attribute was set retain write access.
+Deletion requires an explicit force option, including `del /f`,
+`Remove-Item -Force`, and `FileSystemObject.DeleteFile`'s force argument.
+Other attribute restrictions and automatic attribute updates are not yet modeled.
 Attribute-change trace events include the resulting flag values.
 `VirtualHost::event_log()` exposes a bounded ring of immutable event
 observations: read pages with an `EventCursor`, inspect `missed` for overwritten
@@ -180,8 +662,50 @@ predefined executables); execute bits control the modeled executable status.
 Other permission bits are not yet enforced. Modes follow file moves and are
 retained in deleted and displaced file evidence.
 Directories carry independent POSIX mode metadata, defaulting to `0755`; it is
-not yet enforced. PowerShell copies preserve file modes and recursive directory
-copies and moves preserve directory modes.
+not yet enforced. For files on POSIX profiles, new reads and writes require the
+corresponding owner bit; existing handles remain valid after a mode change.
+The model currently treats the virtual user as the owner. The legacy `read_file`
+API reports denied reads as absent; `try_read_file` and handle opens return
+access denied. Bash `cat` reports permission errors separately from missing
+files. PowerShell copies preserve file modes and recursive directory copies and
+moves preserve directory modes.
+Bash `touch` creates missing files without replacing the contents of existing
+files, even when their contents are not readable. It updates file access and
+modification times using the virtual clock, and updates existing directories
+without creating files at their paths.
+Missing or unreadable Bash input redirections fail without executing the command.
+Bash opens output redirects before running the command, and preserves opened
+virtual write handles across permission changes.
+Input and output redirects are opened in their specified order.
+Redirect errors follow any earlier stderr redirections.
+Bash releases replaced output handles unless another descriptor still shares them.
+Bash text tools report unreadable file operands while continuing with readable ones.
+Sourcing an unreadable Bash script reports permission denial without executing it.
+Bash `base64`, `gzip`, and `cp` report unreadable operands as permission errors.
+On Linux and macOS, virtual file path access requires search permission on each
+existing parent directory; previously opened handles remain usable.
+Creating a virtual file also requires owner-write permission on its nearest
+existing parent directory.
+Moving a virtual file does not require permission to read its contents.
+On POSIX platforms, moving a file requires owner-write permission on both
+parent directories.
+Removing a POSIX virtual file requires owner-write and search permission on its
+parent; forcing removal does not bypass directory permissions.
+Creating a POSIX virtual directory requires write and search access on the
+nearest existing parent.
+POSIX directory removal checks parent permissions; recursive removal also checks
+the directories it must traverse before deleting any entries.
+Bash `ls` requires directory read permission, while `cd` requires search
+permission.
+Bash `popd` preserves its stack when search permission is denied.
+Bash `cd` and `popd` also report file targets without changing directory state.
+Bash file tests and explicit `ls` targets require searchable parent directories.
+Long Bash directory listings display the virtual POSIX permission and special bits.
+Changing virtual modes requires search permission on ancestor directories.
+Bash `-x` tests the virtual owner's execute or directory-search bit.
+Direct POSIX execution of a virtual file requires owner execute permission;
+passing a readable script to an interpreter does not.
+Unreadable virtual shell scripts fail with a permission diagnostic.
 Bash and direct Linux/macOS `chmod` support octal modes and comma-separated
 symbolic `rwxst` clauses on files and directories; omitted classes apply to
 all (umask is not modeled). Conditional `X`, mode-copy clauses, and options are
@@ -192,6 +716,19 @@ Runbox models `attrib` queries and `+`/`-` changes, including filename wildcards
 `/S` recursion, and `/D` directory selection. Wildcard directory components
 are not yet supported. Attribute queries are recorded as
 invocations, not metadata changes.
+Runbox retains named extended attributes on virtual files and directories;
+hard links share them. Their snapshots identify artifacts containing complete
+current values; replaced or removed values remain in the artifact list. Basic macOS
+`xattr` list, print, write, delete and clear operations support multiple paths
+and `-x` hexadecimal values; `-v` adds filename prefixes and `-r` supports
+recursive operation. Each output stream is bounded by
+`max_total_artifact_bytes` and fails rather than truncating. Symlink-specific
+options are not modeled. Hex input must contain complete byte pairs.
+The `-v` flag does not change single-path write, delete or clear behavior.
+Single-path verbose reads do not allocate a recursive traversal stack.
+Attribute-name staging for modeled listing and clearing counts against the
+shared memory budget. Recursive traversal avoids staging descendant lists and
+accounts for pending paths.
 `VirtualHost` also offers bounded read and write handles with independent
 positions that survive moves and deletion. Append handles write at the current
 end; sparse writes fill gaps with zero bytes. Open files replaced by a move are
@@ -213,7 +750,8 @@ own limits, and use `downgrade` to reclaim state after the last lease is dropped
 
 The emulator is hermetic by construction:
 
-- Network APIs emit blocked `NetworkIntent` events and IOCs by default.
+- Network APIs emit blocked `NetworkIntent` events and observables by default.
+  ClickFix maps observables to its report's IOC types.
   Explicit opt-in can permit bounded public HTTP(S) retrieval, but never native
   payload execution.
 - Process APIs emit `ProcessIntent` events for recursive runbox dispatch.
@@ -227,7 +765,7 @@ The emulator is hermetic by construction:
   attempted execution. Inspections are cached by SHA-256; native code is never
   mapped or run.
 - Step, depth, loop, process, file, artifact, decoding, aggregate retained-byte,
-  binary-inspection, trace, IOC, and warning limits are configurable. Reaching
+  binary-inspection, trace, observable, and warning limits are configurable. Reaching
   a limit produces a partial report or a visible limit warning.
 
 Risk and analysis confidence are separate. Unsupported syntax lowers
@@ -239,9 +777,12 @@ prefilter over interpreter names, Windows launchers, PowerShell syntax, network
 tools, shell operators, executable/script extensions, and encoding markers.
 Clipboard text with no known signals returns a lightweight prefilter-only
 Benign report with no SHA-256 or trace. Candidate inputs alone are hashed and
-passed into runbox. Use thorough analysis when a caller requires emulation
-regardless of the hot-path decision. Default CLI inputs larger than 1 MiB are rejected
-before hashing.
+passed into runbox. Input-kind inference and candidate prefiltering are kept
+separate from analysis orchestration; full reports are assembled from Runbox
+snapshots. Focused unit and integration tests exercise the detector API, CLI,
+and report behavior. Use thorough analysis when a caller requires emulation
+regardless of the hot-path decision. Default CLI inputs larger than 1 MiB are
+rejected before hashing.
 
 ## Current compatibility tier
 
@@ -324,7 +865,20 @@ Unsupported operations are always traced explicitly. The project does not
 claim complete Windows PowerShell, JScript, VBScript, COM, DOM, or Win32
 compatibility yet.
 
-Report schema version 7 adds `script_signatures`: PowerShell and other
+PowerShell generic arrays are modeled as `object[]`; their contents do not
+make them instances of a more specific typed-array type. Casts preserve the
+element type for modeled byte, character, integer, string, Boolean and double
+arrays, including empty arrays.
+
+Runbox profiles use a fixed clock by default. Set `"clock": "host"` to use
+the host's UTC clock for modeled date/time operations; snapshots record the
+selected clock source.
+Set `"randomness": "host"` to use host entropy for modeled random operations;
+snapshots record that choice. Unavailable host randomness stops the operation
+instead of silently substituting deterministic values. CI exercises host clock
+and randomness behavior, including entropy failures, in WebAssembly.
+
+Report schema version 8 includes `script_signatures`: PowerShell and other
 signable script inspections (Authenticode signature blocks) with their
 sources, linked from virtual files by SHA-256. It also includes typed causal
 edges between network activity,
@@ -332,12 +886,30 @@ artifacts, virtual files, extraction and decode operations, executable marking,
 and modeled process launches, plus binary signature-validation and ELF GNU
 property metadata. Detection uses causal edges for staged-execution and
 safe-source correlation instead of relying on trace order.
+Detector platform, trace events, causal edges, artifacts, network activity, and
+virtual file and directory records are ClickFix-owned report types, mapped from
+Runbox facts. When present, `virtual_symbolic_links` records live POSIX link
+paths and targets, and `deleted_symbolic_links` retains deleted link targets.
+`displaced_symbolic_links` includes replacement targets and indicates whether
+the move completed, including the item that exhausts the evidence budget.
+`deleted_files` and
+`displaced_files` and `unlinked_file_writes` contain retained file metadata and
+complete UTF-8 text when available, including evidence from interrupted moves.
+Binary bytes remain queryable through Runbox's content accessors, not the JSON
+report. Binary-inspection and
+script-signature records and their nested metadata are also ClickFix-owned.
+The WASM API returns JSON-compatible plain
+objects and throws JavaScript `Error` objects.
 
 Native binary reports distinguish content-digest integrity, CMS signer
 cryptography, and certificate-chain trust. The first two are validated where
 bounded cross-platform support exists; trust-chain validation remains `null`
 unless a caller provides an explicit trust policy. Binary heuristic calibration
-is reported separately and does not affect verdict scores.
+is available through `clickfix_detect::calibrate` and does not affect verdict
+scores. It uses `binary_inspector::BinaryInspectionLimits` to bound inspection.
+High-entropy section labels in detector reports are derived by ClickFix from
+Runbox's neutral per-section entropy measurements; capability labels are
+derived from imports and dependencies.
 
 ## CLI
 
@@ -586,8 +1158,8 @@ d-----               01/01/2024     00:00                appdata
 -a----               01/01/2024     00:00              4 note.txt
 ```
 
-The timestamp is deterministic because the virtual filesystem does not use
-host timestamps. `ls -Name` continues to print names only.
+The displayed timestamp is deterministic under the default virtual clock.
+`ls -Name` continues to print names only.
 
 Pass `--trace` to print the emulation trace to stderr.
 
@@ -623,22 +1195,33 @@ Runbox snapshots include the process records and their current lifecycle states.
 Hosts can dispatch one queued process at a time with `run_next_process`.
 Alternatively, `run_next_process_slice` cooperatively interleaves queued Bash
 commands, virtual script files, and stdin scripts between top-level pipelines
-and returns their completed byte streams and status. Other process models,
-Bash compound commands, and individual pipeline stages remain synchronous.
+within standalone brace and subshell groups, loops, `if`/`case` statements,
+and literal function calls without output redirection, and between pipeline
+stages, returning completed byte streams and status. Pipeline stages run
+sequentially with buffered output. Output-redirected groups containing only
+literal, unshadowed `:`, `true`, `false`, `cat`, `cd`, `echo`, `export`,
+`printf`, `pwd`, and `read` commands also yield and write incrementally.
+Other process models, simple Bash commands,
+and other output-redirected compound commands remain synchronous.
 Each suspended process retains
 its own execution budget and parent context. New submissions through `emulate`
 are rejected while cooperative processes remain suspended; finish them with
 the slice, single-process, or drain API first.
 An embedding can interrupt a suspended process with
 `interrupt_suspended_process` without executing its remaining commands.
+If a suspended process is externally finished, the scheduler releases its
+redirection handles when a resume or interrupt detects the invalid state.
 The cooperative API runs top-level Bash background pipelines and conditional
 lists as separate children with isolated shell state and a shared execution
 budget; their output is returned with the child's result. Nested background
-commands and non-cooperative execution remain synchronous
-and produce an unsupported observation. Plain cooperative top-level `wait`
-and `wait [--] PID...` suspend until the specified background jobs finish.
-Other wait options, pipelines, redirections, and other job-control commands
-are not yet modeled.
+commands in supported cooperative forms also run as children; unsupported
+forms and non-cooperative execution remain synchronous and produce an
+unsupported observation. Plain cooperative `wait`
+and `wait [-f] [--] PID...` suspend until the specified background jobs finish.
+`wait -n` returns after one unwaited child finishes, optionally restricted to
+specified PIDs; `-f` can be combined with `-n`. Other wait options, pipelines,
+redirections, and other job-control commands are not yet modeled. `wait -p`
+stores the completed PID in a named variable; readonly variables are not modeled.
 In cooperative Bash execution, `$!` is the most recently launched background
 process's session-local Runbox process ID.
 Modeled PowerShell WebClient and WebRequest methods raise errors for HTTP
@@ -795,7 +1378,8 @@ checked against the public-address policy, and the resulting socket-address set
 is pinned into the HTTP client's resolver. The connection therefore cannot
 silently use a different DNS answer after validation.
 
-Safe sources are independently configurable:
+Safe sources are independently configurable. Their implementation is in
+`clickfix-detect/src/safe_sources.rs`:
 
 ```rust
 use clickfix_detect::{Detector, SafeSourcePolicy};
@@ -816,6 +1400,9 @@ span-preserving Rust PowerShell parser and emulator. Real networking is
 unavailable from this wrapper, so analysis remains local to the page.
 
 ## Development
+
+Human-readable detector report rendering lives in
+`clickfix-detect/src/human_report.rs`.
 
 The documented MSRV is Rust 1.85. PowerShell input is tokenized once into a
 validated, span-preserving source document and parsed into a typed AST.
