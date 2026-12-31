@@ -13,6 +13,8 @@ PowerShell user-function execution helpers live in
 `powershell-emulator/src/engine_commands/functions.rs`.
 PowerShell HTTP command handling lives in
 `powershell-emulator/src/engine_commands/web_request.rs`.
+PowerShell Authenticode provider handling lives in
+`powershell-emulator/src/providers/authenticode.rs`.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
 Virtual handle identities and leases live in `emulator-core/src/handle_identity.rs`.
