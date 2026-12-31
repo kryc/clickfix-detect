@@ -28,6 +28,8 @@ Bash file operations and umask handling live in
 `bash-emulator/src/builtins/operations.rs`.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.
+Bounded warnings, limit events, causal edges, and retained trace recording live
+in `emulator-core/src/recording.rs`.
 Virtual handle identities and leases live in `emulator-core/src/handle_identity.rs`.
 Shared host errors live in `emulator-core/src/error.rs`.
 `Host::try_file_exists` checks file-size metadata before using a fallible read
