@@ -23,6 +23,9 @@ PowerShell provider path and location handling lives in
 `powershell-emulator/src/providers/location.rs`.
 CMD external launches and nested command dispatch live in
 `cmd-emulator/src/builtins/process.rs`.
+Bounded CMD FOR/CALL continuations preserve static input, stdout, and stderr
+redirections without native call-stack growth; merged or dynamic redirects keep
+their existing fallback behavior.
 RFC 3161 and CMS countersignature verification lives in
 `script-signature-inspector/src/verification/timestamp.rs`.
 CMS signer attributes and algorithm mapping live in

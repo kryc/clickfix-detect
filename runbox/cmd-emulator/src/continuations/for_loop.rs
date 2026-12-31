@@ -49,6 +49,27 @@ fn single_redirect_target<'a>(
     redirection.target.map(|target| document.text(target))
 }
 
+fn static_redirected_call(document: &ParsedDocument, statement: &ast::ForCommand) -> bool {
+    let [part] = statement.body.parts.as_slice() else {
+        return false;
+    };
+    let redirections = &part.command.redirections;
+    let safe_simple_set = !matches!(statement.mode, ast::ForMode::Simple)
+        || document.text(statement.set).bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'\t' | b'_' | b'-' | b'.')
+        });
+    safe_simple_set
+        && literal_redirected_call(document, &part.command, true)
+        && redirections
+            .iter()
+            .all(|redirection| redirection.merge_to.is_none() && redirection.target.is_some())
+        && redirections.iter().enumerate().all(|(index, redirection)| {
+            redirections[..index]
+                .iter()
+                .all(|earlier| earlier.stream != redirection.stream)
+        })
+}
+
 fn simple_dynamic_redirect(document: &ParsedDocument, statement: &ast::ForCommand) -> bool {
     if !statement.variable.is_ascii_alphabetic()
         || !matches!(statement.mode, ast::ForMode::Simple)
@@ -104,8 +125,7 @@ impl CmdEmulator {
         let CommandKind::For(statement) = &part.command.kind else {
             return Ok(BatchCallStart::NotHandled);
         };
-        let static_redirected_call = single_redirect_target(document, statement, true)
-            .is_some_and(|target| !target.contains(['%', '!']));
+        let static_redirected_call = static_redirected_call(document, statement);
         let variable = statement.variable;
         let (command, trace_layers) = for_trace_command(
             render_core(document, &part.command),

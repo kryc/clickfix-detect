@@ -862,6 +862,67 @@ fn for_literal_call_with_static_redirect_preserves_fallback_trace_without_native
 }
 
 #[test]
+fn for_literal_call_with_input_and_output_redirects_uses_bounded_continuations() {
+    let script =
+        "for %%A in (one two) do call :body < C:\\input.txt > C:\\out.txt 2> C:\\err.txt\n\
+                  goto :eof\n\
+                  :body\n\
+                  tool.exe\n\
+                  echo message\n\
+                  echo failure 1>&2\n\
+                  exit /b\n";
+    let run = |max_cmd_native_call_depth| {
+        let mut host = VirtualHost::new(AnalysisLimits {
+            max_cmd_native_call_depth,
+            ..AnalysisLimits::default()
+        });
+        host.add_virtual_file(r"C:\input.txt", b"redirected")
+            .unwrap();
+        let result = CmdEmulator::new()
+            .emulate_batch(script, &mut host, 0)
+            .unwrap();
+        (result, host)
+    };
+    let (expected, mut fallback) = run(16);
+    let (actual, mut iterative) = run(0);
+
+    assert_eq!(actual.stdout, expected.stdout);
+    assert_eq!(actual.stderr, expected.stderr);
+    assert_eq!(actual.exit_code, expected.exit_code);
+    assert_eq!(
+        iterative.virtual_file(r"C:\out.txt"),
+        fallback.virtual_file(r"C:\out.txt")
+    );
+    assert_eq!(
+        iterative.virtual_file(r"C:\err.txt"),
+        fallback.virtual_file(r"C:\err.txt")
+    );
+    let inputs = |host: &mut VirtualHost| {
+        host.take_process_intents()
+            .into_iter()
+            .map(|intent| intent.stdin)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(inputs(&mut iterative), inputs(&mut fallback));
+    let trace = |host: &VirtualHost| {
+        host.snapshot()
+            .trace
+            .into_iter()
+            .map(|event| {
+                (
+                    event.depth,
+                    event.engine,
+                    event.kind,
+                    event.message,
+                    event.data,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(trace(&iterative), trace(&fallback));
+}
+
+#[test]
 fn for_literal_call_with_dynamic_redirect_keeps_fallback_routing() {
     let mut host = host();
     let output = CmdEmulator::new()
