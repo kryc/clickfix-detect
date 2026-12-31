@@ -201,16 +201,6 @@ pub(super) fn verify_cms(
                                 continue;
                             }
                         };
-                        timestamp_signers += 1;
-                        let digest_oid = counter_signer.digest_alg.oid.to_string();
-                        let expected_digest =
-                            counter_signer.signed_attrs.as_ref().and_then(|attributes| {
-                                signed_attribute_octets(attributes, "1.2.840.113549.1.9.4")
-                            });
-                        let actual_digest = hash_payload(&digest_oid, signer.signature.as_bytes());
-                        if expected_digest.as_deref() != actual_digest.as_deref() {
-                            timestamp_valid = false;
-                        }
                         let certificate =
                             certificates
                                 .iter()
@@ -222,82 +212,30 @@ pub(super) fn verify_cms(
                                     }
                                     SignerIdentifier::SubjectKeyIdentifier(_) => false,
                                 });
-                        let captured = certificate.and_then(|certificate| {
-                            certificate
-                                .to_der()
-                                .ok()
-                                .and_then(|der| CapturedX509Certificate::from_der(der).ok())
-                        });
-                        let signature_oid = counter_signer.signature_algorithm.oid.to_string();
-                        let signature_algorithm = x509_digest_algorithm(&digest_oid)
-                            .and_then(|digest| x509_signature_algorithm(&signature_oid, digest));
-                        let signed_attributes = counter_signer
-                            .signed_attrs
-                            .as_ref()
-                            .and_then(|attributes| attributes.to_der().ok());
-                        let signer_valid = match (
-                            captured.as_ref(),
-                            signed_attributes.as_ref(),
-                            signature_algorithm,
-                        ) {
-                            (Some(certificate), Some(attributes), Some(signature_algorithm)) => {
-                                certificate
-                                    .key_algorithm()
-                                    .and_then(|key| {
-                                        signature_algorithm.resolve_verification_algorithm(key).ok()
-                                    })
-                                    .is_some_and(|algorithm| {
-                                        certificate
-                                            .verify_signed_data_with_algorithm(
-                                                attributes,
-                                                counter_signer.signature.as_bytes(),
-                                                algorithm,
-                                            )
-                                            .is_ok()
-                                    })
-                            }
-                            _ => false,
+                        let certificate_der =
+                            certificate.and_then(|certificate| certificate.to_der().ok());
+                        let serial_number = certificate
+                            .map(|certificate| {
+                                hex::encode_upper(
+                                    certificate.tbs_certificate.serial_number.as_bytes(),
+                                )
+                            })
+                            .unwrap_or_default();
+                        let mut timestamp_state = timestamp::CmsTimestampState {
+                            inspection: &mut *inspection,
+                            valid: &mut timestamp_valid,
+                            limited: &mut timestamp_limited,
+                            signers: &mut timestamp_signers,
+                            certificates_limited,
                         };
-                        if certificate.is_none() && certificates_limited {
-                            timestamp_limited = true;
-                        } else {
-                            timestamp_valid &= signer_valid;
-                        }
-                        let signing_time = counter_signer
-                            .signed_attrs
-                            .as_ref()
-                            .and_then(signed_attribute_time);
-                        if inspection.timestamp.signing_time.is_none() {
-                            inspection.timestamp.signing_time.clone_from(&signing_time);
-                        }
-                        inspection.timestamp.signers.push(ScriptSigner {
-                            subject: captured
-                                .as_ref()
-                                .and_then(|certificate| certificate.subject_common_name())
-                                .unwrap_or_default(),
-                            issuer: captured
-                                .as_ref()
-                                .and_then(|certificate| certificate.issuer_common_name())
-                                .unwrap_or_default(),
-                            serial_number: certificate
-                                .map(|certificate| {
-                                    hex::encode_upper(
-                                        certificate.tbs_certificate.serial_number.as_bytes(),
-                                    )
-                                })
-                                .unwrap_or_default(),
-                            sha256_thumbprint: captured.as_ref().and_then(|certificate| {
-                                certificate
-                                    .sha256_fingerprint()
-                                    .ok()
-                                    .map(|digest| hex::encode(digest.as_ref()))
-                            }),
-                            digest_algorithm: digest_name(&digest_oid).into(),
-                            signature_algorithm: signature_algorithm
-                                .map(|algorithm| format!("{algorithm:?}").to_ascii_lowercase())
-                                .unwrap_or(signature_oid),
-                            signing_time,
-                        });
+                        timestamp::verify_cms_countersignature(
+                            &counter_signer,
+                            signer.signature.as_bytes(),
+                            certificate_der,
+                            certificate.is_some(),
+                            serial_number,
+                            &mut timestamp_state,
+                        );
                     }
                 }
             }

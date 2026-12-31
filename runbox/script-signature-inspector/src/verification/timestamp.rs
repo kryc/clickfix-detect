@@ -2,6 +2,104 @@
 use super::super::{hash_payload, ScriptSignatureInspection, ScriptSigner};
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) struct CmsTimestampState<'a> {
+    pub(super) inspection: &'a mut ScriptSignatureInspection,
+    pub(super) valid: &'a mut bool,
+    pub(super) limited: &'a mut bool,
+    pub(super) signers: &'a mut usize,
+    pub(super) certificates_limited: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn verify_cms_countersignature(
+    counter_signer: &cms::signed_data::SignerInfo,
+    signed_content: &[u8],
+    certificate_der: Option<Vec<u8>>,
+    certificate_found: bool,
+    serial_number: String,
+    state: &mut CmsTimestampState<'_>,
+) {
+    use der::Encode;
+    use x509_certificate::CapturedX509Certificate;
+
+    *state.signers += 1;
+    let digest_oid = counter_signer.digest_alg.oid.to_string();
+    let expected_digest = counter_signer
+        .signed_attrs
+        .as_ref()
+        .and_then(|attributes| super::signed_attribute_octets(attributes, "1.2.840.113549.1.9.4"));
+    let actual_digest = hash_payload(&digest_oid, signed_content);
+    if expected_digest.as_deref() != actual_digest.as_deref() {
+        *state.valid = false;
+    }
+    let captured = certificate_der.and_then(|der| CapturedX509Certificate::from_der(der).ok());
+    let signature_oid = counter_signer.signature_algorithm.oid.to_string();
+    let signature_algorithm = super::x509_digest_algorithm(&digest_oid)
+        .and_then(|digest| super::x509_signature_algorithm(&signature_oid, digest));
+    let signed_attributes = counter_signer
+        .signed_attrs
+        .as_ref()
+        .and_then(|attributes| attributes.to_der().ok());
+    let signer_valid = match (
+        captured.as_ref(),
+        signed_attributes.as_ref(),
+        signature_algorithm,
+    ) {
+        (Some(certificate), Some(attributes), Some(signature_algorithm)) => certificate
+            .key_algorithm()
+            .and_then(|key| signature_algorithm.resolve_verification_algorithm(key).ok())
+            .is_some_and(|algorithm| {
+                certificate
+                    .verify_signed_data_with_algorithm(
+                        attributes,
+                        counter_signer.signature.as_bytes(),
+                        algorithm,
+                    )
+                    .is_ok()
+            }),
+        _ => false,
+    };
+    if !certificate_found && state.certificates_limited {
+        *state.limited = true;
+    } else {
+        *state.valid &= signer_valid;
+    }
+    let signing_time = counter_signer
+        .signed_attrs
+        .as_ref()
+        .and_then(super::signed_attribute_time);
+    if state.inspection.timestamp.signing_time.is_none() {
+        state
+            .inspection
+            .timestamp
+            .signing_time
+            .clone_from(&signing_time);
+    }
+    state.inspection.timestamp.signers.push(ScriptSigner {
+        subject: captured
+            .as_ref()
+            .and_then(|certificate| certificate.subject_common_name())
+            .unwrap_or_default(),
+        issuer: captured
+            .as_ref()
+            .and_then(|certificate| certificate.issuer_common_name())
+            .unwrap_or_default(),
+        serial_number,
+        sha256_thumbprint: captured.as_ref().and_then(|certificate| {
+            certificate
+                .sha256_fingerprint()
+                .ok()
+                .map(|digest| hex::encode(digest.as_ref()))
+        }),
+        digest_algorithm: super::super::digest_name(&digest_oid).into(),
+        signature_algorithm: signature_algorithm
+            .map(|algorithm| format!("{algorithm:?}").to_ascii_lowercase())
+            .unwrap_or(signature_oid),
+        signing_time,
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn verify_rfc3161_timestamp(
     timestamp_der: &[u8],
     signature: &[u8],

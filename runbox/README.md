@@ -19,7 +19,7 @@ PowerShell provider command dispatch lives in
 `powershell-emulator/src/providers/dispatch.rs`.
 PowerShell provider path and location handling lives in
 `powershell-emulator/src/providers/location.rs`.
-RFC 3161 timestamp verification lives in
+RFC 3161 and CMS countersignature verification lives in
 `script-signature-inspector/src/verification/timestamp.rs`.
 Bash Base64 and GZip handling lives in `bash-emulator/src/builtins/compression.rs`.
 Bash copy, move, link, and chmod handling lives in
