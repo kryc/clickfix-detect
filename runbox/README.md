@@ -15,6 +15,8 @@ PowerShell array, string, and map indexing lives in
 `powershell-emulator/src/indexing.rs`.
 PowerShell HTTP command handling lives in
 `powershell-emulator/src/engine_commands/web_request.rs`.
+PowerShell command routing and built-in invocation live in
+`powershell-emulator/src/engine_commands/dispatch.rs`.
 PowerShell Authenticode provider handling lives in
 `powershell-emulator/src/providers/authenticode.rs`.
 PowerShell provider command dispatch lives in

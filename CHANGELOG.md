@@ -21,6 +21,7 @@ move the relevant entries into a dated section.
 - Move virtual-file write inspection staging into the inspection module.
 - Move PowerShell array, string, and map indexing into a focused module.
 - Continue CMD FOR/CALL loops with literal multi-stream redirections without native recursion.
+- Move PowerShell command dispatch into a focused module.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
