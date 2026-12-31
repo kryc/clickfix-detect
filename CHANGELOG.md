@@ -7,6 +7,7 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Refresh isolated Runbox fuzz lockfiles for current emulator-core dependencies.
 - Extract Runbox into its own repository and link it as a submodule.
 - Group PowerShell string splitting with the UTF-16 split implementation.
 - Isolate VirtualHost executable registration and inspection bookkeeping.

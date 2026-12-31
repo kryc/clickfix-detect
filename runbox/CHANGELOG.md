@@ -5,4 +5,5 @@ move relevant entries into a dated section.
 
 ## Unreleased
 
+- Refresh standalone fuzz-workspace lockfiles for current workspace dependencies.
 - Extract Runbox into its own repository while preserving its Git history.
