@@ -1,4 +1,8 @@
-use super::{BashEmulator, BashError, CommandOutput, Host, ParsedDocument, Pipeline};
+use super::{
+    BashEmulator, BashError, Command, CommandOutput, Host, ParsedDocument, Pipeline,
+    PipelineProcess, PipelineProcessState,
+};
+use emulator_core::{HostError, ProcessIntent};
 
 impl BashEmulator {
     pub(super) fn execute_pipeline(
@@ -21,9 +25,24 @@ impl BashEmulator {
                         stage.stdin = piped.take();
                     }
                     stage.pipe_causes = std::mem::take(&mut self.pipe_causes);
-                    let output = super::with_isolated_environment(host, |host| {
+                    let process_id = host.register_pipeline_stage(&pipeline_stage_intent(
+                        document, command, index, depth, &stage,
+                    ))?;
+                    if let Some(id) = process_id {
+                        if !host.begin_pipeline_stage(id) {
+                            return Err(HostError::SchedulerState.into());
+                        }
+                    }
+                    let result = super::with_isolated_environment(host, |host| {
                         stage.execute_command(document, command, host, depth)
-                    })?;
+                    });
+                    if let Some(id) = process_id {
+                        let exit_code = result.as_ref().ok().map(|output| output.code);
+                        if !host.finish_pipeline_stage(id, exit_code) {
+                            return Err(HostError::SchedulerState.into());
+                        }
+                    }
+                    let output = result?;
                     if index == 0 {
                         self.stdin = stage.stdin;
                     }
@@ -46,6 +65,135 @@ impl BashEmulator {
         })();
         self.pipe_causes = previous_causes;
         result
+    }
+}
+
+impl PipelineProcess {
+    pub(super) fn register(host: &mut dyn Host, intent: &ProcessIntent) -> Result<Self, HostError> {
+        let id = host.register_pipeline_stage(intent)?;
+        Ok(Self {
+            id,
+            state: if id.is_some() {
+                PipelineProcessState::Queued
+            } else {
+                PipelineProcessState::Unmodeled
+            },
+        })
+    }
+
+    pub(super) fn enter(&mut self, host: &mut dyn Host) -> bool {
+        let Some(id) = self.id else {
+            return true;
+        };
+        let entered = match self.state {
+            PipelineProcessState::Queued => host.begin_pipeline_stage(id),
+            PipelineProcessState::Suspended => host.resume_pipeline_stage(id),
+            PipelineProcessState::Running | PipelineProcessState::Unmodeled => return true,
+            PipelineProcessState::Unregistered | PipelineProcessState::Finished => return false,
+        };
+        if entered {
+            self.state = PipelineProcessState::Running;
+        }
+        entered
+    }
+
+    pub(super) fn suspend(&mut self, host: &mut dyn Host) -> bool {
+        let Some(id) = self.id else {
+            return self.state == PipelineProcessState::Unmodeled
+                || self.state == PipelineProcessState::Unregistered;
+        };
+        match self.state {
+            PipelineProcessState::Running => {
+                if !host.suspend_pipeline_stage(id) {
+                    return false;
+                }
+                self.state = PipelineProcessState::Suspended;
+                true
+            }
+            PipelineProcessState::Suspended
+            | PipelineProcessState::Finished
+            | PipelineProcessState::Unmodeled => true,
+            PipelineProcessState::Unregistered | PipelineProcessState::Queued => false,
+        }
+    }
+
+    pub(super) fn finish(&mut self, host: &mut dyn Host, exit_code: Option<i32>) -> bool {
+        let Some(id) = self.id else {
+            return matches!(
+                self.state,
+                PipelineProcessState::Unregistered | PipelineProcessState::Unmodeled
+            );
+        };
+        if self.state != PipelineProcessState::Running || !host.finish_pipeline_stage(id, exit_code)
+        {
+            return false;
+        }
+        self.state = PipelineProcessState::Finished;
+        true
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        self.state == PipelineProcessState::Running
+    }
+
+    pub(super) fn is_unregistered(&self) -> bool {
+        self.state == PipelineProcessState::Unregistered
+    }
+
+    pub(super) fn interrupt(&mut self, host: &mut dyn Host) -> bool {
+        if matches!(
+            self.state,
+            PipelineProcessState::Unregistered
+                | PipelineProcessState::Unmodeled
+                | PipelineProcessState::Finished
+        ) {
+            return true;
+        }
+        self.enter(host) && self.finish(host, None)
+    }
+}
+
+pub(super) fn pipeline_stage_intent(
+    document: &ParsedDocument,
+    command: &Command,
+    index: usize,
+    depth: usize,
+    emulator: &BashEmulator,
+) -> ProcessIntent {
+    let command_line = match command {
+        Command::Simple(command) => {
+            let spans = command
+                .words
+                .iter()
+                .flat_map(|word| word.fragments.iter())
+                .chain(
+                    command
+                        .redirections
+                        .iter()
+                        .filter_map(|redirection| redirection.target.as_ref())
+                        .flat_map(|target| target.fragments.iter()),
+                );
+            let range: Option<(usize, usize)> = spans.fold(None, |range, span| {
+                Some(range.map_or((span.start, span.end), |(start, end)| {
+                    (start.min(span.start), end.max(span.end))
+                }))
+            });
+            range
+                .and_then(|(start, end)| document.source().get(start..end))
+                .unwrap_or("Bash pipeline stage")
+                .to_string()
+        }
+        _ => format!("Bash pipeline stage {}", index.saturating_add(1)),
+    };
+    ProcessIntent {
+        program: "bash".into(),
+        args: Vec::new(),
+        command_line,
+        origin: format!("Bash pipeline stage {}", index.saturating_add(1)),
+        depth: depth.saturating_add(1),
+        stdin: Vec::new(),
+        current_directory: emulator.runtime.current_directory.clone(),
+        causes: emulator.pipe_causes.clone(),
     }
 }
 

@@ -1,6 +1,7 @@
 use super::{
     BashBackground, BashEmulator, BashError, BashExecution, BashResult, CommandOutput, Engine,
-    EnvironmentSnapshot, FlowControl, Host, ListItem, ListOperator, Program, Repetition,
+    EnvironmentSnapshot, FlowControl, Host, ListItem, ListOperator, PipelineContinuation, Program,
+    Repetition,
 };
 
 impl BashExecution {
@@ -226,18 +227,37 @@ impl BashExecution {
     /// Abandon execution and close any redirections held across a suspension.
     pub fn cancel(mut self, host: &mut dyn Host) {
         if let Some(mut group) = self.group.take() {
+            let mut canceled_pipeline = None;
             match group.repetition.take() {
                 Some(Repetition::OutputGroup(output)) => output.redirections.close(host),
-                Some(Repetition::Pipeline(pipeline)) => {
-                    if let Some(stream) = pipeline.stream {
+                Some(Repetition::Pipeline(mut pipeline)) => {
+                    if let Some(stream) = pipeline.stream.take() {
                         stream.close(host);
                     }
+                    canceled_pipeline = Some(pipeline);
                 }
                 _ => {}
             }
             group.execution.cancel(host);
+            if let Some(mut pipeline) = canceled_pipeline {
+                Self::interrupt_pipeline_stages(&mut pipeline, host);
+            }
         }
         self.close_wait_redirections(host);
+    }
+
+    fn interrupt_pipeline_stages(pipeline: &mut PipelineContinuation, host: &mut dyn Host) {
+        if pipeline.stream_sink_process.is_running() {
+            let interrupted = pipeline.stream_sink_process.interrupt(host);
+            debug_assert!(interrupted);
+        }
+        if pipeline.stage_process.is_running() {
+            let interrupted = pipeline.stage_process.interrupt(host);
+            debug_assert!(interrupted);
+        }
+        let sink_interrupted = pipeline.stream_sink_process.interrupt(host);
+        let stage_interrupted = pipeline.stage_process.interrupt(host);
+        debug_assert!(sink_interrupted && stage_interrupted);
     }
 
     pub(super) fn close_wait_redirections(&mut self, host: &mut dyn Host) {

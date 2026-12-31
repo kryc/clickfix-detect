@@ -1104,6 +1104,41 @@ pub trait Host: AsDynHost {
         None
     }
 
+    /// Register a pipeline stage that the interpreter executes cooperatively.
+    ///
+    /// Hosts that model process records return an identifier without queuing
+    /// the stage for separate dispatch. Other hosts may leave it unmodeled.
+    ///
+    /// # Errors
+    ///
+    /// Returns the host's process or resource limit errors.
+    fn register_pipeline_stage(
+        &mut self,
+        _intent: &ProcessIntent,
+    ) -> Result<Option<ProcessId>, HostError> {
+        Ok(None)
+    }
+
+    /// Enter a registered pipeline stage as the innermost active process.
+    fn begin_pipeline_stage(&mut self, _id: ProcessId) -> bool {
+        false
+    }
+
+    /// Suspend an active pipeline stage between cooperative slices.
+    fn suspend_pipeline_stage(&mut self, _id: ProcessId) -> bool {
+        false
+    }
+
+    /// Resume a suspended pipeline stage.
+    fn resume_pipeline_stage(&mut self, _id: ProcessId) -> bool {
+        false
+    }
+
+    /// Finish an active pipeline stage; `None` marks it interrupted.
+    fn finish_pipeline_stage(&mut self, _id: ProcessId, _exit_code: Option<i32>) -> bool {
+        false
+    }
+
     /// Return the session-local termination order of a completed process.
     fn process_completion_order(&self, _id: ProcessId) -> Option<usize> {
         None

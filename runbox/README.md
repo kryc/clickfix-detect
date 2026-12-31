@@ -368,6 +368,10 @@ on supported compound producers. Redirected file input retains its causal
 source; later input redirections replace that source. Supported simple-command
 groups can also stream with stderr redirected to a file. Modeled filesystem and
 shell-state builtins may run within supported streaming producers.
+Cooperative pipeline stages are recorded as child processes without being
+queued for separate dispatch. Their process records track suspension,
+resumption, completion, and interruption; streamed producer and sink stages
+are tracked independently and count against the process budget.
 When the host supports read leases, Bash builtins that do not consume stdin,
 including `echo`, `printf`, `test`, and filesystem utilities, open input
 redirections without reading their contents. Function overrides and builtins

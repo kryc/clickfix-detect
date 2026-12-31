@@ -373,6 +373,163 @@ fn cooperative_bash_pipeline_yields_within_stages() {
 }
 
 #[test]
+fn cooperative_pipeline_stages_have_distinct_child_process_records() {
+    use emulator_core::ProcessState;
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"B")
+        .unwrap();
+    runbox
+        .process_intent(scheduled_bash("printf A | cat /tmp/input"))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+
+    let stages = runbox
+        .host()
+        .processes()
+        .iter()
+        .filter(|process| process.parent == Some(first.id))
+        .collect::<Vec<_>>();
+    assert_eq!(stages.len(), 2);
+    assert_eq!(stages[0].command_line, "printf A");
+    assert_eq!(stages[0].state, ProcessState::Exited(0));
+    assert_eq!(stages[1].command_line, "cat /tmp/input");
+    assert_eq!(stages[1].state, ProcessState::Queued);
+
+    let second = runbox.run_next_process_slice().unwrap().unwrap();
+    assert_eq!(second.id, first.id);
+    assert_eq!(second.result.unwrap().stdout, b"B");
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .filter(|process| process.parent == Some(first.id))
+        .all(|process| process.state == ProcessState::Exited(0)));
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}
+
+#[test]
+fn pipeline_stage_records_obey_the_child_process_limit() {
+    use emulator_core::ProcessState;
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_child_processes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("printf A | cat /tmp/input"))
+        .unwrap();
+    assert!(matches!(
+        runbox.run_next_process_slice(),
+        Err(RunboxError::Host(
+            emulator_core::HostError::ChildProcessLimit
+        ))
+    ));
+    assert_eq!(runbox.host().processes().len(), 2);
+    assert_eq!(
+        runbox.host().processes()[0].state,
+        ProcessState::Interrupted
+    );
+    assert_eq!(runbox.host().processes()[1].state, ProcessState::Exited(0));
+}
+
+#[test]
+fn synchronous_bash_pipelines_record_their_stage_processes() {
+    let mut runbox = Runbox::new_linux(AnalysisLimits::default());
+    runbox
+        .host_mut()
+        .add_virtual_file("/tmp/input", b"B")
+        .unwrap();
+    let result = runbox
+        .process_request(scheduled_bash("printf A | cat /tmp/input"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.stdout, b"B");
+    let records = runbox.host().processes();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[1].parent, Some(records[0].id));
+    assert_eq!(records[2].parent, Some(records[0].id));
+    assert!(records
+        .iter()
+        .all(|process| process.state == emulator_core::ProcessState::Exited(0)));
+}
+
+#[test]
+fn streamed_pipeline_stages_resume_and_exit_with_distinct_lifecycles() {
+    use emulator_core::ProcessState;
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("printf ABCDE | cat > /tmp/streamed"))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    let stages = runbox
+        .host()
+        .processes()
+        .iter()
+        .filter(|process| process.parent == Some(first.id))
+        .collect::<Vec<_>>();
+    assert_eq!(stages.len(), 2);
+    assert!(stages
+        .iter()
+        .all(|process| process.parent == Some(first.id)));
+    assert_eq!(stages[0].state, ProcessState::Exited(0));
+    assert_eq!(stages[1].state, ProcessState::Suspended);
+
+    let result = loop {
+        let slice = runbox.run_next_process_slice().unwrap().unwrap();
+        if let Some(result) = slice.result {
+            break result;
+        }
+    };
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(
+        runbox.host().virtual_file("/tmp/streamed"),
+        Some(&b"ABCDE"[..])
+    );
+    assert!(runbox
+        .host()
+        .processes()
+        .iter()
+        .filter(|process| process.parent == Some(first.id))
+        .all(|process| process.state == ProcessState::Exited(0)));
+}
+
+#[test]
+fn interrupting_streamed_pipeline_interrupts_its_suspended_stage() {
+    use emulator_core::ProcessState;
+
+    let mut runbox = Runbox::new_linux(AnalysisLimits {
+        max_pipe_buffer_bytes: 2,
+        ..AnalysisLimits::default()
+    });
+    runbox
+        .process_intent(scheduled_bash("printf ABCDE | cat > /tmp/streamed"))
+        .unwrap();
+    let first = runbox.run_next_process_slice().unwrap().unwrap();
+    assert!(first.result.is_none());
+    assert_eq!(runbox.host().processes().len(), 3);
+    assert!(runbox.interrupt_suspended_process(first.id).unwrap());
+    let stages = runbox
+        .host()
+        .processes()
+        .iter()
+        .filter(|process| process.parent == Some(first.id))
+        .collect::<Vec<_>>();
+    assert_eq!(stages[0].state, ProcessState::Exited(0));
+    assert_eq!(stages[1].state, ProcessState::Interrupted);
+    assert!(runbox.run_next_process_slice().unwrap().is_none());
+}
+
+#[test]
 fn cooperative_bash_input_redirected_compounds_yield_between_pipelines() {
     for compound in [
         "for x in one; do printf A >> /tmp/compound-order; printf B >> /tmp/compound-order; done",

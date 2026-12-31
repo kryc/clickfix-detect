@@ -1,8 +1,8 @@
 use super::{
     ast::{CaseArm, IfBranch, Word},
-    ActiveGroup, BashEmulator, BashError, BashExecution, BashFunction, Command, CommandOutput,
-    Engine, FlowControl, Host, ListItem, ListOperator, OutputGroup, Pipeline, Program, Redirection,
-    Repetition, SavedInput, SimpleCommand,
+    ActiveGroup, BashEmulator, BashError, BashExecution, BashFunction, BashResult, Command,
+    CommandOutput, Engine, FlowControl, Host, ListItem, ListOperator, OutputGroup, Pipeline,
+    Program, Redirection, Repetition, SavedInput, SimpleCommand,
 };
 use std::sync::Arc;
 
@@ -383,7 +383,7 @@ impl BashExecution {
             return self.step_streamed_pipeline(host);
         }
         let group = self.group.as_mut().expect("group is active");
-        let result = group.execution.step(host);
+        let result = Self::step_pipeline_group(group, host);
         let background = group.execution.take_background();
         let defer_subshell_completion = (group.subshell
             || matches!(group.repetition, Some(Repetition::Pipeline(_))))
@@ -459,6 +459,37 @@ impl BashExecution {
         }
         self.finish_group(active);
         Ok(true)
+    }
+
+    fn step_pipeline_group(
+        group: &mut ActiveGroup,
+        host: &mut dyn Host,
+    ) -> Result<Option<BashResult>, BashError> {
+        if let Some(Repetition::Pipeline(pipeline)) = &mut group.repetition {
+            if !pipeline.stage_process.enter(host) {
+                return Err(emulator_core::HostError::SchedulerState.into());
+            }
+        }
+        let result = group.execution.step(host);
+        match result {
+            Err(error) => {
+                if let Some(Repetition::Pipeline(pipeline)) = &mut group.repetition {
+                    if !pipeline.stage_process.finish(host, None) {
+                        return Err(emulator_core::HostError::SchedulerState.into());
+                    }
+                }
+                Err(error)
+            }
+            Ok(None) => {
+                if let Some(Repetition::Pipeline(pipeline)) = &mut group.repetition {
+                    if !pipeline.stage_process.suspend(host) {
+                        return Err(emulator_core::HostError::SchedulerState.into());
+                    }
+                }
+                Ok(None)
+            }
+            Ok(Some(result)) => Ok(Some(result)),
+        }
     }
 
     fn finish_output_group(

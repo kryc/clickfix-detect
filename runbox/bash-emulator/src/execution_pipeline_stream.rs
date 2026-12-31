@@ -1,16 +1,16 @@
 use super::{
     ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Host, Pipeline,
-    PipelineConsumer, PipelineContinuation, PipelineSink, PipelineStream, Program, RedirectKind,
-    Redirection, Repetition, WcMode,
+    PipelineConsumer, PipelineContinuation, PipelineProcess, PipelineSink, PipelineStream, Program,
+    RedirectKind, Redirection, Repetition, WcMode,
 };
+use crate::pipeline::pipeline_stage_intent;
 use emulator_core::memory::MemoryReservation;
 use emulator_core::pipe::{PipeRead, PipeWrite};
 use emulator_core::{Engine, EventKind, HostError, TraceEvent};
 
 enum StreamStep {
-    Pending,
-    Complete,
     Buffered(CommandOutput),
+    BufferedSink,
 }
 
 impl BashExecution {
@@ -441,15 +441,23 @@ impl BashExecution {
             unreachable!("pipeline is active");
         };
         let mut stream = pipeline.stream.take().expect("stream is active");
-        let result = stream.step(&mut active.execution, host, self.depth);
+        let step_producer = !stream.producer_finished && stream.pending.is_none();
+        if step_producer && !pipeline.stage_process.enter(host) {
+            return self.fail_streamed_pipeline(
+                active,
+                pipeline,
+                stream,
+                HostError::SchedulerState.into(),
+                host,
+            );
+        }
+        let result = if step_producer {
+            stream.produce(&mut active.execution, host, self.depth)
+        } else {
+            Ok(None)
+        };
         match result {
-            Ok(StreamStep::Pending) => {
-                pipeline.stream = Some(stream);
-                active.repetition = Some(Repetition::Pipeline(pipeline));
-                self.group = Some(active);
-                Ok(false)
-            }
-            Ok(StreamStep::Buffered(mut output)) => {
+            Ok(Some(StreamStep::Buffered(mut output))) => {
                 output.causes.append(&mut stream.all_causes);
                 stream.close(host);
                 active.execution.aggregate.append_stdout(&mut output);
@@ -459,17 +467,137 @@ impl BashExecution {
                 active.repetition = Some(Repetition::Pipeline(pipeline));
                 self.finish_pipeline_stage(active, host)
             }
+            Ok(Some(StreamStep::BufferedSink)) => {
+                self.finish_buffered_stream_sink(active, pipeline, stream, host)
+            }
             Err(error) => self.fail_streamed_pipeline(active, pipeline, stream, error, host),
-            Ok(StreamStep::Complete) => {
-                self.finish_streamed_pipeline(active, pipeline, stream, host)
+            Ok(None) => {
+                if step_producer {
+                    if stream.producer_finished {
+                        if !pipeline
+                            .stage_process
+                            .finish(host, Some(active.execution.aggregate.code))
+                        {
+                            return self.fail_streamed_pipeline(
+                                active,
+                                pipeline,
+                                stream,
+                                HostError::SchedulerState.into(),
+                                host,
+                            );
+                        }
+                    } else if !pipeline.stage_process.suspend(host) {
+                        return self.fail_streamed_pipeline(
+                            active,
+                            pipeline,
+                            stream,
+                            HostError::SchedulerState.into(),
+                            host,
+                        );
+                    }
+                }
+
+                if stream.pending.is_some() || stream.producer_finished {
+                    if let Err(error) =
+                        self.ensure_stream_sink_process(&mut pipeline, &active, host)
+                    {
+                        return self.fail_streamed_pipeline(active, pipeline, stream, error, host);
+                    }
+                    if !pipeline.stream_sink_process.enter(host) {
+                        return self.fail_streamed_pipeline(
+                            active,
+                            pipeline,
+                            stream,
+                            HostError::SchedulerState.into(),
+                            host,
+                        );
+                    }
+                    if let Err(error) = stream.transfer(host, self.depth) {
+                        return self.fail_streamed_pipeline(active, pipeline, stream, error, host);
+                    }
+                    if stream.producer_finished && stream.pending.is_none() {
+                        return self.finish_streamed_pipeline(active, pipeline, stream, host);
+                    }
+                    if !pipeline.stream_sink_process.suspend(host) {
+                        return self.fail_streamed_pipeline(
+                            active,
+                            pipeline,
+                            stream,
+                            HostError::SchedulerState.into(),
+                            host,
+                        );
+                    }
+                }
+                pipeline.stream = Some(stream);
+                active.repetition = Some(Repetition::Pipeline(pipeline));
+                self.group = Some(active);
+                Ok(false)
             }
         }
+    }
+
+    fn finish_buffered_stream_sink(
+        &mut self,
+        active: ActiveGroup,
+        mut pipeline: PipelineContinuation,
+        stream: PipelineStream,
+        host: &mut dyn Host,
+    ) -> Result<bool, BashError> {
+        if !pipeline
+            .stage_process
+            .finish(host, Some(active.execution.aggregate.code))
+        {
+            return self.fail_streamed_pipeline(
+                active,
+                pipeline,
+                stream,
+                HostError::SchedulerState.into(),
+                host,
+            );
+        }
+        if let Err(error) = self.ensure_stream_sink_process(&mut pipeline, &active, host) {
+            return self.fail_streamed_pipeline(active, pipeline, stream, error, host);
+        }
+        if !pipeline.stream_sink_process.enter(host) {
+            return self.fail_streamed_pipeline(
+                active,
+                pipeline,
+                stream,
+                HostError::SchedulerState.into(),
+                host,
+            );
+        }
+        self.finish_streamed_pipeline(active, pipeline, stream, host)
+    }
+
+    fn ensure_stream_sink_process(
+        &self,
+        pipeline: &mut PipelineContinuation,
+        active: &ActiveGroup,
+        host: &mut dyn Host,
+    ) -> Result<(), BashError> {
+        if pipeline.stream_sink_process.is_unregistered() {
+            let command = pipeline
+                .remaining
+                .as_slice()
+                .first()
+                .ok_or(HostError::SchedulerState)?;
+            let intent = pipeline_stage_intent(
+                &self.document,
+                command,
+                pipeline.stage.saturating_add(1),
+                self.depth,
+                &active.execution.emulator,
+            );
+            pipeline.stream_sink_process = PipelineProcess::register(host, &intent)?;
+        }
+        Ok(())
     }
 
     fn finish_streamed_pipeline(
         &mut self,
         active: ActiveGroup,
-        pipeline: PipelineContinuation,
+        mut pipeline: PipelineContinuation,
         mut stream: PipelineStream,
         host: &mut dyn Host,
     ) -> Result<bool, BashError> {
@@ -480,6 +608,10 @@ impl BashExecution {
             }
         };
         stream.close(host);
+        if !pipeline.stream_sink_process.finish(host, Some(output.code)) {
+            self.failed = true;
+            return Err(HostError::SchedulerState.into());
+        }
         let mut stage = *active.execution;
         self.emulator.stdin = stage.emulator.stdin;
         let mut stderr = pipeline.stderr;
@@ -569,12 +701,27 @@ impl BashExecution {
     fn fail_streamed_pipeline(
         &mut self,
         active: ActiveGroup,
-        pipeline: PipelineContinuation,
+        mut pipeline: PipelineContinuation,
         stream: PipelineStream,
         error: BashError,
         host: &mut dyn Host,
     ) -> Result<bool, BashError> {
         stream.close(host);
+        if pipeline.stream_sink_process.is_running()
+            && !pipeline.stream_sink_process.interrupt(host)
+        {
+            self.failed = true;
+            return Err(HostError::SchedulerState.into());
+        }
+        if pipeline.stage_process.is_running() && !pipeline.stage_process.interrupt(host) {
+            self.failed = true;
+            return Err(HostError::SchedulerState.into());
+        }
+        if !pipeline.stream_sink_process.interrupt(host) || !pipeline.stage_process.interrupt(host)
+        {
+            self.failed = true;
+            return Err(HostError::SchedulerState.into());
+        }
         active.execution.cancel(host);
         self.emulator.pipe_causes = pipeline.previous_causes;
         self.failed = true;
@@ -583,12 +730,12 @@ impl BashExecution {
 }
 
 impl PipelineStream {
-    fn step(
+    fn produce(
         &mut self,
         execution: &mut BashExecution,
         host: &mut dyn Host,
         depth: usize,
-    ) -> Result<StreamStep, BashError> {
+    ) -> Result<Option<StreamStep>, BashError> {
         if !self.producer_finished && self.pending.is_none() {
             self.producer_finished = execution.step(host)?.is_some();
             if self.producer_finished {
@@ -604,9 +751,9 @@ impl PipelineStream {
                 } = &mut self.sink
                 {
                     *buffered = Some(output);
-                    return Ok(StreamStep::Complete);
+                    return Ok(Some(StreamStep::BufferedSink));
                 }
-                return Ok(StreamStep::Buffered(output));
+                return Ok(Some(StreamStep::Buffered(output)));
             }
             self.causes = std::mem::take(&mut output.causes);
             if !matches!(self.sink, PipelineSink::Failed(_)) {
@@ -619,12 +766,7 @@ impl PipelineStream {
                 }
             }
         }
-        self.transfer(host, depth)?;
-        Ok(if self.producer_finished && self.pending.is_none() {
-            StreamStep::Complete
-        } else {
-            StreamStep::Pending
-        })
+        Ok(None)
     }
 
     fn needs_buffered_fallback(&self, output: &CommandOutput, host: &dyn Host) -> bool {

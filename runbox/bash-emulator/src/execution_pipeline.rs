@@ -1,7 +1,9 @@
 use super::{
     ActiveGroup, BashEmulator, BashError, BashExecution, Command, CommandOutput, Host, InputStream,
-    ListItem, ListOperator, Pipeline, PipelineContinuation, Program, Repetition,
+    ListItem, ListOperator, Pipeline, PipelineContinuation, PipelineProcess, Program, Repetition,
 };
+use crate::pipeline::pipeline_stage_intent;
+use emulator_core::HostError;
 use std::sync::Arc;
 
 impl BashExecution {
@@ -10,7 +12,7 @@ impl BashExecution {
         pipeline: Pipeline,
         host: &mut dyn Host,
     ) -> Result<(), BashError> {
-        let stream = match self.pipeline_stream_redirections(&pipeline) {
+        let mut stream = match self.pipeline_stream_redirections(&pipeline) {
             Some((redirections, _))
                 if redirections.is_empty()
                     && host
@@ -36,6 +38,26 @@ impl BashExecution {
         self.emulator.pipe_causes.clone_from(&previous_causes);
         let mut remaining = pipeline.commands.into_iter();
         let first = remaining.next().expect("pipeline has stages");
+        let mut stage_process = match PipelineProcess::register(
+            host,
+            &pipeline_stage_intent(&self.document, &first, 0, self.depth, &self.emulator),
+        ) {
+            Ok(process) => process,
+            Err(error) => {
+                if let Some(stream) = stream.take() {
+                    stream.close(host);
+                }
+                self.failed = true;
+                return Err(error.into());
+            }
+        };
+        if !stage_process.enter(host) {
+            if let Some(stream) = stream.take() {
+                stream.close(host);
+            }
+            self.failed = true;
+            return Err(HostError::SchedulerState.into());
+        }
         let mut emulator = self.emulator.clone();
         emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
         let environment = host.snapshot_environment();
@@ -54,6 +76,8 @@ impl BashExecution {
                 creation_umask,
                 stderr: CommandOutput::default(),
                 stage: 0,
+                stage_process,
+                stream_sink_process: PipelineProcess::default(),
                 stream,
             })),
         });
@@ -86,6 +110,13 @@ impl BashExecution {
             unreachable!("pipeline is active");
         };
         let stage = *active.execution;
+        if !pipeline
+            .stage_process
+            .finish(host, Some(stage.aggregate.code))
+        {
+            self.failed = true;
+            return Err(HostError::SchedulerState.into());
+        }
         if pipeline.stage == 0 {
             self.emulator.stdin = stage.emulator.stdin;
         }
@@ -105,6 +136,16 @@ impl BashExecution {
             emulator.stdin = Some(input);
             emulator.pipe_causes = std::mem::take(&mut self.emulator.pipe_causes);
             pipeline.stage += 1;
+            let next_intent =
+                pipeline_stage_intent(&self.document, &next, pipeline.stage, self.depth, &emulator);
+            pipeline.stage_process = match PipelineProcess::register(host, &next_intent) {
+                Ok(process) => process,
+                Err(error) => {
+                    self.emulator.pipe_causes = pipeline.previous_causes;
+                    self.failed = true;
+                    return Err(error.into());
+                }
+            };
             let mut execution = self.pipeline_stage(emulator, next);
             execution.environment = Some(pipeline.environment.clone());
             execution.creation_umask = pipeline.creation_umask;

@@ -208,7 +208,26 @@ struct PipelineContinuation {
     creation_umask: Option<u16>,
     stderr: CommandOutput,
     stage: usize,
+    stage_process: PipelineProcess,
+    stream_sink_process: PipelineProcess,
     stream: Option<PipelineStream>,
+}
+
+#[derive(Debug, Default)]
+struct PipelineProcess {
+    id: Option<ProcessId>,
+    state: PipelineProcessState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PipelineProcessState {
+    #[default]
+    Unregistered,
+    Unmodeled,
+    Queued,
+    Running,
+    Suspended,
+    Finished,
 }
 
 #[derive(Debug)]

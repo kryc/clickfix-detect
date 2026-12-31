@@ -23,6 +23,8 @@ move the relevant entries into a dated section.
 - Continue CMD FOR/CALL loops with literal multi-stream redirections without native recursion.
 - Move PowerShell command dispatch into a focused module.
 - Move Bash directory-navigation builtins into a focused module.
+- Track cooperative Bash pipeline stages as child process records with complete
+  lifecycle transitions, including streamed producer and sink stages.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 

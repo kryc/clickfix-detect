@@ -1687,6 +1687,29 @@ impl Host for VirtualHost {
         self.processes.get(index).map(|record| record.state.clone())
     }
 
+    fn register_pipeline_stage(
+        &mut self,
+        intent: &ProcessIntent,
+    ) -> Result<Option<ProcessId>, HostError> {
+        self.register_process_request(intent).map(Some)
+    }
+
+    fn begin_pipeline_stage(&mut self, id: ProcessId) -> bool {
+        VirtualHost::begin_process(self, id)
+    }
+
+    fn suspend_pipeline_stage(&mut self, id: ProcessId) -> bool {
+        VirtualHost::suspend_process(self, id)
+    }
+
+    fn resume_pipeline_stage(&mut self, id: ProcessId) -> bool {
+        VirtualHost::resume_process(self, id)
+    }
+
+    fn finish_pipeline_stage(&mut self, id: ProcessId, exit_code: Option<i32>) -> bool {
+        VirtualHost::finish_process(self, id, exit_code)
+    }
+
     fn process_completion_order(&self, id: ProcessId) -> Option<usize> {
         self.process_completion_order.get(&id).copied()
     }

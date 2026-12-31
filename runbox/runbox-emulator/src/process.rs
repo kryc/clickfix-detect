@@ -887,6 +887,33 @@ impl Host for Runbox {
         self.host.process_state(id)
     }
 
+    fn register_pipeline_stage(
+        &mut self,
+        intent: &ProcessIntent,
+    ) -> Result<Option<emulator_core::ProcessId>, HostError> {
+        self.host.register_process_request(intent).map(Some)
+    }
+
+    fn begin_pipeline_stage(&mut self, id: emulator_core::ProcessId) -> bool {
+        self.host.begin_process(id)
+    }
+
+    fn suspend_pipeline_stage(&mut self, id: emulator_core::ProcessId) -> bool {
+        self.host.suspend_process(id)
+    }
+
+    fn resume_pipeline_stage(&mut self, id: emulator_core::ProcessId) -> bool {
+        self.host.resume_process(id)
+    }
+
+    fn finish_pipeline_stage(
+        &mut self,
+        id: emulator_core::ProcessId,
+        exit_code: Option<i32>,
+    ) -> bool {
+        self.host.finish_process(id, exit_code)
+    }
+
     fn process_completion_order(&self, id: emulator_core::ProcessId) -> Option<usize> {
         self.host.process_completion_order(id)
     }
