@@ -7,6 +7,7 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Isolate PowerShell signature scoring from the other ClickFix rule families.
 - Move CMD directory listing and rendering into a focused module.
 - Move ClickFix unit tests into a dedicated test module.
 - Move detector analysis and report assembly into a focused module.
