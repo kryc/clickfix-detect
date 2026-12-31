@@ -103,13 +103,12 @@ fn apply_to_file_with_umask(
         return Ok(ModeUpdate::Invalid);
     }
     let Some(current) = host.file_mode(path) else {
-        return Ok(
-            if host.directory_exists(path) || host.read_file(path, engine, depth).is_some() {
-                ModeUpdate::Unsupported
-            } else {
-                ModeUpdate::Missing
-            },
-        );
+        let exists = host.directory_exists(path) || host.try_file_exists(path, engine, depth)?;
+        return Ok(if exists {
+            ModeUpdate::Unsupported
+        } else {
+            ModeUpdate::Missing
+        });
     };
     let Some(mode) = apply_mode_for_path(
         current,

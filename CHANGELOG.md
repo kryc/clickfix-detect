@@ -11,6 +11,8 @@ move the relevant entries into a dated section.
 
 - Prevent .NET `File.Copy` from overwriting destinations when existence checks fail.
 
+- Propagate fallback file-existence errors from shared permission updates.
+
 - Propagate PowerShell provider size fallback read errors.
 
 - Propagate PowerShell path-existence fallback read errors.

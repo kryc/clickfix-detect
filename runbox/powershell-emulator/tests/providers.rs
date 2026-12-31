@@ -2690,6 +2690,24 @@ fn get_item_propagates_size_fallback_read_errors() {
 }
 
 #[test]
+fn chmod_propagates_file_existence_fallback_errors() {
+    let mut inner = VirtualHost::new(AnalysisLimits::default());
+    inner
+        .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
+        .unwrap();
+    let mut host = HostWithoutFileSize::new(inner);
+    let error = emulator_core::permissions::apply_to_path(
+        &mut host,
+        r"C:\Temp\listed.txt",
+        "755",
+        emulator_core::Engine::Bash,
+        0,
+    )
+    .unwrap_err();
+    assert!(matches!(error, emulator_core::HostError::MemoryLimit));
+}
+
+#[test]
 fn test_path_propagates_size_fallback_read_errors() {
     let mut inner = VirtualHost::new(AnalysisLimits::default());
     inner
