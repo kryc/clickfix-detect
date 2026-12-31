@@ -11,6 +11,8 @@ PowerShell repetition and array-concatenation helpers live in
 `powershell-emulator/src/engine_operators/repetition.rs`.
 PowerShell user-function execution helpers live in
 `powershell-emulator/src/engine_commands/functions.rs`.
+PowerShell array, string, and map indexing lives in
+`powershell-emulator/src/indexing.rs`.
 PowerShell HTTP command handling lives in
 `powershell-emulator/src/engine_commands/web_request.rs`.
 PowerShell Authenticode provider handling lives in

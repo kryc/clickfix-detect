@@ -18,6 +18,7 @@ move the relevant entries into a dated section.
 - Move bounded trace, limit, warning, and causal-edge recording into a focused core module.
 - Move CMS signer attribute decoding and algorithm mapping into focused verification helpers.
 - Move virtual-file write inspection staging into the inspection module.
+- Move PowerShell array, string, and map indexing into a focused module.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
