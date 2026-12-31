@@ -1,3 +1,4 @@
+mod compression;
 mod files;
 mod listing;
 mod read;
@@ -6,11 +7,9 @@ mod touch;
 
 use crate::runtime::FlowControl;
 use crate::{BashEmulator, BashError, CommandOutput};
+use compression::{base64_command, gzip_command};
 use emulator_core::{CausalEntity, CausalRelation, Engine, EventKind, Host, HostError, TraceEvent};
-use files::{
-    base64_command, cat, chmod, copy, gzip_command, hard_link, mkdir, move_file, readlink, rm,
-    rmdir,
-};
+use files::{cat, chmod, copy, hard_link, mkdir, move_file, readlink, rm, rmdir};
 use listing::ls;
 use read::read;
 use text::{text_operands, text_tool, Stdin};
@@ -289,7 +288,7 @@ fn consumes_stdin(name: &str, arguments: &[String]) -> bool {
             paths.peek().is_none() || paths.any(|path| path == "-")
         }
         "gzip" | "gunzip" => {
-            files::gzip_decompression(name, arguments)
+            compression::gzip_decompression(name, arguments)
                 && arguments.iter().all(|argument| argument.starts_with('-'))
         }
         "base64" => arguments.iter().all(|argument| argument.starts_with('-')),

@@ -11,6 +11,7 @@ move the relevant entries into a dated section.
 - Move PowerShell provider path and location handling into a focused module.
 - Move PowerShell provider command dispatch into a focused module.
 - Move RFC 3161 timestamp verification into a focused signature-inspector module.
+- Move Bash Base64 and GZip handling into a focused builtin module.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
