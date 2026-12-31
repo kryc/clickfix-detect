@@ -774,9 +774,10 @@ prefilter over interpreter names, Windows launchers, PowerShell syntax, network
 tools, shell operators, executable/script extensions, and encoding markers.
 Clipboard text with no known signals returns a lightweight prefilter-only
 Benign report with no SHA-256 or trace. Candidate inputs alone are hashed and
-passed into runbox. Use thorough analysis when a caller requires emulation
-regardless of the hot-path decision. Default CLI inputs larger than 1 MiB are rejected
-before hashing.
+passed into runbox. Input-kind inference and candidate prefiltering are kept
+separate from report assembly. Use thorough analysis when a caller requires
+emulation regardless of the hot-path decision. Default CLI inputs larger than
+1 MiB are rejected before hashing.
 
 ## Current compatibility tier
 
