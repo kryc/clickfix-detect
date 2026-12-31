@@ -24,7 +24,7 @@ CMD external launches and nested command dispatch live in
 RFC 3161 and CMS countersignature verification lives in
 `script-signature-inspector/src/verification/timestamp.rs`.
 Bash Base64 and GZip handling lives in `bash-emulator/src/builtins/compression.rs`.
-Bash copy, move, link, and chmod handling lives in
+Bash file operations and umask handling live in
 `bash-emulator/src/builtins/operations.rs`.
 The parent ClickFix workspace uses these crates through local path dependencies.
 Virtual file move implementation lives in `emulator-core/src/moves.rs`.

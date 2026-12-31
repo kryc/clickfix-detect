@@ -14,6 +14,7 @@ move the relevant entries into a dated section.
 - Move Bash Base64 and GZip handling into a focused builtin module.
 - Move Bash copy, move, link, and chmod handlers into a focused builtin module.
 - Move CMD process-launch and nested-command handlers into a focused module.
+- Move Bash `umask` handling beside file permission operations.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
