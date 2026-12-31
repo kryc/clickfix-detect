@@ -27,6 +27,8 @@ RFC 3161 and CMS countersignature verification lives in
 `script-signature-inspector/src/verification/timestamp.rs`.
 CMS signer attributes and algorithm mapping live in
 `script-signature-inspector/src/verification/cms_helpers.rs`.
+CMS signer certificate lookup and cryptographic verification live in
+`script-signature-inspector/src/verification/cms_signer.rs`.
 Bash Base64 and GZip handling lives in `bash-emulator/src/builtins/compression.rs`.
 Bash file operations and umask handling live in
 `bash-emulator/src/builtins/operations.rs`.

@@ -1,8 +1,8 @@
-#[cfg(not(target_arch = "wasm32"))]
-use super::{digest_name, hash_payload, ScriptSigner};
 use super::{ScriptSignatureInspection, ScriptSignatureLimits, ScriptSignatureStatus};
 #[cfg(not(target_arch = "wasm32"))]
 mod cms_helpers;
+#[cfg(not(target_arch = "wasm32"))]
+mod cms_signer;
 #[cfg(not(target_arch = "wasm32"))]
 mod timestamp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,7 +22,6 @@ pub(super) fn verify_cms(
     use cms::cert::CertificateChoices;
     use cms::signed_data::{SignedData, SignerIdentifier};
     use der::{Decode, Encode};
-    use x509_certificate::CapturedX509Certificate;
 
     let signed_data = match cms::content_info::ContentInfo::from_der(pkcs7)
         .and_then(|content| content.content.decode_as::<SignedData>())
@@ -95,15 +94,6 @@ pub(super) fn verify_cms(
     }
     for signer in signed_data.signer_infos.0.iter().take(limits.max_signers) {
         inspection.signer_count += 1;
-        let digest_oid = signer.digest_alg.oid.to_string();
-        let expected_digest = signer
-            .signed_attrs
-            .as_ref()
-            .and_then(|attributes| signed_attribute_octets(attributes, "1.2.840.113549.1.9.4"));
-        let actual_digest = hash_payload(&digest_oid, &encapsulated);
-        if expected_digest.as_deref() != actual_digest.as_deref() {
-            message_valid = false;
-        }
         let certificate = certificates.iter().find(|certificate| match &signer.sid {
             SignerIdentifier::IssuerAndSerialNumber(identity) => {
                 certificate.tbs_certificate.issuer == identity.issuer
@@ -115,70 +105,27 @@ pub(super) fn verify_cms(
             certificate
                 .to_der()
                 .ok()
-                .and_then(|der| CapturedX509Certificate::from_der(der).ok())
+                .and_then(|der| x509_certificate::CapturedX509Certificate::from_der(der).ok())
         });
-        let signature_oid = signer.signature_algorithm.oid.to_string();
-        let digest_algorithm = x509_digest_algorithm(&digest_oid);
-        let signature_algorithm =
-            digest_algorithm.and_then(|digest| x509_signature_algorithm(&signature_oid, digest));
-        let signed_attributes = signer
-            .signed_attrs
-            .as_ref()
-            .and_then(|attributes| attributes.to_der().ok());
-        let signer_valid = match (
-            captured.as_ref(),
-            signed_attributes.as_ref(),
-            signature_algorithm,
-        ) {
-            (Some(certificate), Some(attributes), Some(signature_algorithm)) => certificate
-                .key_algorithm()
-                .and_then(|key| signature_algorithm.resolve_verification_algorithm(key).ok())
-                .is_some_and(|algorithm| {
-                    certificate
-                        .verify_signed_data_with_algorithm(
-                            attributes,
-                            signer.signature.as_bytes(),
-                            algorithm,
-                        )
-                        .is_ok()
-                }),
-            _ => false,
-        };
-        if certificate.is_none() && certificates_limited {
-            verification_limited = true;
-        } else {
-            crypto_valid &= signer_valid;
-        }
-        let issuer = captured
-            .as_ref()
-            .and_then(|certificate| certificate.issuer_common_name())
-            .unwrap_or_default();
-        let subject = captured
-            .as_ref()
-            .and_then(|certificate| certificate.subject_common_name())
-            .unwrap_or_default();
         let serial = certificate
             .map(|certificate| {
                 hex::encode_upper(certificate.tbs_certificate.serial_number.as_bytes())
             })
             .unwrap_or_default();
-        let thumbprint = captured.as_ref().and_then(|certificate| {
-            certificate
-                .sha256_fingerprint()
-                .ok()
-                .map(|digest| hex::encode(digest.as_ref()))
-        });
-        inspection.signers.push(ScriptSigner {
-            subject,
-            issuer,
-            serial_number: serial,
-            sha256_thumbprint: thumbprint,
-            digest_algorithm: digest_name(&digest_oid).into(),
-            signature_algorithm: signature_algorithm
-                .map(|algorithm| format!("{algorithm:?}").to_ascii_lowercase())
-                .unwrap_or(signature_oid),
-            signing_time: signer.signed_attrs.as_ref().and_then(signed_attribute_time),
-        });
+        let verified = cms_signer::verify_signer(
+            signer,
+            captured.as_ref(),
+            serial,
+            certificate.is_none() && certificates_limited,
+            &encapsulated,
+        );
+        message_valid &= verified.message_digest_valid;
+        if let Some(signer_valid) = verified.cryptographic_valid {
+            crypto_valid &= signer_valid;
+        } else {
+            verification_limited = true;
+        }
+        inspection.signers.push(verified.signer);
         if let Some(attributes) = &signer.unsigned_attrs {
             for attribute in attributes.iter() {
                 let oid = attribute.oid.to_string();
