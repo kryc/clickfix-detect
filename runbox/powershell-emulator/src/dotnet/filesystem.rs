@@ -107,12 +107,7 @@ impl PowerShellEmulator {
                 "source and destination are the same file".into(),
             ));
         }
-        if !overwrite
-            && (host.virtual_file_size(&destination).is_some()
-                || host
-                    .read_file(&destination, Engine::PowerShell, depth)
-                    .is_some())
-        {
+        if !overwrite && host.try_file_exists(&destination, Engine::PowerShell, depth)? {
             return Err(PowerShellError::Evaluation(
                 "destination file already exists".into(),
             ));

@@ -3,12 +3,37 @@ use emulator_core::{
     Observable, ProcessIntent, ScriptSignatureInspection, TraceEvent, VirtualHost,
 };
 
-pub struct HostWithoutFileSize(pub VirtualHost);
+pub struct HostWithoutFileSize {
+    pub inner: VirtualHost,
+    read_error_path: Option<String>,
+}
+
+impl HostWithoutFileSize {
+    pub fn new(inner: VirtualHost) -> Self {
+        Self {
+            inner,
+            read_error_path: None,
+        }
+    }
+
+    pub fn with_read_error(inner: VirtualHost, path: &str) -> Self {
+        Self {
+            inner,
+            read_error_path: Some(path.into()),
+        }
+    }
+
+    fn read_fails_for(&self, path: &str) -> bool {
+        self.read_error_path
+            .as_deref()
+            .is_none_or(|error_path| error_path == path)
+    }
+}
 
 macro_rules! forward_mut {
     ($(fn $name:ident(&mut self, $($arg:ident: $arg_type:ty),*) $(-> $ret:ty)?;)*) => {
         $(fn $name(&mut self, $($arg: $arg_type),*) $(-> $ret)? {
-            Host::$name(&mut self.0, $($arg),*)
+            Host::$name(&mut self.inner, $($arg),*)
         })*
     };
 }
@@ -16,18 +41,18 @@ macro_rules! forward_mut {
 macro_rules! forward_ref {
     ($(fn $name:ident(&self, $($arg:ident: $arg_type:ty),*) $(-> $ret:ty)?;)*) => {
         $(fn $name(&self, $($arg: $arg_type),*) $(-> $ret)? {
-            Host::$name(&self.0, $($arg),*)
+            Host::$name(&self.inner, $($arg),*)
         })*
     };
 }
 
 impl Host for HostWithoutFileSize {
     fn limits(&self) -> &AnalysisLimits {
-        self.0.limits()
+        self.inner.limits()
     }
 
     fn platform(&self) -> HostPlatform {
-        self.0.platform()
+        self.inner.platform()
     }
 
     forward_ref! {
@@ -66,17 +91,25 @@ impl Host for HostWithoutFileSize {
     }
 
     // The legacy API suppresses the resource error that the fallible API retains.
-    fn read_file(&mut self, _path: &str, _engine: Engine, _depth: usize) -> Option<Vec<u8>> {
-        None
+    fn read_file(&mut self, path: &str, engine: Engine, depth: usize) -> Option<Vec<u8>> {
+        if self.read_fails_for(path) {
+            None
+        } else {
+            self.inner.read_file(path, engine, depth)
+        }
     }
 
     fn try_read_file(
         &mut self,
-        _path: &str,
-        _engine: Engine,
-        _depth: usize,
+        path: &str,
+        engine: Engine,
+        depth: usize,
     ) -> Result<Option<Vec<u8>>, HostError> {
-        Err(HostError::MemoryLimit)
+        if self.read_fails_for(path) {
+            Err(HostError::MemoryLimit)
+        } else {
+            self.inner.try_read_file(path, engine, depth)
+        }
     }
 
     fn add_artifact(
@@ -87,6 +120,7 @@ impl Host for HostWithoutFileSize {
         bytes: &[u8],
         depth: usize,
     ) -> usize {
-        self.0.add_artifact(kind, name, media_type, bytes, depth)
+        self.inner
+            .add_artifact(kind, name, media_type, bytes, depth)
     }
 }

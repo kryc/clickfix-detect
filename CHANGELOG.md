@@ -9,6 +9,8 @@ move the relevant entries into a dated section.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
+- Prevent .NET `File.Copy` from overwriting destinations when existence checks fail.
+
 - Propagate PowerShell provider size fallback read errors.
 
 - Propagate PowerShell path-existence fallback read errors.

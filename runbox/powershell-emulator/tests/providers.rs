@@ -2663,7 +2663,7 @@ fn get_childitem_propagates_size_fallback_read_errors() {
     inner
         .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
         .unwrap();
-    let mut host = HostWithoutFileSize(inner);
+    let mut host = HostWithoutFileSize::new(inner);
     let error = PowerShellEmulator::new()
         .emulate(r"Get-ChildItem C:\Temp", &mut host, 0)
         .unwrap_err();
@@ -2679,7 +2679,7 @@ fn get_item_propagates_size_fallback_read_errors() {
     inner
         .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
         .unwrap();
-    let mut host = HostWithoutFileSize(inner);
+    let mut host = HostWithoutFileSize::new(inner);
     let error = PowerShellEmulator::new()
         .emulate(r"Get-Item C:\Temp\listed.txt", &mut host, 0)
         .unwrap_err();
@@ -2695,7 +2695,7 @@ fn test_path_propagates_size_fallback_read_errors() {
     inner
         .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
         .unwrap();
-    let mut host = HostWithoutFileSize(inner);
+    let mut host = HostWithoutFileSize::new(inner);
     assert_eq!(host.virtual_file_size(r"C:\Temp\listed.txt"), None);
     assert!(!host.directory_exists(r"C:\Temp\listed.txt"));
     assert_eq!(
@@ -2717,7 +2717,7 @@ fn rename_item_propagates_size_fallback_read_errors() {
     inner
         .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
         .unwrap();
-    let mut host = HostWithoutFileSize(inner);
+    let mut host = HostWithoutFileSize::new(inner);
     let error = PowerShellEmulator::new()
         .emulate(
             r"Rename-Item 'C:\Temp\listed.txt' renamed.txt",
@@ -3139,7 +3139,7 @@ fn dotnet_file_exists_propagates_fallback_resource_errors() {
     inner
         .add_virtual_file(r"C:\Temp\listed.txt", b"seven!!")
         .unwrap();
-    let mut host = HostWithoutFileSize(inner);
+    let mut host = HostWithoutFileSize::new(inner);
     let error = PowerShellEmulator::new()
         .emulate(r"[IO.File]::Exists('C:\Temp\listed.txt')", &mut host, 0)
         .unwrap_err();
@@ -3147,6 +3147,33 @@ fn dotnet_file_exists_propagates_fallback_resource_errors() {
         error,
         powershell_emulator::PowerShellError::Host(emulator_core::HostError::MemoryLimit)
     ));
+}
+
+#[test]
+fn dotnet_file_copy_propagates_destination_existence_errors() {
+    let mut inner = VirtualHost::new(AnalysisLimits::default());
+    inner
+        .add_virtual_file(r"C:\Temp\source.txt", b"source")
+        .unwrap();
+    inner
+        .add_virtual_file(r"C:\Temp\destination.txt", b"preserve")
+        .unwrap();
+    let mut host = HostWithoutFileSize::with_read_error(inner, r"C:\Temp\destination.txt");
+    let error = PowerShellEmulator::new()
+        .emulate(
+            r"[IO.File]::Copy('C:\Temp\source.txt', 'C:\Temp\destination.txt')",
+            &mut host,
+            0,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        powershell_emulator::PowerShellError::Host(emulator_core::HostError::MemoryLimit)
+    ));
+    assert_eq!(
+        host.inner.virtual_file(r"C:\Temp\destination.txt"),
+        Some(&b"preserve"[..])
+    );
 }
 
 #[test]

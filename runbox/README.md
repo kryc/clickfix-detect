@@ -19,6 +19,8 @@ Virtual handle identities and leases live in `emulator-core/src/handle_identity.
 Shared host errors live in `emulator-core/src/error.rs`.
 `Host::try_file_exists` checks file-size metadata before using a fallible read
 for hosts that do not expose it.
+PowerShell `.NET File.Copy` propagates resource failures when checking an
+existing destination before an overwrite.
 Virtual path access checks live in `emulator-core/src/file_access.rs`.
 Virtual network configuration and request handling live in
 `emulator-core/src/network_runtime.rs`.
