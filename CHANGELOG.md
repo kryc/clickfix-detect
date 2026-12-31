@@ -25,6 +25,7 @@ move the relevant entries into a dated section.
 - Move Bash directory-navigation builtins into a focused module.
 - Track cooperative Bash pipeline stages as child process records with complete
   lifecycle transitions, including streamed producer and sink stages.
+- Clarify supported CMD FOR/CALL redirections and bounded fallback shapes.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
