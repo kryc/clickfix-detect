@@ -165,7 +165,8 @@ moving the owner or creating an unrelated literal path.
 Hard links and symbolic links involving stream paths are likewise unsupported.
 Creating a directory at a Windows stream path is unsupported.
 Executable registration accepts the default-stream path as its owner and
-rejects named-stream paths.
+rejects named-stream paths. Its limit and inspection bookkeeping is isolated
+in `emulator-core/src/virtual_host/executable.rs`.
 Modeled Cmd `copy`, Xcopy and Robocopy copy file streams by default; Robocopy
 `/COPY:...X` skips them unless `/B` or `/ZB` is supplied. The shared
 `copy_file_alternate_streams` helper is also available to embedders and used
