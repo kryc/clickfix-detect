@@ -15,6 +15,8 @@ PowerShell HTTP command handling lives in
 `powershell-emulator/src/engine_commands/web_request.rs`.
 PowerShell Authenticode provider handling lives in
 `powershell-emulator/src/providers/authenticode.rs`.
+PowerShell provider command dispatch lives in
+`powershell-emulator/src/providers/dispatch.rs`.
 PowerShell provider path and location handling lives in
 `powershell-emulator/src/providers/location.rs`.
 RFC 3161 timestamp verification lives in
