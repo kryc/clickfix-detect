@@ -7,6 +7,7 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Group PowerShell string splitting with the UTF-16 split implementation.
 - Isolate VirtualHost executable registration and inspection bookkeeping.
 - Extract shared ClickFix causal-evidence helpers into a focused module.
 - Move ClickFix behavioral rules into a focused module.
