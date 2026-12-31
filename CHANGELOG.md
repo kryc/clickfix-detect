@@ -7,6 +7,7 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Move detector analysis and report assembly into a focused module.
 - Move ClickFix prefiltering and input-kind inference into a focused module.
 - Move PowerShell Authenticode provider handling into a focused module.
 - Move PowerShell provider path and location handling into a focused module.

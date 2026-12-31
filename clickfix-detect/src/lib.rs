@@ -1,3 +1,4 @@
+mod analysis;
 mod binary_classification;
 mod calibration;
 mod human_report;
@@ -30,7 +31,6 @@ pub use report_binary::{
     ReportSignatureValidation, ReportSignatureValidationStatus,
 };
 pub use report_causal::{ReportCausalEdge, ReportCausalEntity, ReportCausalRelation};
-use report_files::map_displaced_symbolic_links as map_displaced_links;
 pub use report_files::{
     ReportAlternateStream, ReportArtifact, ReportArtifactKind, ReportDeletedFile,
     ReportDeletedSymbolicLink, ReportDisplacedFile, ReportDisplacedSymbolicLink,
@@ -46,8 +46,7 @@ pub use report_signature::{
 };
 pub use report_trace::{ReportEngine, ReportEventKind, ReportTraceEvent};
 #[cfg(test)]
-use rules::add_script_signature_findings;
-use rules::evaluate_rules;
+use rules::{add_script_signature_findings, evaluate_rules};
 use runbox_emulator::{Runbox, RunboxError, RunboxInput};
 pub use safe_sources::{SafeSourcePolicy, DEFAULT_SAFE_SOURCE_URLS};
 use serde::{Deserialize, Serialize};
@@ -422,157 +421,6 @@ impl Detector {
     #[must_use]
     pub const fn safe_sources(&self) -> &SafeSourcePolicy {
         &self.safe_sources
-    }
-
-    /// Emulate an input and produce an explainable detection report.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the detector input exceeds its configured limit.
-    pub fn analyze(&self, input: DetectorInput) -> Result<AnalysisReport, DetectorError> {
-        self.analyze_with_mode(input, AnalysisMode::HotPath)
-    }
-
-    /// Analyze an input without allowing the prefilter to skip emulation.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the detector input exceeds its configured limit.
-    pub fn analyze_full(&self, input: DetectorInput) -> Result<AnalysisReport, DetectorError> {
-        self.analyze_with_mode(input, AnalysisMode::Thorough)
-    }
-
-    /// Analyze an input using the selected performance mode.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the detector input exceeds its configured limit.
-    pub fn analyze_with_mode(
-        &self,
-        input: DetectorInput,
-        mode: AnalysisMode,
-    ) -> Result<AnalysisReport, DetectorError> {
-        self.analyze_with_mode_retaining_runbox(input, mode)
-            .map(|(report, _)| report)
-    }
-
-    /// Analyze an input and retain its Runbox for querying complete evidence.
-    ///
-    /// A prefilter-only report has no Runbox. Partial analyses retain the
-    /// Runbox and its evidence just like successfully emulated inputs.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the detector input exceeds its configured limit.
-    pub fn analyze_with_mode_retaining_runbox(
-        &self,
-        input: DetectorInput,
-        mode: AnalysisMode,
-    ) -> Result<(AnalysisReport, Option<Runbox>), DetectorError> {
-        let DetectorInput {
-            kind,
-            content,
-            original_bytes,
-        } = input;
-        let source_bytes = original_bytes.as_deref().unwrap_or(content.as_bytes());
-        if content.len() > self.limits.max_input_bytes
-            || source_bytes.len() > self.limits.max_input_bytes
-        {
-            return Err(DetectorError::InputTooLarge);
-        }
-        let prefilter = Self::prefilter_with_limit(&content, self.limits.max_input_bytes);
-        let input_kind = input_kind_name(kind);
-        let direct_signature_candidate = has_signature_block_markers(kind, &content);
-        if mode == AnalysisMode::HotPath
-            && prefilter.decision == PrefilterDecision::DefinitelyBenign
-            && !direct_signature_candidate
-        {
-            return Ok((
-                prefilter_benign_report(input_kind, source_bytes.len(), prefilter, mode),
-                None,
-            ));
-        }
-        let input_summary = summarize_candidate_input(input_kind, source_bytes);
-        let mut runbox = match kind {
-            InputKind::BashScript => Runbox::new_macos(self.limits.clone()),
-            InputKind::LinuxShellScript => Runbox::new_linux(self.limits.clone()),
-            InputKind::RawCommand | InputKind::PowerShellScript => Runbox::new(self.limits.clone()),
-        };
-        // Keep ClickFix's existing empty-response model for exploring
-        // potential download chains without enabling network access.
-        runbox.host_mut().set_default_network_response_text("");
-        runbox
-            .host_mut()
-            .set_network_policy(self.network_policy.clone());
-        if direct_signature_candidate {
-            // Inspect through the host so the input shares the inspection
-            // count/byte budget and cache with scripts seen during emulation.
-            runbox.host_mut().inspect_script_signature_bytes(
-                "input.ps1",
-                source_bytes,
-                Engine::Runbox,
-                0,
-            );
-        }
-        let result = runbox.emulate(runbox_input(kind, &content));
-        let (analysis_status, snapshot) = match result {
-            Ok(result) => (AnalysisStatus::Emulated, result.snapshot),
-            Err(error) => (
-                AnalysisStatus::Partial,
-                partial_snapshot(&runbox, &error, self.limits.max_warnings),
-            ),
-        };
-        let findings = evaluate_rules(
-            rule_input(kind, &content, &snapshot),
-            &snapshot,
-            &self.safe_sources,
-        );
-        let risk = assess_risk(&findings);
-        let verdict = verdict_for_score(risk.score);
-        let confidence = assess_confidence(&snapshot);
-        let (network_urls, safe_network_urls) =
-            collect_network_urls(&snapshot.network_activity, &self.safe_sources);
-
-        let report = AnalysisReport {
-            schema_version: REPORT_SCHEMA_VERSION.into(),
-            analysis_mode: mode,
-            analysis_status,
-            host_platform: snapshot.platform.into(),
-            input: input_summary,
-            verdict,
-            risk,
-            confidence,
-            findings,
-            trace: report_trace::map_trace(snapshot.trace),
-            iocs: snapshot.observables.into_iter().map(Ioc::from).collect(),
-            artifacts: report_files::map_artifacts(snapshot.artifacts),
-            virtual_files: report_files::map_files(snapshot.virtual_files),
-            deleted_files: report_files::map_deleted_files(snapshot.deleted_files),
-            displaced_files: report_files::map_displaced_files(snapshot.displaced_files),
-            unlinked_file_writes: report_files::map_unlinked_file_writes(
-                snapshot.unlinked_file_writes,
-            ),
-            virtual_directories: report_files::map_directories(snapshot.virtual_directories),
-            virtual_symbolic_links: report_files::map_symbolic_links(
-                snapshot.virtual_symbolic_links,
-            ),
-            deleted_symbolic_links: report_files::map_deleted_symbolic_links(
-                snapshot.deleted_symbolic_links,
-            ),
-            displaced_symbolic_links: map_displaced_links(snapshot.displaced_symbolic_links),
-            binary_inspections: binary_classification::classify_inspections(
-                snapshot.binary_inspections,
-            ),
-            script_signatures: report_signature::map_signatures(snapshot.script_signatures),
-            causal_edges: report_causal::map_edges(snapshot.causal_edges),
-            network_urls,
-            network_activity: report_network::map_network(snapshot.network_activity),
-            safe_network_urls,
-            warnings: snapshot.warnings,
-            steps_used: snapshot.steps_used,
-            prefilter,
-        };
-        Ok((report, Some(runbox)))
     }
 }
 
