@@ -9,6 +9,7 @@ move the relevant entries into a dated section.
 
 - Move PowerShell Authenticode provider handling into a focused module.
 - Move PowerShell provider path and location handling into a focused module.
+- Move RFC 3161 timestamp verification into a focused signature-inspector module.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
