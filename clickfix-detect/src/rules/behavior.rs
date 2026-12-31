@@ -1,7 +1,8 @@
-use super::{
-    autorun_download_evidence, contains_any, decode_write_execute_evidence,
-    download_write_execute_evidence, unique_event_evidence, CausalAdjacency, CausalExecutionPath,
+use super::causal::{
+    autorun_download_evidence, decode_write_execute_evidence, download_write_execute_evidence,
+    CausalAdjacency, CausalExecutionPath,
 };
+use super::{contains_any, unique_event_evidence};
 use crate::{Finding, Severity};
 use emulator_core::{EventKind, HostSnapshot};
 use std::collections::BTreeSet;

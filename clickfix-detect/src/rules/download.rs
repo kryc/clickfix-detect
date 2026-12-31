@@ -1,6 +1,7 @@
+use super::causal::{causal_chain_is_safe, CausalExecutionPath};
 use super::{
-    causal_chain_is_safe, command_context_observed, contains_any, unique_event_evidence,
-    CausalExecutionPath, Finding, HostSnapshot, SafeSourcePolicy, Severity,
+    command_context_observed, contains_any, unique_event_evidence, Finding, HostSnapshot,
+    SafeSourcePolicy, Severity,
 };
 use emulator_core::{CausalEntity, EventKind};
 

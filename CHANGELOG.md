@@ -7,6 +7,7 @@ move the relevant entries into a dated section.
 
 ## Unreleased
 
+- Extract shared ClickFix causal-evidence helpers into a focused module.
 - Move ClickFix behavioral rules into a focused module.
 - Move ClickFix download and execution chain rules into a focused module.
 - Move ClickFix input rule evaluation into a focused module.
