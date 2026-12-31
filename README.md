@@ -236,9 +236,8 @@ Cmd `dir` uses file-size metadata rather than reading contents when available;
 `dir /b` never needs file contents. Its enumeration and rendering are isolated
 from the other file builtins.
 Golden reports for inert benign and suspicious fixtures guard detector output.
-ClickFix rule evaluation is organized by input, download, and behavior rule
-families with shared causal-evidence helpers; PowerShell signature scoring is
-kept in its own rule module.
+ClickFix input and PowerShell signature rules live in focused modules; download
+and behavior rules share causal-evidence helpers.
 Windows Script text-file streams keep per-stream read/write positions and
 retain file identity across moves and deletion when the host supports handles.
 Writes through an unlinked stream remain available as evidence.
