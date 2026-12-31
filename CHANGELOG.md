@@ -16,6 +16,7 @@ move the relevant entries into a dated section.
 - Move CMD process-launch and nested-command handlers into a focused module.
 - Move Bash `umask` handling beside file permission operations.
 - Move bounded trace, limit, warning, and causal-edge recording into a focused core module.
+- Move CMS signer attribute decoding and algorithm mapping into focused verification helpers.
 
 - Add a metadata-first, fallible virtual-file existence check to `Host`.
 
